@@ -224,7 +224,9 @@ def read_refresh_token(request: Request) -> str | None:
     if is_production():
         viejo = request.cookies.get(REFRESH_COOKIE_NAME) or None
         if viejo:
-            logger.info("Legacy refresh cookie accepted (V-08 migration, ADR-056)")
+            # WARNING y no INFO: la app no configura el log y un INFO no saldría en Render,
+            # y esta línea es la que dice cuándo se puede quitar la transición
+            logger.warning("Legacy refresh cookie accepted (V-08 migration, ADR-056)")
         return viejo
     return None
 
