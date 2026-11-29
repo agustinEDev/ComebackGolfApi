@@ -59,6 +59,14 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.email_masking import mask_email as _mask_email
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
+# Correos de invitación por organizador en 24 horas (auditoría v2, V-01). Mailgun y
+# Resend dan unos 200 al día entre los dos, y son los únicos que pueden mandar los de
+# verificar la cuenta y restablecer la contraseña (Brevo reescribe los enlaces). Sin
+# tope diario, 100 invitaciones por hora los gastaban en dos horas. Pasado el tope la
+# invitación se crea igual (con cuenta, sale en la app); solo no sale el correo.
+# Cuenta en la base, así que un despliegue no lo pone a cero (Agustín, 29 nov 2026)
+CORREOS_DE_INVITACION_POR_DIA = 50
+
 
 @dataclass(frozen=True)
 class Destinatario:
@@ -146,6 +154,9 @@ class EnvioDeInvitaciones:
             await exigir_sitio(self._uow, competition)
 
             await self._frenos_por_hora(competition, competition_id, peticion.inviter_id)
+            # Antes de guardar esta: con las de las últimas 24 horas ya en el tope, se
+            # invita sin correo
+            con_correo = await self._cabe_el_correo(peticion.inviter_id)
 
             # Verificar no invitation PENDING duplicada
             # Una pendiente que ya caducó sin que nadie la abriera no impide
@@ -197,6 +208,12 @@ class EnvioDeInvitaciones:
             inviter_name = nombre_de_quien_invita(inviter_user, legal)
 
         # Enviar email de invitacion (fuera de la transaccion, no bloquea la creacion)
+        if not con_correo:
+            self._logger.info(
+                "Invitation created without email: inviter reached %d invitation emails in 24h",
+                CORREOS_DE_INVITACION_POR_DIA,
+            )
+            return _respuesta(invitation, competition, inviter_name, destinatario.nombre)
         await self._enviar_el_correo(
             destinatario.correo_del_aviso or invitation.invitee_email,
             destinatario.nombre,
@@ -266,6 +283,15 @@ class EnvioDeInvitaciones:
             inviter_id, since=one_hour_ago
         )
         CompetitionPolicy.validate_user_invitation_rate(del_organizador)
+
+    async def _cabe_el_correo(self, inviter_id: UserId) -> bool:
+        """
+        Si a esta invitación aún le toca correo: las de este organizador en las últimas
+        24 horas, en todas sus competiciones, no han llegado al tope (V-01).
+        """
+        hace_un_dia = ahora_utc_sin_zona() - timedelta(hours=24)
+        del_dia = await self._uow.invitations.count_by_inviter(inviter_id, since=hace_un_dia)
+        return del_dia < CORREOS_DE_INVITACION_POR_DIA
 
     async def _avisar(
         self, competition: Competition, invitation: Invitation, caducada: Invitation | None

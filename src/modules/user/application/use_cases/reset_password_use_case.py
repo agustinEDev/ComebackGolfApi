@@ -32,7 +32,11 @@ from src.modules.user.application.services.cierra_lo_que_no_se_probo import (
     manda_sin_romper,
 )
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.domain.entities.password_history import PasswordHistory
+from src.modules.user.domain.entities.password_history import (
+    CONTRASENAS_QUE_NO_SE_REPITEN,
+    RETENCION_DEL_HISTORIAL,
+    PasswordHistory,
+)
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
@@ -40,6 +44,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.domain.value_objects.password import Password
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +299,12 @@ class ResetPasswordUseCase:
                 password_hash=nueva.hashed_value,
             )
             await self._uow.password_history.save(password_history)
+            # Y lo de hace más de un año, salvo las que aún se miran (auditoría v2, DB-F06)
+            await self._uow.password_history.purge_older_than(
+                user.id,
+                before=ahora_utc_sin_zona() - RETENCION_DEL_HISTORIAL,
+                keep_recent=CONTRASENAS_QUE_NO_SE_REPITEN,
+            )
 
             google_quitado = 0
             if sin_verificar:

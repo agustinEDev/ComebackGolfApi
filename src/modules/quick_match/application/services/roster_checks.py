@@ -52,7 +52,9 @@ async def check_course_and_tees(
     if not golf_course:
         raise GolfCourseNotFoundError(f"Golf course not found: {golf_course_id.value}")
     if golf_course.approval_status != ApprovalStatus.APPROVED:
-        raise GolfCourseNotApprovedError(f"Golf course '{golf_course.name}' is not approved.")
+        # Sin su nombre: el GET de un campo sin aprobar da 404 a quien no lo pidió, y
+        # este mensaje no puede contarlo (auditoría v2, SB-03)
+        raise GolfCourseNotApprovedError("This golf course is not available yet.")
     for color, gender in tees:
         if color is not None and not golf_course.has_tee(color, gender):
             raise InvalidTeeSelectionError(

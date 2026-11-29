@@ -4,12 +4,18 @@ Password History Entity - Domain Layer
 Representa un registro de historial de contraseñas para prevenir reutilización.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 from ..value_objects.password_history_id import PasswordHistoryId
 from ..value_objects.user_id import UserId
+
+# Las que mira el cambio de seguridad para no repetir una contraseña
+CONTRASENAS_QUE_NO_SE_REPITEN = 5
+# Pasado este tiempo una entrada se borra, salvo que sea de las 5 más recientes, que
+# siguen haciendo falta (auditoría v2, DB-F06: antes no lo hacía nada)
+RETENCION_DEL_HISTORIAL = timedelta(days=365)
 
 
 class PasswordHistory:

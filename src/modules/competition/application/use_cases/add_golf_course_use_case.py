@@ -142,10 +142,9 @@ class AddGolfCourseToCompetitionUseCase:
 
             # 5. Verificar que el campo esté aprobado
             if golf_course.approval_status != ApprovalStatus.APPROVED:
-                raise GolfCourseNotApprovedError(
-                    f"El campo de golf '{golf_course.name}' no está aprobado. "
-                    f"Estado actual: {golf_course.approval_status.value}"
-                )
+                # Sin su nombre ni su estado: el GET de un campo sin aprobar da 404 a
+                # quien no lo pidió, y este mensaje no puede contarlo (auditoría v2, SB-03)
+                raise GolfCourseNotApprovedError("Este campo de golf todavía no está disponible.")
 
             # 6. Añadir el campo a la competición (validación de país + duplicados en dominio)
             try:
