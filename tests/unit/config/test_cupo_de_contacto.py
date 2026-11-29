@@ -58,3 +58,23 @@ def test_a_slot_given_back_can_be_used():
     cupo.devuelve()
 
     assert cupo.reserva() is True
+
+
+def test_hacen_falta_7_redes_para_agotar_el_tope_de_la_app():
+    """
+    Auditoría v2, V-06: con 10 al día por red, dos redes agotaban los 20 mensajes
+    diarios de toda la app y nadie más podía escribir. Con 3 por red hacen falta 7.
+
+    Given: el límite por red de la ruta y el tope diario de la app
+    When: se calcula cuántas redes hacen falta para llenarlo
+    Then: 7 (20 / 3, redondeando hacia arriba)
+    """
+    from math import ceil
+
+    from src.config.cupo_de_contacto import MENSAJES_POR_DIA
+    from src.config.rate_limit import CONTACT_LIMIT
+
+    por_red = int(CONTACT_LIMIT.split("/")[0])
+
+    assert CONTACT_LIMIT.endswith("/day")
+    assert ceil(MENSAJES_POR_DIA / por_red) == 7
