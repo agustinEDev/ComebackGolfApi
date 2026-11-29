@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import (
     RequestPasswordResetRequestDTO,
     ResetPasswordRequestDTO,
@@ -230,7 +231,9 @@ async def test_c2_a_reset_link_works_once():
     uow, correo = InMemoryUnitOfWork(), _correo()
     ana = await _ana(uow, verificada=True)
     token = ana.generate_password_reset_token()
-    caso = ResetPasswordUseCase(uow, correo, security_audit=MagicMock())
+    caso = ResetPasswordUseCase(
+        uow, correo, security_audit=MagicMock(), rechazos=RechazosDelEnlaceEnMemoria()
+    )
 
     await caso.execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
     assert ana.verify_password(NUEVA)

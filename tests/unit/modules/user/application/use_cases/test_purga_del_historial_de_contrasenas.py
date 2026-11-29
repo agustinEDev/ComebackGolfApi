@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import (
     ResetPasswordRequestDTO,
     UpdateSecurityRequestDTO,
@@ -139,9 +140,12 @@ async def test_p5_restablecer_tambien_purga():
         await uow.users.save(user)
         await uow.commit()
 
-    await ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()).execute(
-        ResetPasswordRequestDTO(token=token, new_password=NUEVA)
-    )
+    await ResetPasswordUseCase(
+        uow,
+        AsyncMock(),
+        security_audit=SecurityAuditLogger(),
+        rechazos=RechazosDelEnlaceEnMemoria(),
+    ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
 
     quedan = await _de(uow, user)
     assert len(quedan) == 6

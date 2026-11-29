@@ -1037,13 +1037,20 @@ class User:
         Returns:
             True si era el vigente y se ha gastado; False si no (no cambia nada)
         """
-        if not self.password_reset_token or not secrets.compare_digest(
-            self.password_reset_token.encode(), hash_del_enlace(token or "").encode()
-        ):
+        if not self.password_reset_token or not self._es_el_enlace_pedido(token):
             return False
         self._password_reset_token = None
         self._reset_token_expires_at = None
+        self._updated_at = ahora_utc_sin_zona()
         return True
+
+    def _es_el_enlace_pedido(self, token: str) -> bool:
+        """Si el token es el del enlace guardado (por su hash, con compare_digest: sin
+        atajos por el tiempo). Un token guardado en claro antes del cambio no es el
+        hash de nada que llegue."""
+        return secrets.compare_digest(
+            (self.password_reset_token or "").encode(), hash_del_enlace(token or "").encode()
+        )
 
     def can_reset_password(self, token: str, ahora: datetime | None = None) -> bool:
         """
@@ -1062,11 +1069,7 @@ class User:
         if not self.password_reset_token:
             raise InvalidResetTokenError("No hay ninguna solicitud de reseteo de contraseña activa")
 
-        # Se compara el hash (compare_digest, sin atajos por el tiempo): un token
-        # guardado en claro antes del cambio no es el hash de nada que llegue
-        if not secrets.compare_digest(
-            self.password_reset_token.encode(), hash_del_enlace(token or "").encode()
-        ):
+        if not self._es_el_enlace_pedido(token):
             return False
 
         if not self.reset_token_expires_at:

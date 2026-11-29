@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.device_dto import (
     RegisterDeviceResponseDTO,
 )
@@ -191,9 +192,12 @@ async def test_b2_resetting_a_verified_account_also_revokes_its_devices():
             )
         )
 
-    await ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()).execute(
-        ResetPasswordRequestDTO(token=token, new_password="OtraClave#2026segura")
-    )
+    await ResetPasswordUseCase(
+        uow,
+        AsyncMock(),
+        security_audit=SecurityAuditLogger(),
+        rechazos=RechazosDelEnlaceEnMemoria(),
+    ).execute(ResetPasswordRequestDTO(token=token, new_password="OtraClave#2026segura"))
 
     async with uow:
         assert (await uow.refresh_tokens.find_by_token_hash("de-antes")).revoked

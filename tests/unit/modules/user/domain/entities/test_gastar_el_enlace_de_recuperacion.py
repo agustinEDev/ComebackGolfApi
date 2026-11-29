@@ -4,7 +4,7 @@ contraseña cambió mientras se comprobaba.
 
 | Caso | Situación                         | Resultado                               |
 |------|-----------------------------------|-----------------------------------------|
-| G1   | el enlace vigente                 | True; ya no vale                        |
+| G1   | el enlace vigente                 | True; ya no vale y se apunta el cambio  |
 | G2   | otro enlace (uno anterior)        | False; el vigente sigue valiendo        |
 | G3   | sin ningún enlace pedido          | False; nada cambia                      |
 """
@@ -30,10 +30,12 @@ def _usuaria() -> User:
 def test_g1_el_enlace_vigente_se_gasta():
     user = _usuaria()
     token = user.generate_password_reset_token()
+    antes = user.updated_at
 
     assert user.gasta_el_enlace_de_recuperacion(token) is True
     assert user.password_reset_token is None
     assert user.reset_token_expires_at is None
+    assert user.updated_at >= antes  # la fila cambió (/code-review)
 
 
 def test_g2_otro_enlace_no_gasta_el_vigente():

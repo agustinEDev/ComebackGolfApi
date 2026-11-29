@@ -50,7 +50,11 @@ from src.modules.user.domain.exceptions.invalid_reset_token_error import Invalid
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
-from src.modules.user.domain.value_objects.password import CodigoDeContrasena, Password
+from src.modules.user.domain.value_objects.password import (
+    CodigoDeContrasena,
+    InvalidPasswordError,
+    Password,
+)
 from src.modules.user.domain.value_objects.token_hash import hash_del_enlace
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
 
@@ -83,7 +87,7 @@ class ResetPasswordUseCase:
         email_service: IEmailService,
         *,
         security_audit: ISecurityAuditLogger,
-        rechazos: IRechazosDelEnlace | None = None,
+        rechazos: IRechazosDelEnlace,
     ):
         """
         Inicializa el caso de uso.
@@ -91,37 +95,59 @@ class ResetPasswordUseCase:
         Args:
             uow: Unit of Work para acceso a repositorios (users + refresh_tokens)
             email_service: Servicio para envío de emails (Mailgun)
-            rechazos: Los rechazos por «ya usada» de cada enlace (ADR-057); la app
-                siempre lo pasa, sin él no hay tope
+            rechazos: Los rechazos por «ya usada» de cada enlace (ADR-057).
+                Obligatorio: un control de seguridad no puede venir apagado
         """
         self._security_audit = security_audit
         self._uow = uow
         self._email_service = email_service
         self._rechazos = rechazos
 
-    async def _cuenta_el_rechazo(self, user: User, token: str) -> None:
-        """Un rechazo más de este enlace; al tercero se gasta (ADR-057), con la fila
-        bloqueada, para que no sirva de oráculo de las contraseñas usadas."""
-        if self._rechazos is None:
-            return
-        if self._rechazos.apunta(hash_del_enlace(token)) < RECHAZOS_POR_ENLACE:
-            return
-        await self._gasta_el_enlace(user, token)
+    async def _comprueba_y_calcula(
+        self, user: User, historial: list[PasswordHistory], token: str, nueva: str
+    ) -> tuple[str | None, Password]:
+        """
+        La política (barata), las ya usadas (la actual incluida) y el hash de la nueva
+        al final, como en el cambio de seguridad. Devuelve la actual comprobada, para
+        ver con la fila bloqueada si cambió entretanto, y la nueva ya calculada.
+
+        Un rechazo por «ya usada» no gasta el enlace, salvo el tercero (ADR-057). Cada
+        intento reserva su plaza ANTES de los bcrypt: si no, varias peticiones a la vez
+        pasaban todas antes de que se contara ninguna (/code-review). Al tercero, o sin
+        plaza, el enlace se gasta y se responde como a un enlace que ya no vale.
+        """
+        clave = hash_del_enlace(token)
+        Password.comprueba_la_politica(nueva)
+        if not self._rechazos.reserva(clave):
+            await self._gasta_el_enlace(user, token)
+            raise InvalidResetTokenError()
+        rechazada = False
+        try:
+            actual = user.password.hashed_value if user.password else None
+            await rechaza_si_ya_la_uso(nueva, hashes_que_no_se_repiten(actual, historial))
+            calculada = await run_bcrypt(Password.from_plain_text, nueva)
+        except InvalidPasswordError as e:
+            if e.error_code != CodigoDeContrasena.REUSED:
+                raise
+            rechazada = True
+            if self._rechazos.rechaza(clave) >= RECHAZOS_POR_ENLACE:
+                await self._gasta_el_enlace(user, token)
+                raise InvalidResetTokenError() from e
+            raise
+        finally:
+            if not rechazada:
+                self._rechazos.libera(clave)
+        return actual, calculada
 
     @staticmethod
-    async def _comprueba_la_nueva(
-        user: User, historial: list[PasswordHistory], nueva: str
-    ) -> str | None:
-        """
-        La política (barata) y las ya usadas, la actual incluida, antes del hash de la
-        nueva, como en el cambio de seguridad. Rechazada aquí, el enlace sigue valiendo
-        para elegir otra, hasta el tercer rechazo (ADR-057). Devuelve la actual
-        comprobada, para ver con la fila bloqueada si cambió entretanto.
-        """
-        Password.comprueba_la_politica(nueva)
-        actual = user.password.hashed_value if user.password else None
-        await rechaza_si_ya_la_uso(nueva, hashes_que_no_se_repiten(actual, historial))
-        return actual
+    def _vigente(user: User | None, token: str) -> bool:
+        """Si el enlace es el vigente y está en plazo (sin enlace pedido, no)."""
+        if user is None:
+            return False
+        try:
+            return user.can_reset_password(token)
+        except InvalidResetTokenError:
+            return False
 
     async def _rechaza_si_cambio_entretanto(
         self,
@@ -137,7 +163,9 @@ class ResetPasswordUseCase:
         es de antes de ese cambio: se gasta y hay que pedir otro (como B2-3 en el cambio
         de seguridad; revisión de la PR del ADR-057).
         """
-        if saliente == comprobada:
+        # Un enlace que ya no vale (un doble envío) sigue por reset_password, que lo
+        # rechaza con su motivo de siempre (/code-review)
+        if saliente == comprobada or not self._vigente(bloqueada, request.token):
             return
         bloqueada.gasta_el_enlace_de_recuperacion(request.token)
         await self._uow.users.save(bloqueada)
@@ -157,11 +185,16 @@ class ResetPasswordUseCase:
         raise InvalidResetTokenError()
 
     async def _gasta_el_enlace(self, user: User, token: str) -> None:
-        """El enlace, sin valor (si sigue siendo el vigente)."""
-        async with self._uow:
-            bloqueada = await self._uow.users.find_by_id_for_update(user.id)
-            if bloqueada is not None and bloqueada.gasta_el_enlace_de_recuperacion(token):
-                await self._uow.users.save(bloqueada)
+        """El enlace, sin valor (si sigue siendo el vigente), con la fila bloqueada. Si la
+        base falla, la respuesta y la línea del log de auditoría no cambian: el tope
+        sigue cerrado en memoria (/code-review)."""
+        try:
+            async with self._uow:
+                bloqueada = await self._uow.users.find_by_id_for_update(user.id)
+                if bloqueada is not None and bloqueada.gasta_el_enlace_de_recuperacion(token):
+                    await self._uow.users.save(bloqueada)
+        except Exception:
+            logger.warning("Could not spend the reset link of user %s", user.id, exc_info=True)
 
     def _apunta_la_toma(
         self,
@@ -278,11 +311,12 @@ class ResetPasswordUseCase:
             user = await self._uow.users.find_by_password_reset_token(request.token)
             # Las recientes, en la misma lectura: la nueva no puede ser una de ellas
             # (antes la recuperación no lo miraba; ADR-057)
+            # Solo con el enlace vigente: uno que no vale responde sin consultar nada más
             historial = (
                 await self._uow.password_history.find_recent_by_user(
                     user.id, limit=CONTRASENAS_QUE_NO_SE_REPITEN
                 )
-                if user
+                if user is not None and self._vigente(user, request.token)
                 else []
             )
 
@@ -309,12 +343,11 @@ class ResetPasswordUseCase:
         try:
             if not user.can_reset_password(request.token):
                 raise InvalidResetTokenError()
-            actual = await self._comprueba_la_nueva(user, historial, request.new_password)
-            nueva = await run_bcrypt(Password.from_plain_text, request.new_password)
+            actual, nueva = await self._comprueba_y_calcula(
+                user, historial, request.token, request.new_password
+            )
         except ValueError as e:
             fallo = str(e)
-            if getattr(e, "error_code", None) == CodigoDeContrasena.REUSED:
-                await self._cuenta_el_rechazo(encontrado, request.token)
             registra_sin_romper(
                 "Reset password",
                 lambda: security_logger.log_password_reset_completed(

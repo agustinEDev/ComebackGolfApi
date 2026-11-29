@@ -18,21 +18,26 @@ el historial si no estaba. Cubre las altas nuevas y a quien ya existía, sin mig
 | H7   | Recuperación | una nueva                                    | vale; historial: la que se va y B |
 | H8   | Recuperación | cuenta sin contraseña (solo Google)          | vale; solo entra la nueva         |
 | H9   | Seguridad    | una más antigua que las 5 que se miran       | se permite                        |
-| H10  | Recuperación | 3 rechazos con el mismo enlace               | el enlace se gasta                |
+| H10  | Recuperación | 3 rechazos con el mismo enlace               | el 3.º: enlace no válido y gastado|
 | H11  | Recuperación | 2 rechazos y luego una nueva                 | vale                              |
 | H12  | Recuperación | 3 rechazos con un enlace y luego otro nuevo  | el nuevo vale (cuenta por enlace) |
 
 | H13  | Recuperación | la contraseña cambia mientras se comprueba   | enlace gastado, nada cambia       |
 | H14  | Recuperación | la actual ya está en el historial            | un bcrypt por hash, sin repetir   |
 | H15  | Seguridad    | la nueva es la actual                        | rechazada sin ningún bcrypt más   |
+| H16  | Recuperación | al 3.º rechazo la base falla al gastarlo     | misma respuesta y queda en el log |
+| H17  | Seguridad    | antigua de más de 72 bytes; nueva = sus 72   | PASSWORD_REUSED (bcrypt la ve igual)|
+| H18  | Recuperación | 3 intentos aún en curso con el mismo enlace  | el 4.º, sin ningún bcrypt: gastado |
+| H19  | Recuperación | un intento que acaba sin «ya usada»          | su plaza queda libre (sin fugas)  |
 
 H13-H15, de las revisiones de esta PR. H10-H12, del revisor de seguridad: sin tope, un enlace válido era un oráculo de la
 contraseña actual durante su hora de vida. Decidido: al tercer rechazo, se gasta.
 """
 
 from itertools import pairwise
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
+import bcrypt
 import pytest
 
 from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
@@ -52,6 +57,7 @@ from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.value_objects.password import InvalidPasswordError, Password
+from src.modules.user.domain.value_objects.token_hash import hash_del_enlace
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -137,6 +143,15 @@ async def _recupera(uow, token: str, nueva: str, rechazos=None) -> None:
 
 async def _rechazada(uow, token: str, rechazos) -> None:
     with pytest.raises(InvalidPasswordError):
+        await _recupera(uow, token, A, rechazos)
+
+
+async def _tres_rechazos(uow, token: str, rechazos) -> None:
+    """Dos «ya usada» y el tercero ya como enlace que no vale: el cliente sabe que
+    tiene que pedir otro (/code-review)."""
+    for _ in range(2):
+        await _rechazada(uow, token, rechazos)
+    with pytest.raises(InvalidResetTokenError):
         await _recupera(uow, token, A, rechazos)
 
 
@@ -261,14 +276,15 @@ async def test_h10_al_tercer_rechazo_el_enlace_se_gasta():
     user = await _alta(uow)
     token = await _enlace(uow, user)
     rechazos = RechazosDelEnlaceEnMemoria()
-    for _ in range(3):
-        await _rechazada(uow, token, rechazos)
+    await _tres_rechazos(uow, token, rechazos)
 
     with pytest.raises(InvalidResetTokenError):
         await _recupera(uow, token, B, rechazos)
 
     async with uow:
-        assert (await uow.users.find_by_id(user.id)).verify_password(A)
+        guardado = await uow.users.find_by_id(user.id)
+        assert guardado.verify_password(A)
+        assert guardado.password_reset_token is None
 
 
 async def test_h11_con_dos_rechazos_el_enlace_sigue_valiendo():
@@ -290,8 +306,7 @@ async def test_h12_un_enlace_nuevo_empieza_de_cero():
     user = await _alta(uow)
     rechazos = RechazosDelEnlaceEnMemoria()
     gastado = await _enlace(uow, user)
-    for _ in range(3):
-        await _rechazada(uow, gastado, rechazos)
+    await _tres_rechazos(uow, gastado, rechazos)
 
     nuevo = await _enlace(uow, user)
     await _rechazada(uow, nuevo, rechazos)
@@ -361,3 +376,81 @@ async def test_h15_en_seguridad_la_actual_se_rechaza_sin_ningun_bcrypt_mas(monke
         await _cambia(uow, user, A, A)
 
     assert llamadas == []
+
+
+async def test_h16_si_la_base_falla_al_gastar_el_enlace_la_respuesta_y_el_log_no_cambian(
+    monkeypatch,
+):
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    token = await _enlace(uow, user)
+    rechazos = RechazosDelEnlaceEnMemoria()
+    for _ in range(2):
+        await _rechazada(uow, token, rechazos)
+    registro = MagicMock()
+
+    async def la_base_falla(*args, **kwargs):
+        raise RuntimeError("timeout del bloqueo")
+
+    monkeypatch.setattr(uow.users, "find_by_id_for_update", la_base_falla)
+
+    with pytest.raises(InvalidResetTokenError):
+        await ResetPasswordUseCase(
+            uow, AsyncMock(), security_audit=registro, rechazos=rechazos
+        ).execute(ResetPasswordRequestDTO(token=token, new_password=A))
+
+    assert registro.log_password_reset_completed.call_args.kwargs["success"] is False
+    # Y el tope sigue cerrado en memoria aunque el enlace no se pudiera gastar
+    assert rechazos.reserva(hash_del_enlace(token)) is False
+
+
+async def test_h17_una_antigua_de_mas_de_72_bytes_no_se_repite_por_sus_72_primeros():
+    # 64 caracteres y 72 bytes justos: cumple la política
+    nueva = "Ññ1!" + "á" * 6 + "x" * 54
+    actual = nueva + "Z9!extra"  # de antes de B-14: más de 72 bytes, sigue entrando
+    assert len(nueva) == 64 and len(nueva.encode()) == 72
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    guardado_como_bcrypt_4 = bcrypt.hashpw(actual.encode()[:72], bcrypt.gensalt(rounds=4))
+    user = User(**{**_campos(user), "password": Password(guardado_como_bcrypt_4.decode())})
+    async with uow:
+        await uow.users.save(user)
+        await uow.commit()
+
+    with pytest.raises(InvalidPasswordError) as error:
+        await _cambia(uow, user, actual, nueva)
+
+    assert error.value.error_code == "PASSWORD_REUSED"
+
+
+async def test_h18_con_tres_intentos_en_curso_el_cuarto_no_compara_y_gasta_el_enlace(
+    monkeypatch,
+):
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    token = await _enlace(uow, user)
+    rechazos = RechazosDelEnlaceEnMemoria()
+    for _ in range(3):  # tres peticiones a la vez, aún calculando
+        assert rechazos.reserva(hash_del_enlace(token))
+    llamadas = _cuenta_los_bcrypt(monkeypatch)
+
+    with pytest.raises(InvalidResetTokenError):
+        await _recupera(uow, token, B, rechazos)
+
+    assert llamadas == []
+    async with uow:
+        assert (await uow.users.find_by_id(user.id)).password_reset_token is None
+
+
+async def test_h19_un_intento_que_no_acaba_en_rechazo_libera_su_plaza():
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    token = await _enlace(uow, user)
+    rechazos = RechazosDelEnlaceEnMemoria()
+
+    await _recupera(uow, token, B, rechazos)
+
+    # Nada ocupado: las tres plazas siguen libres (una ocupada para siempre no se
+    # olvidaría nunca, ni al caducar el enlace)
+    clave = hash_del_enlace(token)
+    assert [rechazos.reserva(clave) for _ in range(3)] == [True, True, True]

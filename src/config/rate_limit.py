@@ -43,14 +43,13 @@ from src.config.settings import settings
 from src.modules.user.domain.value_objects.email import Email, InvalidEmailError
 from src.shared.infrastructure.http.http_context_validator import cloudflare_client_ip
 from src.shared.infrastructure.security.cookie_handler import (
-    read_access_token,
     read_refresh_token,
 )
 from src.shared.infrastructure.security.jwt_handler import (
     expired_refresh_subject,
-    verify_access_token,
     verify_refresh_token,
 )
+from src.shared.infrastructure.security.usuario_del_acceso import usuario_del_acceso
 
 # Topes de las rutas anónimas: por red, que en producción es toda la app
 # Techo de intentos por red, de cualquier correo: protege la CPU (cada login que pasa
@@ -171,9 +170,7 @@ def get_rate_limit_key(request: Request) -> str:
     get_current_user. Sin verificar, cualquiera podría rotar el `sub` en cada
     petición y tener un contador nuevo cada vez.
     """
-    token = read_access_token(request)
-    payload = verify_access_token(token) if token else None
-    user_id = payload.get("sub") if payload else None
+    user_id = usuario_del_acceso(request)
     if user_id:
         return f"{_USER_PREFIX}{user_id}"
     return get_client_identifier(request)

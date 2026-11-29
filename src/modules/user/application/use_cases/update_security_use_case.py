@@ -158,12 +158,18 @@ class UpdateSecurityUseCase:
             # hash de la nueva al final, para no gastarlo con una repetida
             Password.comprueba_la_politica(request.new_password)
             # La actual también (la del alta no está en el historial, ADR-057). Ya se
-            # verificó que es `current_password`: se compara en claro, sin otro bcrypt
+            # verificó que es `current_password`: se compara en claro, sin otro bcrypt.
+            # Solo si cabe entera en bcrypt (72 bytes): una antigua más larga (B-14)
+            # vale por sus 72 primeros, y en claro no se vería igual (/code-review)
             if request.new_password == request.current_password:
                 raise ya_usada()
-            sin_la_actual = [h for h in historial if h.password_hash != leida]
+            en_claro = len(request.current_password.encode()) <= Password.MAX_BYTES
             await rechaza_si_ya_la_uso(
-                request.new_password, hashes_que_no_se_repiten(None, sin_la_actual)
+                request.new_password,
+                hashes_que_no_se_repiten(
+                    None if en_claro else leida,
+                    [h for h in historial if not (en_claro and h.password_hash == leida)],
+                ),
             )
             nueva = await run_bcrypt(Password.from_plain_text, request.new_password)
         return _Preparado(user_id_vo=user_id_vo, contrasena_leida=leida, nueva=nueva)

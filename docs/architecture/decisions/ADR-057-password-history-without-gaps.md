@@ -41,7 +41,9 @@ in `application/services/historial_de_contrasenas.py`:
 - **After 3 rejections the link is spent** (counted in memory per link hash). Without
   a cap, anyone holding a valid link could use it for an hour as an oracle of the
   current and previous passwords, outside the login brake and at up to 6 bcrypt per
-  try (security review of this change).
+  try (security review of this change). Each try reserves its place before the bcrypt
+  checks, so requests sent together cannot all get through. The third rejection
+  answers `RESET_TOKEN_INVALID`, so the client knows to ask for a new link.
 - If the password changes while the reset is being checked (a security change at the
   same time), the link is spent and the reset is rejected: the new password was not
   compared with the one in place.
