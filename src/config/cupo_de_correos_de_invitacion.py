@@ -4,7 +4,9 @@ El tope diario de correos de invitación por organizador, en memoria (auditoría
 Como el de contacto y el de avisos: en memoria, así que un despliegue lo pone a cero,
 pero eso no lo decide quien abusa. Contar filas de invitaciones no valía: reabrir las
 inscripciones reenvía sin crear filas, y borrar la competición borra las suyas.
-Sin `await`: atómico en el bucle de asyncio, con un solo proceso (Render, 29 nov 2026).
+Sin `await`: atómico en el bucle de asyncio. Supone un solo proceso: Render corre una
+instancia y uvicorn sin `--workers` ni `WEB_CONCURRENCY` (29 nov 2026). Con más, el tope
+real sería 50 por proceso y el contador tendría que ir a la base o a Redis (BE #98).
 """
 
 from collections import deque
