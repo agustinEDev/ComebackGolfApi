@@ -94,3 +94,15 @@ def test_tls_sin_variable_en_produccion_avisa_al_arrancar(caplog):
         informa_del_tls_de_la_bd({"ENVIRONMENT": "production"})
 
     assert "DB_SSLMODE=require" in caplog.text
+
+
+def test_tls_exigido_lo_confirma_en_la_salida_del_arranque(capsys):
+    """
+    Given: DB_SSLMODE=require
+    When: arranca la API
+    Then: la confirmación sale en la salida estándar (un INFO del log no saldría en
+          Render, porque la app no configura el log: CodeRabbit en #100)
+    """
+    informa_del_tls_de_la_bd({"DB_SSLMODE": "require", "ENVIRONMENT": "production"})
+
+    assert "TLS hacia PostgreSQL exigido (DB_SSLMODE=require)" in capsys.readouterr().out

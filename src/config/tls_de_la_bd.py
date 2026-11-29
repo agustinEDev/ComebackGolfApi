@@ -69,7 +69,10 @@ def informa_del_tls_de_la_bd(entorno: Mapping[str, str] = os.environ) -> None:
     """
     modo = modo_tls_de_la_bd(entorno)
     if modo:
-        logger.info("TLS hacia PostgreSQL exigido (%s=%s)", VARIABLE, modo)
+        # Con print, como el resto del arranque de main.py: la app no configura el log y
+        # un INFO no saldría en Render, y esta es la línea que confirma la release
+        # (CodeRabbit en #100). El aviso de abajo sí sale: es un WARNING
+        print(f"INFO:     TLS hacia PostgreSQL exigido ({VARIABLE}={modo})", flush=True)
     elif not en_desarrollo_declarado(entorno):
         logger.warning(
             "TLS hacia PostgreSQL sin exigir: falta %s=require (auditoría v2, V-02)", VARIABLE
