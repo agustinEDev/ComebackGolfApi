@@ -20,6 +20,11 @@ from src.modules.competition.application.exceptions import (
     CompetitionNotFoundError,
     NotCompetitionCreatorError,
 )
+from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
+    CORREOS_DE_INVITACION_POR_DIA,
+    ICupoDeCorreosDeInvitacion,
+    ReservaDeCorreo,
+)
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
 )
@@ -45,6 +50,7 @@ from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.invitation import Invitation
 from src.modules.competition.domain.exceptions.competition_violations import (
     DuplicateInvitationViolation,
+    InvitationEmailDailyLimitViolation,
 )
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -103,10 +109,13 @@ class EnvioDeInvitaciones:
         actividad: AvisosDeActividad,
         plazo: PlazoDeInscripcion | None,
         logger: logging.Logger,
+        cupo: ICupoDeCorreosDeInvitacion | None = None,
     ):
         """
         Args:
             logger: El del caso de uso, para que sus avisos salgan con su nombre
+            cupo: Los correos de invitación que le quedan hoy a cada organizador
+                (V-01); sin él, no hay tope
         """
         self._uow = uow
         self._user_uow = user_uow
@@ -114,6 +123,7 @@ class EnvioDeInvitaciones:
         self._actividad = actividad
         self._plazo = plazo
         self._logger = logger
+        self._cupo = cupo
 
     async def enviar(
         self, peticion: Peticion, destinatario_de: ResolverDestinatario
@@ -131,61 +141,76 @@ class EnvioDeInvitaciones:
             la pendiente duplicada (una pendiente ya caducada no cuenta), y las de
             `destinatario_de`
         """
-        async with self._uow:
-            competition_id = CompetitionId(peticion.competition_ref)
-            competition = await self._competicion_que_admite_invitar(competition_id, peticion)
+        con_correo = False
+        reserva: ReservaDeCorreo | None = None
+        try:
+            async with self._uow:
+                competition_id = CompetitionId(peticion.competition_ref)
+                competition = await self._competicion_que_admite_invitar(competition_id, peticion)
 
-            destinatario = await destinatario_de(competition)
+                destinatario = await destinatario_de(competition)
 
-            # Solo mientras queden plazas (BE #359): libres = max_players menos
-            # aprobadas. Antes se invitaba a un torneo lleno y quien llegaba tarde
-            # se enteraba al aceptar, sin haber hecho nada mal. Las pendientes no
-            # ocupan plaza: cuando una acepta y llena la ultima, las demas se quedan
-            # sin plaza (ver RespondToInvitationUseCase)
-            # Con franjas, el cupo es de sus plazas: aquí no se mira (28 oct 2026)
-            await exigir_sitio(self._uow, competition)
+                # Solo mientras queden plazas (BE #359): libres = max_players menos
+                # aprobadas. Antes se invitaba a un torneo lleno y quien llegaba tarde
+                # se enteraba al aceptar, sin haber hecho nada mal. Las pendientes no
+                # ocupan plaza: cuando una acepta y llena la ultima, las demas se quedan
+                # sin plaza (ver RespondToInvitationUseCase)
+                # Con franjas, el cupo es de sus plazas: aquí no se mira (28 oct 2026)
+                await exigir_sitio(self._uow, competition)
 
-            await self._frenos_por_hora(competition, competition_id, peticion.inviter_id)
+                await self._frenos_por_hora(competition, competition_id, peticion.inviter_id)
 
-            # Verificar no invitation PENDING duplicada
-            # Una pendiente que ya caducó sin que nadie la abriera no impide
-            # invitar otra vez (release social 2)
-            existing_invitation, caducada = await pendiente_vigente(
-                self._uow, destinatario.correo_de_la_pendiente, competition_id
-            )
-            if existing_invitation:
-                raise DuplicateInvitationViolation(
-                    # Sin el correo: el mensaje sale en el 409 (revisor de B-01)
-                    "A pending invitation already exists in competition "
-                    f"{peticion.competition_ref}."
+                # Verificar no invitation PENDING duplicada
+                # Una pendiente que ya caducó sin que nadie la abriera no impide
+                # invitar otra vez (release social 2)
+                existing_invitation, caducada = await pendiente_vigente(
+                    self._uow, destinatario.correo_de_la_pendiente, competition_id
+                )
+                if existing_invitation:
+                    raise DuplicateInvitationViolation(
+                        # Sin el correo: el mensaje sale en el 409 (revisor de B-01)
+                        "A pending invitation already exists in competition "
+                        f"{peticion.competition_ref}."
+                    )
+
+                # El correo de hoy de este organizador (V-01), lo último antes de guardar:
+                # sin él, a quien no tiene cuenta no se le invita (nunca se enteraría) y a
+                # quien la tiene, sí, sin correo (le sale en la app)
+                con_correo, reserva = self._reserva_el_correo(peticion.inviter_id, destinatario)
+
+                # Crear invitation
+                invitation = Invitation.create(
+                    id=InvitationId.generate(),
+                    competition_id=competition_id,
+                    inviter_id=peticion.inviter_id,
+                    invitee_email=destinatario.correo,
+                    invitee_user_id=destinatario.user_id,
+                    personal_message=peticion.personal_message,
+                    sent_by_email=destinatario.por_correo,
                 )
 
-            # Crear invitation
-            invitation = Invitation.create(
-                id=InvitationId.generate(),
-                competition_id=competition_id,
-                inviter_id=peticion.inviter_id,
-                invitee_email=destinatario.correo,
-                invitee_user_id=destinatario.user_id,
-                personal_message=peticion.personal_message,
-                sent_by_email=destinatario.por_correo,
-            )
+                # Persistir
+                await self._uow.invitations.add(invitation)
 
-            # Persistir
-            await self._uow.invitations.add(invitation)
+                # Y con la primera invitacion se abren las inscripciones (BE #319),
+                # si todavía no le tocaba abrirse (una a la que ya le tocaba se abrió
+                # arriba a su hora: invitar no la exime del plazo, O3). Aqui y no antes:
+                # abrir y fallar luego dejaria el torneo abierto sin nadie invitado
+                if CompetitionPolicy.invitation_opens_enrollment(competition.status):
+                    competition.activate()
+                    await self._uow.competitions.update(competition)
 
-            # Y con la primera invitacion se abren las inscripciones (BE #319),
-            # si todavía no le tocaba abrirse (una a la que ya le tocaba se abrió
-            # arriba a su hora: invitar no la exime del plazo, O3). Aqui y no antes:
-            # abrir y fallar luego dejaria el torneo abierto sin nadie invitado
-            if CompetitionPolicy.invitation_opens_enrollment(competition.status):
-                competition.activate()
-                await self._uow.competitions.update(competition)
-
-            # El nombre que usa en ESTA competición (#710), también en el correo
-            legal = bool(
-                await quieren_su_nombre_legal(self._uow, [(competition_id, peticion.inviter_id)])
-            )
+                # El nombre que usa en ESTA competición (#710), también en el correo
+                legal = bool(
+                    await quieren_su_nombre_legal(
+                        self._uow, [(competition_id, peticion.inviter_id)]
+                    )
+                )
+        except Exception:
+            # No se guardó: el correo reservado vuelve al cupo
+            if reserva is not None and self._cupo is not None:
+                self._cupo.devuelve(reserva)
+            raise
 
         # Ya guardada: si tiene cuenta, le sale en Actividad (BE-2)
         await self._avisar(competition, invitation, caducada)
@@ -197,13 +222,23 @@ class EnvioDeInvitaciones:
             inviter_name = nombre_de_quien_invita(inviter_user, legal)
 
         # Enviar email de invitacion (fuera de la transaccion, no bloquea la creacion)
-        await self._enviar_el_correo(
-            destinatario.correo_del_aviso or invitation.invitee_email,
-            destinatario.nombre,
-            inviter_name,
-            competition,
-            invitation,
-        )
+        if con_correo:
+            await self._enviar_el_correo(
+                destinatario.correo_del_aviso or invitation.invitee_email,
+                destinatario.nombre,
+                inviter_name,
+                competition,
+                invitation,
+            )
+        else:
+            self._logger.warning(
+                "Invitation %s of competition %s created without email: inviter %s "
+                "reached %d invitation emails in 24h",
+                invitation.id.value,
+                competition_id.value,
+                peticion.inviter_id.value,
+                CORREOS_DE_INVITACION_POR_DIA,
+            )
 
         return _respuesta(invitation, competition, inviter_name, destinatario.nombre)
 
@@ -266,6 +301,28 @@ class EnvioDeInvitaciones:
             inviter_id, since=one_hour_ago
         )
         CompetitionPolicy.validate_user_invitation_rate(del_organizador)
+
+    def _reserva_el_correo(
+        self, inviter_id: UserId, destinatario: Destinatario
+    ) -> tuple[bool, ReservaDeCorreo | None]:
+        """
+        Si esta invitación lleva correo, y la reserva hecha para devolverla si no se
+        guarda (V-01). Sin cupo, a una cuenta se la invita sin correo y a quien no la
+        tiene no se le invita. Sin tope configurado, siempre con correo y sin reserva.
+
+        Raises:
+            InvitationEmailDailyLimitViolation: Sin cupo y sin cuenta a la que atarla
+        """
+        if self._cupo is None:
+            return True, None
+        reserva = self._cupo.reserva(inviter_id)
+        if reserva is not None:
+            return True, reserva
+        if destinatario.user_id is None:
+            raise InvitationEmailDailyLimitViolation(
+                "Invitation email limit reached for today.", limit=CORREOS_DE_INVITACION_POR_DIA
+            )
+        return False, None
 
     async def _avisar(
         self, competition: Competition, invitation: Invitation, caducada: Invitation | None

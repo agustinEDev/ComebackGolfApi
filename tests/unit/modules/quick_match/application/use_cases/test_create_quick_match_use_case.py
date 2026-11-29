@@ -141,7 +141,7 @@ class TestCreateQuickMatchUseCase:
             await golf_course_uow.golf_courses.save(pending_course)
 
         use_case = CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow)
-        with pytest.raises(GolfCourseNotApprovedError):
+        with pytest.raises(GolfCourseNotApprovedError) as fallo:
             await use_case.execute(
                 CreateQuickMatchRequestDTO(
                     creator_id=creator.id.value,
@@ -149,3 +149,5 @@ class TestCreateQuickMatchUseCase:
                     match_format="SINGLES",
                 )
             )
+        # Sin el nombre del campo (auditoría v2, SB-03)
+        assert "Pending Golf Club" not in str(fallo.value)

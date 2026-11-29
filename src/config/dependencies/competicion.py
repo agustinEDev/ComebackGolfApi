@@ -5,6 +5,7 @@ inscripciones, invitaciones, equipos y capitanes, draft y hándicaps.
 
 from fastapi import Depends
 
+from src.config.cupo_de_correos_de_invitacion import cupo_de_correos_de_invitacion
 from src.config.dependencies.comun import (
     get_amigos,
     get_competition_activity_publisher,
@@ -301,6 +302,7 @@ def get_update_competition_use_case(
         plazo=plazo,
         correos=correos,
         user_uow=user_uow,
+        cupo=cupo_de_correos_de_invitacion,
     )
 
 
@@ -578,6 +580,7 @@ def get_reopen_enrollments_use_case(
         actividad=actividad,
         correos=correos,
         user_uow=user_uow,
+        cupo=cupo_de_correos_de_invitacion,
     )
 
 
@@ -791,6 +794,7 @@ def get_send_invitation_by_user_id_use_case(
         email_service,
         actividad=actividad,
         plazo=plazo,
+        cupo=cupo_de_correos_de_invitacion,
     )
 
 
@@ -808,6 +812,7 @@ def get_send_invitation_by_email_use_case(
         email_service,
         actividad=actividad,
         plazo=plazo,
+        cupo=cupo_de_correos_de_invitacion,
     )
 
 

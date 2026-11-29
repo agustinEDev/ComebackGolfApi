@@ -86,25 +86,32 @@ def check_required_vars() -> tuple[int, int]:
         "MAILGUN_DOMAIN": settings.MAILGUN_DOMAIN,
         "MAILGUN_FROM_EMAIL": settings.MAILGUN_FROM_EMAIL,
         "MAILGUN_API_URL": settings.MAILGUN_API_URL,
-        "SECRET_KEY": settings.SECRET_KEY,
-        "DATABASE_URL": (
-            settings.DATABASE_URL[:30] + "..."
-            if len(settings.DATABASE_URL) > 30
-            else settings.DATABASE_URL
-        ),
     }
-
-    total = len(checks)
+    total = len(checks) + 2  # y los dos secretos de abajo
     passed = 0
 
     print_header("🔍 Variables de Entorno Críticas")
 
     for label, value in checks.items():
-        if value and value != "your-secret-key-change-in-production":
+        if value:
             print_check(label, value, "✅")
             passed += 1
         else:
-            print_error(label, "NO CONFIGURADA o usando default inseguro")
+            print_error(label, "NO CONFIGURADA")
+
+    # Los secretos solo dicen si están, con texto fijo: nunca su valor ni un trozo (la
+    # URL de la BD lleva usuario y contraseña), y fuera de cualquier bucle para que
+    # nada derivado de ellos llegue a un print (auditoría v2, CodeQL py/clear-text-logging)
+    if settings.SECRET_KEY and settings.SECRET_KEY != "your-secret-key-change-in-production":
+        print_check("SECRET_KEY", "(configurada)", "✅")
+        passed += 1
+    else:
+        print_error("SECRET_KEY", "NO CONFIGURADA o usando default inseguro")
+    if settings.DATABASE_URL:
+        print_check("DATABASE_URL", "(configurada)", "✅")
+        passed += 1
+    else:
+        print_error("DATABASE_URL", "NO CONFIGURADA")
 
     # Check especial para MAILGUN_API_KEY
     if settings.MAILGUN_API_KEY:

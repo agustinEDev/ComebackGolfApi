@@ -14,6 +14,9 @@ from collections.abc import Callable
 from datetime import datetime
 
 from src.modules.competition.application.ports.competition_timezone import ICompetitionTimezone
+from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
+    ICupoDeCorreosDeInvitacion,
+)
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
 )
@@ -70,6 +73,7 @@ class Reapertura:
         actividad: AvisosDeActividad,
         correos: IInvitationEmailService | None = None,
         user_uow: UserUnitOfWorkInterface | None = None,
+        cupo: ICupoDeCorreosDeInvitacion | None = None,
     ):
         """
         Args:
@@ -80,7 +84,10 @@ class Reapertura:
             correos: Para reenviar la invitación a quien no tiene cuenta (O2); sin
                 él, no se reenvía
             user_uow: Para el nombre de quien invita en ese correo
+            cupo: Los correos de invitación que le quedan hoy a cada organizador
+                (V-01): el reenvío gasta del mismo. Sin él, no hay tope
         """
+        self._cupo = cupo
         self._correos = correos
         self._user_uow = user_uow
         self._uow = uow
@@ -185,6 +192,16 @@ class Reapertura:
             )
             return
         for invitacion in sin_cuenta:
+            # Del mismo cupo que invitar (V-01): sin él, reabrir mandaba todas otra vez
+            if self._cupo is not None and self._cupo.reserva(invitacion.inviter_id) is None:
+                logger.warning(
+                    "Invitation email of %s not resent on reopening competition %s: "
+                    "inviter %s reached the daily invitation email limit",
+                    invitacion.id.value,
+                    competition.id.value,
+                    invitacion.inviter_id.value,
+                )
+                continue
             try:
                 await self._correos.send_invitation_email(
                     to_email=invitacion.invitee_email,

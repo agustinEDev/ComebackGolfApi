@@ -24,7 +24,11 @@ from src.modules.user.application.services.avisa_del_cambio_de_correo import (
 )
 from src.modules.user.application.services.datos_del_acceso import datos_del_acceso
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.domain.entities.password_history import PasswordHistory
+from src.modules.user.domain.entities.password_history import (
+    CONTRASENAS_QUE_NO_SE_REPITEN,
+    RETENCION_DEL_HISTORIAL,
+    PasswordHistory,
+)
 from src.modules.user.domain.entities.refresh_token import RefreshToken
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import (
@@ -129,7 +133,9 @@ class UpdateSecurityUseCase:
             # un cambio entretanto pasaría por la comprobada (test entre fases)
             leida = user.password.hashed_value if user.password else None
             historial = (
-                await self._uow.password_history.find_recent_by_user(user_id_vo, limit=5)
+                await self._uow.password_history.find_recent_by_user(
+                    user_id_vo, limit=CONTRASENAS_QUE_NO_SE_REPITEN
+                )
                 if request.new_password
                 else []
             )
@@ -201,6 +207,12 @@ class UpdateSecurityUseCase:
             password_hash=nueva.hashed_value,
         )
         await self._uow.password_history.save(password_history)
+        # Y lo de hace más de un año, salvo las que aún se miran (auditoría v2, DB-F06)
+        await self._uow.password_history.purge_older_than(
+            user_id_vo,
+            before=ahora_utc_sin_zona() - RETENCION_DEL_HISTORIAL,
+            keep_recent=CONTRASENAS_QUE_NO_SE_REPITEN,
+        )
 
         # Revocar todos los refresh tokens, en bloque, con la cuenta ya bloqueada: cada
         # refresco toma antes un bloqueo compartido de la cuenta, así que el cambio

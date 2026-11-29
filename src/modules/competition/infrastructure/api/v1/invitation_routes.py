@@ -50,6 +50,7 @@ from src.modules.competition.application.use_cases.send_invitation_by_user_id_us
 )
 from src.modules.competition.domain.exceptions.competition_violations import (
     CompetitionFullViolation,
+    InvitationEmailDailyLimitViolation,
     InvitationNoRoomViolation,
     InvitationRateLimitViolation,
     InvitationUserRateLimitViolation,
@@ -91,12 +92,22 @@ FRENO_POR_HORA = "Too many invitations sent in the last hour for this competitio
 FRENO_DEL_ORGANIZADOR = "Too many invitations sent in the last hour."
 
 
+# Y al llegar al tope diario de correos de invitación, invitando a quien no tiene
+# cuenta (auditoría v2, V-01). La pantalla lo dice con el `limit`, en su idioma
+TOPE_DIARIO_DE_CORREOS = "Invitation email limit reached for today."
+
+
 def _freno_por_hora(
-    e: InvitationRateLimitViolation | InvitationUserRateLimitViolation,
+    e: InvitationRateLimitViolation
+    | InvitationUserRateLimitViolation
+    | InvitationEmailDailyLimitViolation,
 ) -> JSONResponse:
-    detalle = (
-        FRENO_DEL_ORGANIZADOR if isinstance(e, InvitationUserRateLimitViolation) else FRENO_POR_HORA
-    )
+    if isinstance(e, InvitationEmailDailyLimitViolation):
+        detalle = TOPE_DIARIO_DE_CORREOS
+    elif isinstance(e, InvitationUserRateLimitViolation):
+        detalle = FRENO_DEL_ORGANIZADOR
+    else:
+        detalle = FRENO_POR_HORA
     return JSONResponse(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         content={"detail": detalle, "error_code": e.error_code, "limit": e.limit},
@@ -189,7 +200,11 @@ async def send_invitation_by_user_id(
             return _freno_por_hora(_freno_del_organizador())
         return await use_case.execute(request_dto, is_admin=current_user.is_admin)
 
-    except (InvitationRateLimitViolation, InvitationUserRateLimitViolation) as e:
+    except (
+        InvitationRateLimitViolation,
+        InvitationUserRateLimitViolation,
+        InvitationEmailDailyLimitViolation,
+    ) as e:
         return _freno_por_hora(e)
     # Con los equipos formados no podría aceptarse (30 oct 2026)
     except TeamsFormedError as e:
@@ -235,7 +250,11 @@ async def send_invitation_by_email(
             return _freno_por_hora(_freno_del_organizador())
         return await use_case.execute(request_dto, is_admin=current_user.is_admin)
 
-    except (InvitationRateLimitViolation, InvitationUserRateLimitViolation) as e:
+    except (
+        InvitationRateLimitViolation,
+        InvitationUserRateLimitViolation,
+        InvitationEmailDailyLimitViolation,
+    ) as e:
         return _freno_por_hora(e)
     # Con los equipos formados no podría aceptarse (30 oct 2026)
     except TeamsFormedError as e:

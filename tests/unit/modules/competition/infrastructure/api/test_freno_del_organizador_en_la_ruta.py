@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from src.modules.competition.domain.exceptions.competition_violations import (
+    InvitationEmailDailyLimitViolation,
     InvitationUserRateLimitViolation,
 )
 from src.modules.competition.infrastructure.api.v1 import invitation_routes
@@ -94,3 +95,26 @@ async def test_a_per_user_request_brake_survives_deleting_competitions(por, monk
             rate_limit.clave_de_usuario(str(organizador.id)),
         )
     ]
+
+
+async def test_the_daily_email_cap_answers_429_with_its_code_and_limit():
+    """
+    Auditoría v2, V-01: invitar por correo a quien no tiene cuenta con el cupo diario de
+    correos agotado. El 429 lleva su código y su límite, para que la pantalla lo diga.
+    """
+    caso = AsyncMock()
+    caso.execute.side_effect = InvitationEmailDailyLimitViolation("sin cupo", limit=50)
+
+    respuesta = await invitation_routes.send_invitation_by_email(
+        uuid4(),
+        invitation_routes.SendInvitationByEmailBody(invitee_email="x@test.com"),
+        _organizador(),
+        caso,
+    )
+
+    assert respuesta.status_code == 429
+    assert json.loads(respuesta.body) == {
+        "detail": "Invitation email limit reached for today.",
+        "error_code": "INVITATION_EMAIL_DAILY_LIMIT",
+        "limit": 50,
+    }
