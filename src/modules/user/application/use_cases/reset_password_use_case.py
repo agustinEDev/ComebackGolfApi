@@ -55,7 +55,6 @@ from src.modules.user.domain.value_objects.password import (
     InvalidPasswordError,
     Password,
 )
-from src.modules.user.domain.value_objects.token_hash import hash_del_enlace
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
 
 logger = logging.getLogger(__name__)
@@ -104,7 +103,7 @@ class ResetPasswordUseCase:
         self._rechazos = rechazos
 
     async def _comprueba_y_calcula(
-        self, user: User, historial: list[PasswordHistory], token: str, nueva: str
+        self, user: User, historial: list[PasswordHistory], clave: str, nueva: str
     ) -> tuple[str | None, Password]:
         """
         La política (barata), las ya usadas (la actual incluida) y el hash de la nueva
@@ -116,10 +115,9 @@ class ResetPasswordUseCase:
         pasaban todas antes de que se contara ninguna (/code-review). Al tercero, o sin
         plaza, el enlace se gasta y se responde como a un enlace que ya no vale.
         """
-        clave = hash_del_enlace(token)
         Password.comprueba_la_politica(nueva)
         if not self._rechazos.reserva(clave):
-            await self._gasta_el_enlace(user, token)
+            await self._gasta_el_enlace(user, clave)
             raise InvalidResetTokenError()
         rechazada = False
         try:
@@ -131,7 +129,7 @@ class ResetPasswordUseCase:
                 raise
             rechazada = True
             if self._rechazos.rechaza(clave) >= RECHAZOS_POR_ENLACE:
-                await self._gasta_el_enlace(user, token)
+                await self._gasta_el_enlace(user, clave)
                 raise InvalidResetTokenError() from e
             raise
         finally:
@@ -139,22 +137,12 @@ class ResetPasswordUseCase:
                 self._rechazos.libera(clave)
         return actual, calculada
 
-    @staticmethod
-    def _vigente(user: User | None, token: str) -> bool:
-        """Si el enlace es el vigente y está en plazo (sin enlace pedido, no)."""
-        if user is None:
-            return False
-        try:
-            return user.can_reset_password(token)
-        except InvalidResetTokenError:
-            return False
-
     async def _rechaza_si_cambio_entretanto(
         self,
         bloqueada: User,
         saliente: str | None,
         comprobada: str | None,
-        request: ResetPasswordRequestDTO,
+        clave: str,
         origen: tuple[str, str],
     ) -> None:
         """
@@ -165,9 +153,9 @@ class ResetPasswordUseCase:
         """
         # Un enlace que ya no vale (un doble envío) sigue por reset_password, que lo
         # rechaza con su motivo de siempre (/code-review)
-        if saliente == comprobada or not self._vigente(bloqueada, request.token):
+        if saliente == comprobada or not bloqueada.tiene_vigente_el_enlace(clave):
             return
-        bloqueada.gasta_el_enlace_de_recuperacion(request.token)
+        bloqueada.gasta_el_enlace_de_recuperacion(clave)
         await self._uow.users.save(bloqueada)
         await self._uow.commit()
         ip_address, user_agent = origen
@@ -184,14 +172,14 @@ class ResetPasswordUseCase:
         )
         raise InvalidResetTokenError()
 
-    async def _gasta_el_enlace(self, user: User, token: str) -> None:
+    async def _gasta_el_enlace(self, user: User, clave: str) -> None:
         """El enlace, sin valor (si sigue siendo el vigente), con la fila bloqueada. Si la
         base falla, la respuesta y la línea del log de auditoría no cambian: el tope
         sigue cerrado en memoria (/code-review)."""
         try:
             async with self._uow:
                 bloqueada = await self._uow.users.find_by_id_for_update(user.id)
-                if bloqueada is not None and bloqueada.gasta_el_enlace_de_recuperacion(token):
+                if bloqueada is not None and bloqueada.gasta_el_enlace_de_recuperacion(clave):
                     await self._uow.users.save(bloqueada)
         except Exception:
             logger.warning("Could not spend the reset link of user %s", user.id, exc_info=True)
@@ -316,7 +304,9 @@ class ResetPasswordUseCase:
                 await self._uow.password_history.find_recent_by_user(
                     user.id, limit=CONTRASENAS_QUE_NO_SE_REPITEN
                 )
-                if user is not None and self._vigente(user, request.token)
+                # Encontrado por su enlace: basta con que siga en plazo
+                if user is not None
+                and user.tiene_vigente_el_enlace(user.password_reset_token or "")
                 else []
             )
 
@@ -337,14 +327,19 @@ class ResetPasswordUseCase:
         # El usuario leído, con su tipo: `user` se reasigna más abajo y las lambdas
         # de los registros no ven el estrechamiento (mismo objeto)
         encontrado = user
+        # El hash del enlace, el que guarda la cuenta (la encontró por él): con él se
+        # cuentan los rechazos y se gasta, sin volver a calcular nada del token
+        clave_del_enlace = user.password_reset_token or ""
 
         # Lo barato antes del bcrypt y sin transacción (BE #283): un enlace que no vale
         # responde sin calcular nada; luego la política y el hash de la nueva
         try:
             if not user.can_reset_password(request.token):
                 raise InvalidResetTokenError()
+            # La clave del enlace es el hash que ya guarda la cuenta (el código nuevo no
+            # calcula hashes del token: CodeQL lo confundía con la contraseña nueva)
             actual, nueva = await self._comprueba_y_calcula(
-                user, historial, request.token, request.new_password
+                user, historial, clave_del_enlace, request.new_password
             )
         except ValueError as e:
             fallo = str(e)
@@ -384,7 +379,7 @@ class ResetPasswordUseCase:
             # La que se va, de la fila bloqueada: al historial si no estaba (la del alta)
             saliente = user.password.hashed_value if user.password else None
             await self._rechaza_si_cambio_entretanto(
-                user, saliente, actual, request, (ip_address, user_agent)
+                user, saliente, actual, clave_del_enlace, (ip_address, user_agent)
             )
 
             # Sin verificar: quien usa el enlace de su buzón demuestra que el correo
