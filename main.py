@@ -449,7 +449,7 @@ app.add_middleware(CorrelationMiddleware)
 # scope, así que al volver ellos (y Sentry) también ven https
 app.add_middleware(EsquemaDelProxy)
 
-# El dominio de las cookies sale del Host de cada petición (ADR-054): la API se sirve
+# El dominio de las cookies sale del Host de cada petición (ADR-056): la API se sirve
 # por más de un dominio. Hoy las cookies las ponen solo las rutas; va por fuera de todos
 # los de `add_middleware` para que uno que mañana escriba la suya también lo vea. Los
 # dos de `@app.middleware` (cabeceras y depuración) lo envuelven a él y no ponen cookies

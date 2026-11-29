@@ -112,7 +112,7 @@ def test_k4_el_acceso_viejo_ya_no_vale(monkeypatch):
     assert cookies.read_access_token(_peticion({"__Host-access_token": "nuevo"})) == "nuevo"
 
 
-def test_k5_el_refresh_viejo_vale_para_pasar_a_las_nuevas(monkeypatch):
+def test_k5_el_refresh_viejo_vale_para_pasar_a_las_nuevas(monkeypatch, caplog):
     """
     Given: producción
     When: se lee el refresh con la nueva, con las dos o solo con la vieja
@@ -123,7 +123,10 @@ def test_k5_el_refresh_viejo_vale_para_pasar_a_las_nuevas(monkeypatch):
     assert cookies.read_refresh_token(_peticion({"__Host-refresh_token": "n"})) == "n"
     ambas = _peticion({"__Host-refresh_token": "n", "refresh_token": "v"})
     assert cookies.read_refresh_token(ambas) == "n"
-    assert cookies.read_refresh_token(_peticion({"refresh_token": "v"})) == "v"
+    with caplog.at_level("INFO", logger=cookies.__name__):
+        assert cookies.read_refresh_token(_peticion({"refresh_token": "v"})) == "v"
+    # Cada uso de la vieja queda en el log, para saber cuándo quitarla (ADR-056)
+    assert "Legacy refresh cookie accepted" in caplog.text
     assert cookies.read_refresh_token(_peticion({})) is None
 
 

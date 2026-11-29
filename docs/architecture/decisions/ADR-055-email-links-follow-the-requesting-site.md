@@ -9,11 +9,11 @@
 
 ## Context
 
-Since ADR-054 the API is served under two domains while the product is renamed to
+Since ADR-056 the API is served under two domains while the product is renamed to
 Comeback Golf. Emails, though, built every link and loaded their header image from
 `FRONTEND_URL`, a single address. Someone who asked for a password reset on
 `www.comebackgolf.com` got a link to the other site, where neither their session nor
-their installed app lives. ADR-054 listed this as a known limitation.
+their installed app lives. ADR-056 listed this as a known limitation.
 
 At the same time the emails take the new brand: a header image per kind of email (the
 logo over a faint drawing), served by the frontend.
@@ -55,6 +55,6 @@ logo over a faint drawing), served by the frontend.
 
 ## References
 
-- ADR-054 (cookie domain chosen per request), ADR-019 (email verification)
+- ADR-056 (cookie domain chosen per request), ADR-019 (email verification)
 - `src/shared/infrastructure/http/dominio_de_las_cookies.py` (`web_de_la_peticion`)
 - `src/shared/infrastructure/email/email_layout.py`

@@ -125,7 +125,7 @@ El `commit` lo inyecta Render (`RENDER_GIT_COMMIT`); compararlo con el de la rel
 | El despliegue se para antes de migrar | El mensaje de `arranque_seguro` en los logs: nombra la variable insegura |
 | Fallan las migraciones | `DATABASE_URL` / `MIGRATIONS_DATABASE_URL` y que la credencial sea la del dueño de las tablas |
 | Errores de CORS | `FRONTEND_ORIGINS` con el origen exacto, esquema incluido |
-| Enlaces de correo al sitio equivocado | `FRONTEND_URL` y `COOKIE_DOMAIN` (ADR-054, ADR-055) |
+| Enlaces de correo al sitio equivocado | `FRONTEND_URL` y `COOKIE_DOMAIN` (ADR-056, ADR-055) |
 | Un paquete del sistema con arreglo sigue en la imagen | Render reutiliza su caché de capas: *Manual Deploy → Clear build cache & deploy* ([RUNBOOK](docs/RUNBOOK.md)) |
 
 ---

@@ -265,7 +265,7 @@ async def get_current_user(
     """
     Dependencia para obtener el usuario actual desde el token JWT.
 
-    El token sale solo de la cookie httpOnly "access_token" (F-03, 2.58.0): JavaScript
+    El token sale solo de la cookie httpOnly de acceso (F-03, 2.58.0; ADR-056): JavaScript
     no puede leerla, y la cabecera Authorization: Bearer ya no autentica.
 
     Flujo:

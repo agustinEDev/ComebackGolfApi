@@ -13,12 +13,16 @@ Arquitectura:
 - Patrón: Helper/Utility
 """
 
+import logging
+
 from fastapi import Request, Response
 
 from src.config.arranque_seguro import en_desarrollo_declarado
 from src.shared.infrastructure.http.dominio_de_las_cookies import (
     dominio_de_la_peticion,
 )
+
+logger = logging.getLogger(__name__)
 
 # Nombres de las cookies
 COOKIE_NAME = "access_token"  # Access token (15 min)
@@ -59,7 +63,7 @@ def get_cookie_domain() -> str | None:
 
     `COOKIE_DOMAIN` es una lista (`.comebackgolf.com,<el dominio viejo>`) y de ella
     sale el que corresponde al Host por el que llegó la petición; el primero, si no
-    corresponde a ninguno o no hay petición (ADR-054). Vacío en local: sin dominio.
+    corresponde a ninguno o no hay petición (ADR-056). Vacío en local: sin dominio.
 
     El punto inicial es el que deja leer la cookie desde `www`: sin él solo valdría
     para `api`, y el front no podría leer la de CSRF.
@@ -207,6 +211,10 @@ def read_refresh_token(request: Request) -> str | None:
     dominio padre, para pasar a las nuevas sin cerrar la sesión de nadie (V-08). La usan
     el refresco, el logout, el CSRF y el rate limit: todos ven la misma sesión.
 
+    TEMPORAL (ADR-056): aceptar la vieja se quita en la primera release que salga 8 días
+    o más después de la que lo trajo (el refresh dura 7), como dice
+    `docs/pendientes-de-release.md`. Mientras tanto, cada uso se apunta en el log.
+
     Returns:
         El token, o None si no hay cookie
     """
@@ -214,7 +222,10 @@ def read_refresh_token(request: Request) -> str | None:
     if nuevo:
         return nuevo
     if is_production():
-        return request.cookies.get(REFRESH_COOKIE_NAME) or None
+        viejo = request.cookies.get(REFRESH_COOKIE_NAME) or None
+        if viejo:
+            logger.info("Legacy refresh cookie accepted (V-08 migration, ADR-056)")
+        return viejo
     return None
 
 
@@ -303,20 +314,6 @@ def delete_refresh_token_cookie(response: Response) -> None:
         domain=_dominio_de_la_sesion(),  # Mismo domain que al crear
     )
     _borra_la_vieja(response, REFRESH_COOKIE_NAME)
-
-
-def get_refresh_cookie_name() -> str:
-    """
-    Retorna el nombre de la cookie de refresh token.
-
-    Útil para extraer el refresh token desde las cookies en endpoints.
-
-    Returns:
-        Nombre de la cookie de refresh token: `__Host-refresh_token` en producción y
-        `refresh_token` en desarrollo (V-08). Para leerla, `read_refresh_token`, que
-        además acepta la vieja una vez
-    """
-    return nombre_de_la_cookie_de_refresh()
 
 
 # =============================================================================

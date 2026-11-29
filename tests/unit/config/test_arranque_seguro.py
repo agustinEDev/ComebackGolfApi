@@ -17,7 +17,7 @@ rate_limit.py):
   S8 el arranque de verdad (lifespan) lo comprueba
   S9 el algoritmo del JWT es HS256 aunque ALGORITHM diga otro
   S10 COOKIE_DOMAIN con una entrada que no es un dominio -> no arranca, sin el valor
-      en el mensaje (ADR-054); en desarrollo vale `localhost` o una IP
+      en el mensaje (ADR-056); en desarrollo vale `localhost` o una IP
 """
 
 import os

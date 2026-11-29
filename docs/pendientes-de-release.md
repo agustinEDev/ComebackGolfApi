@@ -2,6 +2,16 @@
 
 Lo que una release deja dicho para otra. Se borra la línea al hacerlo.
 
+- **Quitar la cookie de refresh vieja (auditoría v2, V-08, ADR-056).** En la primera release
+  que salga 8 días o más después de la que trae las cookies `__Host-`: quitar de
+  `read_refresh_token` la rama que acepta `refresh_token` del dominio padre, y de las funciones
+  de poner y borrar las cookies, `_borra_la_vieja`. Antes, mirar en los logs que «Legacy refresh
+  cookie accepted» ya no sale. Mientras exista, un subdominio hermano puede colar su refresh a
+  un navegador sin sesión nueva.
+- **Comprobar en PRO las cookies `__Host-` (V-08).** Tras la release, en el navegador (y en el
+  iPhone): que la API pone `__Host-access_token` y `__Host-refresh_token` sin Domain, y que
+  `access_token` y `refresh_token` del dominio padre desaparecen tras el primer refresco.
+
 - **Partidas rápidas «tiradas por todos» que nadie borra.** La regla se mira al pulsar la
   papelera y al BORRAR una cuenta. No al DESACTIVARLA: si Ana tiró una partida, Bea no, y luego
   se desactiva la cuenta de Bea, la partida ya cumple la regla pero se queda guardada hasta que
