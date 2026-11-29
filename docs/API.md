@@ -128,7 +128,7 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `PATCH /users/security` | 10/hour (3/hour when asking for a new email) | user |
 | `GET /users/search?email=` | 20/hour | user |
 | Both invitation routes | 100/hour together | user |
-| `POST /support/contact` | 10/day | network |
+| `POST /support/contact` | 3/day | network |
 | `POST /support/contact` | 20 messages per 24 hours (`MENSAJES_POR_DIA` in `src/config/cupo_de_contacto.py`, in memory: a restart resets it); then 429 `CONTACT_QUOTA_EXCEEDED` | whole app |
 | `POST /competitions` | 10/hour | user |
 | `POST /handicaps/update` | 5/hour | user |

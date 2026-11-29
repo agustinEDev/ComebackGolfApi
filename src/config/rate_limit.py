@@ -63,10 +63,11 @@ REGISTER_LIMIT = "30/hour"
 EMAIL_SENDING_LIMIT = "30/hour"  # forgot-password y resend-verification
 RESET_PASSWORD_LIMIT = "20/hour"  # nosec B105 - a rate limit, not a password
 VALIDATE_RESET_TOKEN_LIMIT = "30/hour"  # nosec B105 - a rate limit, not a token
-# Por red y DÍA (auditoría OWASP, 6 nov 2026; antes 10 por hora): una red sola llena
-# como mucho la mitad del tope de 20 al día de la app. 10 y no menos: como los demás,
-# dimensionado para un club entero, o para todos si falla la IP real (una sola red)
-CONTACT_LIMIT = "10/day"
+# Por red y DÍA (auditoría OWASP, 6 nov 2026; antes 10 por hora). Con 10, dos redes
+# agotaban el tope de 20 al día de toda la app (auditoría v2, V-06): con 3 hacen falta
+# 7 (29 nov 2026). Contrapartida: si fallara la IP real de
+# Cloudflare y todos llegaran por la misma red, el formulario admitiría 3 al día en total
+CONTACT_LIMIT = "3/day"
 
 # Credenciales EQUIVOCADAS de la documentación (/docs, /redoc y /openapi.json), por
 # red (F-11 y /code-review, 9 nov 2026): probar contraseñas deja de ser gratis. Las

@@ -31,6 +31,7 @@ from sqlalchemy import engine_from_config, pool  # noqa: E402
 from src.shared.infrastructure.persistence.sqlalchemy.base import metadata  # noqa: E402
 from src.config.mappers import start_all_mappers  # noqa: E402
 from src.config.migraciones import url_de_las_migraciones  # noqa: E402
+from src.config.tls_de_la_bd import ajustes_tls_psycopg2  # noqa: E402
 
 start_all_mappers()
 
@@ -117,6 +118,8 @@ def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # El mismo TLS exigido que la API, si `DB_SSLMODE` lo pide (auditoría v2, V-02)
+        connect_args=ajustes_tls_psycopg2(),
     )
 
     with connectable.connect() as connection:

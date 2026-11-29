@@ -2,6 +2,10 @@
 
 Lo que una release deja dicho para otra. Se borra la línea al hacerlo.
 
+- **Exigir el TLS hacia Postgres (auditoría v2, V-02).** Tras desplegar la release que trae
+  `DB_SSLMODE`, poner `DB_SSLMODE=require` en las variables del servicio de la API en Render.
+  Si el despliegue que eso dispara falla, Render sigue con la versión anterior: quitar la
+  variable. Comprobar en el log de arranque «TLS hacia PostgreSQL exigido».
 - **Quitar la cookie de refresh vieja (auditoría v2, V-08, ADR-056).** En la primera release
   que salga 8 días o más después de la que trae las cookies `__Host-`: quitar de
   `read_refresh_token` la rama que acepta `refresh_token` del dominio padre, y de las funciones

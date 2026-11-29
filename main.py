@@ -71,6 +71,7 @@ from src.config.terms_guard import (  # noqa: E402
     TermsNotAcceptedError,
     terms_not_accepted_handler,
 )
+from src.config.tls_de_la_bd import informa_del_tls_de_la_bd  # noqa: E402
 from src.config.version import (  # noqa: E402
     APP_VERSION,
     get_deployed_branch,
@@ -212,6 +213,7 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
 
     # Si hay secreto de Cloudflare para la IP real, y de qué longitud (ADR-041)
     informa_del_secreto_de_origen()
+    informa_del_tls_de_la_bd()
 
     start_all_mappers()  # Todos, en un solo sitio (#565)
 

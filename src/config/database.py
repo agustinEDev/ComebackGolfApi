@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import (
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from src.config.env import env_int
+from src.config.tls_de_la_bd import ajustes_tls_asyncpg
 
 # Cargar las variables de entorno del fichero .env
 load_dotenv()
@@ -32,7 +34,7 @@ if DATABASE_URL and DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
 
 
-def ajustes_de_la_conexion() -> dict[str, dict[str, str]]:
+def ajustes_de_la_conexion() -> dict[str, Any]:
     """
     Los tiempos límite de cada conexión (auditoría de la fase 6, DB-04), en milisegundos.
 
@@ -43,7 +45,7 @@ def ajustes_de_la_conexion() -> dict[str, dict[str, str]]:
     corta lo que de verdad se queda colgado (decidido por Agustín el 14 nov 2026). Un
     valor que no sirva (0 sería «sin límite» en Postgres) vuelve al de por defecto.
     """
-    return {
+    ajustes: dict[str, Any] = {
         "server_settings": {
             "statement_timeout": str(_milisegundos("DB_STATEMENT_TIMEOUT_MS", 15_000)),
             "idle_in_transaction_session_timeout": str(
@@ -51,6 +53,9 @@ def ajustes_de_la_conexion() -> dict[str, dict[str, str]]:
             ),
         }
     }
+    # Y el TLS exigido, si `DB_SSLMODE` lo pide (auditoría v2, V-02)
+    ajustes.update(ajustes_tls_asyncpg())
+    return ajustes
 
 
 # El máximo que acepta Postgres en estos ajustes: por encima rechaza la conexión y la API
