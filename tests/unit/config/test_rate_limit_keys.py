@@ -27,6 +27,7 @@ from src.config.rate_limit import (
 )
 from src.config.settings import settings
 from src.shared.domain.services.instante_utc import ahora_en_utc
+from src.shared.infrastructure.security.cookie_handler import nombre_de_la_cookie_de_acceso
 from src.shared.infrastructure.security.jwt_handler import (
     create_access_token,
     create_refresh_token,
@@ -38,7 +39,9 @@ PEER = "10.1.2.3"
 def _request(cookie_token: str | None = None, bearer_token: str | None = None) -> Request:
     headers: list[tuple[bytes, bytes]] = []
     if cookie_token:
-        headers.append((b"cookie", f"access_token={cookie_token}".encode()))
+        # El nombre del entorno: `__Host-access_token` en producción (auditoría v2, V-08)
+        nombre = nombre_de_la_cookie_de_acceso()
+        headers.append((b"cookie", f"{nombre}={cookie_token}".encode()))
     if bearer_token:
         headers.append((b"authorization", f"Bearer {bearer_token}".encode()))
     scope = {

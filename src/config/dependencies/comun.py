@@ -153,7 +153,10 @@ from src.shared.infrastructure.email.email_service import EmailService
 from src.shared.infrastructure.persistence.sqlalchemy.country_repository import (
     SQLAlchemyCountryRepository,
 )
-from src.shared.infrastructure.security.cookie_handler import COOKIE_NAME, read_access_token
+from src.shared.infrastructure.security.cookie_handler import (
+    nombre_de_la_cookie_de_acceso,
+    read_access_token,
+)
 from src.shared.infrastructure.security.jwt_handler import (
     verify_access_token,
 )
@@ -250,7 +253,8 @@ def get_image_processor() -> IImageProcessor:
 # El esquema de seguridad de OpenAPI: la cookie httpOnly del access token, la única
 # forma de autenticarse desde la 2.58.0 (F-03). auto_error=False: la falta de sesión
 # la decide get_current_user, con su 401 de siempre
-security = APIKeyCookie(name=COOKIE_NAME, auto_error=False)
+# El nombre del entorno (`__Host-access_token` en producción, V-08): solo para OpenAPI
+security = APIKeyCookie(name=nombre_de_la_cookie_de_acceso(), auto_error=False)
 
 
 async def get_current_user(

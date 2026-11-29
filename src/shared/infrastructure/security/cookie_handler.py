@@ -25,6 +25,14 @@ COOKIE_NAME = "access_token"  # Access token (15 min)
 REFRESH_COOKIE_NAME = "refresh_token"  # Refresh token (7 días)
 CSRF_COOKIE_NAME = "csrf_token"  # CSRF token (15 min) - v1.13.0
 
+# Las de sesión, solo para el host de la API en producción (auditoría v2, V-08): con
+# `Domain=.comebackgolf.com` el navegador las mandaba también a `www` y a cualquier otro
+# subdominio. El prefijo `__Host-` obliga al navegador a guardarlas sin Domain, con Secure
+# y Path=/. En desarrollo (sin HTTPS, donde no se admite) siguen como siempre. La de CSRF
+# no cambia: la web tiene que leerla. Las viejas se borran al poner las nuevas, y la de
+# refresh vieja vale una vez para pasar a las nuevas sin cerrar la sesión de nadie.
+PREFIJO_DE_HOST = "__Host-"
+
 # Tiempos de expiración (deben coincidir con la expiración de los JWT)
 COOKIE_MAX_AGE = 900  # 15 minutos (access token reducido desde 1 hora)
 REFRESH_COOKIE_MAX_AGE = 604800  # 7 días en segundos (refresh token)
@@ -60,6 +68,34 @@ def get_cookie_domain() -> str | None:
         El dominio con su punto inicial, o None si no hay ninguno configurado
     """
     return dominio_de_la_peticion()
+
+
+def nombre_de_la_cookie_de_acceso() -> str:
+    """`__Host-access_token` en producción; `access_token` en desarrollo (V-08)."""
+    return f"{PREFIJO_DE_HOST}{COOKIE_NAME}" if is_production() else COOKIE_NAME
+
+
+def nombre_de_la_cookie_de_refresh() -> str:
+    """`__Host-refresh_token` en producción; `refresh_token` en desarrollo (V-08)."""
+    return f"{PREFIJO_DE_HOST}{REFRESH_COOKIE_NAME}" if is_production() else REFRESH_COOKIE_NAME
+
+
+def _dominio_de_la_sesion() -> str | None:
+    """Sin Domain en producción (lo exige `__Host-`); el de siempre en desarrollo."""
+    return None if is_production() else get_cookie_domain()
+
+
+def _borra_la_vieja(response: Response, nombre: str) -> None:
+    """
+    En producción, borra la cookie de sesión de antes de V-08 (`nombre` sin prefijo, en
+    el dominio padre): si no, el navegador la seguiría mandando a `www` hasta caducar.
+    """
+    dominio = get_cookie_domain()
+    if not is_production() or dominio is None:
+        return
+    response.delete_cookie(
+        key=nombre, path="/", httponly=True, secure=True, samesite="lax", domain=dominio
+    )
 
 
 def set_auth_cookie(response: Response, token: str) -> None:
@@ -100,15 +136,16 @@ def set_auth_cookie(response: Response, token: str) -> None:
         - A07: Authentication Failures → Configuración segura de sesión
     """
     response.set_cookie(
-        key=COOKIE_NAME,
+        key=nombre_de_la_cookie_de_acceso(),
         value=token,
         httponly=True,  # ✅ Protección XSS: No accesible desde JavaScript
         secure=is_production(),  # ✅ HTTPS en producción, HTTP en desarrollo
         samesite="lax",  # ✅ Protección CSRF moderada
-        max_age=COOKIE_MAX_AGE,  # ✅ Expira en 1 hora
+        max_age=COOKIE_MAX_AGE,  # ✅ Expira en 15 minutos
         path="/",  # ✅ Disponible en toda la app
-        domain=get_cookie_domain(),  # ✅ Cross-subdomain support (www ↔ api)
+        domain=_dominio_de_la_sesion(),  # ✅ Solo el host de la API en producción (V-08)
     )
+    _borra_la_vieja(response, COOKIE_NAME)
 
 
 def delete_auth_cookie(response: Response) -> None:
@@ -133,13 +170,14 @@ def delete_auth_cookie(response: Response) -> None:
         Para invalidación completa, se requeriría una blacklist de tokens (Fase 2).
     """
     response.delete_cookie(
-        key=COOKIE_NAME,
+        key=nombre_de_la_cookie_de_acceso(),
         path="/",  # Mismo path que al crear la cookie
         httponly=True,  # Mismo httponly que al crear
         secure=is_production(),  # Mismo secure que al crear
         samesite="lax",  # Mismo samesite que al crear
-        domain=get_cookie_domain(),  # Mismo domain que al crear
+        domain=_dominio_de_la_sesion(),  # Mismo domain que al crear
     )
+    _borra_la_vieja(response, COOKIE_NAME)
 
 
 def read_access_token(request: Request) -> str | None:
@@ -156,7 +194,28 @@ def read_access_token(request: Request) -> str | None:
     Returns:
         El token, o None si no hay cookie
     """
-    return request.cookies.get(COOKIE_NAME) or None
+    # En producción, solo la nueva (V-08): la vieja caduca en 15 minutos y el front
+    # refresca, y el refresh sí acepta la vieja una vez
+    return request.cookies.get(nombre_de_la_cookie_de_acceso()) or None
+
+
+def read_refresh_token(request: Request) -> str | None:
+    """
+    Lee el refresh token de una petición: la cookie httpOnly de refresh.
+
+    En producción manda la nueva (`__Host-refresh_token`); si no está, vale la vieja del
+    dominio padre, para pasar a las nuevas sin cerrar la sesión de nadie (V-08). La usan
+    el refresco, el logout, el CSRF y el rate limit: todos ven la misma sesión.
+
+    Returns:
+        El token, o None si no hay cookie
+    """
+    nuevo = request.cookies.get(nombre_de_la_cookie_de_refresh())
+    if nuevo:
+        return nuevo
+    if is_production():
+        return request.cookies.get(REFRESH_COOKIE_NAME) or None
+    return None
 
 
 # =============================================================================
@@ -203,15 +262,16 @@ def set_refresh_token_cookie(
         - A07: Authentication Failures → Session timeout con refresh pattern
     """
     response.set_cookie(
-        key=REFRESH_COOKIE_NAME,
+        key=nombre_de_la_cookie_de_refresh(),
         value=refresh_token,
         httponly=True,  # ✅ Protección XSS
         secure=is_production(),  # ✅ HTTPS en producción
         samesite="lax",  # ✅ Protección CSRF
         max_age=REFRESH_COOKIE_MAX_AGE if max_age is None else max_age,
         path="/",  # ✅ Disponible en toda la app
-        domain=get_cookie_domain(),  # ✅ Cross-subdomain support (www ↔ api)
+        domain=_dominio_de_la_sesion(),  # ✅ Solo el host de la API en producción (V-08)
     )
+    _borra_la_vieja(response, REFRESH_COOKIE_NAME)
 
 
 def delete_refresh_token_cookie(response: Response) -> None:
@@ -235,13 +295,14 @@ def delete_refresh_token_cookie(response: Response) -> None:
         El refresh token en BD debe ser revocado por LogoutUserUseCase.
     """
     response.delete_cookie(
-        key=REFRESH_COOKIE_NAME,
+        key=nombre_de_la_cookie_de_refresh(),
         path="/",  # Mismo path que al crear la cookie
         httponly=True,  # Mismo httponly que al crear
         secure=is_production(),  # Mismo secure que al crear
         samesite="lax",  # Mismo samesite que al crear
-        domain=get_cookie_domain(),  # Mismo domain que al crear
+        domain=_dominio_de_la_sesion(),  # Mismo domain que al crear
     )
+    _borra_la_vieja(response, REFRESH_COOKIE_NAME)
 
 
 def get_refresh_cookie_name() -> str:
@@ -251,13 +312,11 @@ def get_refresh_cookie_name() -> str:
     Útil para extraer el refresh token desde las cookies en endpoints.
 
     Returns:
-        Nombre de la cookie de refresh token (constante REFRESH_COOKIE_NAME)
-
-    Example:
-        >>> get_refresh_cookie_name()
-        'refresh_token'
+        Nombre de la cookie de refresh token: `__Host-refresh_token` en producción y
+        `refresh_token` en desarrollo (V-08). Para leerla, `read_refresh_token`, que
+        además acepta la vieja una vez
     """
-    return REFRESH_COOKIE_NAME
+    return nombre_de_la_cookie_de_refresh()
 
 
 # =============================================================================
