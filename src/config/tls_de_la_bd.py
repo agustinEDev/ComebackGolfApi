@@ -8,16 +8,23 @@ Render sí da TLS, así que en producción se exige con `DB_SSLMODE=require`.
 Por variable y no fijo: el Postgres local y el del CI no tienen TLS, y si en Render algo
 fallara basta con quitarla (Render despliega de nuevo y, si el arranque falla, se queda
 con la versión anterior). `require` cifra sin verificar el certificado, porque el nombre
-interno de Render (`dpg-…-a`) no tiene por qué coincidir con el del certificado; con el
-certificado de su autoridad en la imagen se podría pasar a `verify-full`.
-Solo admite modos que exigen TLS: la variable sirve para endurecer, nunca para apagarlo.
+interno de Render (`dpg-…-a`) no tiene por qué coincidir con el del certificado. Solo se
+admite `require`: los modos que verifican (`verify-ca`, `verify-full`) necesitan el
+certificado de la autoridad dentro de la imagen y hoy harían fallar todas las conexiones.
+El riesgo que queda (alguien dentro de la red privada de Render con un certificado falso)
+está aceptado y escrito en la auditoría. La variable nunca sirve para quitar el TLS.
 """
 
+import logging
 import os
 from collections.abc import Mapping
 
+from src.config.arranque_seguro import en_desarrollo_declarado
+
+logger = logging.getLogger(__name__)
+
 VARIABLE = "DB_SSLMODE"
-MODOS_QUE_EXIGEN_TLS = ("require", "verify-ca", "verify-full")
+MODOS_QUE_EXIGEN_TLS = ("require",)
 
 
 class ModoTlsNoValidoError(ValueError):
@@ -52,3 +59,18 @@ def ajustes_tls_psycopg2(entorno: Mapping[str, str] = os.environ) -> dict[str, s
     """Lo que se suma a `connect_args` de psycopg2 (las migraciones)."""
     modo = modo_tls_de_la_bd(entorno)
     return {"sslmode": modo} if modo else {}
+
+
+def informa_del_tls_de_la_bd(entorno: Mapping[str, str] = os.environ) -> None:
+    """
+    Dice al arrancar si el TLS hacia Postgres está exigido. Fuera de desarrollo, sin
+    `DB_SSLMODE` es un aviso: la conexión vuelve a `prefer` sin que nada lo diga, y quitar
+    la variable es justo la marcha atrás documentada.
+    """
+    modo = modo_tls_de_la_bd(entorno)
+    if modo:
+        logger.info("TLS hacia PostgreSQL exigido (%s=%s)", VARIABLE, modo)
+    elif not en_desarrollo_declarado(entorno):
+        logger.warning(
+            "TLS hacia PostgreSQL sin exigir: falta %s=require (auditoría v2, V-02)", VARIABLE
+        )

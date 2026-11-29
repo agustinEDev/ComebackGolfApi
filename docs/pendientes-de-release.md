@@ -2,6 +2,11 @@
 
 Lo que una release deja dicho para otra. Se borra la línea al hacerlo.
 
+- **Exigir el TLS hacia Postgres (auditoría v2, V-02).** Tras desplegar la release que trae
+  `DB_SSLMODE`, poner `DB_SSLMODE=require` en las variables del servicio de la API en Render.
+  Si el despliegue que eso dispara falla, Render sigue con la versión anterior: quitar la
+  variable. Comprobar en el log de arranque «TLS hacia PostgreSQL exigido».
+
 - **Partidas rápidas «tiradas por todos» que nadie borra.** La regla se mira al pulsar la
   papelera y al BORRAR una cuenta. No al DESACTIVARLA: si Ana tiró una partida, Bea no, y luego
   se desactiva la cuenta de Bea, la partida ya cumple la regla pero se queda guardada hasta que

@@ -30,6 +30,8 @@ RAIZ = Path(__file__).resolve().parents[3]
 def test_t1_t2_every_api_connection_has_statement_and_idle_transaction_timeouts(monkeypatch):
     monkeypatch.delenv("DB_STATEMENT_TIMEOUT_MS", raising=False)
     monkeypatch.delenv("DB_IDLE_IN_TRANSACTION_TIMEOUT_MS", raising=False)
+    # El TLS exigido (auditoría v2, V-02) también va en estos ajustes: aquí, sin él
+    monkeypatch.delenv("DB_SSLMODE", raising=False)
 
     assert ajustes_de_la_conexion() == {
         "server_settings": {

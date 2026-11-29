@@ -102,31 +102,31 @@ async def test_the_quota_text_names_the_configured_mailbox(client: AsyncClient, 
     assert "otro.buzon@example.com" in r.json()["detail"]
 
 
-async def test_one_network_sends_at_most_ten_a_day(client: AsyncClient, buzon):
+async def test_one_network_sends_at_most_three_a_day(client: AsyncClient, buzon):
     """
-    Given: Una red que ya mandó 10 mensajes hoy
-    When: Manda el undécimo
-    Then: 429 del límite por red (no el del tope de la app), y solo salieron 10: una
-          red sola llena como mucho la mitad del tope de la app (auditoría OWASP y
-          revisor; 10 y no 3, como los demás límites por red: un club entero o un fallo
-          de la IP real cuentan como una red)
+    Given: Una red que ya mandó 3 mensajes hoy
+    When: Manda el cuarto
+    Then: 429 del límite por red (no el del tope de la app), y solo salieron 3. Antes
+          eran 10 y dos redes llenaban el tope de 20 de la app; con 3 hacen falta 7
+          (auditoría v2, V-06). Contrapartida: un club detrás de una sola IP, o un fallo
+          de la IP real, comparte esos 3
     """
     cabecera = {"X-Test-Client-ID": "contacto-una-red"}
     respuestas = [
         await client.post("/api/v1/support/contact", json=MENSAJE, headers=cabecera)
-        for _ in range(11)
+        for _ in range(4)
     ]
 
-    assert [r.status_code for r in respuestas] == [200] * 10 + [429]
-    assert respuestas[10].json().get("error_code") != "CONTACT_QUOTA_EXCEEDED"
-    assert len(buzon.enviados) == 10
+    assert [r.status_code for r in respuestas] == [200] * 3 + [429]
+    assert respuestas[3].json().get("error_code") != "CONTACT_QUOTA_EXCEEDED"
+    assert len(buzon.enviados) == 3
 
 
 async def test_failed_sends_count_for_the_network_but_not_for_the_app(client: AsyncClient, buzon):
     """
     Given: Mailgun no acepta ningún correo
-    When: Una red lo intenta 11 veces
-    Then: 10 respuestas 502 y la undécima 429 del límite por red: el envío fallido cuenta
+    When: Una red lo intenta 4 veces
+    Then: 3 respuestas 502 y la cuarta 429 del límite por red: el envío fallido cuenta
           ahí (CodeRabbit en la #751, comportamiento documentado), pero el tope de la app
           sigue entero: no salió nada
     """
@@ -134,9 +134,9 @@ async def test_failed_sends_count_for_the_network_but_not_for_the_app(client: As
     cabecera = {"X-Test-Client-ID": "contacto-red-con-fallos"}
     respuestas = [
         await client.post("/api/v1/support/contact", json=MENSAJE, headers=cabecera)
-        for _ in range(11)
+        for _ in range(4)
     ]
 
-    assert [r.status_code for r in respuestas] == [502] * 10 + [429]
-    assert respuestas[10].json().get("error_code") != "CONTACT_QUOTA_EXCEEDED"
+    assert [r.status_code for r in respuestas] == [502] * 3 + [429]
+    assert respuestas[3].json().get("error_code") != "CONTACT_QUOTA_EXCEEDED"
     assert len(cupo_de_contacto._enviados) == 0

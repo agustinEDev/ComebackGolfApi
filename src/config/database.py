@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import (
@@ -33,7 +34,7 @@ if DATABASE_URL and DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
 
 
-def ajustes_de_la_conexion() -> dict[str, dict[str, str] | str]:
+def ajustes_de_la_conexion() -> dict[str, Any]:
     """
     Los tiempos límite de cada conexión (auditoría de la fase 6, DB-04), en milisegundos.
 
@@ -44,7 +45,7 @@ def ajustes_de_la_conexion() -> dict[str, dict[str, str] | str]:
     corta lo que de verdad se queda colgado (decidido por Agustín el 14 nov 2026). Un
     valor que no sirva (0 sería «sin límite» en Postgres) vuelve al de por defecto.
     """
-    ajustes: dict[str, dict[str, str] | str] = {
+    ajustes: dict[str, Any] = {
         "server_settings": {
             "statement_timeout": str(_milisegundos("DB_STATEMENT_TIMEOUT_MS", 15_000)),
             "idle_in_transaction_session_timeout": str(
