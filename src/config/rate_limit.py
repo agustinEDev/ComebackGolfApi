@@ -43,8 +43,8 @@ from src.config.settings import settings
 from src.modules.user.domain.value_objects.email import Email, InvalidEmailError
 from src.shared.infrastructure.http.http_context_validator import cloudflare_client_ip
 from src.shared.infrastructure.security.cookie_handler import (
-    get_refresh_cookie_name,
     read_access_token,
+    read_refresh_token,
 )
 from src.shared.infrastructure.security.jwt_handler import (
     expired_refresh_subject,
@@ -196,7 +196,7 @@ def refresh_token_rate_limit_key(request: Request) -> str:
     torneo grande se quedaría sin poder refrescar (BE #467). El refresh se
     verifica entero (firma, caducidad y tipo): uno inventado no elige contador.
     """
-    token = request.cookies.get(get_refresh_cookie_name())
+    token = read_refresh_token(request)
     payload = verify_refresh_token(token) if token else None
     user_id = payload.get("sub") if payload else None
     if token and not user_id:

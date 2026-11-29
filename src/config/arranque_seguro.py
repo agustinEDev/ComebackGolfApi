@@ -69,7 +69,7 @@ def modo_de_tests(entorno: Mapping[str, str] = os.environ) -> bool:
 
 def dominios_de_cookie(entorno: Mapping[str, str] = os.environ) -> list[str]:
     """
-    Los dominios de `COOKIE_DOMAIN`, separados por comas y en su orden (ADR-054).
+    Los dominios de `COOKIE_DOMAIN`, separados por comas y en su orden (ADR-056).
 
     Returns:
         La lista sin huecos ni repetidos; vacía si no hay ninguno (local, Kind)
@@ -78,7 +78,7 @@ def dominios_de_cookie(entorno: Mapping[str, str] = os.environ) -> list[str]:
 
 
 def retornos_de_google(entorno: Mapping[str, str] = os.environ) -> list[str]:
-    """Las direcciones de retorno de `GOOGLE_REDIRECT_URI`, una por front (ADR-054)."""
+    """Las direcciones de retorno de `GOOGLE_REDIRECT_URI`, una por front (ADR-056)."""
     return en_lista(entorno.get("GOOGLE_REDIRECT_URI"))
 
 
@@ -161,7 +161,7 @@ def comprueba_la_configuracion_de_seguridad(entorno: Mapping[str, str] = os.envi
         if (entorno.get("RENDER") or "").strip():
             raise RuntimeError("ENVIRONMENT=development con RENDER definida; no se arranca")
         return
-    # Cada entrada de COOKIE_DOMAIN tiene que ser un dominio y nada más (ADR-054). Una mal
+    # Cada entrada de COOKIE_DOMAIN tiene que ser un dominio y nada más (ADR-056). Una mal
     # escrita —con `https://`, con puerto, separadas con `;`— no fallaba: salía tal cual
     # en `Domain=`, el navegador descartaba la cookie y nadie podía entrar, sin un error
     # en ningún sitio. El mensaje no lleva el valor: puede ser un secreto pegado en la

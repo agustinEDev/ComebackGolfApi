@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Cookies de sesión solo para la API** (auditoría v2, V-08, ADR-056 sustituye al ADR-054): en
+  producción, `__Host-access_token` y `__Host-refresh_token`, sin Domain. Ya no llegan a `www`
+  ni a otros subdominios. Nadie pierde la sesión: la de refresh vieja vale mientras dura la
+  transición. Justo tras desplegar, cada navegador recibe un 401 en su primera petición y
+  refresca solo.
+
 ## [2.82.2] - 2026-11-28
 
 Mantenimiento: dependencias al día y limpieza tras el renombrado. Sin migraciones ni cambio de
