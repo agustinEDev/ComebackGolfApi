@@ -31,12 +31,13 @@ from src.modules.user.application.services.cierra_lo_que_no_se_probo import (
     cierra_lo_que_no_se_probo,
     manda_sin_romper,
 )
-from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.domain.entities.password_history import (
-    CONTRASENAS_QUE_NO_SE_REPITEN,
-    RETENCION_DEL_HISTORIAL,
-    PasswordHistory,
+from src.modules.user.application.services.historial_de_contrasenas import (
+    guarda_el_cambio,
+    hashes_que_no_se_repiten,
+    rechaza_si_ya_la_uso,
 )
+from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
+from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO_SE_REPITEN
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
@@ -44,7 +45,6 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.domain.value_objects.password import Password
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
-from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +200,15 @@ class ResetPasswordUseCase:
         # del bcrypt (BE #283)
         async with self._uow:
             user = await self._uow.users.find_by_password_reset_token(request.token)
+            # Las recientes, en la misma lectura: la nueva no puede ser una de ellas
+            # (antes la recuperación no lo miraba; ADR-057)
+            historial = (
+                await self._uow.password_history.find_recent_by_user(
+                    user.id, limit=CONTRASENAS_QUE_NO_SE_REPITEN
+                )
+                if user
+                else []
+            )
 
         if not user:
             # Security Logging: Token inválido (usuario no encontrado)
@@ -224,6 +233,14 @@ class ResetPasswordUseCase:
         try:
             if not user.can_reset_password(request.token):
                 raise InvalidResetTokenError()
+            # La política (barata), las ya usadas (la actual incluida) y el hash de la
+            # nueva al final, como en el cambio de seguridad. Rechazada aquí, el enlace
+            # no se gasta: puede elegir otra con el mismo
+            Password.comprueba_la_politica(request.new_password)
+            actual = user.password.hashed_value if user.password else None
+            await rechaza_si_ya_la_uso(
+                request.new_password, hashes_que_no_se_repiten(actual, historial)
+            )
             nueva = await run_bcrypt(Password.from_plain_text, request.new_password)
         except ValueError as e:
             fallo = str(e)
@@ -260,6 +277,8 @@ class ResetPasswordUseCase:
                 )
                 raise InvalidResetTokenError()
             user = bloqueada
+            # La que se va, de la fila bloqueada: al historial si no estaba (la del alta)
+            saliente = user.password.hashed_value if user.password else None
 
             # Sin verificar: quien usa el enlace de su buzón demuestra que el correo
             # es suyo, y se queda la cuenta (#749, pre-captura)
@@ -293,18 +312,7 @@ class ResetPasswordUseCase:
 
             # Guardar el nuevo hash en el historial de contraseñas, revocar las
             # sesiones y guardar el usuario, en la MISMA transacción
-            password_history = PasswordHistory.create(
-                user_id=user.id,
-                # `nueva` es la que acaba de quedar puesta (`user.password is nueva`)
-                password_hash=nueva.hashed_value,
-            )
-            await self._uow.password_history.save(password_history)
-            # Y lo de hace más de un año, salvo las que aún se miran (auditoría v2, DB-F06)
-            await self._uow.password_history.purge_older_than(
-                user.id,
-                before=ahora_utc_sin_zona() - RETENCION_DEL_HISTORIAL,
-                keep_recent=CONTRASENAS_QUE_NO_SE_REPITEN,
-            )
+            await guarda_el_cambio(self._uow, user.id, saliente, nueva.hashed_value)
 
             google_quitado = 0
             if sin_verificar:

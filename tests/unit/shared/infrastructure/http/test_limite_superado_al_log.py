@@ -14,11 +14,19 @@ contacto, invitaciones): un middleware apunta todos, vengan de donde vengan.
     L3 el log falla                              | la respuesta sale igual
     L4 la respuesta                              | idéntica a la de antes (cuerpo y código)
     L5 la app real                               | lleva el middleware
+    L6 con una sesión válida                     | el evento lleva su usuario
+    L7 sin sesión, o con el acceso caducado o    | sin usuario («Anonymous»): solo se
+       falsificado                               | fía del token verificado
+
+L6 y L7 salieron en la batería del Kind antes de la v2.83.0: el 429 del tope de
+correos de invitación, con sesión, quedaba como «Anonymous».
 """
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import jwt
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -27,6 +35,8 @@ from slowapi.errors import RateLimitExceeded
 
 from src.config.rate_limit import limiter
 from src.shared.infrastructure.http import limite_superado
+from src.shared.infrastructure.security.cookie_handler import nombre_de_la_cookie_de_acceso
+from src.shared.infrastructure.security.jwt_handler import create_access_token
 
 
 def _app(con_middleware: bool = True) -> tuple[FastAPI, str]:
@@ -124,3 +134,31 @@ def test_l5_la_app_real_lleva_el_middleware():
     from main import app
 
     assert any(m.cls is limite_superado.ApuntaLosLimitesSuperados for m in app.user_middleware)
+
+
+def _429_con_cookie(valor: str | None) -> MagicMock:
+    log = MagicMock()
+    app, sufijo = _app()
+    cliente = TestClient(app)
+    if valor is not None:
+        cliente.cookies.set(nombre_de_la_cookie_de_acceso(), valor)
+    with patch.object(limite_superado, "get_security_logger", return_value=log):
+        assert cliente.get(f"/propia-{sufijo}").status_code == 429
+    return log
+
+
+def test_l6_con_sesion_el_429_lleva_el_usuario():
+    user_id = str(uuid4())
+
+    log = _429_con_cookie(create_access_token({"sub": user_id}))
+
+    assert log.log_rate_limit_exceeded.call_args.kwargs["user_id"] == user_id
+
+
+def test_l7_sin_sesion_valida_el_429_queda_sin_usuario():
+    caducado = create_access_token({"sub": str(uuid4())}, expires_delta=timedelta(seconds=-1))
+    falsificado = jwt.encode({"sub": str(uuid4()), "type": "access"}, "otra-clave", "HS256")
+
+    for valor in (None, caducado, falsificado, "basura"):
+        log = _429_con_cookie(valor)
+        assert log.log_rate_limit_exceeded.call_args.kwargs["user_id"] is None, valor

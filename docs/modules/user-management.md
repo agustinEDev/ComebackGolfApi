@@ -50,7 +50,7 @@ src/modules/user/
 | `User` | Aggregate root: name, alias, email (verified or not, pending email change), password hash, handicap, country, gender, admin and active flags, failed-login counters, avatar choice, terms version accepted |
 | `UserDevice` | A device that signed in: name, user agent, IP, fingerprint hash, last use, installed app; the session belongs to it (ADR-039, ADR-042) |
 | `RefreshToken` | A hashed refresh token tied to a device, rotated on every refresh |
-| `PasswordHistory` | Previous password hashes, to prevent reuse (ADR-029) |
+| `PasswordHistory` | Previous password hashes, to prevent reuse (ADR-057) |
 | `UserOAuthAccount` | A linked Google account (`OAuthProvider.GOOGLE`) |
 | `TermsAcceptance` | When a user accepted which version of the terms |
 | `UserAvatarUpload` | An uploaded avatar image, stored in the database |
@@ -90,7 +90,7 @@ Values checked in code on 28 Nov 2026:
 | CSRF | Signed token bound to the user, in the `csrf_token` cookie plus a header | `src/config/csrf_config.py`, ADR-028, ADR-040, ADR-047 |
 | Password policy | 12 to 64 characters and at most 72 bytes, checked against blocklists | `domain/value_objects/password.py` |
 | Hashing | bcrypt, **12 rounds** by default (`BCRYPT_ROUNDS`; fewer only in development) | `src/config/contrasenas.py`, `infrastructure/security/bcrypt_password_hasher.py` |
-| Password history | The last 5 passwords cannot be reused | `domain/entities/password_history.py`, ADR-029 |
+| Password history | The last 5 passwords cannot be reused | `domain/entities/password_history.py`, ADR-057 |
 | Login brake | Per email and origin (the network, or a trusted device): 10 failures in 30 min lock that origin for 30 min; the account-wide backstop never locks out a trusted device | `domain/services/freno_del_login.py`, ADR-043 |
 | Sign-up and reset | Sign-up does not reveal existing accounts; email links are hashed and expire | ADR-048 |
 | New device | A sign-in from a new device sends a notice by email | ADR-042 |
@@ -143,7 +143,7 @@ pytest tests/security/             # CSRF, injection, auth bypass, rate limiting
 - [ADR-019: Email verification system](../architecture/decisions/ADR-019-email-verification-system.md)
 - [ADR-024: Password reset system](../architecture/decisions/ADR-024-password-reset-security.md)
 - [ADR-027: Account lockout](../architecture/decisions/ADR-027-account-lockout-brute-force-protection.md)
-- [ADR-029: Password history](../architecture/decisions/ADR-029-password-history.md)
+- [ADR-057: Password history without gaps](../architecture/decisions/ADR-057-password-history-without-gaps.md)
 - [ADR-030: Device fingerprinting](../architecture/decisions/ADR-030-device-fingerprinting.md)
 - [ADR-039: Sessions belong to a device](../architecture/decisions/ADR-039-session-lifetime-per-device.md)
 - [ADR-040: Signed CSRF token bound to the user](../architecture/decisions/ADR-040-signed-csrf-token-bound-to-user.md)

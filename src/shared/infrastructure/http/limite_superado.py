@@ -22,6 +22,8 @@ from src.shared.infrastructure.http.http_context_validator import (
     get_user_agent,
 )
 from src.shared.infrastructure.logging.security_logger import get_security_logger
+from src.shared.infrastructure.security.cookie_handler import read_access_token
+from src.shared.infrastructure.security.jwt_handler import verify_access_token
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +36,22 @@ def _plantilla_de_la_ruta(scope: Scope) -> str:
     return getattr(ruta, "path", None) or scope.get("path", "")
 
 
+def _usuario(request: Request) -> str | None:
+    """
+    El del access token, verificado como en la clave de los límites; sin uno válido,
+    nadie. Antes iba siempre sin usuario y un 429 con sesión (el tope de correos de
+    invitación, por ejemplo) quedaba como «Anonymous» (batería del Kind, v2.83.0).
+    """
+    token = read_access_token(request)
+    payload = verify_access_token(token) if token else None
+    sub = payload.get("sub") if payload else None
+    return str(sub) if sub else None
+
+
 def _apunta(scope: Scope) -> None:
     request = Request(scope)
     get_security_logger().log_rate_limit_exceeded(
-        user_id=None,
+        user_id=_usuario(request),
         ip_address=get_trusted_client_ip(
             request, settings.TRUSTED_PROXIES, settings.TRUST_CLOUDFLARE_HEADERS
         )
