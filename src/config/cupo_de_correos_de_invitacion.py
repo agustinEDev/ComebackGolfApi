@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
     CORREOS_DE_INVITACION_POR_DIA,
     ICupoDeCorreosDeInvitacion,
+    ReservaDeCorreo,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -36,22 +37,22 @@ class CupoDeCorreosDeInvitacionEnMemoria(ICupoDeCorreosDeInvitacion):
         self._por_dia = por_dia
         self._enviados: dict[UserId, deque[datetime]] = {}
 
-    def reserva(self, organizador: UserId) -> bool:
-        """Reserva un correo; False si este organizador ya mandó los de hoy."""
+    def reserva(self, organizador: UserId) -> ReservaDeCorreo | None:
+        """Reserva un correo; None si este organizador ya mandó los de hoy."""
         ahora = self._reloj()
         enviados = self._enviados.setdefault(organizador, deque())
         while enviados and enviados[0] <= ahora - UN_DIA:
             enviados.popleft()
         if len(enviados) >= self._por_dia:
-            return False
+            return None
         enviados.append(ahora)
-        return True
+        return ReservaDeCorreo(organizador, ahora)
 
-    def devuelve(self, organizador: UserId) -> None:
-        """Devuelve el último reservado de este organizador, que no salió."""
-        enviados = self._enviados.get(organizador)
-        if enviados:
-            enviados.pop()
+    def devuelve(self, reserva: ReservaDeCorreo) -> None:
+        """Quita esa reserva (la primera con su instante: dos iguales cuentan igual)."""
+        enviados = self._enviados.get(reserva.organizador)
+        if enviados and reserva.instante in enviados:
+            enviados.remove(reserva.instante)
 
     def reinicia(self) -> None:
         """Todo a cero (para los tests)."""

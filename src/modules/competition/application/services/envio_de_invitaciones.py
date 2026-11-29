@@ -23,6 +23,7 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
     CORREOS_DE_INVITACION_POR_DIA,
     ICupoDeCorreosDeInvitacion,
+    ReservaDeCorreo,
 )
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
@@ -141,6 +142,7 @@ class EnvioDeInvitaciones:
             `destinatario_de`
         """
         con_correo = False
+        reserva: ReservaDeCorreo | None = None
         try:
             async with self._uow:
                 competition_id = CompetitionId(peticion.competition_ref)
@@ -174,7 +176,7 @@ class EnvioDeInvitaciones:
                 # El correo de hoy de este organizador (V-01), lo último antes de guardar:
                 # sin él, a quien no tiene cuenta no se le invita (nunca se enteraría) y a
                 # quien la tiene, sí, sin correo (le sale en la app)
-                con_correo = self._reserva_el_correo(peticion.inviter_id, destinatario)
+                con_correo, reserva = self._reserva_el_correo(peticion.inviter_id, destinatario)
 
                 # Crear invitation
                 invitation = Invitation.create(
@@ -206,8 +208,8 @@ class EnvioDeInvitaciones:
                 )
         except Exception:
             # No se guardó: el correo reservado vuelve al cupo
-            if con_correo:
-                self._devuelve_el_correo(peticion.inviter_id)
+            if reserva is not None and self._cupo is not None:
+                self._cupo.devuelve(reserva)
             raise
 
         # Ya guardada: si tiene cuenta, le sale en Actividad (BE-2)
@@ -300,27 +302,27 @@ class EnvioDeInvitaciones:
         )
         CompetitionPolicy.validate_user_invitation_rate(del_organizador)
 
-    def _reserva_el_correo(self, inviter_id: UserId, destinatario: Destinatario) -> bool:
+    def _reserva_el_correo(
+        self, inviter_id: UserId, destinatario: Destinatario
+    ) -> tuple[bool, ReservaDeCorreo | None]:
         """
-        Si esta invitación lleva correo: reserva uno del cupo de hoy del organizador
-        (V-01). Sin cupo, a una cuenta se la invita sin correo (False) y a quien no la
-        tiene no se le invita.
+        Si esta invitación lleva correo, y la reserva hecha para devolverla si no se
+        guarda (V-01). Sin cupo, a una cuenta se la invita sin correo y a quien no la
+        tiene no se le invita. Sin tope configurado, siempre con correo y sin reserva.
 
         Raises:
             InvitationEmailDailyLimitViolation: Sin cupo y sin cuenta a la que atarla
         """
-        if self._cupo is None or self._cupo.reserva(inviter_id):
-            return True
+        if self._cupo is None:
+            return True, None
+        reserva = self._cupo.reserva(inviter_id)
+        if reserva is not None:
+            return True, reserva
         if destinatario.user_id is None:
             raise InvitationEmailDailyLimitViolation(
                 "Invitation email limit reached for today.", limit=CORREOS_DE_INVITACION_POR_DIA
             )
-        return False
-
-    def _devuelve_el_correo(self, inviter_id: UserId) -> None:
-        """El correo reservado de una invitación que no se guardó."""
-        if self._cupo is not None:
-            self._cupo.devuelve(inviter_id)
+        return False, None
 
     async def _avisar(
         self, competition: Competition, invitation: Invitation, caducada: Invitation | None

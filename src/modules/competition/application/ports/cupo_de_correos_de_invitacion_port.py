@@ -1,6 +1,8 @@
 """El tope diario de correos de invitación por organizador (auditoría v2, V-01)."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
 
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -9,6 +11,14 @@ from src.modules.user.domain.value_objects.user_id import UserId
 # verificar la cuenta y restablecer la contraseña (Brevo reescribe los enlaces). Igual
 # para todas las cuentas hasta el plan de pago, que lo hará por plan (Agustín, 29 nov 2026)
 CORREOS_DE_INVITACION_POR_DIA = 50
+
+
+@dataclass(frozen=True)
+class ReservaDeCorreo:
+    """Un correo reservado: de quién y cuándo, para devolver justo ese si no sale."""
+
+    organizador: UserId
+    instante: datetime
 
 
 class ICupoDeCorreosDeInvitacion(ABC):
@@ -21,9 +31,10 @@ class ICupoDeCorreosDeInvitacion(ABC):
     """
 
     @abstractmethod
-    def reserva(self, organizador: UserId) -> bool:
-        """Reserva un correo de este organizador. False si ya agotó el de hoy."""
+    def reserva(self, organizador: UserId) -> ReservaDeCorreo | None:
+        """Reserva un correo de este organizador. None si ya agotó el de hoy."""
 
     @abstractmethod
-    def devuelve(self, organizador: UserId) -> None:
-        """Devuelve un correo reservado que al final no se mandó."""
+    def devuelve(self, reserva: ReservaDeCorreo) -> None:
+        """Devuelve ESA reserva, que al final no se mandó, y no otra que llegara
+        después del mismo organizador (CodeRabbit en BE #99)."""

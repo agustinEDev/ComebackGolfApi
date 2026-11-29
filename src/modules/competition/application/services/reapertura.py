@@ -193,7 +193,7 @@ class Reapertura:
             return
         for invitacion in sin_cuenta:
             # Del mismo cupo que invitar (V-01): sin él, reabrir mandaba todas otra vez
-            if self._cupo is not None and not self._cupo.reserva(invitacion.inviter_id):
+            if self._cupo is not None and self._cupo.reserva(invitacion.inviter_id) is None:
                 logger.warning(
                     "Invitation email of %s not resent on reopening competition %s: "
                     "inviter %s reached the daily invitation email limit",

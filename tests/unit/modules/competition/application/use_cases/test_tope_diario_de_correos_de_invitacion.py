@@ -16,6 +16,7 @@ por organizador de 50 en 24 horas.
 | D6   | lleno                       | por id (con cuenta)      | se crea sin correo                         |
 | D7   | 49 gastados                 | duplicada (409)          | no gasta: se rechaza antes de reservar     |
 | D8   | 49 gastados                 | falla al guardarse       | el correo reservado vuelve al cupo         |
+| D9   | dos reservas, falla la 1.ª  | (cupo directo)           | vuelve la 1.ª, no la última (CodeRabbit)   |
 | R1   | lleno                       | reabrir, 2 sin cuenta    | no se reenvía ninguno                      |
 | R2   | 49 gastados                 | reabrir, 2 sin cuenta    | se reenvía uno y el cupo queda lleno       |
 """
@@ -59,6 +60,7 @@ from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit
     InMemoryUnitOfWork as CompetitionInMemoryUoW,
 )
 from src.modules.user.domain.entities.user import User
+from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork as UserInMemoryUoW,
 )
@@ -85,7 +87,28 @@ async def test_el_tope_es_50_al_dia():
 
 def _gasta(cupo, organizador, cuantos: int) -> None:
     for _ in range(cuantos):
-        assert cupo.reserva(organizador)
+        assert cupo.reserva(organizador) is not None
+
+
+async def test_d9_se_devuelve_la_reserva_que_fallo_no_la_ultima():
+    # CodeRabbit en BE #99: con dos reservas del mismo organizador en vuelo, devolver la
+    # primera no puede quitar la segunda, que ya salió y tiene que seguir contando
+    reloj = Reloj()
+    inicio = reloj.ahora
+    cupo = CupoDeCorreosDeInvitacionEnMemoria(reloj=reloj, por_dia=2)
+    organizador = UserId.generate()
+    primera = cupo.reserva(organizador)
+    reloj.ahora = inicio + timedelta(hours=1)
+    assert cupo.reserva(organizador) is not None  # la segunda, que sí sale
+
+    cupo.devuelve(primera)
+
+    reloj.ahora = inicio + timedelta(hours=2)
+    assert cupo.reserva(organizador) is not None  # ocupa el hueco de la primera
+    assert cupo.reserva(organizador) is None  # lleno: la segunda sigue contando
+    # Pasadas 24 h desde la primera, pero no desde la segunda: sigue lleno
+    reloj.ahora = inicio + timedelta(hours=24, minutes=1)
+    assert cupo.reserva(organizador) is None
 
 
 async def _usuario(user_uow, email, verificado=False):
@@ -145,7 +168,7 @@ async def test_d1_el_50_aun_sale():
 
     assert resultado.status == "PENDING"
     correo.send_invitation_email.assert_awaited_once()
-    assert not cupo.reserva(creador.id)
+    assert cupo.reserva(creador.id) is None
 
 
 async def test_d2_con_cuenta_se_crea_sin_correo():
@@ -234,8 +257,8 @@ async def test_d7_si_no_se_guarda_el_correo_vuelve_al_cupo():
         await _por_correo(comp_uow, user_uow, creador, comp, correo, cupo, a="repetida@test.com")
 
     # La duplicada no gastó: aún cabe el 50.º
-    assert cupo.reserva(creador.id)
-    assert not cupo.reserva(creador.id)
+    assert cupo.reserva(creador.id) is not None
+    assert cupo.reserva(creador.id) is None
 
 
 async def test_d8_si_falla_al_guardarse_el_correo_vuelve_al_cupo(monkeypatch):
@@ -250,7 +273,7 @@ async def test_d8_si_falla_al_guardarse_el_correo_vuelve_al_cupo(monkeypatch):
     with pytest.raises(RuntimeError):
         await _por_correo(comp_uow, user_uow, creador, comp, correo, cupo)
 
-    assert cupo.reserva(creador.id)
+    assert cupo.reserva(creador.id) is not None
     correo.send_invitation_email.assert_not_awaited()
 
 
@@ -298,4 +321,4 @@ async def test_r2_al_reabrir_se_gasta_del_mismo_cupo():
     await _reabre(comp_uow, user_uow, creador, comp, correo, cupo)
 
     assert correo.send_invitation_email.await_count == 1
-    assert not cupo.reserva(creador.id)
+    assert cupo.reserva(creador.id) is None
