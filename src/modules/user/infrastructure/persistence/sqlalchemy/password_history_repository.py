@@ -70,7 +70,9 @@ class SQLAlchemyPasswordHistoryRepository(PasswordHistoryRepositoryInterface):
         stmt = (
             select(PasswordHistory)
             .where(password_history_table.c.user_id == str(user_id.value))
-            .order_by(password_history_table.c.created_at.desc())
+            .order_by(
+                password_history_table.c.created_at.desc(), password_history_table.c.id.desc()
+            )
             .limit(limit)
         )
         result = await self._session.execute(stmt)
@@ -85,7 +87,9 @@ class SQLAlchemyPasswordHistoryRepository(PasswordHistoryRepositoryInterface):
         se_quedan = (
             select(columnas.id)
             .where(columnas.user_id == str(user_id.value))
-            .order_by(columnas.created_at.desc())
+            # Mismo orden que find_recent_by_user, con el id de desempate: las que se
+            # quedan son justo las que mira el cambio de seguridad
+            .order_by(columnas.created_at.desc(), columnas.id.desc())
             .limit(keep_recent)
             .scalar_subquery()
         )

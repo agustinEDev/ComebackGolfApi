@@ -20,6 +20,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.ports.competition_timezone import ICompetitionTimezone
+from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
+    ICupoDeCorreosDeInvitacion,
+)
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
 )
@@ -64,6 +67,7 @@ class ReopenEnrollmentsUseCase:
         actividad: CompetitionActivityPublisherInterface | None = None,
         correos: IInvitationEmailService | None = None,
         user_uow: UserUnitOfWorkInterface | None = None,
+        cupo: ICupoDeCorreosDeInvitacion | None = None,
     ):
         """
         Args:
@@ -72,6 +76,8 @@ class ReopenEnrollmentsUseCase:
             actividad: Para retirar los avisos de salida de las partidas que se
                 borran (G4); sin el, no se avisa
         """
+        # Los correos de invitación de hoy de cada organizador: reabrir gasta del mismo (V-01)
+        self._cupo = cupo
         self._uow = uow
         self._zonas = zonas
         self._reloj = reloj
@@ -141,4 +147,5 @@ class ReopenEnrollmentsUseCase:
             self._actividad,
             correos=self._correos,
             user_uow=self._user_uow,
+            cupo=self._cupo,
         )

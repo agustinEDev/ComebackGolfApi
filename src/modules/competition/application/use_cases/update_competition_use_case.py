@@ -21,6 +21,9 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
 )
+from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
+    ICupoDeCorreosDeInvitacion,
+)
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
 )
@@ -118,6 +121,7 @@ class UpdateCompetitionUseCase:
         plazo: PlazoDeInscripcion | None = None,
         correos: IInvitationEmailService | None = None,
         user_uow: UserUnitOfWorkInterface | None = None,
+        cupo: ICupoDeCorreosDeInvitacion | None = None,
     ):
         """
         Constructor.
@@ -130,6 +134,8 @@ class UpdateCompetitionUseCase:
             plazo: El plazo de inscripción (15 nov 2026): con él, una cerrada por
                 el plazo puede moverse (R3); sin él, en CLOSED no se edita
         """
+        # Los correos de invitación de hoy de cada organizador: reabrir gasta del mismo (V-01)
+        self._cupo = cupo
         self._uow = uow
         self._location_builder = location_builder
         self._golf_course_repo = golf_course_repository
@@ -406,6 +412,7 @@ class UpdateCompetitionUseCase:
                 self._actividad,
                 correos=self._correos,
                 user_uow=self._user_uow,
+                cupo=self._cupo,
             )
             if reabierta:
                 await reapertura.reabrir(competition)

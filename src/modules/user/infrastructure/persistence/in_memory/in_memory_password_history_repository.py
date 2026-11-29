@@ -46,7 +46,7 @@ class InMemoryPasswordHistoryRepository(PasswordHistoryRepositoryInterface):
         user_history = [h for h in self._history.values() if h.user_id == user_id]
 
         # Ordenar por created_at DESC (más reciente primero)
-        user_history.sort(key=lambda h: h.created_at, reverse=True)
+        user_history.sort(key=lambda h: (h.created_at, str(h.id.value)), reverse=True)
 
         # Limitar a N registros
         return user_history[:limit]

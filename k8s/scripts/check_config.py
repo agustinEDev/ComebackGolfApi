@@ -104,7 +104,7 @@ def check_required_vars() -> tuple[int, int]:
             print_check(label, value, "✅")
             passed += 1
         else:
-            print_error(label, "NO CONFIGURADA o usando default inseguro")
+            print_error(label, "NO CONFIGURADA")
 
     for label, value in secretos.items():
         if value and value != "your-secret-key-change-in-production":
