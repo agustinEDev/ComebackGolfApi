@@ -27,6 +27,7 @@ from src.modules.user.application.services.historial_de_contrasenas import (
     guarda_el_cambio,
     hashes_que_no_se_repiten,
     rechaza_si_ya_la_uso,
+    ya_usada,
 )
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO_SE_REPITEN
@@ -156,9 +157,13 @@ class UpdateSecurityUseCase:
             # El orden de antes: la política (barata, sin calcular), el historial, y el
             # hash de la nueva al final, para no gastarlo con una repetida
             Password.comprueba_la_politica(request.new_password)
-            # La actual también: la del alta no está en el historial (batería del Kind)
+            # La actual también (la del alta no está en el historial, ADR-057). Ya se
+            # verificó que es `current_password`: se compara en claro, sin otro bcrypt
+            if request.new_password == request.current_password:
+                raise ya_usada()
+            sin_la_actual = [h for h in historial if h.password_hash != leida]
             await rechaza_si_ya_la_uso(
-                request.new_password, hashes_que_no_se_repiten(leida, historial)
+                request.new_password, hashes_que_no_se_repiten(None, sin_la_actual)
             )
             nueva = await run_bcrypt(Password.from_plain_text, request.new_password)
         return _Preparado(user_id_vo=user_id_vo, contrasena_leida=leida, nueva=nueva)

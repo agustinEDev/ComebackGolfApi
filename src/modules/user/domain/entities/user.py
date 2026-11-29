@@ -1029,6 +1029,22 @@ class User:
 
         return token
 
+    def gasta_el_enlace_de_recuperacion(self, token: str) -> bool:
+        """
+        Deja sin valor el enlace de restablecer si es el vigente (ADR-057: al tercer
+        rechazo por «contraseña ya usada», o si la contraseña cambió entretanto).
+
+        Returns:
+            True si era el vigente y se ha gastado; False si no (no cambia nada)
+        """
+        if not self.password_reset_token or not secrets.compare_digest(
+            self.password_reset_token.encode(), hash_del_enlace(token or "").encode()
+        ):
+            return False
+        self._password_reset_token = None
+        self._reset_token_expires_at = None
+        return True
+
     def can_reset_password(self, token: str, ahora: datetime | None = None) -> bool:
         """
         Si el token es el del enlace de restablecer vigente y no ha caducado (1 hora).

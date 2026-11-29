@@ -34,6 +34,8 @@ MODULOS = [
     "src.modules.user.application.use_cases.update_security_use_case",
     "src.modules.user.application.use_cases.reset_password_use_case",
     "src.modules.user.application.use_cases.ensure_system_user_use_case",
+    # Los del historial (la actual y las recientes), fuera de toda transacción (ADR-057)
+    "src.modules.user.application.services.historial_de_contrasenas",
 ]
 
 

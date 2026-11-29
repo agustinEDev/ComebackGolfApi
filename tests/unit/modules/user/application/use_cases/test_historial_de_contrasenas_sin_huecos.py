@@ -18,6 +18,16 @@ el historial si no estaba. Cubre las altas nuevas y a quien ya existía, sin mig
 | H7   | Recuperación | una nueva                                    | vale; historial: la que se va y B |
 | H8   | Recuperación | cuenta sin contraseña (solo Google)          | vale; solo entra la nueva         |
 | H9   | Seguridad    | una más antigua que las 5 que se miran       | se permite                        |
+| H10  | Recuperación | 3 rechazos con el mismo enlace               | el enlace se gasta                |
+| H11  | Recuperación | 2 rechazos y luego una nueva                 | vale                              |
+| H12  | Recuperación | 3 rechazos con un enlace y luego otro nuevo  | el nuevo vale (cuenta por enlace) |
+
+| H13  | Recuperación | la contraseña cambia mientras se comprueba   | enlace gastado, nada cambia       |
+| H14  | Recuperación | la actual ya está en el historial            | un bcrypt por hash, sin repetir   |
+| H15  | Seguridad    | la nueva es la actual                        | rechazada sin ningún bcrypt más   |
+
+H13-H15, de las revisiones de esta PR. H10-H12, del revisor de seguridad: sin tope, un enlace válido era un oráculo de la
+contraseña actual durante su hora de vida. Decidido: al tercer rechazo, se gasta.
 """
 
 from itertools import pairwise
@@ -25,10 +35,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import (
     ResetPasswordRequestDTO,
     UpdateSecurityRequestDTO,
 )
+from src.modules.user.application.services import historial_de_contrasenas
+from src.modules.user.application.use_cases import reset_password_use_case
 from src.modules.user.application.use_cases.reset_password_use_case import (
     ResetPasswordUseCase,
 )
@@ -37,6 +50,7 @@ from src.modules.user.application.use_cases.update_security_use_case import (
 )
 from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO_SE_REPITEN
 from src.modules.user.domain.entities.user import User
+from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.value_objects.password import InvalidPasswordError, Password
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
@@ -53,8 +67,15 @@ def _seguridad(uow: InMemoryUnitOfWork) -> UpdateSecurityUseCase:
     return UpdateSecurityUseCase(uow, security_audit=SecurityAuditLogger())
 
 
-def _recuperacion(uow: InMemoryUnitOfWork) -> ResetPasswordUseCase:
-    return ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger())
+def _recuperacion(
+    uow: InMemoryUnitOfWork, rechazos: RechazosDelEnlaceEnMemoria | None = None
+) -> ResetPasswordUseCase:
+    return ResetPasswordUseCase(
+        uow,
+        AsyncMock(),
+        security_audit=SecurityAuditLogger(),
+        rechazos=rechazos or RechazosDelEnlaceEnMemoria(),
+    )
 
 
 async def _alta(uow: InMemoryUnitOfWork, contrasena: str | None = A) -> User:
@@ -108,8 +129,15 @@ async def _enlace(uow, user: User) -> str:
     return token
 
 
-async def _recupera(uow, token: str, nueva: str) -> None:
-    await _recuperacion(uow).execute(ResetPasswordRequestDTO(token=token, new_password=nueva))
+async def _recupera(uow, token: str, nueva: str, rechazos=None) -> None:
+    await _recuperacion(uow, rechazos).execute(
+        ResetPasswordRequestDTO(token=token, new_password=nueva)
+    )
+
+
+async def _rechazada(uow, token: str, rechazos) -> None:
+    with pytest.raises(InvalidPasswordError):
+        await _recupera(uow, token, A, rechazos)
 
 
 async def _historial(uow, user: User) -> list:
@@ -226,3 +254,110 @@ async def test_h9_una_mas_antigua_que_las_que_se_miran_se_permite():
 
     async with uow:
         assert (await uow.users.find_by_id(user.id)).verify_password(A)
+
+
+async def test_h10_al_tercer_rechazo_el_enlace_se_gasta():
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    token = await _enlace(uow, user)
+    rechazos = RechazosDelEnlaceEnMemoria()
+    for _ in range(3):
+        await _rechazada(uow, token, rechazos)
+
+    with pytest.raises(InvalidResetTokenError):
+        await _recupera(uow, token, B, rechazos)
+
+    async with uow:
+        assert (await uow.users.find_by_id(user.id)).verify_password(A)
+
+
+async def test_h11_con_dos_rechazos_el_enlace_sigue_valiendo():
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    token = await _enlace(uow, user)
+    rechazos = RechazosDelEnlaceEnMemoria()
+    for _ in range(2):
+        await _rechazada(uow, token, rechazos)
+
+    await _recupera(uow, token, B, rechazos)
+
+    async with uow:
+        assert (await uow.users.find_by_id(user.id)).verify_password(B)
+
+
+async def test_h12_un_enlace_nuevo_empieza_de_cero():
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    rechazos = RechazosDelEnlaceEnMemoria()
+    gastado = await _enlace(uow, user)
+    for _ in range(3):
+        await _rechazada(uow, gastado, rechazos)
+
+    nuevo = await _enlace(uow, user)
+    await _rechazada(uow, nuevo, rechazos)
+    await _recupera(uow, nuevo, B, rechazos)
+
+    async with uow:
+        assert (await uow.users.find_by_id(user.id)).verify_password(B)
+
+
+async def test_h13_si_la_contrasena_cambia_mientras_se_comprueba_el_enlace_se_gasta(monkeypatch):
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    token = await _enlace(uow, user)
+    real = reset_password_use_case.run_bcrypt
+
+    async def y_entretanto_un_cambio_de_seguridad(funcion, *args, **kwargs):
+        resultado = await real(funcion, *args, **kwargs)
+        async with uow:
+            otro = await uow.users.find_by_id(user.id)
+            otro.change_password(Password.from_plain_text(B))
+            await uow.users.save(otro)
+            await uow.commit()
+        return resultado
+
+    # El hash de la nueva es el último bcrypt antes del bloqueo
+    monkeypatch.setattr(reset_password_use_case, "run_bcrypt", y_entretanto_un_cambio_de_seguridad)
+
+    with pytest.raises(InvalidResetTokenError):
+        await _recupera(uow, token, B)
+
+    async with uow:
+        guardado = await uow.users.find_by_id(user.id)
+        assert guardado.password_reset_token is None
+        assert guardado.verify_password(B)  # la del cambio de seguridad, no otra
+
+
+def _cuenta_los_bcrypt(monkeypatch) -> list:
+    llamadas: list = []
+    real = historial_de_contrasenas.run_bcrypt
+
+    async def contando(funcion, *args, **kwargs):
+        llamadas.append(funcion)
+        return await real(funcion, *args, **kwargs)
+
+    monkeypatch.setattr(historial_de_contrasenas, "run_bcrypt", contando)
+    return llamadas
+
+
+async def test_h14_la_actual_ya_en_el_historial_no_se_comprueba_dos_veces(monkeypatch):
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    await _cambia(uow, user, A, B)  # historial: A y B; la actual (B) es la última
+    token = await _enlace(uow, user)
+    llamadas = _cuenta_los_bcrypt(monkeypatch)
+
+    await _recupera(uow, token, "T3rcera!Clave-Larga")
+
+    assert len(llamadas) == 2  # B y A, no B dos veces
+
+
+async def test_h15_en_seguridad_la_actual_se_rechaza_sin_ningun_bcrypt_mas(monkeypatch):
+    uow = InMemoryUnitOfWork()
+    user = await _alta(uow)
+    llamadas = _cuenta_los_bcrypt(monkeypatch)
+
+    with pytest.raises(InvalidPasswordError):
+        await _cambia(uow, user, A, A)
+
+    assert llamadas == []

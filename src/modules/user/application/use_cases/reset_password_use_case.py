@@ -25,6 +25,10 @@ from src.modules.user.application.dto.user_dto import (
     ResetPasswordResponseDTO,
 )
 from src.modules.user.application.ports.email_service_interface import IEmailService
+from src.modules.user.application.ports.rechazos_del_enlace_port import (
+    RECHAZOS_POR_ENLACE,
+    IRechazosDelEnlace,
+)
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.services.cierra_lo_que_no_se_probo import (
     avisa_de_la_toma,
@@ -37,13 +41,17 @@ from src.modules.user.application.services.historial_de_contrasenas import (
     rechaza_si_ya_la_uso,
 )
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO_SE_REPITEN
+from src.modules.user.domain.entities.password_history import (
+    CONTRASENAS_QUE_NO_SE_REPITEN,
+    PasswordHistory,
+)
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
-from src.modules.user.domain.value_objects.password import Password
+from src.modules.user.domain.value_objects.password import CodigoDeContrasena, Password
+from src.modules.user.domain.value_objects.token_hash import hash_del_enlace
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
 
 logger = logging.getLogger(__name__)
@@ -75,6 +83,7 @@ class ResetPasswordUseCase:
         email_service: IEmailService,
         *,
         security_audit: ISecurityAuditLogger,
+        rechazos: IRechazosDelEnlace | None = None,
     ):
         """
         Inicializa el caso de uso.
@@ -82,10 +91,77 @@ class ResetPasswordUseCase:
         Args:
             uow: Unit of Work para acceso a repositorios (users + refresh_tokens)
             email_service: Servicio para envío de emails (Mailgun)
+            rechazos: Los rechazos por «ya usada» de cada enlace (ADR-057); la app
+                siempre lo pasa, sin él no hay tope
         """
         self._security_audit = security_audit
         self._uow = uow
         self._email_service = email_service
+        self._rechazos = rechazos
+
+    async def _cuenta_el_rechazo(self, user: User, token: str) -> None:
+        """Un rechazo más de este enlace; al tercero se gasta (ADR-057), con la fila
+        bloqueada, para que no sirva de oráculo de las contraseñas usadas."""
+        if self._rechazos is None:
+            return
+        if self._rechazos.apunta(hash_del_enlace(token)) < RECHAZOS_POR_ENLACE:
+            return
+        await self._gasta_el_enlace(user, token)
+
+    @staticmethod
+    async def _comprueba_la_nueva(
+        user: User, historial: list[PasswordHistory], nueva: str
+    ) -> str | None:
+        """
+        La política (barata) y las ya usadas, la actual incluida, antes del hash de la
+        nueva, como en el cambio de seguridad. Rechazada aquí, el enlace sigue valiendo
+        para elegir otra, hasta el tercer rechazo (ADR-057). Devuelve la actual
+        comprobada, para ver con la fila bloqueada si cambió entretanto.
+        """
+        Password.comprueba_la_politica(nueva)
+        actual = user.password.hashed_value if user.password else None
+        await rechaza_si_ya_la_uso(nueva, hashes_que_no_se_repiten(actual, historial))
+        return actual
+
+    async def _rechaza_si_cambio_entretanto(
+        self,
+        bloqueada: User,
+        saliente: str | None,
+        comprobada: str | None,
+        request: ResetPasswordRequestDTO,
+        origen: tuple[str, str],
+    ) -> None:
+        """
+        Con la fila bloqueada: si la contraseña cambió desde que se comparó la nueva (un
+        cambio de seguridad a la vez), la nueva no se comparó con la de ahora. El enlace
+        es de antes de ese cambio: se gasta y hay que pedir otro (como B2-3 en el cambio
+        de seguridad; revisión de la PR del ADR-057).
+        """
+        if saliente == comprobada:
+            return
+        bloqueada.gasta_el_enlace_de_recuperacion(request.token)
+        await self._uow.users.save(bloqueada)
+        await self._uow.commit()
+        ip_address, user_agent = origen
+        registra_sin_romper(
+            "Reset password",
+            lambda: self._security_audit.log_password_reset_completed(
+                user_id=str(bloqueada.id.value),
+                email=str(bloqueada.email.value),
+                success=False,
+                failure_reason="Password changed during reset",
+                ip_address=ip_address,
+                user_agent=user_agent,
+            ),
+        )
+        raise InvalidResetTokenError()
+
+    async def _gasta_el_enlace(self, user: User, token: str) -> None:
+        """El enlace, sin valor (si sigue siendo el vigente)."""
+        async with self._uow:
+            bloqueada = await self._uow.users.find_by_id_for_update(user.id)
+            if bloqueada is not None and bloqueada.gasta_el_enlace_de_recuperacion(token):
+                await self._uow.users.save(bloqueada)
 
     def _apunta_la_toma(
         self,
@@ -233,17 +309,12 @@ class ResetPasswordUseCase:
         try:
             if not user.can_reset_password(request.token):
                 raise InvalidResetTokenError()
-            # La política (barata), las ya usadas (la actual incluida) y el hash de la
-            # nueva al final, como en el cambio de seguridad. Rechazada aquí, el enlace
-            # no se gasta: puede elegir otra con el mismo
-            Password.comprueba_la_politica(request.new_password)
-            actual = user.password.hashed_value if user.password else None
-            await rechaza_si_ya_la_uso(
-                request.new_password, hashes_que_no_se_repiten(actual, historial)
-            )
+            actual = await self._comprueba_la_nueva(user, historial, request.new_password)
             nueva = await run_bcrypt(Password.from_plain_text, request.new_password)
         except ValueError as e:
             fallo = str(e)
+            if getattr(e, "error_code", None) == CodigoDeContrasena.REUSED:
+                await self._cuenta_el_rechazo(encontrado, request.token)
             registra_sin_romper(
                 "Reset password",
                 lambda: security_logger.log_password_reset_completed(
@@ -279,6 +350,9 @@ class ResetPasswordUseCase:
             user = bloqueada
             # La que se va, de la fila bloqueada: al historial si no estaba (la del alta)
             saliente = user.password.hashed_value if user.password else None
+            await self._rechaza_si_cambio_entretanto(
+                user, saliente, actual, request, (ip_address, user_agent)
+            )
 
             # Sin verificar: quien usa el enlace de su buzón demuestra que el correo
             # es suyo, y se queda la cuenta (#749, pre-captura)

@@ -26,8 +26,11 @@ One set of rules for both entry points (security settings and password reset),
 in `application/services/historial_de_contrasenas.py`:
 
 - **The new password is compared with the current one and with the last 5 in the
-  history**, without repeating a hash (the current one is usually the latest entry).
-  A match is rejected with `PASSWORD_REUSED` (400), the code the clients translate.
+  history**, without repeating a hash. The current one is usually the latest entry,
+  so it is normally 5 different passwords, and 6 only when the current one is not
+  in the history yet. A match is rejected with `PASSWORD_REUSED` (400), the code the
+  clients translate. In security settings the current password was just verified,
+  so it is compared in plain text, without another bcrypt.
 - **On a change, the outgoing password enters the history if it is not already
   among the recent entries**, stored one microsecond before the new one so the
   ordering never puts it in front.
@@ -35,6 +38,13 @@ in `application/services/historial_de_contrasenas.py`:
   recent (DB-F06).
 - In password reset the check runs before the token is consumed: a rejected
   password leaves the link valid, so the user can pick another one with it.
+- **After 3 rejections the link is spent** (counted in memory per link hash). Without
+  a cap, anyone holding a valid link could use it for an hour as an oracle of the
+  current and previous passwords, outside the login brake and at up to 6 bcrypt per
+  try (security review of this change).
+- If the password changes while the reset is being checked (a security change at the
+  same time), the link is spent and the reset is rejected: the new password was not
+  compared with the one in place.
 
 **No data migration.** Existing users are covered from their next change, because
 their current password is checked directly and then saved as the outgoing one.
@@ -47,8 +57,10 @@ their current password is checked directly and then saved as the outgoing one.
 
 ### Negative
 - Up to two history rows per change instead of one (the outgoing and the new).
-- One more bcrypt check (~250 ms) when the current password is not yet in the
-  history; the duplicate check is skipped when it is.
+- In password reset, one more bcrypt check (~250 ms) when the current password is
+  not yet in the history; the duplicate check is skipped when it is.
+- The rejection counter lives in memory: a deploy resets it, and it assumes one
+  process (as the other in-memory caps).
 
 ### Neutral
 - The 5-entry window now counts the current password, as it did in practice for

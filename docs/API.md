@@ -123,6 +123,7 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/verify-email` | 60/hour | network |
 | `POST /auth/forgot-password`, `/auth/resend-verification`, `/auth/resend-verification-link` | 30/hour + 3/hour per email | network + email |
 | `POST /auth/reset-password` | 20/hour | network |
+| `POST /auth/reset-password` | 3 rejections as `PASSWORD_REUSED`, then the link is spent | reset link (in memory, ADR-057) |
 | `POST /auth/validate-reset-token` | 30/hour | network |
 | `POST /auth/refresh-token` | 30/minute | refresh session |
 | `PATCH /users/security` | 10/hour (3/hour when asking for a new email) | user |

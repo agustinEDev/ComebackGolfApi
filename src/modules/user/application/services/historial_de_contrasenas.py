@@ -41,15 +41,20 @@ def hashes_que_no_se_repiten(actual: str | None, historial: list[PasswordHistory
     return list(dict.fromkeys(hashes))
 
 
+def ya_usada() -> InvalidPasswordError:
+    """El error de una contraseña ya usada. Con su código (BE #519): el cliente lo
+    traduce por él, no por el texto, que va en inglés."""
+    return InvalidPasswordError(
+        MENSAJES_DE_LA_CONTRASENA[CodigoDeContrasena.REUSED],
+        error_code=CodigoDeContrasena.REUSED,
+    )
+
+
 async def rechaza_si_ya_la_uso(nueva: str, hashes: list[str]) -> None:
-    """PASSWORD_REUSED si la nueva es una de esas. Con su código (BE #519): el cliente
-    lo traduce por él, no por el texto, que va en inglés."""
+    """PASSWORD_REUSED si la nueva es una de esas (un bcrypt por hash)."""
     for hash_anterior in hashes:
         if await run_bcrypt(Password(hash_anterior).verify, nueva):
-            raise InvalidPasswordError(
-                MENSAJES_DE_LA_CONTRASENA[CodigoDeContrasena.REUSED],
-                error_code=CodigoDeContrasena.REUSED,
-            )
+            raise ya_usada()
 
 
 async def guarda_el_cambio(
