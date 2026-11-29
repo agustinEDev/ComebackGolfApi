@@ -50,8 +50,10 @@ updates:
           - "pygments"
           - "coverage*"
           # Solo el job semanal de mutación (requirements-mutacion.txt; su lock con hashes
-          # se regenera a mano con pip-compile)
+          # se regenera a mano con pip-compile). decorator va aquí y no en runtime-patches:
+          # solo lo fija ese fichero (#93)
           - "cosmic-ray*"
+          - "decorator"
         update-types:
           - "minor"
           - "patch"
@@ -63,7 +65,16 @@ updates:
           - "mypy"
         update-types:
           - "patch"
-    # Las majors llegan cada una en su PR y se revisan a mano. Ojo con estas:
+    # sentry-sdk 3 cambia las opciones de privacidad (send_default_pii,
+    # include_local_variables y max_request_body_size pasan a data_collection, que por
+    # defecto recoge más) y quita las transacciones: se migra a mano en su issue, no
+    # desde una PR de Dependabot (#94, migración en #95). Los parches y menores de la 2.x
+    # siguen llegando. Ojo: el ignore también frena las PRs de seguridad; si un aviso solo
+    # se arregla en la 3.x, lo ve pip-audit en el CI y toca hacer la #95
+    ignore:
+      - dependency-name: "sentry-sdk"
+        update-types: ["version-update:semver-major"]
+    # El resto de majors llegan cada una en su PR y se revisan a mano. Ojo con estas:
     # - bcrypt: es el hash de las contraseñas; una major puede cambiar el formato
     # - sqlalchemy / alembic / asyncpg: toda la persistencia y las migraciones
     # - fastapi / starlette / pydantic: el contrato de la API

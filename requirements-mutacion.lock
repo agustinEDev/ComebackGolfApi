@@ -8,7 +8,8 @@
 #      --constraint=/tmp/restricciones.txt \
 #      --output-file=requirements-mutacion.lock requirements-mutacion.txt
 #
-# Cada paquete nuevo, publicado hace al menos dos semanas al generarlo (28 nov 2026).
+# Cada versión nueva, con al menos los 5 días de espera de Dependabot (INF-12) al generarlo
+# (29 nov 2026: decorator 5.3.2 es del 21 nov).
 #
 aiohappyeyeballs==2.7.1 \
     --hash=sha256:065665c041c42a5938ed220bdcd7230f22527fbec085e1853d2402c8a3615d9d \
@@ -201,9 +202,9 @@ cosmic-ray==8.9.0 \
     --hash=sha256:3a37732939e1119e459c7b21f7ff6b62d0d1d0ff18ef2b9ea1e3e90e7e7829c6 \
     --hash=sha256:632737cbb3ea3965634ef275abadaeabef6c61ba895d0f3eb796947f555904b9
     # via -r requirements-mutacion.txt
-decorator==5.3.1 \
-    --hash=sha256:4cbcdd55a6efadb9dbea26b858f4fb3264567b52d69ca0d25b721b553f60ea82 \
-    --hash=sha256:f47fe6fdbd2edd623ecfe36875d37aba411624e2670dd395dddae1358689bb3c
+decorator==5.3.2 \
+    --hash=sha256:d3fb2a434ac31e231d14175ecbda823d83f26b7e45270cd7cd4d0350264b79e2 \
+    --hash=sha256:d9883f1b8259e3bfc42565d0bc6fdc760012008552aa449f75efd2d48319b82b
     # via
     #   -r requirements-mutacion.txt
     #   cosmic-ray
