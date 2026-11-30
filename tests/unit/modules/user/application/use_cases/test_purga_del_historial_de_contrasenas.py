@@ -8,11 +8,14 @@ mira el cambio de seguridad para no repetir una contraseña.
 
 | Caso | Historial de la cuenta antes de guardar         | Queda después de guardar la nueva          |
 |------|-------------------------------------------------|--------------------------------------------|
-| P1   | 4 recientes y 3 de hace dos años                | la nueva y las 4 recientes                 |
+| P1   | 4 recientes y 3 de hace dos años                | la nueva, la que se va y las 4 recientes   |
 | P2   | 6 de hace dos años                              | la nueva y las 4 viejas más recientes      |
-| P3   | 2 recientes                                     | la nueva y las 2 (nada que purgar)         |
+| P3   | 2 recientes                                     | la nueva, la que se va y las 2             |
 | P4   | 6 de hace dos años de OTRA cuenta               | las 6 de la otra cuenta, intactas          |
 | P5   | lo mismo que P1, restableciendo la contraseña   | lo mismo que P1                            |
+
+La actual de la cuenta no está en el historial sembrado: al cambiarla entra como «la
+que se va» (batería del Kind, 30 nov 2026), una fila más en P1, P3 y P5.
 """
 
 from datetime import timedelta
@@ -20,6 +23,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import (
     ResetPasswordRequestDTO,
     UpdateSecurityRequestDTO,
@@ -88,7 +92,7 @@ async def test_p1_se_borran_las_de_mas_de_un_ano():
     await _cambia(uow, user)
 
     quedan = await _de(uow, user)
-    assert len(quedan) == 5
+    assert len(quedan) == 6
     assert all(h.created_at > ahora_utc_sin_zona() - timedelta(days=365) for h in quedan)
 
 
@@ -112,7 +116,7 @@ async def test_p3_sin_nada_viejo_no_se_borra_nada():
 
     await _cambia(uow, user)
 
-    assert len(await _de(uow, user)) == 3
+    assert len(await _de(uow, user)) == 4
 
 
 async def test_p4_no_toca_el_historial_de_otra_cuenta():
@@ -136,10 +140,13 @@ async def test_p5_restablecer_tambien_purga():
         await uow.users.save(user)
         await uow.commit()
 
-    await ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()).execute(
-        ResetPasswordRequestDTO(token=token, new_password=NUEVA)
-    )
+    await ResetPasswordUseCase(
+        uow,
+        AsyncMock(),
+        security_audit=SecurityAuditLogger(),
+        rechazos=RechazosDelEnlaceEnMemoria(),
+    ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
 
     quedan = await _de(uow, user)
-    assert len(quedan) == 5
+    assert len(quedan) == 6
     assert all(h.created_at > ahora_utc_sin_zona() - timedelta(days=365) for h in quedan)

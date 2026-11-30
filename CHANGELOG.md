@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ni a otros subdominios. Nadie pierde la sesión: la de refresh vieja vale mientras dura la
   transición. Justo tras desplegar, cada navegador recibe un 401 en su primera petición y
   refresca solo.
+- **Historial de contraseñas sin huecos** (ADR-057 sustituye al ADR-029): la recuperación por
+  correo ya no deja volver a una contraseña reciente, y la del alta cuenta desde el primer
+  cambio. En los dos sitios la nueva no puede ser ninguna de las 5 últimas, la actual incluida,
+  y la que se va entra en el historial si no estaba. Sin migración. Si se rechaza en la
+  recuperación, el enlace sigue valiendo hasta el tercer rechazo; entonces se gasta y hay que
+  pedir otro.
+- **El log de seguridad dice quién choca con un límite**: cada 429 con una sesión válida lleva
+  su usuario; antes todos quedaban como «Anonymous».
 
 ## [2.82.2] - 2026-11-28
 

@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import ResetPasswordRequestDTO
 from src.modules.user.application.use_cases.reset_password_use_case import (
     ResetPasswordUseCase,
@@ -85,7 +86,12 @@ class TestResetPasswordSuccess:
         email_service = AsyncMock()
         email_service.send_password_changed_notification = AsyncMock(return_value=True)
 
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         # Crear usuario con token de reseteo
         user = User.create(
@@ -145,7 +151,12 @@ class TestResetPasswordSuccess:
         # Arrange
         uow = InMemoryUnitOfWork()
         email_service = AsyncMock()
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -180,7 +191,12 @@ class TestResetPasswordSuccess:
         # Arrange
         uow = InMemoryUnitOfWork()
         email_service = AsyncMock()
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -219,7 +235,12 @@ class TestResetPasswordInvalidToken:
         # Arrange
         uow = InMemoryUnitOfWork()
         email_service = AsyncMock()
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         # Generar un token válido de al menos 32 caracteres (pero que no existe en BD)
         fake_token = "a" * 43  # Longitud típica de token URL-safe
@@ -247,7 +268,12 @@ class TestResetPasswordInvalidToken:
         # Arrange
         uow = InMemoryUnitOfWork()
         email_service = AsyncMock()
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -285,7 +311,12 @@ class TestResetPasswordInvalidToken:
         # Arrange
         uow = InMemoryUnitOfWork()
         email_service = AsyncMock()
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -333,7 +364,12 @@ class TestResetPasswordSecurityFeatures:
         email_service = AsyncMock()
         mock_security_logger = MagicMock()
 
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=mock_security_logger)
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=mock_security_logger,
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -376,7 +412,12 @@ class TestResetPasswordSecurityFeatures:
         email_service = AsyncMock()
         mock_security_logger = MagicMock()
 
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=mock_security_logger)
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=mock_security_logger,
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         # Token válido de al menos 32 caracteres (pero no existe en BD)
         fake_token = "b" * 43
@@ -414,7 +455,12 @@ class TestResetPasswordSecurityFeatures:
         email_service = AsyncMock()
         mock_security_logger = MagicMock()
 
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=mock_security_logger)
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=mock_security_logger,
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -454,7 +500,12 @@ class TestResetPasswordSecurityFeatures:
         # Arrange
         uow = InMemoryUnitOfWork()
         email_service = AsyncMock()
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],
@@ -490,7 +541,12 @@ class TestResetPasswordSecurityFeatures:
         email_service = AsyncMock()
         email_service.send_password_changed_notification = AsyncMock(return_value=True)
 
-        use_case = ResetPasswordUseCase(uow, email_service, security_audit=SecurityAuditLogger())
+        use_case = ResetPasswordUseCase(
+            uow,
+            email_service,
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        )
 
         user = User.create(
             first_name=sample_user_data["name"],

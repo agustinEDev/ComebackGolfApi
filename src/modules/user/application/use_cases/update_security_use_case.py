@@ -23,12 +23,14 @@ from src.modules.user.application.services.avisa_del_cambio_de_correo import (
     avisa_del_cambio_de_correo,
 )
 from src.modules.user.application.services.datos_del_acceso import datos_del_acceso
-from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.domain.entities.password_history import (
-    CONTRASENAS_QUE_NO_SE_REPITEN,
-    RETENCION_DEL_HISTORIAL,
-    PasswordHistory,
+from src.modules.user.application.services.historial_de_contrasenas import (
+    guarda_el_cambio,
+    hashes_que_no_se_repiten,
+    rechaza_si_ya_la_uso,
+    ya_usada,
 )
+from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
+from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO_SE_REPITEN
 from src.modules.user.domain.entities.refresh_token import RefreshToken
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import (
@@ -41,7 +43,6 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.domain.value_objects.email import Email
 from src.modules.user.domain.value_objects.password import (
-    MENSAJES_DE_LA_CONTRASENA,
     CodigoDeContrasena,
     InvalidPasswordError,
     Password,
@@ -156,15 +157,20 @@ class UpdateSecurityUseCase:
             # El orden de antes: la política (barata, sin calcular), el historial, y el
             # hash de la nueva al final, para no gastarlo con una repetida
             Password.comprueba_la_politica(request.new_password)
-            for registro in historial:
-                anterior = Password(registro.password_hash)
-                if await run_bcrypt(anterior.verify, request.new_password):
-                    # Con su código (BE #519): el cliente lo reconocía buscando este
-                    # texto, que va en inglés
-                    raise InvalidPasswordError(
-                        MENSAJES_DE_LA_CONTRASENA[CodigoDeContrasena.REUSED],
-                        error_code=CodigoDeContrasena.REUSED,
-                    )
+            # La actual también (la del alta no está en el historial, ADR-057). Ya se
+            # verificó que es `current_password`: se compara en claro, sin otro bcrypt.
+            # Solo si cabe entera en bcrypt (72 bytes): una antigua más larga (B-14)
+            # vale por sus 72 primeros, y en claro no se vería igual (/code-review)
+            if request.new_password == request.current_password:
+                raise ya_usada()
+            en_claro = len(request.current_password.encode()) <= Password.MAX_BYTES
+            await rechaza_si_ya_la_uso(
+                request.new_password,
+                hashes_que_no_se_repiten(
+                    None if en_claro else leida,
+                    [h for h in historial if not (en_claro and h.password_hash == leida)],
+                ),
+            )
             nueva = await run_bcrypt(Password.from_plain_text, request.new_password)
         return _Preparado(user_id_vo=user_id_vo, contrasena_leida=leida, nueva=nueva)
 
@@ -198,21 +204,11 @@ class UpdateSecurityUseCase:
     ) -> tuple[bool, int]:
         """La nueva (ya calculada y comprobada contra el historial, fuera de la
         transacción), al historial, y se revocan los refresh tokens."""
+        saliente = user.password.hashed_value if user.password else None
         user.change_password(nueva)
 
-        # Guardar el nuevo hash en el historial
-        password_history = PasswordHistory.create(
-            user_id=user_id_vo,
-            # `nueva` es la que acaba de quedar puesta (`user.password is nueva`)
-            password_hash=nueva.hashed_value,
-        )
-        await self._uow.password_history.save(password_history)
-        # Y lo de hace más de un año, salvo las que aún se miran (auditoría v2, DB-F06)
-        await self._uow.password_history.purge_older_than(
-            user_id_vo,
-            before=ahora_utc_sin_zona() - RETENCION_DEL_HISTORIAL,
-            keep_recent=CONTRASENAS_QUE_NO_SE_REPITEN,
-        )
+        # Al historial la que se va (si no estaba: la del alta) y la nueva, y la purga
+        await guarda_el_cambio(self._uow, user_id_vo, saliente, nueva.hashed_value)
 
         # Revocar todos los refresh tokens, en bloque, con la cuenta ya bloqueada: cada
         # refresco toma antes un bloqueo compartido de la cuenta, así que el cambio

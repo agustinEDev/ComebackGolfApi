@@ -1029,6 +1029,42 @@ class User:
 
         return token
 
+    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str) -> bool:
+        """
+        Deja sin valor el enlace de restablecer si sigue siendo ese (ADR-057: al tercer
+        rechazo por «contraseña ya usada», o si la contraseña cambió entretanto).
+
+        Recibe el hash que ya estaba guardado, no el token en claro: quien lo llama ya
+        validó el enlace, y así aquí no se calcula ningún hash. Comparar con el guardado
+        evita gastar uno más nuevo pedido entretanto.
+
+        Returns:
+            True si era el vigente y se ha gastado; False si no (no cambia nada)
+        """
+        if not self._es_el_enlace_guardado(hash_del_enlace_pedido):
+            return False
+        self._password_reset_token = None
+        self._reset_token_expires_at = None
+        self._updated_at = ahora_utc_sin_zona()
+        return True
+
+    def tiene_vigente_el_enlace(
+        self, hash_del_enlace_pedido: str, ahora: datetime | None = None
+    ) -> bool:
+        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo."""
+        return bool(
+            self._es_el_enlace_guardado(hash_del_enlace_pedido)
+            and self.reset_token_expires_at
+            and (ahora or ahora_utc_sin_zona()) <= self.reset_token_expires_at
+        )
+
+    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str) -> bool:
+        """Si ese hash es el del enlace guardado (compare_digest: sin atajos por el
+        tiempo). Sin enlace guardado, ninguno lo es."""
+        return bool(self.password_reset_token) and secrets.compare_digest(
+            (self.password_reset_token or "").encode(), hash_del_enlace_pedido.encode()
+        )
+
     def can_reset_password(self, token: str, ahora: datetime | None = None) -> bool:
         """
         Si el token es el del enlace de restablecer vigente y no ha caducado (1 hora).
