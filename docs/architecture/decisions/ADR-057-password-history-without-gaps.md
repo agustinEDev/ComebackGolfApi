@@ -43,8 +43,9 @@ in `application/services/historial_de_contrasenas.py`:
   current and previous passwords, outside the login brake and at up to 6 bcrypt per
   try (security review of this change). Each try reserves its place before the bcrypt
   checks, so requests sent together cannot all get through. The third rejection
-  (or a try with no place left) answers `RESET_LINK_LOCKED`, so the client can say
-  why a new link is needed; the spent link then answers `RESET_TOKEN_INVALID`.
+  answers `RESET_LINK_LOCKED`, so the client can say why a new link is needed. A try
+  with no place left (it may be only tries still running) and the spent link answer
+  `RESET_TOKEN_INVALID`.
 - If the password changes while the reset is being checked (a security change at the
   same time), the link is spent and the reset is rejected: the new password was not
   compared with the one in place.

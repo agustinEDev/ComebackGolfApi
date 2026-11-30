@@ -50,7 +50,7 @@ _ESPERADO = {
     ),
     "PASSWORD_INVALID": "La contraseña no es válida",
     "RESET_TOKEN_INVALID": "Token de reseteo inválido o expirado",
-    "RESET_LINK_LOCKED": "Enlace de reseteo bloqueado tras 3 contraseñas ya usadas",
+    "RESET_LINK_LOCKED": "Enlace de reseteo bloqueado tras varias contraseñas ya usadas",
 }
 
 # Los del enlace, no de la contraseña
@@ -98,17 +98,26 @@ def test_reset_token_error_answers_the_fixed_text():
 
 
 def test_locked_reset_link_answers_its_own_code_and_fixed_text():
+    """
+    Given: El enlace bloqueado, con un mensaje centinela
+    When: Se responde el 400
+    Then: Su propio código y el texto fijo, nunca el de la excepción
+    """
     respuesta = coded_bad_request(ResetLinkLockedError(CENTINELA))
 
     assert respuesta.status_code == 400
     assert json.loads(respuesta.body) == {
-        "detail": "Enlace de reseteo bloqueado tras 3 contraseñas ya usadas",
+        "detail": "Enlace de reseteo bloqueado tras varias contraseñas ya usadas",
         "error_code": "RESET_LINK_LOCKED",
     }
 
 
 def test_locked_reset_link_is_still_an_invalid_reset_link():
-    # Lo que ya trataba un enlace que no vale (la ruta, el log) lo sigue tratando
+    """
+    Given: El error del enlace bloqueado
+    When: Lo recoge lo que ya trataba un enlace que no vale (la ruta, el log)
+    Then: Es un enlace que no vale, así que lo sigue tratando igual
+    """
     assert issubclass(ResetLinkLockedError, InvalidResetTokenError)
 
 

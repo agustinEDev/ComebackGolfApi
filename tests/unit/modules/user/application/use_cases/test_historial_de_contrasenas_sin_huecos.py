@@ -451,9 +451,10 @@ async def test_h18_con_tres_intentos_en_curso_el_cuarto_no_compara_y_gasta_el_en
         assert rechazos.reserva(clave)
     llamadas = _cuenta_los_bcrypt(monkeypatch)
 
-    # Sin plaza: la misma causa que el tercer rechazo, el mismo código (A3)
-    with pytest.raises(ResetLinkLockedError):
+    # Sin plaza no se sabe si hubo algún «ya usada» (un doble toque): el de siempre (A3)
+    with pytest.raises(InvalidResetTokenError) as error:
         await _recupera(uow, token, B, rechazos)
+    assert error.value.error_code == "RESET_TOKEN_INVALID"
 
     assert llamadas == []
     async with uow:
