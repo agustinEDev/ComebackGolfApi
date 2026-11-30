@@ -57,7 +57,6 @@ from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.value_objects.password import InvalidPasswordError, Password
-from src.modules.user.domain.value_objects.token_hash import hash_del_enlace
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -133,6 +132,13 @@ async def _enlace(uow, user: User) -> str:
         await uow.users.save(guardado)
         await uow.commit()
     return token
+
+
+async def _clave(uow, user: User) -> str:
+    """La clave del enlace en el contador: el hash que guarda la cuenta (los tests no
+    calculan hashes del token: CodeQL lo toma por una contraseña)."""
+    async with uow:
+        return (await uow.users.find_by_id(user.id)).password_reset_token
 
 
 async def _recupera(uow, token: str, nueva: str, rechazos=None) -> None:
@@ -392,6 +398,7 @@ async def test_h16_si_la_base_falla_al_gastar_el_enlace_la_respuesta_y_el_log_no
     async def la_base_falla(*args, **kwargs):
         raise RuntimeError("timeout del bloqueo")
 
+    clave = await _clave(uow, user)
     monkeypatch.setattr(uow.users, "find_by_id_for_update", la_base_falla)
 
     with pytest.raises(InvalidResetTokenError):
@@ -401,7 +408,7 @@ async def test_h16_si_la_base_falla_al_gastar_el_enlace_la_respuesta_y_el_log_no
 
     assert registro.log_password_reset_completed.call_args.kwargs["success"] is False
     # Y el tope sigue cerrado en memoria aunque el enlace no se pudiera gastar
-    assert rechazos.reserva(hash_del_enlace(token)) is False
+    assert rechazos.reserva(clave) is False
 
 
 async def test_h17_una_antigua_de_mas_de_72_bytes_no_se_repite_por_sus_72_primeros():
@@ -430,8 +437,9 @@ async def test_h18_con_tres_intentos_en_curso_el_cuarto_no_compara_y_gasta_el_en
     user = await _alta(uow)
     token = await _enlace(uow, user)
     rechazos = RechazosDelEnlaceEnMemoria()
+    clave = await _clave(uow, user)
     for _ in range(3):  # tres peticiones a la vez, aún calculando
-        assert rechazos.reserva(hash_del_enlace(token))
+        assert rechazos.reserva(clave)
     llamadas = _cuenta_los_bcrypt(monkeypatch)
 
     with pytest.raises(InvalidResetTokenError):
@@ -447,10 +455,10 @@ async def test_h19_un_intento_que_no_acaba_en_rechazo_libera_su_plaza():
     user = await _alta(uow)
     token = await _enlace(uow, user)
     rechazos = RechazosDelEnlaceEnMemoria()
+    clave = await _clave(uow, user)
 
     await _recupera(uow, token, B, rechazos)
 
     # Nada ocupado: las tres plazas siguen libres (una ocupada para siempre no se
     # olvidaría nunca, ni al caducar el enlace)
-    clave = hash_del_enlace(token)
     assert [rechazos.reserva(clave) for _ in range(3)] == [True, True, True]
