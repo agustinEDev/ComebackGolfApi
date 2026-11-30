@@ -50,10 +50,11 @@ def test_g2_otro_enlace_no_gasta_el_vigente():
     user = _usuaria()
     user.generate_password_reset_token()
     viejo = user.password_reset_token  # el hash guardado del primero
-    vigente = user.generate_password_reset_token()
+    user.generate_password_reset_token()
+    vigente = user.password_reset_token
 
     assert user.gasta_el_enlace_de_recuperacion(viejo) is False
-    assert user.can_reset_password(vigente)
+    assert user.tiene_vigente_el_enlace(vigente)
 
 
 def test_g3_sin_enlace_no_cambia_nada():
