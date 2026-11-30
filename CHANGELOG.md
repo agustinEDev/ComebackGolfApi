@@ -7,22 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.83.0] - 2026-11-30
+
+Arreglos de la auditoría v2 (línea base del 29 nov) y de la batería del Kind. Sin migraciones.
+Cambia un contrato: las cookies de sesión pasan a llamarse `__Host-access_token` y
+`__Host-refresh_token` (con transición, nadie pierde la sesión), y hay códigos de error nuevos
+(`INVITATION_EMAIL_DAILY_LIMIT`, `RESET_LINK_LOCKED`) que el frontend 2.97.0 sabe decir. Va con el
+frontend 2.97.0, que se despliega justo después. Tras desplegar: `DB_SSLMODE=require` en Render
+(`docs/pendientes-de-release.md`).
+
 ### Security
 
-- **Cookies de sesión solo para la API** (auditoría v2, V-08, ADR-056 sustituye al ADR-054): en
+- **Cookies de sesión solo para la API** (auditoría v2, V-08, ADR-056 sustituye al ADR-054, #101): en
   producción, `__Host-access_token` y `__Host-refresh_token`, sin Domain. Ya no llegan a `www`
   ni a otros subdominios. Nadie pierde la sesión: la de refresh vieja vale mientras dura la
   transición. Justo tras desplegar, cada navegador recibe un 401 en su primera petición y
   refresca solo.
-- **Historial de contraseñas sin huecos** (ADR-057 sustituye al ADR-029): la recuperación por
+- **Historial de contraseñas sin huecos** (ADR-057 sustituye al ADR-029, #102, #103): la recuperación por
   correo ya no deja volver a una contraseña reciente, y la del alta cuenta desde el primer
   cambio. En los dos sitios la nueva no puede ser ninguna de las 5 últimas, la actual incluida,
   y la que se va entra en el historial si no estaba. Sin migración. Si se rechaza en la
   recuperación, el enlace sigue valiendo hasta el tercer rechazo; entonces se gasta y hay que
   pedir otro. Ese tercer rechazo responde con su propio código, `RESET_LINK_LOCKED`, para que la
   pantalla diga por qué; después, el enlace gastado responde `RESET_TOKEN_INVALID`.
-- **El log de seguridad dice quién choca con un límite**: cada 429 con una sesión válida lleva
+- **El log de seguridad dice quién choca con un límite** (#102): cada 429 con una sesión válida lleva
   su usuario; antes todos quedaban como «Anonymous».
+- **Tope de correos de invitación** (auditoría v2, V-01, #99): 50 por organizador en 24 h,
+  invitando y reabriendo inscripciones. Pasado el tope, a quien tiene cuenta le llega la
+  invitación sin correo (la ve en la app); a un correo sin cuenta se responde 429
+  `INVITATION_EMAIL_DAILY_LIMIT` con `limit`. El tope global y por plan, en #98.
+- **TLS hacia PostgreSQL, a demanda** (V-02, #100): con `DB_SSLMODE=require` la API y las
+  migraciones exigen TLS. Sin la variable no cambia nada; fuera de desarrollo, avisa al arrancar.
+- **Formulario de contacto**: 3 mensajes al día por red (antes 10); el tope de toda la app sigue
+  en 20 (V-06, #100).
+- **Un campo sin aprobar** añadido a una competición o a una partida rápida ya no devuelve su
+  nombre ni su estado (SB-03, #99).
+- **El historial de contraseñas se purga**: al guardar una, se borran las de más de un año,
+  salvo las 5 últimas que mira la comprobación (DB-F06, #99).
+- **`check_config.py`** ya no imprime `SECRET_KEY` ni el principio de `DATABASE_URL` (CodeQL,
+  #99). Las imágenes de Postgres del CI van fijadas por digest (V-14, #99).
+
+### Changed
+
+- **Dependencias**: sentry-sdk 2.76.0 (#99); el lock de la prueba de mutación, regenerado para
+  decorator 5.3.2, con sentry-sdk 3 retenido (#96).
+- **Prueba de mutación semanal** del código de puntuación en el CI, sin bloquear (#92).
 
 ## [2.82.2] - 2026-11-28
 
