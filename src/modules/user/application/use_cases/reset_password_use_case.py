@@ -47,6 +47,7 @@ from src.modules.user.domain.entities.password_history import (
 )
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
+from src.modules.user.domain.exceptions.reset_link_locked_error import ResetLinkLockedError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -112,11 +113,15 @@ class ResetPasswordUseCase:
 
         Un rechazo por «ya usada» no gasta el enlace, salvo el tercero (ADR-057). Cada
         intento reserva su plaza ANTES de los bcrypt: si no, varias peticiones a la vez
-        pasaban todas antes de que se contara ninguna (/code-review). Al tercero, o sin
-        plaza, el enlace se gasta y se responde como a un enlace que ya no vale.
+        pasaban todas antes de que se contara ninguna (/code-review). Al tercero el enlace
+        se gasta y se responde RESET_LINK_LOCKED, para que la pantalla diga por qué; sin
+        plaza también se gasta, con RESET_TOKEN_INVALID.
         """
         Password.comprueba_la_politica(nueva)
         if not self._rechazos.reserva(clave):
+            # Sin plaza puede ser solo por intentos aún en curso (un doble toque): sin
+            # saber si alguno fue «ya usada», el de siempre; el bloqueo lo dice solo el
+            # intento que hace de verdad el tercer rechazo (/code-review)
             await self._gasta_el_enlace(user, clave)
             raise InvalidResetTokenError()
         rechazada = False
@@ -130,7 +135,7 @@ class ResetPasswordUseCase:
             rechazada = True
             if self._rechazos.rechaza(clave) >= RECHAZOS_POR_ENLACE:
                 await self._gasta_el_enlace(user, clave)
-                raise InvalidResetTokenError() from e
+                raise ResetLinkLockedError() from e
             raise
         finally:
             if not rechazada:

@@ -946,8 +946,11 @@ async def forgot_password(
     6. Usuario debe hacer login nuevamente
 
     Errors:
-    - 400: Token inválido/expirado
-    - 400: Password no cumple política
+    - 400 `RESET_TOKEN_INVALID`: token inválido, expirado o ya usado
+    - 400 `PASSWORD_*`: la contraseña no cumple la política (`PASSWORD_REUSED`: es una
+      de las 5 últimas)
+    - 400 `RESET_LINK_LOCKED`: tercer `PASSWORD_REUSED` con el mismo enlace; el enlace
+      se gasta y hay que pedir otro (ADR-057)
     - 429: Rate limit excedido
     """,
     tags=["Authentication"],

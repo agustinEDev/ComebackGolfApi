@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cambio. En los dos sitios la nueva no puede ser ninguna de las 5 últimas, la actual incluida,
   y la que se va entra en el historial si no estaba. Sin migración. Si se rechaza en la
   recuperación, el enlace sigue valiendo hasta el tercer rechazo; entonces se gasta y hay que
-  pedir otro.
+  pedir otro. Ese tercer rechazo responde con su propio código, `RESET_LINK_LOCKED`, para que la
+  pantalla diga por qué; después, el enlace gastado responde `RESET_TOKEN_INVALID`.
 - **El log de seguridad dice quién choca con un límite**: cada 429 con una sesión válida lleva
   su usuario; antes todos quedaban como «Anonymous».
 
