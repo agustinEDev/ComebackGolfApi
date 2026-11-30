@@ -71,6 +71,7 @@ from src.config.terms_guard import (  # noqa: E402
     TermsNotAcceptedError,
     terms_not_accepted_handler,
 )
+from src.config.tls_de_la_bd import informa_del_tls_de_la_bd  # noqa: E402
 from src.config.version import (  # noqa: E402
     APP_VERSION,
     get_deployed_branch,
@@ -212,6 +213,7 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
 
     # Si hay secreto de Cloudflare para la IP real, y de qué longitud (ADR-041)
     informa_del_secreto_de_origen()
+    informa_del_tls_de_la_bd()
 
     start_all_mappers()  # Todos, en un solo sitio (#565)
 
@@ -449,7 +451,7 @@ app.add_middleware(CorrelationMiddleware)
 # scope, así que al volver ellos (y Sentry) también ven https
 app.add_middleware(EsquemaDelProxy)
 
-# El dominio de las cookies sale del Host de cada petición (ADR-054): la API se sirve
+# El dominio de las cookies sale del Host de cada petición (ADR-056): la API se sirve
 # por más de un dominio. Hoy las cookies las ponen solo las rutas; va por fuera de todos
 # los de `add_middleware` para que uno que mañana escriba la suya también lo vea. Los
 # dos de `@app.middleware` (cabeceras y depuración) lo envuelven a él y no ponen cookies

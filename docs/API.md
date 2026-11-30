@@ -123,12 +123,13 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/verify-email` | 60/hour | network |
 | `POST /auth/forgot-password`, `/auth/resend-verification`, `/auth/resend-verification-link` | 30/hour + 3/hour per email | network + email |
 | `POST /auth/reset-password` | 20/hour | network |
+| `POST /auth/reset-password` | 3 password-reuse rejections: the first two answer `PASSWORD_REUSED`, the third answers `RESET_LINK_LOCKED` and spends the link | reset link (in memory, ADR-057) |
 | `POST /auth/validate-reset-token` | 30/hour | network |
 | `POST /auth/refresh-token` | 30/minute | refresh session |
 | `PATCH /users/security` | 10/hour (3/hour when asking for a new email) | user |
 | `GET /users/search?email=` | 20/hour | user |
 | Both invitation routes | 100/hour together | user |
-| `POST /support/contact` | 10/day | network |
+| `POST /support/contact` | 3/day | network |
 | `POST /support/contact` | 20 messages per 24 hours (`MENSAJES_POR_DIA` in `src/config/cupo_de_contacto.py`, in memory: a restart resets it); then 429 `CONTACT_QUOTA_EXCEEDED` | whole app |
 | `POST /competitions` | 10/hour | user |
 | `POST /handicaps/update` | 5/hour | user |

@@ -23,7 +23,7 @@ complete list, commented, is in [`.env.example`](../.env.example).
 | `ACCESS_TOKEN_EXPIRE_MINUTES` / `REFRESH_TOKEN_EXPIRE_DAYS` | Session lifetimes (defaults 15 minutes and 7 days) |
 | `FRONTEND_URL` | Frontend address used in email links. A comma-separated list, the main site first: account emails use the site the request came from (ADR-055) |
 | `FRONTEND_ORIGINS` | CORS allow-list, comma-separated. `*` is rejected in production |
-| `COOKIE_DOMAIN` | Cookie domain(s), comma-separated; each request gets the one matching its `Host` (ADR-054) |
+| `COOKIE_DOMAIN` | Cookie domain(s), comma-separated; each request gets the one matching its `Host` (ADR-056) |
 | `DOCS_USERNAME` / `DOCS_PASSWORD` | HTTP Basic for `/docs`, `/redoc` and `/openapi.json`. Empty means the docs answer 401 |
 | `EMAIL_TRANSPORT` | `mailgun` (default, the only one allowed in production) or `mailpit` (local) |
 | `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, `MAILGUN_FROM_EMAIL`, `MAILGUN_API_URL` | Mailgun. In production the app does not start without the key |

@@ -1,5 +1,5 @@
 """
-El dominio de las cookies, según por dónde llega la petición (ADR-054).
+El dominio de las cookies, según por dónde llega la petición (ADR-056).
 
 El front lee la cookie de CSRF desde `www` (double-submit), así que las cookies se
 emiten para el dominio entero (`Domain=.comebackgolf.com`) y no solo para `api`.

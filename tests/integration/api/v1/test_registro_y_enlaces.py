@@ -16,6 +16,9 @@ F-01/F-04/F-05/F-10/F-13; tabla aprobada por Agustín).
   C3  token en claro de antes (verificar / reset)    | enlace no válido
   C2  restablecer pasada 1 h                         | 400 RESET_TOKEN_INVALID
   C2  pedir otro enlace anula el anterior; uso único | 400 RESET_TOKEN_INVALID
+  C5  restablecer con una ya usada, tres veces       | 400 PASSWORD_REUSED dos veces, la
+                                                     |   3.ª RESET_LINK_LOCKED; después,
+                                                     |   RESET_TOKEN_INVALID (ADR-057)
   C4  POST /validate-reset-token con el cuerpo       | valid True / False (el GET se
                                                      |   quitó en la 2.58.0)
   H1  forgot-password 3/hora por correo + red        | la 4.ª de esa red 429; otra red, 200
@@ -354,6 +357,35 @@ async def test_c2_a_new_reset_link_voids_the_previous_one(
 
     assert r1.status_code == 400 and r1.json()["error_code"] == "RESET_TOKEN_INVALID"
     assert r2.status_code == 200, r2.text
+
+
+async def test_c5_the_third_reused_password_locks_the_reset_link(
+    client: AsyncClient, mock_external_services
+):
+    """
+    Given: Un enlace de restablecer recién pedido
+    When: Se envía tres veces la contraseña de ahora y luego una nueva
+    Then: Dos PASSWORD_REUSED, el tercero RESET_LINK_LOCKED y el enlace ya no vale
+    """
+    email = _correo()
+    await _registra(client, email)
+    await _pide_reset(client, email, _red("reset"))
+    token = _token_de_reset(mock_external_services, email)
+
+    codigos = []
+    for clave in (CLAVE_DEL_OTRO, CLAVE_DEL_OTRO, CLAVE_DEL_OTRO, NUEVA):
+        r = await client.post(
+            "/api/v1/auth/reset-password", json={"token": token, "new_password": clave}
+        )
+        assert r.status_code == 400, r.text
+        codigos.append(r.json()["error_code"])
+
+    assert codigos == [
+        "PASSWORD_REUSED",
+        "PASSWORD_REUSED",
+        "RESET_LINK_LOCKED",
+        "RESET_TOKEN_INVALID",
+    ]
 
 
 async def test_c2_a_reset_link_older_than_one_hour_is_refused(

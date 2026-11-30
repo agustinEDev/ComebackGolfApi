@@ -9,6 +9,7 @@ import json
 import pytest
 
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
+from src.modules.user.domain.exceptions.reset_link_locked_error import ResetLinkLockedError
 from src.modules.user.domain.value_objects.password import InvalidPasswordError, Password
 from src.modules.user.infrastructure.api.v1.password_errors import _DETALLE, coded_bad_request
 from src.shared.infrastructure.api.respuesta_con_codigo import DETALLE_GENERICO
@@ -49,7 +50,11 @@ _ESPERADO = {
     ),
     "PASSWORD_INVALID": "La contraseña no es válida",
     "RESET_TOKEN_INVALID": "Token de reseteo inválido o expirado",
+    "RESET_LINK_LOCKED": "Enlace de reseteo bloqueado tras varias contraseñas ya usadas",
 }
+
+# Los del enlace, no de la contraseña
+_DEL_ENLACE = {"RESET_TOKEN_INVALID", "RESET_LINK_LOCKED"}
 
 
 @pytest.mark.parametrize(("codigo", "password"), list(_POR_REGLA.items()))
@@ -70,7 +75,7 @@ def test_the_dictionary_has_exactly_the_expected_texts():
     assert _DETALLE == _ESPERADO
 
 
-@pytest.mark.parametrize("codigo", sorted(_ESPERADO.keys() - {"RESET_TOKEN_INVALID"}))
+@pytest.mark.parametrize("codigo", sorted(_ESPERADO.keys() - _DEL_ENLACE))
 def test_password_error_answers_the_fixed_text(codigo):
     """
     Given: Un error de contraseña con un mensaje centinela
@@ -92,6 +97,30 @@ def test_reset_token_error_answers_the_fixed_text():
     }
 
 
+def test_locked_reset_link_answers_its_own_code_and_fixed_text():
+    """
+    Given: El enlace bloqueado, con un mensaje centinela
+    When: Se responde el 400
+    Then: Su propio código y el texto fijo, nunca el de la excepción
+    """
+    respuesta = coded_bad_request(ResetLinkLockedError(CENTINELA))
+
+    assert respuesta.status_code == 400
+    assert json.loads(respuesta.body) == {
+        "detail": "Enlace de reseteo bloqueado tras varias contraseñas ya usadas",
+        "error_code": "RESET_LINK_LOCKED",
+    }
+
+
+def test_locked_reset_link_is_still_an_invalid_reset_link():
+    """
+    Given: El error del enlace bloqueado
+    When: Lo recoge lo que ya trataba un enlace que no vale (la ruta, el log)
+    Then: Es un enlace que no vale, así que lo sigue tratando igual
+    """
+    assert issubclass(ResetLinkLockedError, InvalidResetTokenError)
+
+
 def test_unknown_code_gets_a_generic_text_not_the_message():
     cuerpo = json.loads(coded_bad_request(InvalidPasswordError(CENTINELA, "NUEVO")).body)
 
@@ -109,7 +138,7 @@ def _mensajes():
     return MENSAJES_DE_LA_CONTRASENA
 
 
-@pytest.mark.parametrize("codigo", sorted(_ESPERADO.keys() - {"RESET_TOKEN_INVALID"}))
+@pytest.mark.parametrize("codigo", sorted(_ESPERADO.keys() - _DEL_ENLACE))
 def test_route_text_is_the_domain_text(codigo):
     """
     Given: El texto de cada código de contraseña
@@ -122,6 +151,8 @@ def test_route_text_is_the_domain_text(codigo):
 def test_reset_token_route_text_is_the_domain_text():
     assert _DETALLE["RESET_TOKEN_INVALID"] == InvalidResetTokenError.MENSAJE
     assert str(InvalidResetTokenError()) == InvalidResetTokenError.MENSAJE
+    assert _DETALLE["RESET_LINK_LOCKED"] == ResetLinkLockedError.MENSAJE
+    assert str(ResetLinkLockedError()) == ResetLinkLockedError.MENSAJE
 
 
 @pytest.mark.parametrize(("codigo", "password"), list(_POR_REGLA.items()))

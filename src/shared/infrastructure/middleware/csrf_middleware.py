@@ -27,8 +27,8 @@ from src.config.csrf_config import (
     es_ruta_exenta,
 )
 from src.shared.infrastructure.security.cookie_handler import (
-    REFRESH_COOKIE_NAME,
     read_access_token,
+    read_refresh_token,
 )
 from src.shared.infrastructure.security.jwt_handler import subject_ignoring_expiry
 
@@ -47,7 +47,7 @@ def usuarios_de_la_sesion(request: Request) -> set[str]:
     Returns:
         Vacío si no hay sesión que suplantar; uno, el de la sesión; más, incoherente.
     """
-    tokens = (read_access_token(request), request.cookies.get(REFRESH_COOKIE_NAME))
+    tokens = (read_access_token(request), read_refresh_token(request))
     return {sub for token in tokens if token and (sub := subject_ignoring_expiry(token))}
 
 

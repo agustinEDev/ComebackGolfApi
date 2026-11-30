@@ -25,13 +25,16 @@ from src.config.rate_limit import (
     get_hole_sample_rate_limit_key,
     limiter,
 )
+from src.shared.infrastructure.security.cookie_handler import nombre_de_la_cookie_de_acceso
 from src.shared.infrastructure.security.jwt_handler import create_access_token
 
 PEER = "10.1.2.3"
 
 
 def _request(token: str | None = None) -> Request:
-    headers = [(b"cookie", f"access_token={token}".encode())] if token else []
+    # El nombre del entorno: `__Host-access_token` en producción (auditoría v2, V-08)
+    nombre = nombre_de_la_cookie_de_acceso()
+    headers = [(b"cookie", f"{nombre}={token}".encode())] if token else []
     return Request(
         {
             "type": "http",

@@ -180,7 +180,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd  # 15.20, 24 nov 2026: por digest (auditoría v2, V-14); se sube a mano
         env:
           POSTGRES_USER: test_user
           POSTGRES_PASSWORD: test_password
@@ -289,7 +289,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd  # 15.20, 24 nov 2026: por digest (auditoría v2, V-14); se sube a mano
         env:
           POSTGRES_USER: test_user
           POSTGRES_PASSWORD: test_password
@@ -685,7 +685,7 @@ jobs:
     # Solo esa entrada la necesita; con image vacía GitHub no levanta el servicio
     services:
       postgres:
-        image: ${{ matrix.comprobacion == 'render' && 'postgres:15' || '' }}
+        image: ${{ matrix.comprobacion == 'render' && 'postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd' || '' }}
         env:
           POSTGRES_USER: test_user
           POSTGRES_PASSWORD: test_password

@@ -63,7 +63,8 @@ class SentryUserContextMiddleware(BaseHTTPMiddleware):
         """
         Extrae el token JWT del request.
 
-        Solo la cookie httpOnly "access_token" (2.58.0: el Bearer ya no cuenta).
+        Solo la cookie httpOnly de acceso (`__Host-access_token` en producción, ADR-056; el
+        Bearer ya no cuenta desde la 2.58.0).
 
         Args:
             request: Request de FastAPI

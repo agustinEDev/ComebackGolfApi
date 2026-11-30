@@ -22,6 +22,7 @@ from src.shared.infrastructure.http.http_context_validator import (
     get_user_agent,
 )
 from src.shared.infrastructure.logging.security_logger import get_security_logger
+from src.shared.infrastructure.security.usuario_del_acceso import usuario_del_acceso
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,9 @@ def _plantilla_de_la_ruta(scope: Scope) -> str:
 def _apunta(scope: Scope) -> None:
     request = Request(scope)
     get_security_logger().log_rate_limit_exceeded(
-        user_id=None,
+        # El de un access token válido: antes iba siempre sin usuario, y un 429 con
+        # sesión quedaba como «Anonymous» (batería del Kind, v2.83.0)
+        user_id=usuario_del_acceso(request),
         ip_address=get_trusted_client_ip(
             request, settings.TRUSTED_PROXIES, settings.TRUST_CLOUDFLARE_HEADERS
         )

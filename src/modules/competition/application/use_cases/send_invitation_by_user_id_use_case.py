@@ -10,6 +10,9 @@ from src.modules.competition.application.exceptions import InviteeNotFoundError
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
 )
+from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
+    ICupoDeCorreosDeInvitacion,
+)
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
 )
@@ -48,6 +51,7 @@ class SendInvitationByUserIdUseCase:
         email_service: IInvitationEmailService | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        cupo: ICupoDeCorreosDeInvitacion | None = None,
     ):
         self._uow = uow
         self._user_uow = user_uow
@@ -55,7 +59,7 @@ class SendInvitationByUserIdUseCase:
         self._actividad = AvisosDeActividad(actividad)
         # Lo común con invitar por correo (re-auditoría F-09)
         self._envio = EnvioDeInvitaciones(
-            uow, user_uow, email_service, self._actividad, plazo, logger
+            uow, user_uow, email_service, self._actividad, plazo, logger, cupo
         )
 
     async def execute(

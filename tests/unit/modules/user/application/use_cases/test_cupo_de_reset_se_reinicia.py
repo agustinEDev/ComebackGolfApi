@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.device_dto import RegisterDeviceResponseDTO
 from src.modules.user.application.dto.oauth_dto import GoogleLoginRequestDTO
 from src.modules.user.application.dto.user_dto import ResetPasswordRequestDTO
@@ -74,9 +75,9 @@ async def test_m2_resetting_the_password_resets_the_quota():
     correo = MagicMock()
     correo.send_password_changed_notification = AsyncMock(return_value=True)
 
-    await ResetPasswordUseCase(uow, correo, security_audit=MagicMock()).execute(
-        ResetPasswordRequestDTO(token=token, new_password=NUEVA)
-    )
+    await ResetPasswordUseCase(
+        uow, correo, security_audit=MagicMock(), rechazos=RechazosDelEnlaceEnMemoria()
+    ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
 
     assert user.password_reset_emails_in_window == 0
 

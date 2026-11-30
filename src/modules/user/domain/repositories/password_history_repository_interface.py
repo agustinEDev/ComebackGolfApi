@@ -5,6 +5,7 @@ Define el contrato para la persistencia de historial de contraseñas.
 """
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 from ..entities.password_history import PasswordHistory
 from ..value_objects.user_id import UserId
@@ -56,3 +57,18 @@ class PasswordHistoryRepositoryInterface(ABC):
             True
         """
         pass
+
+    @abstractmethod
+    async def purge_older_than(self, user_id: UserId, before: datetime, keep_recent: int) -> int:
+        """
+        Borra las entradas de esa cuenta anteriores a `before`, salvo las `keep_recent`
+        más recientes, que siguen haciendo falta para no repetir contraseña.
+
+        Args:
+            user_id: La cuenta; nunca toca el historial de otra
+            before: Las anteriores a este instante se borran
+            keep_recent: Cuántas de las más recientes se quedan aunque sean viejas
+
+        Returns:
+            Cuántas se borraron
+        """

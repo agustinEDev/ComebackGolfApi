@@ -13,16 +13,18 @@ from fastapi import status
 from fastapi.responses import JSONResponse
 
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
+from src.modules.user.domain.exceptions.reset_link_locked_error import ResetLinkLockedError
 from src.modules.user.domain.value_objects.password import (
     MENSAJES_DE_LA_CONTRASENA,
     InvalidPasswordError,
 )
 from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
 
-# Los del dominio, sin copiarlos: el de cada regla y el del token
+# Los del dominio, sin copiarlos: el de cada regla y los del enlace
 _DETALLE: dict[str, str] = {
     **MENSAJES_DE_LA_CONTRASENA,
     InvalidResetTokenError.error_code: InvalidResetTokenError.MENSAJE,
+    ResetLinkLockedError.error_code: ResetLinkLockedError.MENSAJE,
 }
 
 

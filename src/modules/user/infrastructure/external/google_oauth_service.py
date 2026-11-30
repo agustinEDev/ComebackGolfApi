@@ -62,7 +62,7 @@ class GoogleOAuthService(IGoogleOAuthService):
                     "client_id": settings.GOOGLE_CLIENT_ID,
                     "client_secret": settings.GOOGLE_CLIENT_SECRET,
                     # La del front desde el que se entra: Google exige la misma con
-                    # la que se pidió el código, y hay una por dominio (ADR-054)
+                    # la que se pidió el código, y hay una por dominio (ADR-056)
                     "redirect_uri": url_del_sitio_de_la_peticion(
                         en_lista(settings.GOOGLE_REDIRECT_URI)
                     ),

@@ -243,6 +243,18 @@ class InvitationUserRateLimitViolation(BusinessRuleViolation):
         self.limit = limit
 
 
+class InvitationEmailDailyLimitViolation(BusinessRuleViolation):
+    """Lanzada al invitar por correo a quien no tiene cuenta cuando el organizador ya
+    mandó hoy todos sus correos de invitación (auditoría v2, V-01): sin correo, esa
+    persona nunca se enteraría. Con su límite, para que la pantalla lo diga en su idioma."""
+
+    error_code = "INVITATION_EMAIL_DAILY_LIMIT"
+
+    def __init__(self, message: str, limit: int) -> None:
+        super().__init__(message)
+        self.limit = limit
+
+
 class InvitationRateLimitViolation(BusinessRuleViolation):
     """Lanzada cuando se excede el limite de invitaciones por hora para una competicion.
 

@@ -1,5 +1,5 @@
 """
-La dirección de retorno de Google, según el sitio desde el que se entra (ADR-054).
+La dirección de retorno de Google, según el sitio desde el que se entra (ADR-056).
 
 Google rechaza el canje del código si la `redirect_uri` no es la misma con la que el
 front lo pidió. Con la API servida por dos dominios hay dos fronts, cada uno con la

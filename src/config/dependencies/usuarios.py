@@ -30,6 +30,9 @@ from src.config.dependencies.comun import (
 )
 from src.config.freno_del_login import freno_del_login
 from src.config.reanudacion_del_refresco import VENTANA_CONFIGURADA
+from src.config.rechazos_del_enlace_de_recuperacion import (
+    rechazos_del_enlace_de_recuperacion,
+)
 from src.config.settings import settings
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -645,7 +648,13 @@ def get_reset_password_use_case(
     3. Crea una instancia de `ResetPasswordUseCase` con esas dependencias.
     4. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
-    return ResetPasswordUseCase(uow, email_service, security_audit=security_audit)
+    # El tope de rechazos por enlace (ADR-057): el del proceso, compartido
+    return ResetPasswordUseCase(
+        uow,
+        email_service,
+        security_audit=security_audit,
+        rechazos=rechazos_del_enlace_de_recuperacion,
+    )
 
 
 def get_validate_reset_token_use_case(uow: UserUnitOfWorkInterface = Depends(get_uow)):

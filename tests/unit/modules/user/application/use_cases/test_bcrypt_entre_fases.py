@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import (
     RegisterUserRequestDTO,
     ResetPasswordRequestDTO,
@@ -244,9 +245,12 @@ async def test_b2_4_someone_spends_the_token_during_the_bcrypt(monkeypatch):
     _entretanto(monkeypatch, reset_password_use_case, otro_lo_gasta)
 
     with pytest.raises(InvalidResetTokenError):
-        await ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()).execute(
-            ResetPasswordRequestDTO(token=token, new_password=NUEVA)
-        )
+        await ResetPasswordUseCase(
+            uow,
+            AsyncMock(),
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
 
     final = await uow.users.find_by_id(user.id)
     assert final.verify_password(OTRA)
@@ -268,9 +272,12 @@ async def test_b2_4_an_expired_or_wrong_token_costs_no_bcrypt():
         patch.object(Password, "_hash_password", wraps=Password._hash_password) as hashes,
         pytest.raises(InvalidResetTokenError),
     ):
-        await ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()).execute(
-            ResetPasswordRequestDTO(token=token, new_password=NUEVA)
-        )
+        await ResetPasswordUseCase(
+            uow,
+            AsyncMock(),
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
 
     assert hashes.call_count == 0
 
@@ -288,9 +295,12 @@ async def test_b2_6_a_weak_password_on_reset_costs_no_bcrypt():
         patch.object(Password, "_hash_password", wraps=Password._hash_password) as hashes,
         pytest.raises(ValueError),
     ):
-        await ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()).execute(
-            ResetPasswordRequestDTO(token=token, new_password=DEBIL)
-        )
+        await ResetPasswordUseCase(
+            uow,
+            AsyncMock(),
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        ).execute(ResetPasswordRequestDTO(token=token, new_password=DEBIL))
 
     assert hashes.call_count == 0
 
@@ -420,10 +430,12 @@ async def test_b2_4_a_token_spent_during_the_bcrypt_is_logged_as_a_failed_reset(
     _entretanto(monkeypatch, reset_password_use_case, otro_lo_gasta)
 
     with pytest.raises(InvalidResetTokenError):
-        await ResetPasswordUseCase(uow, AsyncMock(), security_audit=registro).execute(
-            ResetPasswordRequestDTO(token=token, new_password=NUEVA)
-        )
+        await ResetPasswordUseCase(
+            uow, AsyncMock(), security_audit=registro, rechazos=RechazosDelEnlaceEnMemoria()
+        ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
 
     llamada = registro.log_password_reset_completed.call_args
     assert llamada.kwargs["success"] is False
     assert llamada.kwargs["failure_reason"]
+    # Un doble envío no es «cambió entretanto»: el enlace ya no valía (/code-review)
+    assert llamada.kwargs["failure_reason"] != "Password changed during reset"

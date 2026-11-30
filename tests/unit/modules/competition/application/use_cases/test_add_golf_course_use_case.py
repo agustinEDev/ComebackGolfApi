@@ -435,9 +435,11 @@ class TestAddGolfCourseToCompetitionUseCase:
             golf_course_id=str(pending_course.id.value),
         )
 
-        # Act & Assert
-        with pytest.raises(GolfCourseNotApprovedError):
+        # Act & Assert: sin el nombre ni el estado del campo (auditoría v2, SB-03)
+        with pytest.raises(GolfCourseNotApprovedError) as fallo:
             await use_case.execute(request_dto, creator_id)
+        assert "Pending Course" not in str(fallo.value)
+        assert "PENDING" not in str(fallo.value)
 
     async def test_should_fail_when_country_mismatch(
         self,

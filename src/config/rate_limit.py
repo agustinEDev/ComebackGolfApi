@@ -43,14 +43,13 @@ from src.config.settings import settings
 from src.modules.user.domain.value_objects.email import Email, InvalidEmailError
 from src.shared.infrastructure.http.http_context_validator import cloudflare_client_ip
 from src.shared.infrastructure.security.cookie_handler import (
-    get_refresh_cookie_name,
-    read_access_token,
+    read_refresh_token,
 )
 from src.shared.infrastructure.security.jwt_handler import (
     expired_refresh_subject,
-    verify_access_token,
     verify_refresh_token,
 )
+from src.shared.infrastructure.security.usuario_del_acceso import usuario_del_acceso
 
 # Topes de las rutas anónimas: por red, que en producción es toda la app
 # Techo de intentos por red, de cualquier correo: protege la CPU (cada login que pasa
@@ -63,10 +62,11 @@ REGISTER_LIMIT = "30/hour"
 EMAIL_SENDING_LIMIT = "30/hour"  # forgot-password y resend-verification
 RESET_PASSWORD_LIMIT = "20/hour"  # nosec B105 - a rate limit, not a password
 VALIDATE_RESET_TOKEN_LIMIT = "30/hour"  # nosec B105 - a rate limit, not a token
-# Por red y DÍA (auditoría OWASP, 6 nov 2026; antes 10 por hora): una red sola llena
-# como mucho la mitad del tope de 20 al día de la app. 10 y no menos: como los demás,
-# dimensionado para un club entero, o para todos si falla la IP real (una sola red)
-CONTACT_LIMIT = "10/day"
+# Por red y DÍA (auditoría OWASP, 6 nov 2026; antes 10 por hora). Con 10, dos redes
+# agotaban el tope de 20 al día de toda la app (auditoría v2, V-06): con 3 hacen falta
+# 7 (29 nov 2026). Contrapartida: si fallara la IP real de
+# Cloudflare y todos llegaran por la misma red, el formulario admitiría 3 al día en total
+CONTACT_LIMIT = "3/day"
 
 # Credenciales EQUIVOCADAS de la documentación (/docs, /redoc y /openapi.json), por
 # red (F-11 y /code-review, 9 nov 2026): probar contraseñas deja de ser gratis. Las
@@ -170,9 +170,7 @@ def get_rate_limit_key(request: Request) -> str:
     get_current_user. Sin verificar, cualquiera podría rotar el `sub` en cada
     petición y tener un contador nuevo cada vez.
     """
-    token = read_access_token(request)
-    payload = verify_access_token(token) if token else None
-    user_id = payload.get("sub") if payload else None
+    user_id = usuario_del_acceso(request)
     if user_id:
         return f"{_USER_PREFIX}{user_id}"
     return get_client_identifier(request)
@@ -195,7 +193,7 @@ def refresh_token_rate_limit_key(request: Request) -> str:
     torneo grande se quedaría sin poder refrescar (BE #467). El refresh se
     verifica entero (firma, caducidad y tipo): uno inventado no elige contador.
     """
-    token = request.cookies.get(get_refresh_cookie_name())
+    token = read_refresh_token(request)
     payload = verify_refresh_token(token) if token else None
     user_id = payload.get("sub") if payload else None
     if token and not user_id:

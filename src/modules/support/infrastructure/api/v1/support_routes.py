@@ -50,7 +50,7 @@ router = APIRouter()
     status_code=status.HTTP_200_OK,
     summary="Submit contact form",
     description=(
-        "Emails a contact form message to the app's mailbox. Rate limited to 10 per day "
+        "Emails a contact form message to the app's mailbox. Rate limited to 3 per day "
         "per network (a failed send counts too) and 20 per day app-wide "
         "(429 CONTACT_QUOTA_EXCEEDED)."
     ),
@@ -64,7 +64,7 @@ async def submit_contact_form(
     """
     Endpoint público para enviar formulario de contacto.
 
-    No requiere autenticación. Rate limited a 10 al día por red (un envío fallido también cuenta).
+    No requiere autenticación. Rate limited a 3 al día por red (un envío fallido también cuenta).
     """
     try:
         return await use_case.execute(contact_request)

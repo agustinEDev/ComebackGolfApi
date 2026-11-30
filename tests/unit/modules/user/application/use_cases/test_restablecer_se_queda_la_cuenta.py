@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config.rechazos_del_enlace_de_recuperacion import RechazosDelEnlaceEnMemoria
 from src.modules.user.application.dto.user_dto import ResetPasswordRequestDTO
 from src.modules.user.application.use_cases.reset_password_use_case import (
     ResetPasswordUseCase,
@@ -85,7 +86,12 @@ async def _escena(verificada: bool, con_google: bool = True):
         uow,
         cuenta,
         dispositivo,
-        ResetPasswordUseCase(uow, AsyncMock(), security_audit=SecurityAuditLogger()),
+        ResetPasswordUseCase(
+            uow,
+            AsyncMock(),
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        ),
         token,
     )
 

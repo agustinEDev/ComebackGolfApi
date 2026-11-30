@@ -135,7 +135,7 @@ from src.shared.infrastructure.security.cookie_handler import (
     delete_csrf_cookie,
     delete_refresh_token_cookie,
     get_device_id_cookie_name,
-    get_refresh_cookie_name,
+    read_refresh_token,
     set_auth_cookie,
     set_csrf_cookie,
     set_refresh_token_cookie,
@@ -427,7 +427,7 @@ async def logout_user(
     logout_request.user_agent = get_user_agent(request)
     # Solo se cierra la sesión de este dispositivo (BE #376): su token de
     # refresco sale de su cookie httpOnly, nunca de lo que mande el cliente
-    logout_request.refresh_token = request.cookies.get(get_refresh_cookie_name())
+    logout_request.refresh_token = read_refresh_token(request)
     # Y su acceso, al momento: el dispositivo es el del token, ya comprobado; nunca
     # el que mande el cliente (auditoría de la fase 6, B-05)
     logout_request.device_id = getattr(request.state, "dispositivo_actual", None)
@@ -588,8 +588,8 @@ async def refresh_access_token(
         cookie, o SESSION_REPLACED, que la conserva
     """
     # Leer refresh token desde cookie httpOnly
-    refresh_cookie_name = get_refresh_cookie_name()
-    refresh_token_jwt = request.cookies.get(refresh_cookie_name)
+    # La nueva o, en producción y una vez, la vieja del dominio padre (auditoría v2, V-08)
+    refresh_token_jwt = read_refresh_token(request)
 
     if not refresh_token_jwt:
         return _refresco_rechazado(RefreshRejection.REFRESH_TOKEN_MISSING)
@@ -946,8 +946,11 @@ async def forgot_password(
     6. Usuario debe hacer login nuevamente
 
     Errors:
-    - 400: Token inválido/expirado
-    - 400: Password no cumple política
+    - 400 `RESET_TOKEN_INVALID`: token inválido, expirado o ya usado
+    - 400 `PASSWORD_*`: la contraseña no cumple la política (`PASSWORD_REUSED`: es una
+      de las 5 últimas)
+    - 400 `RESET_LINK_LOCKED`: tercer `PASSWORD_REUSED` con el mismo enlace; el enlace
+      se gasta y hay que pedir otro (ADR-057)
     - 429: Rate limit excedido
     """,
     tags=["Authentication"],
