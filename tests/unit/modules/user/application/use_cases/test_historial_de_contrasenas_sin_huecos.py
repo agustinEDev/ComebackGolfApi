@@ -56,6 +56,7 @@ from src.modules.user.application.use_cases.update_security_use_case import (
 from src.modules.user.domain.entities.password_history import CONTRASENAS_QUE_NO_SE_REPITEN
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
+from src.modules.user.domain.exceptions.reset_link_locked_error import ResetLinkLockedError
 from src.modules.user.domain.value_objects.password import InvalidPasswordError, Password
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
@@ -153,12 +154,13 @@ async def _rechazada(uow, token: str, rechazos) -> None:
 
 
 async def _tres_rechazos(uow, token: str, rechazos) -> None:
-    """Dos «ya usada» y el tercero ya como enlace que no vale: el cliente sabe que
-    tiene que pedir otro (/code-review)."""
+    """Dos «ya usada» y el tercero, el enlace bloqueado con su propio código: el
+    cliente sabe que tiene que pedir otro y por qué (/code-review, A2)."""
     for _ in range(2):
         await _rechazada(uow, token, rechazos)
-    with pytest.raises(InvalidResetTokenError):
+    with pytest.raises(ResetLinkLockedError) as error:
         await _recupera(uow, token, A, rechazos)
+    assert error.value.error_code == "RESET_LINK_LOCKED"
 
 
 async def _historial(uow, user: User) -> list:
@@ -284,8 +286,10 @@ async def test_h10_al_tercer_rechazo_el_enlace_se_gasta():
     rechazos = RechazosDelEnlaceEnMemoria()
     await _tres_rechazos(uow, token, rechazos)
 
-    with pytest.raises(InvalidResetTokenError):
+    # Ya gastado: un enlace que no vale, sin el código del bloqueo (A4)
+    with pytest.raises(InvalidResetTokenError) as error:
         await _recupera(uow, token, B, rechazos)
+    assert error.value.error_code == "RESET_TOKEN_INVALID"
 
     async with uow:
         guardado = await uow.users.find_by_id(user.id)
@@ -340,8 +344,10 @@ async def test_h13_si_la_contrasena_cambia_mientras_se_comprueba_el_enlace_se_ga
     # El hash de la nueva es el último bcrypt antes del bloqueo
     monkeypatch.setattr(reset_password_use_case, "run_bcrypt", y_entretanto_un_cambio_de_seguridad)
 
-    with pytest.raises(InvalidResetTokenError):
+    with pytest.raises(InvalidResetTokenError) as error:
         await _recupera(uow, token, B)
+    # Otro motivo: el código de siempre, no el del bloqueo (A5)
+    assert error.value.error_code == "RESET_TOKEN_INVALID"
 
     async with uow:
         guardado = await uow.users.find_by_id(user.id)
@@ -401,12 +407,15 @@ async def test_h16_si_la_base_falla_al_gastar_el_enlace_la_respuesta_y_el_log_no
     clave = await _clave(uow, user)
     monkeypatch.setattr(uow.users, "find_by_id_for_update", la_base_falla)
 
-    with pytest.raises(InvalidResetTokenError):
+    with pytest.raises(ResetLinkLockedError):
         await ResetPasswordUseCase(
             uow, AsyncMock(), security_audit=registro, rechazos=rechazos
         ).execute(ResetPasswordRequestDTO(token=token, new_password=A))
 
-    assert registro.log_password_reset_completed.call_args.kwargs["success"] is False
+    llamada = registro.log_password_reset_completed.call_args.kwargs
+    assert llamada["success"] is False
+    # El log dice por qué, con su propio motivo (A6)
+    assert llamada["failure_reason"] == ResetLinkLockedError.MENSAJE
     # Y el tope sigue cerrado en memoria aunque el enlace no se pudiera gastar
     assert rechazos.reserva(clave) is False
 
@@ -442,7 +451,8 @@ async def test_h18_con_tres_intentos_en_curso_el_cuarto_no_compara_y_gasta_el_en
         assert rechazos.reserva(clave)
     llamadas = _cuenta_los_bcrypt(monkeypatch)
 
-    with pytest.raises(InvalidResetTokenError):
+    # Sin plaza: la misma causa que el tercer rechazo, el mismo código (A3)
+    with pytest.raises(ResetLinkLockedError):
         await _recupera(uow, token, B, rechazos)
 
     assert llamadas == []
