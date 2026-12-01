@@ -4,14 +4,12 @@ OAuth DTOs - Application Layer
 DTOs para los endpoints de Google OAuth (login, link, unlink).
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from pydantic.json_schema import SkipJsonSchema
 
 from .user_dto import UserResponseDTO
 
-# PKCE (FE-02, fase 3 del plan a 9, 10 nov 2026): el verifier es OPCIONAL en esta
-# release porque el front de hoy no lo manda; sin él, el canje es el de siempre. En
-# la release 3 pasa a OBLIGATORIO (quitar el default y exigirlo en el canje)
+# PKCE (FE-02, fase 3 del plan a 9): el verifier es obligatorio desde la 2.58.0
 
 
 class GoogleLoginRequestDTO(BaseModel):
@@ -28,6 +26,14 @@ class GoogleLoginRequestDTO(BaseModel):
         description=(
             "PKCE (RFC 7636): el verifier del code_challenge con el que se pidió el "
             "código. Obligatorio desde la 2.58.0."
+        ),
+    )
+    from_app: StrictBool = Field(
+        default=False,
+        description=(
+            "El código se pidió desde la app de las tiendas, con su dirección de retorno "
+            "(`/auth/google/app-callback`, ADR-058). Solo un booleano: la dirección la "
+            "pone el servidor."
         ),
     )
     # Campos inyectados por la ruta (no vienen del body)
@@ -98,6 +104,14 @@ class LinkGoogleAccountRequestDTO(BaseModel):
         description=(
             "PKCE (RFC 7636): el verifier del code_challenge con el que se pidió el "
             "código. Obligatorio desde la 2.58.0."
+        ),
+    )
+    from_app: StrictBool = Field(
+        default=False,
+        description=(
+            "El código se pidió desde la app de las tiendas, con su dirección de retorno "
+            "(`/auth/google/app-callback`, ADR-058). Solo un booleano: la dirección la "
+            "pone el servidor."
         ),
     )
     # Para el log de seguridad (#750 punto 3): la ruta los pone siempre desde la
