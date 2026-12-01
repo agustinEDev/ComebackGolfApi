@@ -17,9 +17,15 @@ from src.config.dependencies import (
     get_mark_feed_as_seen_use_case,
     get_player_activity_use_case,
     get_player_profile_use_case,
+    get_report_player_use_case,
 )
-from src.config.rate_limit import limiter
+from src.config.rate_limit import PLAYER_REPORT_LIMIT, limiter
 from src.modules.social.application.dto.head_to_head_dto import GamesTogetherPageDTO
+from src.modules.social.application.dto.player_report_dto import (
+    ReportPlayerBodyDTO,
+    ReportPlayerRequestDTO,
+    ReportPlayerResponseDTO,
+)
 from src.modules.social.application.dto.profile_dto import (
     FeedResponseDTO,
     FeedUnseenCountResponseDTO,
@@ -27,6 +33,8 @@ from src.modules.social.application.dto.profile_dto import (
 )
 from src.modules.social.application.exceptions import (
     ProfileNotVisibleError,
+    ReportedPlayerNotFoundError,
+    ReportLimitReachedError,
 )
 from src.modules.social.application.use_cases.get_feed_unseen_count_use_case import (
     GetFeedUnseenCountUseCase,
@@ -48,7 +56,12 @@ from src.modules.social.application.use_cases.get_player_profile_use_case import
 from src.modules.social.application.use_cases.mark_feed_as_seen_use_case import (
     MarkFeedAsSeenUseCase,
 )
+from src.modules.social.application.use_cases.report_player_use_case import (
+    ReportPlayerUseCase,
+)
+from src.modules.social.domain.entities.player_report import CannotReportYourselfError
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -185,3 +198,56 @@ async def mark_feed_as_seen(
     use_case: MarkFeedAsSeenUseCase = Depends(get_mark_feed_as_seen_use_case),
 ):
     await use_case.execute(str(current_user.id))
+
+
+# ============================================================================
+# DENUNCIAR A UN JUGADOR (1 dic 2026, ADR-059)
+# ============================================================================
+
+_TEXTOS_DE_LA_DENUNCIA = {
+    CannotReportYourselfError.error_code: "You cannot report yourself.",
+    ReportedPlayerNotFoundError.error_code: "User not found.",
+    ReportLimitReachedError.error_code: (
+        "You have sent too many reports today. Please try again tomorrow."
+    ),
+}
+
+
+@router.post(
+    "/users/{user_id}/report",
+    response_model=ReportPlayerResponseDTO,
+    status_code=status.HTTP_201_CREATED,
+    summary="Report a player",
+    description=(
+        "Reports another player to the app's mailbox (plain text). The reported player "
+        "is not told anything. 400 CANNOT_REPORT_YOURSELF; 404 USER_NOT_FOUND; 422 invalid "
+        "reason or details over 500 characters; 429 REPORT_LIMIT_REACHED after 10 reports "
+        "in 24 hours. Reporting the same player again within 24 hours is stored without "
+        "a second notice. Rate limited to 20 per hour per user."
+    ),
+)
+@limiter.limit(PLAYER_REPORT_LIMIT)
+async def report_player(
+    request: Request,  # noqa: ARG001 - Required by SlowAPI for rate limiting
+    user_id: UUID,
+    datos: ReportPlayerBodyDTO,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: ReportPlayerUseCase = Depends(get_report_player_use_case),
+):
+    """Guarda la denuncia y avisa al buzón de la app."""
+    try:
+        return await use_case.execute(
+            ReportPlayerRequestDTO(
+                reporter_id=str(current_user.id),
+                reported_id=str(user_id),
+                reason=datos.reason,
+                details=datos.details,
+            )
+        )
+    except CannotReportYourselfError:
+        estado, codigo = status.HTTP_400_BAD_REQUEST, CannotReportYourselfError.error_code
+    except ReportedPlayerNotFoundError:
+        estado, codigo = status.HTTP_404_NOT_FOUND, ReportedPlayerNotFoundError.error_code
+    except ReportLimitReachedError:
+        estado, codigo = status.HTTP_429_TOO_MANY_REQUESTS, ReportLimitReachedError.error_code
+    return respuesta_con_codigo(estado, _TEXTOS_DE_LA_DENUNCIA, codigo)

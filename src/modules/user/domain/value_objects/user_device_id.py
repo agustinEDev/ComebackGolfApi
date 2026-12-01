@@ -21,7 +21,9 @@ import uuid
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True)
+# Ordenable por su valor, como UserId: SQLAlchemy ordena por clave primaria las filas
+# que guarda de una vez, y revocar varios dispositivos de una cuenta daba un 500
+@dataclass(frozen=True, order=True)
 class UserDeviceId:
     """
     Value Object que representa el identificador único de un dispositivo.

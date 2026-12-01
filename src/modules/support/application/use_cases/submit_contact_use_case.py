@@ -6,8 +6,6 @@ una issue en un repositorio público de GitHub, con el nombre y el correo a la v
 """
 
 import logging
-import re
-import unicodedata
 
 from src.modules.support.application.dto.contact_dto import (
     ContactRequestDTO,
@@ -16,6 +14,7 @@ from src.modules.support.application.dto.contact_dto import (
 from src.modules.support.application.ports.contact_mailer import IContactMailer
 from src.modules.support.application.ports.cupo_de_contacto_port import ICupoDeContacto
 from src.modules.support.domain.value_objects.contact_category import ContactCategory
+from src.shared.domain.services.texto_plano import cuerpo_sin_control, en_una_linea
 
 logger = logging.getLogger(__name__)
 
@@ -26,10 +25,6 @@ NOMBRE_DE_LA_CATEGORIA = {
     ContactCategory.QUESTION: "Pregunta",
     ContactCategory.OTHER: "Otro",
 }
-# Saltos de línea y demás caracteres de control: fuera de una línea (asunto, nombre)
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
-# En el cuerpo se conservan los saltos de línea y los tabuladores
-_CONTROL_EN_EL_CUERPO = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class ContactQuotaExceededError(Exception):
@@ -38,14 +33,6 @@ class ContactQuotaExceededError(Exception):
 
 class ContactDeliveryError(Exception):
     """El proveedor de correo no aceptó el mensaje."""
-
-
-def _en_una_linea(texto: str, si_queda_vacio: str) -> str:
-    """Sin saltos, caracteres de control ni invisibles (Cc, Cf: los que dan la vuelta
-    al texto o no se ven), y sin espacios dobles. Si no queda nada, `si_queda_vacio`."""
-    sin_control = _CONTROL.sub(" ", texto)
-    visible = "".join(c for c in sin_control if unicodedata.category(c) not in ("Cc", "Cf"))
-    return " ".join(visible.split()) or si_queda_vacio
 
 
 class SubmitContactUseCase:
@@ -69,18 +56,18 @@ class SubmitContactUseCase:
             raise ContactQuotaExceededError()
 
         categoria = NOMBRE_DE_LA_CATEGORIA[request.category]
-        nombre = _en_una_linea(request.name, "(sin nombre)")
+        nombre = en_una_linea(request.name, "(sin nombre)")
         texto = (
             f"Nombre: {nombre}\n"
             f"Correo: {request.email}\n"
             # «Responder» va a esta dirección, y nadie la ha comprobado
             "(sin verificar: lo escribió quien envía el formulario)\n"
             f"Categoría: {categoria}\n\n"
-            f"{_CONTROL_EN_EL_CUERPO.sub('', request.message)}\n"
+            f"{cuerpo_sin_control(request.message)}\n"
         )
         try:
             enviado = await self._mailer.send(
-                subject=f"[Contacto · {categoria}] {_en_una_linea(request.subject, '(sin asunto)')}",
+                subject=f"[Contacto · {categoria}] {en_una_linea(request.subject, '(sin asunto)')}",
                 text=texto,
                 reply_to=str(request.email),
             )

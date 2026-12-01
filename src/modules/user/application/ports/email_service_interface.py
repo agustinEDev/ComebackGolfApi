@@ -197,3 +197,30 @@ class IEmailService(Protocol):
         Returns:
             True si se envió correctamente
         """
+
+    async def send_account_deletion_code(self, to_email: str, user_name: str, code: str) -> bool:
+        """
+        Manda el código de 6 cifras que confirma el borrado de una cuenta sin contraseña
+        (1 dic 2026). Vale 15 minutos.
+
+        Returns:
+            True si se envió correctamente
+        """
+
+    async def send_account_deleted_notice(self, to_email: str, user_name: str) -> bool:
+        """
+        Confirma al dueño que su cuenta se ha borrado (1 dic 2026).
+
+        Returns:
+            True si se envió correctamente
+        """
+
+    async def send_account_deactivated_notice(self, to_email: str, user_name: str) -> bool:
+        """
+        Avisa al dueño de que su cuenta queda desactivada, porque tenía actividad de la
+        que dependen otros, y de que el resto de sus datos se suprimen en el plazo de la
+        política de privacidad (1 dic 2026).
+
+        Returns:
+            True si se envió correctamente
+        """

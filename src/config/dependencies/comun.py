@@ -116,12 +116,14 @@ from src.modules.social.infrastructure.adapters.quick_match_activity_adapter imp
 from src.modules.social.infrastructure.persistence.sqlalchemy.social_unit_of_work import (
     SQLAlchemySocialUnitOfWork,
 )
+from src.modules.support.infrastructure.services.contact_mailer import ContactMailer
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.ports.image_processor_interface import IImageProcessor
+from src.modules.user.application.services.actividad_de_la_cuenta import ActividadDeLaCuenta
 from src.modules.user.application.services.datos_del_acceso import CLAIM_DEL_DISPOSITIVO
 from src.modules.user.application.use_cases.get_current_user_use_case import (
     GetCurrentUserUseCase,
@@ -477,6 +479,15 @@ def get_eventos_de_amigos(
     return EventosDeAmigosAdapter(social_uow, user_uow)
 
 
+def get_buzon_de_la_app() -> ContactMailer:
+    """
+    El buzón de la app (CONTACT_EMAIL), en texto plano: el mismo adaptador que el
+    formulario de contacto. Lo usan los avisos del borrado de la propia cuenta y las
+    denuncias de jugadores (1 dic 2026); cada módulo lo recibe por su propio puerto.
+    """
+    return ContactMailer()
+
+
 def get_social_email_service() -> ISocialEmailService:
     """Proveedor del servicio de email para el modulo Social (amistades)."""
     return EmailService()
@@ -494,6 +505,15 @@ def get_quick_match_uow(
     3. Devuelve la instancia, cumpliendo con la interfaz `QuickMatchUnitOfWorkInterface`.
     """
     return SQLAlchemyQuickMatchUnitOfWork(session)
+
+
+def get_actividad_de_la_cuenta(
+    competition_uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+) -> ActividadDeLaCuenta:
+    """Lo que impide borrar del todo una cuenta: la regla del borrado propio (1 dic 2026)."""
+    return ActividadDeLaCuenta(competition_uow, quick_match_uow, golf_course_uow)
 
 
 def get_get_player_stats_use_case(

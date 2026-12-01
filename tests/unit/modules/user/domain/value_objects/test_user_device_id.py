@@ -201,3 +201,26 @@ class TestUserDeviceIdStringRepresentation:
         # Assert
         assert "UserDeviceId" in repr_str
         assert str(device_id.value) in repr_str
+
+
+class TestUserDeviceIdOrdenable:
+    """
+    Se puede ordenar por su valor (1 dic 2026), como UserId.
+
+    SQLAlchemy ordena por clave primaria las filas que guarda de una vez: revocar
+    las sesiones de una cuenta con VARIOS dispositivos abiertos fallaba con un 500
+    («Could not sort objects by primary key»), al desactivarla desde el panel o al
+    darse de baja con actividad. Lo encontró la batería del Kind.
+    """
+
+    def test_ordenar_varios_dispositivos_por_su_valor_funciona(self):
+        """
+        Given: Tres identificadores de dispositivo
+        When: Se ordenan
+        Then: Quedan en el orden de sus UUID
+        """
+        a = UserDeviceId.from_string("00000000-0000-4000-8000-000000000003")
+        b = UserDeviceId.from_string("00000000-0000-4000-8000-000000000001")
+        c = UserDeviceId.from_string("00000000-0000-4000-8000-000000000002")
+
+        assert sorted([a, b, c]) == [b, c, a]

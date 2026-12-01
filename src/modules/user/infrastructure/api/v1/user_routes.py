@@ -2,6 +2,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
@@ -11,18 +12,23 @@ from src.config.dependencies import (
     get_competition_uow,
     get_confirm_email_change_use_case,
     get_current_user,
+    get_delete_own_account_use_case,
     get_find_user_use_case,
     get_get_player_stats_use_case,
     get_get_recent_matches_use_case,
+    get_request_account_deletion_code_use_case,
     get_search_users_use_case,
     get_update_profile_use_case,
     get_update_security_use_case,
 )
 from src.config.rate_limit import (
+    ACCOUNT_DELETION_LIMIT,
+    DELETION_CODE_LIMIT,
     NEW_EMAIL_REQUESTS_LIMIT,
     USER_SEARCH_BY_EMAIL_LIMIT,
     cabe,
     clave_de_usuario,
+    limiter,
 )
 from src.config.settings import settings
 from src.config.terms_guard import TERMS_EXEMPT_ROUTES
@@ -31,6 +37,13 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.user.application.dto.account_deletion_dto import (
+    DeleteOwnAccountBodyDTO,
+    DeleteOwnAccountRequestDTO,
+    DeleteOwnAccountResponseDTO,
+    RequestDeletionCodeRequestDTO,
+    RequestDeletionCodeResponseDTO,
+)
 from src.modules.user.application.dto.player_stats_dto import (
     PlayerStatsResponseDTO,
     RecentMatchesResponseDTO,
@@ -56,12 +69,19 @@ from src.modules.user.application.use_cases.cancel_email_change_use_case import 
 from src.modules.user.application.use_cases.confirm_email_change_use_case import (
     ConfirmEmailChangeUseCase,
 )
+from src.modules.user.application.use_cases.delete_own_account_use_case import (
+    DeleteOwnAccountUseCase,
+)
 from src.modules.user.application.use_cases.find_user_use_case import FindUserUseCase
 from src.modules.user.application.use_cases.get_player_stats_use_case import (
     GetPlayerStatsUseCase,
 )
 from src.modules.user.application.use_cases.get_recent_matches_use_case import (
     GetRecentMatchesUseCase,
+)
+from src.modules.user.application.use_cases.request_account_deletion_code_use_case import (
+    DeletionCodeNotSentError,
+    RequestAccountDeletionCodeUseCase,
 )
 from src.modules.user.application.use_cases.search_users_use_case import SearchUsersUseCase
 from src.modules.user.application.use_cases.update_profile_use_case import (
@@ -75,9 +95,13 @@ from src.modules.user.domain.errors.user_errors import (
     InvalidCredentialsError,
 )
 from src.modules.user.domain.exceptions import (
+    AccountHasPasswordError,
+    AdminCannotDeleteOwnAccountError,
+    ConfirmationMethodMismatchError,
     EmailChangeEmailInUseError,
     EmailChangeExpiredError,
     EmailChangeInvalidError,
+    InvalidDeletionCodeError,
 )
 from src.modules.user.domain.value_objects.password import InvalidPasswordError
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -104,6 +128,9 @@ from src.shared.infrastructure.http.http_context_validator import (
     get_user_agent,
 )
 from src.shared.infrastructure.security.cookie_handler import (
+    delete_auth_cookie,
+    delete_csrf_cookie,
+    delete_refresh_token_cookie,
     set_auth_cookie,
     set_csrf_cookie,
     set_refresh_token_cookie,
@@ -666,3 +693,140 @@ async def get_my_recent_matches(
     siguen apareciendo en el historial de los demás participantes.
     """
     return await use_case.execute(UserId(str(current_user.id)), limit=limit)
+
+
+# ============================================================================
+# BORRAR LA PROPIA CUENTA (1 dic 2026, ADR-059)
+# ============================================================================
+
+# Los textos fijos de cada código (BE #562): la app traduce por el código
+_TEXTOS_DEL_BORRADO = {
+    AdminCannotDeleteOwnAccountError.error_code: (
+        "An administrator cannot delete their own account."
+    ),
+    AccountHasPasswordError.error_code: "This account confirms the deletion with its password.",
+    ConfirmationMethodMismatchError.error_code: (
+        "Confirm with your password if the account has one, or with the emailed code if not."
+    ),
+    InvalidDeletionCodeError.error_code: "The code is wrong, expired or no longer valid.",
+    DeletionCodeNotSentError.error_code: "We could not send the code. Please try again later.",
+}
+
+_ERRORES_DEL_BORRADO: dict[type[Exception], int] = {
+    AdminCannotDeleteOwnAccountError: status.HTTP_403_FORBIDDEN,
+    AccountHasPasswordError: status.HTTP_400_BAD_REQUEST,
+    ConfirmationMethodMismatchError: status.HTTP_400_BAD_REQUEST,
+    InvalidDeletionCodeError: status.HTTP_400_BAD_REQUEST,
+    DeletionCodeNotSentError: status.HTTP_502_BAD_GATEWAY,
+}
+
+
+def _rechazo_del_borrado(error: Exception) -> JSONResponse:
+    """El rechazo con su código HTTP, su `error_code` y su texto fijo."""
+    codigo = getattr(error, "error_code", None)
+    return respuesta_con_codigo(_ERRORES_DEL_BORRADO[type(error)], _TEXTOS_DEL_BORRADO, codigo)
+
+
+@router.post(
+    "/me/deletion-code",
+    response_model=RequestDeletionCodeResponseDTO,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Pedir el código para borrar una cuenta sin contraseña",
+    description=(
+        "Solo para cuentas sin contraseña (solo Google): manda al correo de la cuenta un "
+        "código de 6 cifras que vale 15 minutos y se anula al quinto fallo. Pedir otro "
+        "anula el anterior. Límite: 3 por hora y usuario."
+    ),
+    responses={
+        400: {"description": "`error_code` ACCOUNT_HAS_PASSWORD: se confirma con la contraseña."},
+        403: {"description": "`error_code` ADMIN_CANNOT_DELETE_OWN_ACCOUNT (o falla el CSRF)."},
+        429: {"description": "Demasiadas peticiones."},
+        502: {"description": "`error_code` DELETION_CODE_NOT_SENT: el correo no salió."},
+    },
+    tags=["Users"],
+)
+@limiter.limit(DELETION_CODE_LIMIT)
+async def request_account_deletion_code(
+    request: Request,  # noqa: ARG001 - Required by SlowAPI for rate limiting
+    use_case: RequestAccountDeletionCodeUseCase = Depends(
+        get_request_account_deletion_code_use_case
+    ),
+    current_user: UserResponseDTO = Depends(get_current_user),
+):
+    """Manda el código de borrado a la cuenta con sesión, si no tiene contraseña."""
+    try:
+        return await use_case.execute(RequestDeletionCodeRequestDTO(user_id=str(current_user.id)))
+    except (
+        AdminCannotDeleteOwnAccountError,
+        AccountHasPasswordError,
+        DeletionCodeNotSentError,
+    ) as error:
+        return _rechazo_del_borrado(error)
+
+
+@router.post(
+    "/me/delete",
+    response_model=DeleteOwnAccountResponseDTO,
+    status_code=status.HTTP_200_OK,
+    summary="Borrar la propia cuenta",
+    description=(
+        "Confirma con `password` (cuentas con contraseña) o con `code` (sin contraseña, "
+        "el de POST /users/me/deletion-code), exactamente uno (422 si no). Sin actividad "
+        "de la que dependan otros, la cuenta se borra (`deleted`); con ella, queda "
+        "desactivada y sin sesiones (`deactivated`) y el resto de sus datos se suprime en "
+        "el plazo de la política de privacidad. En los dos casos se borran las cookies de "
+        "sesión. Límite: 5 cada 15 minutos y usuario, y cuenta en el de seguridad (10 por "
+        "hora, compartido con PATCH /users/security)."
+    ),
+    responses={
+        400: {"description": "`error_code` INVALID_DELETION_CODE o CONFIRMATION_METHOD_MISMATCH."},
+        401: {
+            "description": "`error_code` CURRENT_PASSWORD_INCORRECT. Sin código: la sesión no "
+            "es válida."
+        },
+        403: {"description": "`error_code` ADMIN_CANNOT_DELETE_OWN_ACCOUNT (o falla el CSRF)."},
+        429: {"description": "Demasiadas peticiones; `error_code` TOO_MANY_SECURITY_CHANGES."},
+    },
+    tags=["Users"],
+)
+@limiter.limit(ACCOUNT_DELETION_LIMIT)
+async def delete_own_account(
+    request: Request,
+    datos: DeleteOwnAccountBodyDTO,
+    response: Response,
+    use_case: DeleteOwnAccountUseCase = Depends(get_delete_own_account_use_case),
+    current_user: UserResponseDTO = Depends(get_current_user),
+):
+    """Borra (o desactiva) la cuenta con sesión y la deja sin cookies."""
+    # Antes de mirar nada: cada intento prueba una contraseña o un código (BE #753)
+    if not cabe_otro_cambio(str(current_user.id)):
+        return demasiados(DEMASIADOS_CAMBIOS)
+    try:
+        resultado = await use_case.execute(
+            DeleteOwnAccountRequestDTO(
+                user_id=str(current_user.id),
+                password=datos.password,
+                code=datos.code,
+                ip_address=get_trusted_client_ip(
+                    request, settings.TRUSTED_PROXIES, settings.TRUST_CLOUDFLARE_HEADERS
+                ),
+                user_agent=get_user_agent(request),
+            )
+        )
+    except InvalidCredentialsError:
+        return respuesta_con_codigo(
+            status.HTTP_401_UNAUTHORIZED, TEXTOS_DE_CUENTA, CURRENT_PASSWORD_INCORRECT
+        )
+    except (
+        AdminCannotDeleteOwnAccountError,
+        ConfirmationMethodMismatchError,
+        InvalidDeletionCodeError,
+    ) as error:
+        return _rechazo_del_borrado(error)
+
+    # Sin cuenta (o desactivada) no hay sesión que guardar: fuera las tres cookies. La
+    # del dispositivo se queda, como al cerrar sesión (BE #737)
+    delete_auth_cookie(response)
+    delete_refresh_token_cookie(response)
+    delete_csrf_cookie(response)
+    return resultado

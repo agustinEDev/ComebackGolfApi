@@ -120,6 +120,9 @@ async def _todos_los_correos(servicio, guarda=None):
         "google": servicio.send_google_account_notice("a@b.com", "Ana", True),
         "intento_de_registro": servicio.send_register_attempt_notice("a@b.com", "Ana"),
         "cuenta_asegurada": servicio.send_account_secured_notice("a@b.com", "Ana", "google"),
+        "codigo_de_borrado": servicio.send_account_deletion_code("a@b.com", "Ana", "042137"),
+        "cuenta_borrada": servicio.send_account_deleted_notice("a@b.com", "Ana"),
+        "cuenta_desactivada": servicio.send_account_deactivated_notice("a@b.com", "Ana"),
         "correo_cambiado": servicio.send_email_changed_notice("a@b.com", "Ana", "n@b.com"),
         "nuevo_inicio": servicio.send_new_login_notification(
             "a@b.com", "Ana", "Safari en iPhone", "6 nov 2026, 10:30", "España"
@@ -414,6 +417,10 @@ DIBUJOS = {
     "restablecer": "gorra",
     "confirmar_cambio": "gorra",
     "google": "gorra",
+    # El borrado de la propia cuenta (1 dic 2026): gestiones pedidas por su dueño
+    "codigo_de_borrado": "gorra",
+    "cuenta_borrada": "gorra",
+    "cuenta_desactivada": "gorra",
     "cambiada": "bunker",
     "cambio_pedido": "bunker",
     "intento_de_registro": "bunker",
@@ -1115,3 +1122,54 @@ class TestTheSessionClosedForSecurityNotice:
 
         _, _, _, cuerpo = _enviado(correo)
         assert "<b>Ana</b>" not in cuerpo
+
+
+class TestTheAccountDeletionEmails:
+    """Los correos del borrado de la propia cuenta (1 dic 2026)."""
+
+    @pytest.mark.asyncio
+    async def test_the_deletion_code_email_carries_the_code_and_its_15_minutes(self, correo):
+        """
+        Given: Un código de borrado pedido
+        When: Sale su correo
+        Then: Va a la cuenta, con el código en el texto y en el HTML, los 15 minutos y
+              qué hacer si no lo pidió; sin botón que borre nada
+        """
+        await correo.send_account_deletion_code("ana@gmail.com", "Ana", "042137")
+
+        destinatario, asunto, texto, cuerpo = _enviado(correo)
+        assert destinatario == "ana@gmail.com"
+        assert "042137" in texto and "042137" in cuerpo
+        assert "15 minutos" in texto and "15 minutes" in texto
+        assert "042137" not in asunto
+        assert "¿No lo has pedido tú?" in cuerpo
+
+    @pytest.mark.asyncio
+    async def test_the_deleted_notice_says_the_account_is_gone(self, correo):
+        """
+        Given: Una cuenta borrada por su dueño
+        When: Sale el aviso
+        Then: Dice en los dos idiomas que la cuenta y sus datos se han borrado
+        """
+        await correo.send_account_deleted_notice("ana@gmail.com", "Ana")
+
+        destinatario, _, texto, cuerpo = _enviado(correo)
+        assert destinatario == "ana@gmail.com"
+        assert "Hemos borrado tu cuenta" in texto and "Hemos borrado tu cuenta" in cuerpo
+        assert "We have deleted your Comeback Golf account" in texto
+
+    @pytest.mark.asyncio
+    async def test_the_deactivated_notice_explains_the_month_of_the_privacy_policy(self, correo):
+        """
+        Given: Una cuenta que quedó desactivada al pedir borrarla (tenía actividad de otros)
+        When: Sale el aviso
+        Then: Dice que está desactivada y que el resto de sus datos se suprimen en un mes,
+              como dice la política de privacidad, con el enlace a ella
+        """
+        await correo.send_account_deactivated_notice("ana@gmail.com", "Ana")
+
+        _, _, texto, cuerpo = _enviado(correo)
+        for frase in ("Hemos desactivado tu cuenta", "un mes", "política de privacidad"):
+            assert frase in texto and frase in cuerpo
+        assert "within one month" in texto
+        assert f"{WEB}/privacy" in texto

@@ -78,3 +78,18 @@ class GamesTogetherNotVisibleError(Exception):
     """
 
     pass
+
+
+class ReportedPlayerNotFoundError(Exception):
+    """El jugador denunciado no existe (1 dic 2026). Se traduce a 404."""
+
+    error_code = "USER_NOT_FOUND"
+
+
+class ReportLimitReachedError(Exception):
+    """
+    Quien denuncia ya ha hecho 10 denuncias en 24 horas (1 dic 2026). Se traduce a 429
+    con REPORT_LIMIT_REACHED: no se guarda ni se avisa.
+    """
+
+    error_code = "REPORT_LIMIT_REACHED"

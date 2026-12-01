@@ -50,6 +50,10 @@ REGISTER_ATTEMPT_NOTICE_INTERVAL = timedelta(hours=24)
 # vengan (fase 3, H2). Cada red tiene antes su 3/hora por correo (H1)
 MAX_PASSWORD_RESET_EMAILS_PER_DAY = 10
 PASSWORD_RESET_EMAILS_WINDOW = timedelta(hours=24)
+# El código por correo para borrar una cuenta sin contraseña (1 dic 2026): vale 15
+# minutos y se anula al quinto fallo. Se guarda su bcrypt, nunca el código
+DELETION_CODE_LIFETIME = timedelta(minutes=15)
+MAX_DELETION_CODE_ATTEMPTS = 5
 
 # Avatar Configuration
 AVATAR_PRESET_COUNT = 10
@@ -198,6 +202,9 @@ class User:
         active_avatar_upload_id: UserAvatarUploadId | None = None,
         terms_accepted_at: datetime | None = None,
         terms_version: str | None = None,
+        deletion_code_hash: str | None = None,
+        deletion_code_expires_at: datetime | None = None,
+        deletion_code_attempts: int = 0,
     ):
         # Asignación de atributos privados (encapsulación)
         """La cuenta, con todos sus campos (también el correo pendiente, #749)."""
@@ -242,6 +249,9 @@ class User:
         self._active_avatar_upload_id = active_avatar_upload_id
         self._terms_accepted_at = terms_accepted_at
         self._terms_version = terms_version
+        self._deletion_code_hash = deletion_code_hash
+        self._deletion_code_expires_at = deletion_code_expires_at
+        self._deletion_code_attempts = deletion_code_attempts
 
     # ===========================================
     # PROPERTIES (Encapsulación — solo lectura)
@@ -1003,6 +1013,83 @@ class User:
             bool: True si el email está verificado
         """
         return self.email_verified
+
+    # === Código para borrar la cuenta (sin contraseña, 1 dic 2026) ===
+
+    @property
+    def deletion_code_hash(self) -> str | None:
+        """El bcrypt del código de borrado pedido, o None."""
+        return self._deletion_code_hash
+
+    @property
+    def deletion_code_expires_at(self) -> datetime | None:
+        """Hasta cuándo vale el código de borrado."""
+        return self._deletion_code_expires_at
+
+    @property
+    def deletion_code_attempts(self) -> int:
+        """Los fallos con el código de borrado vigente."""
+        return self._deletion_code_attempts or 0
+
+    def guarda_el_codigo_de_borrado(self, hash_del_codigo: str, ahora: datetime) -> None:
+        """
+        Guarda el hash de un código nuevo: vale 15 minutos, con los fallos a cero.
+        Sustituye al anterior, que deja de valer.
+        """
+        self._deletion_code_hash = hash_del_codigo
+        self._deletion_code_expires_at = ahora + DELETION_CODE_LIFETIME
+        self._deletion_code_attempts = 0
+        self._updated_at = ahora_utc_sin_zona()
+
+    def codigo_de_borrado_vigente(self, ahora: datetime) -> str | None:
+        """El hash del código si hay uno en plazo; si no, None."""
+        if not self._deletion_code_hash or not self._deletion_code_expires_at:
+            return None
+        if ahora > self._deletion_code_expires_at:
+            return None
+        return self._deletion_code_hash
+
+    def gasta_el_codigo_de_borrado(self, hash_comprobado: str, ahora: datetime) -> bool:
+        """
+        Gasta el código si sigue siendo ese y está en plazo: no vale una segunda vez.
+
+        Recibe el hash que se comprobó (fuera de la transacción): si entretanto se pidió
+        otro o se gastó, no es el guardado y no se gasta nada.
+
+        Returns:
+            True si se ha gastado
+        """
+        vigente = self.codigo_de_borrado_vigente(ahora)
+        if vigente is None or not secrets.compare_digest(
+            vigente.encode(), hash_comprobado.encode()
+        ):
+            return False
+        self._anula_el_codigo_de_borrado()
+        return True
+
+    def apunta_un_fallo_del_codigo(self, hash_comprobado: str) -> bool:
+        """
+        Suma un fallo al código si sigue siendo ese; al quinto, lo anula.
+
+        Returns:
+            True si con este fallo el código queda anulado
+        """
+        if not self._deletion_code_hash or not secrets.compare_digest(
+            self._deletion_code_hash.encode(), hash_comprobado.encode()
+        ):
+            return False
+        self._deletion_code_attempts = self.deletion_code_attempts + 1
+        self._updated_at = ahora_utc_sin_zona()
+        if self._deletion_code_attempts >= MAX_DELETION_CODE_ATTEMPTS:
+            self._anula_el_codigo_de_borrado()
+            return True
+        return False
+
+    def _anula_el_codigo_de_borrado(self) -> None:
+        self._deletion_code_hash = None
+        self._deletion_code_expires_at = None
+        self._deletion_code_attempts = 0
+        self._updated_at = ahora_utc_sin_zona()
 
     # === Password Reset Methods ===
 

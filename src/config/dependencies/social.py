@@ -5,6 +5,7 @@ Proveedores del módulo social: amistades, actividad, logros, fotos.
 from fastapi import Depends
 
 from src.config.dependencies.comun import (
+    get_buzon_de_la_app,
     get_competition_uow,
     get_get_player_stats_use_case,
     get_golf_course_uow,
@@ -23,6 +24,7 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
+from src.modules.social.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
 from src.modules.social.application.ports.invitation_availability_interface import (
     InvitationAvailabilityInterface,
 )
@@ -71,6 +73,9 @@ from src.modules.social.application.use_cases.mark_feed_as_seen_use_case import 
     MarkFeedAsSeenUseCase,
 )
 from src.modules.social.application.use_cases.remove_friend_use_case import RemoveFriendUseCase
+from src.modules.social.application.use_cases.report_player_use_case import (
+    ReportPlayerUseCase,
+)
 from src.modules.social.application.use_cases.respond_friend_request_use_case import (
     RespondFriendRequestUseCase,
 )
@@ -137,6 +142,15 @@ def get_block_user_use_case(
 ) -> BlockUserUseCase:
     """Proveedor del caso de uso BlockUserUseCase."""
     return BlockUserUseCase(uow, user_uow)
+
+
+def get_report_player_use_case(
+    uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeLaApp = Depends(get_buzon_de_la_app),
+) -> ReportPlayerUseCase:
+    """Proveedor de las denuncias de jugadores, al buzón de la app (1 dic 2026)."""
+    return ReportPlayerUseCase(uow, user_uow, buzon)
 
 
 def get_list_friends_use_case(

@@ -1,8 +1,5 @@
 """Caso de Uso: Borrado definitivo de una cuenta de usuario (panel de administración)."""
 
-import logging
-from typing import Protocol
-
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -13,6 +10,11 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
     QuickMatchUnitOfWorkInterface,
 )
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
+from src.modules.user.application.services.actividad_de_la_cuenta import (
+    ActividadDeLaCuenta,
+    QuickMatchPurge,
+    purga_sus_partidas_rapidas,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.errors.user_errors import UserNotFoundError
 from src.modules.user.domain.exceptions import UserHasActivityException
@@ -21,14 +23,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 
-
-class QuickMatchPurge(Protocol):
-    """Lo que este caso de uso necesita de las partidas rapidas tras borrar una cuenta."""
-
-    async def execute(self, gone_player_id: str) -> int: ...
-
-
-logger = logging.getLogger(__name__)
+__all__ = ["AdminDeleteUserUseCase", "QuickMatchPurge"]
 
 
 class AdminDeleteUserUseCase:
@@ -36,14 +31,8 @@ class AdminDeleteUserUseCase:
     Borra definitivamente la cuenta de un usuario (solo Admin).
 
     Bloquea el borrado si la cuenta tiene actividad de la que dependen otros
-    usuarios o que rompería una restriccion de la base de datos:
-    - Ha creado alguna competicion (competitions.creator_id es ON DELETE CASCADE:
-      borraria el torneo entero para todos sus participantes).
-    - Ha creado alguna partida rapida (mismo motivo, quick_matches.creator_id CASCADE).
-    - Ha solicitado algun campo de golf (golf_courses.creator_id sin ON DELETE: fallaria).
-    - Tiene algun hole score registrado (hole_scores.player_user_id sin ON DELETE: la
-      base tambien lo impide, porque borrarlos falsearia el resultado del partido para
-      sus rivales; migracion e7b9d1f3a5c2).
+    usuarios o que rompería una restriccion de la base de datos: la regla vive en
+    `ActividadDeLaCuenta`, la misma que usa el borrado por el propio usuario.
 
     En esos casos, el panel de administracion debe ofrecer "Desactivar" en su lugar
     (ver AdminSetUserActiveUseCase).
@@ -132,57 +121,11 @@ class AdminDeleteUserUseCase:
         await self._purgar_sus_partidas_rapidas(user_id)
 
     async def _purgar_sus_partidas_rapidas(self, user_id: UserId) -> None:
-        """
-        Una partida rapida se borra de verdad cuando la han tirado todos los que
-        siguen teniendo cuenta. Con esta ya borrada, puede haber partidas suyas
-        que los demas tenian en la papelera y el no: ahora cumplen la regla, y
-        como nadie las ve, nadie volveria a pulsar la papelera.
-
-        Despues del borrado y con fallo seguro: la cuenta ya no existe, y lo que
-        no se pueda limpiar se queda como estaba.
-        """
-        if self._quick_match_purge is None:
-            return
-        try:
-            await self._quick_match_purge.execute(str(user_id))
-        except Exception as error:
-            logger.error(
-                "Could not purge the trashed quick matches of a deleted account: %s",
-                type(error).__name__,
-            )
+        """La limpieza de sus partidas rapidas, despues del borrado y sin romper nada."""
+        await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
 
     async def _collect_activity_reasons(self, user_id: UserId) -> list[str]:
-        reasons: list[str] = []
-
-        async with self._competition_uow:
-            competitions_created = await self._competition_uow.competitions.count_by_creator(
-                user_id
-            )
-            if competitions_created > 0:
-                reasons.append(f"has created {competitions_created} competition(s)")
-
-            has_scores = await self._competition_uow.hole_scores.exists_by_player(user_id)
-            if has_scores:
-                reasons.append("has recorded hole scores in one or more matches")
-
-            # Una sala de draft sin capitan no existe: se dice aqui, que si no
-            # el borrado se estrella contra la clave ajena y sale un 500
-            if await self._competition_uow.drafts.exists_by_captain(user_id):
-                reasons.append("is a captain in a live draft room")
-
-            # Lo jugado en stroke play no se borra: la clave ajena es RESTRICT (#251)
-            if await self._competition_uow.partidas.existe_con_jugador(user_id):
-                reasons.append("is in one or more tee groups")
-
-        async with self._quick_match_uow:
-            if await self._quick_match_uow.quick_matches.exists_created_by(user_id):
-                reasons.append("has created one or more quick matches")
-
-        async with self._golf_course_uow:
-            golf_courses_requested = await self._golf_course_uow.golf_courses.count_by_creator(
-                user_id
-            )
-            if golf_courses_requested > 0:
-                reasons.append(f"has requested {golf_courses_requested} golf course(s)")
-
-        return reasons
+        """Los motivos por los que no se puede borrar (vacia si se puede)."""
+        return await ActividadDeLaCuenta(
+            self._competition_uow, self._quick_match_uow, self._golf_course_uow
+        ).motivos(user_id)

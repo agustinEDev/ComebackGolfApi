@@ -224,6 +224,12 @@ NOMBRES_DE_ANTES = (
     "get_revoke_device_use_case",
     "get_purge_trashed_quick_matches_use_case",
     "get_quick_match_activity",
+    # Borrar la propia cuenta y denunciar a un jugador (1 dic 2026)
+    "get_actividad_de_la_cuenta",
+    "get_buzon_de_la_app",
+    "get_delete_own_account_use_case",
+    "get_report_player_use_case",
+    "get_request_account_deletion_code_use_case",
     "get_round_achievements_publisher",
     "get_save_hole_line_use_case",
     "get_scoring_coverage_service",
