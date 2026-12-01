@@ -293,10 +293,9 @@ async def test_o6_sends_its_own_user_agent():
     await _client().fetch_area(LAT, LON)
 
     agente = route.calls[0].request.headers["user-agent"]
-    # «RCF» sin el nombre comercial (20 oct 2026), con un contacto como pide Overpass
-    assert agente.startswith("RCF/")
-    assert "RyderCup" not in agente
-    assert "agustin.estevez.dominguez@gmail.com" in agente
+    # «CG», de Comeback Golf, con el contacto de la marca y no uno personal, como
+    # pide Overpass (1 dic 2026; antes «RCF» y un correo personal)
+    assert agente == "CG/1.0 (hola@comebackgolf.com)"
 
 
 # ============================================================================

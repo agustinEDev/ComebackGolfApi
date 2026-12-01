@@ -22,9 +22,10 @@ import httpx
 from src.modules.golf_course.application.ports.osm_hole_map_source import OsmUnavailableError
 
 DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter"
-# Overpass pide que cada cliente se identifique con un contacto. «RCF», sin el
-# nombre comercial (20 oct 2026, mientras se elige uno nuevo).
-USER_AGENT = "RCF/1.0 (agustin.estevez.dominguez@gmail.com)"
+# Overpass pide que cada cliente se identifique con un contacto. «CG», de Comeback
+# Golf, con el correo de la marca y no uno personal (1 dic 2026; desde el 20 oct
+# era «RCF» con un correo personal).
+USER_AGENT = "CG/1.0 (hola@comebackgolf.com)"
 SEARCH_RADIUS_M = 2500
 QUERY_TIMEOUT_S = 60
 # 429: límite de uso; 502/503/504: la pasarela de Overpass cargada, muy habitual

@@ -15,12 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   la federación (CloudFront) responde 403 «Request blocked» a toda consulta de su buscador sin un
   `Referer` de `rfegolf.es`: fallaban la actualización desde el perfil, el refresco al entrar y la
   búsqueda al registrarse. La consulta lleva ahora ese `Referer` y nada más de su web; el
-  `User-Agent` sigue siendo el propio, ahora `CG/1.0` (antes `RCF/1.0`). Se pide a la federación un acceso
-  oficial.
+  `User-Agent` sigue siendo el propio, ahora `CG/1.0` (antes `RCF/1.0`). Se pide a la federación
+  un acceso oficial.
 - **Un rechazo de la RFEG avisa en Sentry.** Ese bloqueo no se vio: cada llamante apuntaba el fallo
   como aviso y Sentry solo levanta incidencias con los errores. Ahora un 4xx de la federación queda
   como error, con solo el código y quién respondió (`server`, `x-cache`), sin nombres ni URL; una
   caída (5xx) o un tiempo agotado siguen como estaban.
+
+### Changed
+
+- **El importador de campos de OpenStreetMap se identifica como `CG/1.0`** con el contacto de la
+  marca (`hola@comebackgolf.com`), y no como `RCF/1.0` con un correo personal. Overpass pide un
+  contacto en cada cliente.
 
 ## [2.84.0] - 2026-12-01
 
