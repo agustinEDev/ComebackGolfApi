@@ -12,6 +12,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.jugadores_apartados import (
+    aparta_a_los_jugadores,
+)
 from src.modules.competition.application.services.jugadores_del_partido import (
     JugadoresDelPartido,
 )
@@ -154,6 +157,8 @@ class ReassignMatchPlayersUseCase:
                     round_entity.match_format,
                 )
             )
+            # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
+            await aparta_a_los_jugadores(self._uow.matches, team_a_players, team_b_players)
             await self._uow.matches.add(new_match)
             despues = de_los_partidos(
                 round_entity, await self._uow.matches.find_by_round(round_entity.id)

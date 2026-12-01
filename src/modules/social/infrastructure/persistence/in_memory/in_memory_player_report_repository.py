@@ -37,7 +37,7 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
             if r.reporter_id == reporter_id and r.created_at > since
         )
 
-    async def exists_notified_or_pending_by_pair_since(
+    async def exists_sent_or_pending_by_pair_since(
         self,
         reporter_id: UserId,
         reported_id: UserId,
@@ -48,13 +48,17 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
             r.reporter_id == reporter_id
             and r.reported_id == reported_id
             and r.created_at > since
-            and (r.notified or r.created_at > pending_since)
+            and (r.notified or (r.created_at > pending_since and r.notice_failed_at is None))
             for r in self._reports.values()
         )
 
     async def mark_notified(self, report_id: PlayerReportId) -> None:
         if report_id in self._reports:
             self._reports[report_id].mark_notified()
+
+    async def mark_notice_failed(self, report_id: PlayerReportId, at: datetime) -> None:
+        if report_id in self._reports:
+            self._reports[report_id].mark_notice_failed(at)
 
     def all(self) -> list[PlayerReport]:
         """Todas, para los tests."""

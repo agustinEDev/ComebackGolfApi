@@ -499,3 +499,30 @@ async def test_borrar_del_todo_no_deja_el_correo_en_el_aviso_al_buzon():
 
     assert borrada.buzon.enviados[0]["reply_to"] is None
     assert desactivada.buzon.enviados[0]["reply_to"] == "carlos@test.com"
+
+
+async def test_borrar_con_codigo_si_entretanto_puso_contrasena_se_rechaza_sin_gastarlo():
+    """
+    Given: Una cuenta solo de Google con un código válido que, entre la comprobación y el
+           bloqueo de su fila, pasa a tener contraseña (un restablecimiento a la vez)
+    When: Se pide borrarla con el código
+    Then: ConfirmationMethodMismatchError con la fila bloqueada, ANTES de gastar el
+          código; la cuenta sigue activa
+    """
+    e = _Escenario()
+    user = await e.sin_contrasena()
+    bloquea = e.uow.users.find_by_id_for_update
+
+    async def con_contrasena_nueva(user_id):
+        bloqueada = await bloquea(user_id)
+        bloqueada.change_password("Otra!Clave-Nueva-2026")
+        return bloqueada
+
+    e.uow.users.find_by_id_for_update = con_contrasena_nueva
+
+    with pytest.raises(ConfirmationMethodMismatchError):
+        await e.borra(user, code=CODIGO)
+
+    guardada = await e.lee(user)
+    assert guardada is not None and guardada.is_active is True
+    assert guardada.deletion_code_hash is not None

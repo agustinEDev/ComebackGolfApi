@@ -10,7 +10,7 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 # Cuántas denuncias puede hacer un jugador en 24 horas, a quien sea
 MAX_REPORTS_PER_DAY = 10
 REPORTS_WINDOW = timedelta(hours=24)
-# Una denuncia sin marcar como avisada de hace menos de esto puede estar mandando su aviso
+# Una denuncia sin avisar ni fallida de hace menos de esto puede estar mandando su aviso
 # ahora mismo: otra del mismo al mismo no manda un segundo (dos a la vez, 1 dic 2026)
 NOTICE_IN_PROGRESS_WINDOW = timedelta(minutes=5)
 # Los detalles, en texto libre y opcionales
@@ -49,6 +49,7 @@ class PlayerReport:
         details: str | None = None,
         created_at: datetime | None = None,
         notified: bool = False,
+        notice_failed_at: datetime | None = None,
     ):
         if reporter_id == reported_id:
             raise CannotReportYourselfError("You cannot report yourself.")
@@ -61,6 +62,7 @@ class PlayerReport:
         self._details = self._limpia(details)
         self._created_at = created_at or ahora_utc_sin_zona()
         self._notified = notified
+        self._notice_failed_at = notice_failed_at
 
     @classmethod
     def create(
@@ -109,9 +111,21 @@ class PlayerReport:
     def notified(self) -> bool:
         return self._notified
 
+    @property
+    def notice_failed_at(self) -> datetime | None:
+        """Cuándo falló su aviso al buzón; None si salió o aún no se sabe."""
+        return self._notice_failed_at
+
     def mark_notified(self) -> None:
         """El aviso al buzón de la app salió."""
         self._notified = True
+
+    def mark_notice_failed(self, at: datetime) -> None:
+        """
+        Su aviso no salió: la siguiente denuncia del mismo al mismo tiene que avisar,
+        aunque llegue dentro de los minutos en que un aviso podría estar saliendo.
+        """
+        self._notice_failed_at = at
 
     @staticmethod
     def _limpia(details: str | None) -> str | None:

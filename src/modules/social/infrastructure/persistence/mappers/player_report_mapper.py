@@ -64,6 +64,9 @@ player_reports_table = Table(
     Column("created_at", DateTime, nullable=False),
     # Si salió el aviso al buzón de la app: la segunda del mismo al mismo en 24 h, no
     Column("notified", Boolean, nullable=False, default=False, server_default="false"),
+    # Si el aviso falló, cuándo: una fallida no calla a la siguiente, y una sin avisar ni
+    # fallida de hace unos minutos es que su aviso aún está saliendo
+    Column("notice_failed_at", DateTime, nullable=True),
     # El tope diario y la repetida se preguntan siempre por quien denuncia y desde cuándo
     Index("ix_player_reports_reporter_created", "reporter_id", "created_at"),
     # El borrado en cascada de la cuenta denunciada, y lo que recibe un jugador
@@ -85,5 +88,6 @@ def start_player_report_mappers() -> None:
                 "_details": player_reports_table.c.details,
                 "_created_at": player_reports_table.c.created_at,
                 "_notified": player_reports_table.c.notified,
+                "_notice_failed_at": player_reports_table.c.notice_failed_at,
             },
         )

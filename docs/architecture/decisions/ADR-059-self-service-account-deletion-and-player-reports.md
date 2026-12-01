@@ -33,20 +33,19 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   - No such activity: the account is deleted now (`deleted`). If the delete still hits a
     foreign key the rule did not know, the transaction is undone and the account is
     deactivated instead (no 500).
-  - With it: deactivated now, devices and refresh tokens revoked and
-    `users.deletion_requested_at` set (cleared if an admin reactivates the account), all
-    in the same transaction (`deactivated`), so the
-    pending manual suppression does not depend on an email arriving. The app's mailbox
-    gets the user id and the reasons; if that notice fails it is logged as an ERROR with
-    the account id (no email, no name).
-  - The activity is read **with the user's row locked**, inside the same transaction that
-    deletes or deactivates (the units of work share the request's session). The admin
-    delete does the same and answers 409 if the delete still hits a foreign key.
+  - With it: deactivated now, sessions revoked and `users.deletion_requested_at` set
+    (cleared on reactivation) in one transaction (`deactivated`). The mailbox gets the id
+    and the reasons; a failed notice is logged as an ERROR with the id only.
+  - The activity is read **with the user's row locked** (`FOR UPDATE`), in the
+    transaction that deletes or deactivates; the admin delete too (409 on a late foreign
+    key). Pairings are JSONB without a foreign key, so generating or reassigning matches
+    takes `FOR KEY SHARE` on its players first and refuses one that is gone or inactive
+    (409 `PLAYER_NO_LONGER_AVAILABLE`): one waits for the other, and neither misses it.
 - **Confirmation**: the current password; accounts without one (Google only) ask
   `POST /users/me/deletion-code` for a 6-digit code by email. Only its **bcrypt** is stored
   (a SHA-256 of a million values is reversed at once, and CodeQL flags it), valid 15 minutes,
   voided after 5 failures, single use. bcrypt runs outside the transaction (BE #283) and
-  the hash is checked again with the row locked.
+  the hash is checked again with the row locked; a password set in between rejects it.
 - **Administrators cannot delete themselves** (403): the app would be left without an owner.
 - A wrong password answers the usual `CURRENT_PASSWORD_INCORRECT` and counts in the
   per-user security counter shared with `PATCH /users/security`; it goes to the security
@@ -67,12 +66,12 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   counted with the reporter's reports locked) and both players' records. Support had no
   persistence. The mailbox is the only thing shared, and both modules reach it through
   their own port, fulfilled by the contact form's `ContactMailer` in the composition root.
-- At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). The same
-  reporter reporting the same player again within 24 hours of a report **whose notice was
-  sent, or made in the last 5 minutes** (its notice may still be on its way), is stored
-  without a second notice (`notified` false); if an older notice failed, the new one is
-  sent. If either account is deleted just before the insert, the named foreign key tells
-  which: 404 or 401, never 500.
+- At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). A report
+  of the same pair within 24 hours is stored without a second notice if an earlier one was
+  **sent**, or is **pending** (under 5 minutes, neither sent nor failed: two at once send
+  one). A **failed** notice (`notice_failed_at`) never suppresses the next. Details lose
+  control characters (NUL included) before the insert. If either account is deleted just
+  before the insert, the named foreign key tells which: 404 or 401, never 500.
 - A missing or deactivated reported player, or one who has blocked the reporter, answers
   the same 404 `USER_NOT_FOUND` (it reveals neither). A reporter whose account is gone
   mid-request answers 401, like a session without an account.
@@ -85,7 +84,6 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
 - **Always delete, cascading everything**: would erase competitions and scores of other
   players (the reason the admin rule exists).
 - **The code as SHA-256 like email links**: links carry 256 bits; 6 digits do not.
-- **Re-authenticating with Google**: an OAuth round trip inside a destructive flow.
 
 ## Consequences
 

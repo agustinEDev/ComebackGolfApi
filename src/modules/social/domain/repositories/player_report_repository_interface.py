@@ -42,7 +42,7 @@ class PlayerReportRepositoryInterface(ABC):
         """Cuántas ha hecho ese jugador desde `since`."""
 
     @abstractmethod
-    async def exists_notified_or_pending_by_pair_since(
+    async def exists_sent_or_pending_by_pair_since(
         self,
         reporter_id: UserId,
         reported_id: UserId,
@@ -51,11 +51,14 @@ class PlayerReportRepositoryInterface(ABC):
     ) -> bool:
         """
         Si ese jugador ya denunció a ese otro desde `since` con un aviso que salió, o
-        desde `pending_since` aunque no conste avisada (su aviso puede estar saliendo:
-        dos a la vez no mandan dos). Una de antes sin avisar no cuenta: su aviso falló y
-        la siguiente tiene que avisar.
+        desde `pending_since` con uno que aún puede estar saliendo (ni avisada ni
+        fallida): dos a la vez no mandan dos. Una fallida nunca cuenta.
         """
 
     @abstractmethod
     async def mark_notified(self, report_id: PlayerReportId) -> None:
         """Apunta que el aviso de esa denuncia salió."""
+
+    @abstractmethod
+    async def mark_notice_failed(self, report_id: PlayerReportId, at: datetime) -> None:
+        """Apunta que el aviso de esa denuncia falló."""

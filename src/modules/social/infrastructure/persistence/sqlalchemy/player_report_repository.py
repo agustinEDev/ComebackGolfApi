@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import exists, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,7 +74,7 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
         )
         return int((await self._session.execute(stmt)).scalar_one())
 
-    async def exists_notified_or_pending_by_pair_since(
+    async def exists_sent_or_pending_by_pair_since(
         self,
         reporter_id: UserId,
         reported_id: UserId,
@@ -82,12 +82,13 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
         pending_since: datetime,
     ) -> bool:
         tabla = player_reports_table
+        saliendo = and_(tabla.c.created_at > pending_since, tabla.c.notice_failed_at.is_(None))
         stmt = select(
             exists().where(
                 tabla.c.reporter_id == reporter_id,
                 tabla.c.reported_id == reported_id,
                 tabla.c.created_at > since,
-                or_(tabla.c.notified.is_(True), tabla.c.created_at > pending_since),
+                or_(tabla.c.notified.is_(True), saliendo),
             )
         )
         return bool((await self._session.execute(stmt)).scalar_one())
@@ -97,6 +98,13 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
             update(player_reports_table)
             .where(player_reports_table.c.id == report_id)
             .values(notified=True)
+        )
+
+    async def mark_notice_failed(self, report_id: PlayerReportId, at: datetime) -> None:
+        await self._session.execute(
+            update(player_reports_table)
+            .where(player_reports_table.c.id == report_id)
+            .values(notice_failed_at=at)
         )
 
 

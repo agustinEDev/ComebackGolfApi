@@ -32,7 +32,9 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   opcionales (hasta 500 caracteres). Se guarda en `player_reports` y avisa al buzón de la app
   en texto plano; al denunciado no se le dice nada. Como mucho 10 denuncias al día por
   usuario (429 `REPORT_LIMIT_REACHED`); repetir la del mismo jugador en 24 horas se guarda sin
-  otro aviso, salvo que el anterior no saliera (y dos a la vez, en 5 minutos, mandan uno). No se puede uno denunciar a sí mismo (400
+  otro aviso si una anterior se avisó o aún está saliendo (menos de 5 minutos, ni avisada ni
+  fallida: dos a la vez mandan uno); una cuyo aviso falló (`notice_failed_at`) nunca calla a la
+  siguiente. Los detalles se guardan sin caracteres de control (un NUL daba un 500). No se puede uno denunciar a sí mismo (400
   `CANNOT_REPORT_YOURSELF`); un jugador que no existe, está desactivado o ha bloqueado a quien
   denuncia da el mismo 404 `USER_NOT_FOUND`. El aviso dice el motivo en español y marca el
   correo de quien denuncia como el de su cuenta, quizá sin verificar.
@@ -47,6 +49,10 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   el resto de la actividad): la regla es la misma que la del borrado propio y dejaba huecos en
   los equipos. Ahora lee la actividad con la fila de la cuenta bloqueada, y si el borrado
   choca con una clave ajena responde 409 en vez de 500.
+- **Generar y reasignar partidos bloquean a sus jugadores** (`FOR KEY SHARE` en `users`) antes
+  de guardar: un borrado de cuenta a la vez espera, o el emparejamiento ve que el jugador ya no
+  está o está desactivado y responde 409 `PLAYER_NO_LONGER_AVAILABLE` (que se reintente). Los
+  jugadores de un partido no tienen clave ajena: sin esto podía quedar uno que ya no existe.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**
   (`texto_plano`, en el dominio compartido), sin cambiar lo que llega al buzón.
 

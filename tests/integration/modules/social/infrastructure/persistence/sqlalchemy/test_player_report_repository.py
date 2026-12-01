@@ -4,7 +4,7 @@ Tests de integracion del repositorio de denuncias (1 dic 2026).
   P1 guarda y lee una denuncia con su motivo, detalles y si se aviso
   P2 cuenta las de quien denuncia desde una hora, y solo las suyas
   P3 sabe si ya denuncio a ese jugador desde una hora con un aviso que salio o que sigue
-     en curso (las no avisadas de antes no cuentan: si el buzon fallo, la siguiente avisa)
+     en curso (ni avisada ni fallida, de hace unos minutos); una fallida nunca cuenta
   P4 marca una como avisada
   P5 borrar la cuenta de quien denuncia, o del denunciado, se lleva sus denuncias (CASCADE)
   P6 el candado de quien denuncia no falla y se suelta con la transaccion
@@ -50,6 +50,8 @@ async def _denuncia(db_session, quien: User, a: User, hace=timedelta(0), **datos
     )
     if datos.get("avisada"):
         report.mark_notified()
+    if datos.get("fallida"):
+        report.mark_notice_failed(AHORA)
     await SQLAlchemyPlayerReportRepository(db_session).add(report)
     await db_session.commit()
     return report
@@ -95,32 +97,70 @@ async def test_contar_las_denuncias_desde_una_hora_solo_cuenta_las_suyas_y_recie
 async def test_saber_si_ya_denuncio_a_ese_jugador_con_aviso_o_en_curso(db_session):
     """
     Given Ana denuncio a Luis hace 2 h (avisada), a Pepe hace 2 dias (avisada), a Rosa
-          hace 1 h sin que saliera el aviso, y a Juan hace 1 minuto (sin avisar todavia:
-          su aviso esta en curso)
+          hace 1 h sin aviso, a Juan hace 1 minuto (su aviso aun saliendo) y a Eva hace 1
+          minuto con el aviso FALLIDO
     When se pregunta desde hace 24 h, con lo de los ultimos 5 minutos en curso
-    Then a Luis si; a Pepe no (fuera de plazo); a Rosa no (su aviso fallo: la siguiente
-         lo repite); a Juan si (una a la vez no manda dos avisos); Luis a Ana no
+    Then Luis si; Pepe no (fuera de plazo); Rosa no (ya no puede estar saliendo); Juan si
+         (dos a la vez no mandan dos); Eva no (una fallida nunca calla); Luis a Ana no
     """
     ana = await _cuenta(db_session, "rep-6@example.com")
     luis = await _cuenta(db_session, "rep-7@example.com")
     pepe = await _cuenta(db_session, "rep-8@example.com")
     rosa = await _cuenta(db_session, "rep-8b@example.com")
     juan = await _cuenta(db_session, "rep-8c@example.com")
+    eva = await _cuenta(db_session, "rep-8d@example.com")
     await _denuncia(db_session, ana, luis, hace=timedelta(hours=2), avisada=True)
     await _denuncia(db_session, ana, pepe, hace=timedelta(days=2), avisada=True)
     await _denuncia(db_session, ana, rosa, hace=timedelta(hours=1))
     await _denuncia(db_session, ana, juan, hace=timedelta(minutes=1))
+    await _denuncia(db_session, ana, eva, hace=timedelta(minutes=1), fallida=True)
     repo = SQLAlchemyPlayerReportRepository(db_session)
     desde, en_curso = AHORA - timedelta(hours=24), AHORA - timedelta(minutes=5)
 
     def hay(a, b):
-        return repo.exists_notified_or_pending_by_pair_since(a.id, b.id, desde, en_curso)
+        return repo.exists_sent_or_pending_by_pair_since(a.id, b.id, desde, en_curso)
 
     assert await hay(ana, luis) is True
     assert await hay(ana, pepe) is False
     assert await hay(ana, rosa) is False
     assert await hay(ana, juan) is True
+    assert await hay(ana, eva) is False
     assert await hay(luis, ana) is False
+
+
+async def test_marcar_el_aviso_como_fallido(db_session):
+    """Given una denuncia / When su aviso falla / Then queda la hora del fallo en la BD."""
+    ana = await _cuenta(db_session, "rep-9b@example.com")
+    luis = await _cuenta(db_session, "rep-10b@example.com")
+    report = await _denuncia(db_session, ana, luis)
+    repo = SQLAlchemyPlayerReportRepository(db_session)
+
+    await repo.mark_notice_failed(report.id, AHORA)
+    await db_session.commit()
+    db_session.expunge_all()
+
+    leida = await repo.find_by_id(report.id)
+    assert leida is not None and leida.notice_failed_at == AHORA and leida.notified is False
+
+
+async def test_guardar_ya_unos_detalles_sin_nul(db_session):
+    """
+    Given una denuncia cuyos detalles ya vienen limpios (el caso de uso quita el NUL)
+    When se guarda con add_now
+    Then se guarda y se lee igual
+    """
+    ana = await _cuenta(db_session, "rep-11b@example.com")
+    luis = await _cuenta(db_session, "rep-12b@example.com")
+    report = PlayerReport.create(
+        reporter_id=ana.id, reported_id=luis.id, reason=ReportReason.OTHER, details="a b"
+    )
+    repo = SQLAlchemyPlayerReportRepository(db_session)
+
+    await repo.add_now(report)
+    await db_session.commit()
+    db_session.expunge_all()
+
+    assert (await repo.find_by_id(report.id)).details == "a b"
 
 
 async def test_marcar_una_denuncia_como_avisada(db_session):

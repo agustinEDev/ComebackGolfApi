@@ -436,3 +436,13 @@ class EnrollmentNotApprovedError(Exception):
     """Solo se tocan las barras de una inscripción aprobada."""
 
     error_code = "ENROLLMENT_NOT_APPROVED"
+
+
+class PlayerNoLongerAvailableError(Exception):
+    """
+    Un jugador del emparejamiento ya no está: borró su cuenta o quedó desactivada
+    mientras se emparejaba (1 dic 2026, ADR-059). Se traduce a 409: el organizador lo
+    reintenta y la pantalla ya no lo ofrece.
+    """
+
+    error_code = "PLAYER_NO_LONGER_AVAILABLE"

@@ -11,7 +11,10 @@ import pytest
 from src.modules.competition.application.dto.round_match_dto import (
     ReassignMatchPlayersRequestDTO,
 )
-from src.modules.competition.application.exceptions import NotCompetitionCreatorError
+from src.modules.competition.application.exceptions import (
+    NotCompetitionCreatorError,
+    PlayerNoLongerAvailableError,
+)
 from src.modules.competition.application.use_cases.reassign_match_players_use_case import (
     MatchNotScheduledError,
     PlayerNotInTeamError,
@@ -251,6 +254,105 @@ class TestReassignMatchPlayersUseCase:
             (player2, player4),
             (player4, player2),
         }
+
+    async def _partido_listo_para_reasignar(self, uow, creator_id, golf_course_id):
+        """Un partido SCHEDULED (1 contra 3) y la petición de cambiarlo por 2 contra 4."""
+        competition = await self._create_closed_competition(uow, creator_id)
+        player1, player2, player3, player4 = await self._setup_teams_and_enrollments(
+            uow, competition
+        )
+        round_entity = Round.create(
+            competition_id=competition.id,
+            golf_course_id=golf_course_id,
+            round_date=date(2026, 6, 1),
+            session_type=SessionType.MORNING,
+            match_format=MatchFormat.SINGLES,
+        )
+        round_entity.mark_teams_assigned()
+        round_entity.mark_matches_generated()
+
+        def jugador(uid):
+            return MatchPlayer.create(
+                user_id=uid,
+                playing_handicap=0,
+                tee_color=TeeColor.YELLOW,
+                strokes_received=[],
+                tee_gender=Gender.MALE,
+            )
+
+        match = Match.create(
+            round_id=round_entity.id,
+            match_number=1,
+            team_a_players=[jugador(player1)],
+            team_b_players=[jugador(player3)],
+        )
+        async with uow:
+            await uow.rounds.add(round_entity)
+            await uow.matches.add(match)
+        peticion = ReassignMatchPlayersRequestDTO(
+            match_id=match.id.value,
+            team_a_player_ids=[player2.value],
+            team_b_player_ids=[player4.value],
+        )
+        return match, peticion, (player2, player4)
+
+    async def test_reasignar_bloquea_a_los_jugadores_nuevos_antes_de_guardar(
+        self, uow, creator_id, golf_course_id, gc_repo, user_repo
+    ):
+        """
+        Given: Un partido que se reasigna a dos jugadores nuevos
+        When: Se reasigna
+        Then: Se bloquean (FOR KEY SHARE) los dos antes de guardar el partido nuevo: un
+              borrado de cuenta a la vez espera, o la reasignación lo ve (ADR-059)
+        """
+        _, peticion, nuevos = await self._partido_listo_para_reasignar(
+            uow, creator_id, golf_course_id
+        )
+        orden: list[object] = []
+        guarda = uow.matches.add
+
+        async def bloquea(user_ids):
+            orden.append(set(user_ids))
+            return set(user_ids)
+
+        async def anade(match):
+            orden.append("partido")
+            await guarda(match)
+
+        uow.matches.lock_active_players = bloquea
+        uow.matches.add = anade
+
+        await ReassignMatchPlayersUseCase(
+            uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
+        ).execute(peticion, creator_id)
+
+        assert orden == [set(nuevos), "partido"]
+
+    async def test_reasignar_a_un_jugador_que_ya_no_esta_da_conflicto(
+        self, uow, creator_id, golf_course_id, gc_repo, user_repo
+    ):
+        """
+        Given: Uno de los jugadores nuevos se dio de baja mientras se reasignaba
+        When: Se reasigna
+        Then: PlayerNoLongerAvailableError (409) y no se guarda ningún partido nuevo
+        """
+        _, peticion, nuevos = await self._partido_listo_para_reasignar(
+            uow, creator_id, golf_course_id
+        )
+        anade = AsyncMock()
+
+        async def falta_uno(user_ids):
+            return {nuevos[0]}
+
+        uow.matches.lock_active_players = falta_uno
+        uow.matches.add = anade
+
+        with pytest.raises(PlayerNoLongerAvailableError):
+            await ReassignMatchPlayersUseCase(
+                uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
+            ).execute(peticion, creator_id)
+
+        anade.assert_not_awaited()
 
     async def test_should_fail_when_match_not_scheduled(
         self,

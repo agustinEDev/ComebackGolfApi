@@ -36,6 +36,11 @@ class InMemoryCompetitionRepository(CompetitionRepositoryInterface):
         # En memoria no hay campos de verdad: los tests los ponen con su nombre
         self._campos: dict[CompetitionId, list[CampoDeLaCompeticion]] = {}
 
+    def estado_de(self, competition_id: CompetitionId) -> CompetitionStatus | None:
+        """El estado de una competición guardada, o None (lo leen otros repos en memoria)."""
+        competition = self._competitions.get(competition_id)
+        return competition.status if competition is not None else None
+
     def con_campos(self, competition_id: CompetitionId, campos: list[CampoDeLaCompeticion]) -> None:
         """Para los tests: los campos que tiene una competición, en su orden."""
         self._campos[competition_id] = list(campos)

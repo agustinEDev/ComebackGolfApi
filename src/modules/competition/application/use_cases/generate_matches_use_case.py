@@ -32,6 +32,9 @@ from src.modules.competition.application.services.course_context import course_c
 from src.modules.competition.application.services.envelope_pairings import (
     EnvelopePairings,
 )
+from src.modules.competition.application.services.jugadores_apartados import (
+    aparta_a_los_jugadores,
+)
 from src.modules.competition.application.services.match_players_builder import (
     MatchPlayersBuilder,
 )
@@ -718,6 +721,10 @@ class GenerateMatchesUseCase:
                 match.team_a_players, match.team_b_players, round_entity.match_format
             )
             match.set_marker_assignments(marker_assignments)
+            # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
+            await aparta_a_los_jugadores(
+                self._uow.matches, team_a_match_players, team_b_match_players
+            )
             await self._uow.matches.add(match)
             creados.append(match)
 
@@ -779,6 +786,10 @@ class GenerateMatchesUseCase:
                 match.team_a_players, match.team_b_players, round_entity.match_format
             )
             match.set_marker_assignments(marker_assignments)
+            # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
+            await aparta_a_los_jugadores(
+                self._uow.matches, team_a_match_players, team_b_match_players
+            )
             await self._uow.matches.add(match)
             creados.append(match)
 

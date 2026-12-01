@@ -293,22 +293,64 @@ async def test_denunciar_otra_vez_tras_un_aviso_fallido_ya_pasado_avisa(
     assert len(buzon_que_falla_una_vez.enviados) == 2
 
 
-async def test_denunciar_otra_vez_mientras_el_aviso_puede_estar_saliendo_no_avisa(
+async def test_denunciar_otra_vez_enseguida_tras_un_aviso_fallido_avisa(
     client: AsyncClient, buzon_que_falla_una_vez
 ):
     """
-    Given: Una denuncia de Ana a Luis de hace un momento, sin marcar como avisada (su aviso
-           falló, pero podría estar saliendo todavía: dentro de los 5 minutos)
-    When: Ana vuelve a denunciarle enseguida
-    Then: 201, guardada, y sin intentar otro aviso: dos a la vez no mandan dos
+    Given: Una denuncia de Ana a Luis de hace un momento cuyo aviso FALLÓ
+    When: Ana vuelve a denunciarle enseguida, dentro de los 5 minutos
+    Then: 201 y esta sí avisa: una fallida nunca cuenta como «saliendo»
     """
-    luis = await _jugador(client, "rep_n3_luis@example.com")
-    ana = await _jugador(client, "rep_n3_ana@example.com", "Ana")
+    luis = await _jugador(client, "rep_n4_luis@example.com")
+    ana = await _jugador(client, "rep_n4_ana@example.com", "Ana")
     set_auth_cookies(client, ana["cookies"])
     await _denuncia(client, luis["user"]["id"])
 
     r = await _denuncia(client, luis["user"]["id"])
 
     assert r.status_code == 201, r.text
-    assert [f.notified for f in await _guardadas(ana["user"]["id"])] == [False, False]
-    assert len(buzon_que_falla_una_vez.enviados) == 1
+    assert [f.notified for f in await _guardadas(ana["user"]["id"])] == [False, True]
+    assert len(buzon_que_falla_una_vez.enviados) == 2
+
+
+async def test_denunciar_otra_vez_mientras_el_aviso_puede_estar_saliendo_no_avisa(
+    client: AsyncClient, buzon
+):
+    """
+    Given: Una denuncia de Ana a Luis de hace un momento, ni avisada ni fallida (su aviso
+           puede estar saliendo: otra petición a la vez)
+    When: Ana vuelve a denunciarle
+    Then: 201, guardada, y sin otro aviso: dos a la vez no mandan dos
+    """
+    luis = await _jugador(client, "rep_n3_luis@example.com")
+    ana = await _jugador(client, "rep_n3_ana@example.com", "Ana")
+    await _sql(
+        "insert into player_reports (id, reporter_id, reported_id, reason, created_at, notified) "
+        "values (gen_random_uuid(), :ana, :luis, 'OTHER', now() at time zone 'utc', false)",
+        ana=ana["user"]["id"],
+        luis=luis["user"]["id"],
+    )
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await _denuncia(client, luis["user"]["id"])
+
+    assert r.status_code == 201, r.text
+    assert len(await _guardadas(ana["user"]["id"])) == 2
+    assert buzon.enviados == []
+
+
+async def test_denunciar_con_un_nul_en_los_detalles_no_da_500(client: AsyncClient, buzon):
+    """
+    Given: Unos detalles con un NUL dentro (Postgres no lo admite en un texto)
+    When: Se denuncia
+    Then: 201, y se guardan sin el NUL
+    """
+    luis = await _jugador(client, "rep_r9_luis@example.com")
+    ana = await _jugador(client, "rep_r9_ana@example.com", "Ana")
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await _denuncia(client, luis["user"]["id"], reason="OTHER", details="hola\u0000mundo")
+
+    assert r.status_code == 201, r.text
+    [fila] = await _guardadas(ana["user"]["id"])
+    assert fila.details == "holamundo"

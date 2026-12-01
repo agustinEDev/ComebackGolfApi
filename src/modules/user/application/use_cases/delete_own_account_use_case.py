@@ -212,6 +212,10 @@ class DeleteOwnAccountUseCase:
                 if actual != comprobado.contrasena_leida:
                     # Cambió mientras se comprobaba: la comprobada ya no es la suya
                     raise InvalidCredentialsError("Current password is incorrect")
+            elif user.has_password:
+                # Puso contraseña entre la comprobación y el bloqueo (un restablecimiento):
+                # ahora se confirma con ella, y el código no se gasta
+                raise ConfirmationMethodMismatchError("This account confirms with its password")
             elif not user.gasta_el_codigo_de_borrado(comprobado.codigo_leido, self._reloj()):
                 raise InvalidDeletionCodeError("Deletion code already used or replaced")
 

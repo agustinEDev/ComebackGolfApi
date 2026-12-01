@@ -14,6 +14,8 @@ Denunciar a un jugador (1 dic 2026): ReportPlayerUseCase.
 | N2   | otra al mismo tras un aviso que no salió           | esta sí avisa (solo cuenta la avisada)        |
 | N3   | otra al mismo mientras el aviso anterior sale      | sin otro aviso (dos a la vez, un aviso)       |
 | R3e  | una cuenta se borra antes de guardar (clave ajena) | 404 o 401, nunca 500                          |
+| N4   | otra al mismo a los 2 min de un aviso que FALLÓ    | esta avisa: una fallida nunca calla           |
+| R9   | detalles con NUL y otros caracteres de control     | se guardan sin ellos (Postgres no admite NUL) |
 | R3b  | el denunciado está desactivado                     | ReportedPlayerNotFoundError                   |
 | R3c  | la cuenta de quien denuncia ya no está             | ReporterNotFoundError (401)                   |
 | R3d  | el denunciado bloqueó a quien denuncia             | ReportedPlayerNotFoundError (no delata)       |
@@ -269,6 +271,8 @@ async def test_denunciar_con_el_buzon_caido_la_guarda_sin_marcarla_avisada():
 
     [guardada] = e.guardadas()
     assert guardada.notified is False
+    # Fallido, y apuntado: no se confunde con uno que aún está saliendo
+    assert guardada.notice_failed_at == e.ahora
 
 
 @pytest.mark.parametrize(
@@ -503,3 +507,43 @@ async def test_denunciar_si_una_cuenta_se_borra_antes_de_guardar_no_da_500(se_fu
         await e.denuncia(ana, luis)
 
     assert e.buzon.enviados == []
+
+
+async def test_denunciar_otra_vez_enseguida_tras_un_aviso_fallido_avisa():
+    """
+    Given: Una denuncia de Ana a Luis de hace 2 minutos cuyo aviso FALLÓ (apuntado)
+    When: Ana vuelve a denunciarle, aún dentro de los 5 minutos
+    Then: Esta sí avisa: una fallida nunca cuenta como «saliendo»
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    e.buzon.acepta = False
+    await e.denuncia(ana, luis)
+    e.buzon.acepta = True
+    e.ahora += timedelta(minutes=2)
+
+    await e.denuncia(ana, luis, "HARASSMENT")
+
+    assert [r.notified for r in e.guardadas()] == [False, True]
+    assert len(e.buzon.enviados) == 2
+
+
+async def test_denunciar_con_nul_y_caracteres_de_control_los_quita_antes_de_guardar():
+    """
+    Given: Unos detalles con un NUL, un ESC, saltos de línea y texto normal
+    When: Se denuncia
+    Then: Se guardan sin NUL ni ESC (Postgres no admite NUL en un texto), con los saltos
+          y el texto intactos; sin detalles, siguen sin detalles
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    pepe = await e.cuenta("Pepe")
+
+    await e.denuncia(ana, luis, "OTHER", "hola\x00 mundo\x1b\nsegunda línea")
+    await e.denuncia(ana, pepe, "OTHER", None)
+
+    primera, segunda = e.guardadas()
+    assert primera.details == "hola mundo\nsegunda línea"
+    assert segunda.details is None

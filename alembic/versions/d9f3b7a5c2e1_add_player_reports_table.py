@@ -43,6 +43,8 @@ def upgrade() -> None:
         sa.Column("details", sa.String(500), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("notified", sa.Boolean(), nullable=False, server_default=sa.false()),
+        # Si su aviso falló, cuándo: una fallida no calla a la siguiente del mismo al mismo
+        sa.Column("notice_failed_at", sa.DateTime(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         # Con nombre: la app los mira para saber qué cuenta falta al guardar una denuncia
         sa.ForeignKeyConstraint(

@@ -120,16 +120,20 @@ class ReportPlayerUseCase:
                 limite_alcanzado = True
             else:
                 limite_alcanzado = False
-                # Cuenta la que se avisó y la de hace un momento, cuyo aviso puede estar
-                # saliendo (dos a la vez, un aviso); si el de una anterior falló, esta avisa
-                repetida = await self._uow.player_reports.exists_notified_or_pending_by_pair_since(
+                # Cuenta la que se avisó y la de hace un momento cuyo aviso puede estar
+                # saliendo (dos a la vez, un aviso); una fallida nunca calla a esta
+                repetida = await self._uow.player_reports.exists_sent_or_pending_by_pair_since(
                     reporter_id, reported_id, desde, ahora - NOTICE_IN_PROGRESS_WINDOW
                 )
                 report = PlayerReport.create(
                     reporter_id=reporter_id,
                     reported_id=reported_id,
                     reason=request.reason,
-                    details=request.details,
+                    # Sin caracteres de control antes de guardar: Postgres no admite un
+                    # NUL en un texto, y el INSERT daría un 500
+                    details=(
+                        cuerpo_sin_control(request.details) if request.details is not None else None
+                    ),
                     created_at=ahora,
                 )
                 try:
@@ -146,11 +150,14 @@ class ReportPlayerUseCase:
             logger.warning("Player report daily limit reached")
             raise ReportLimitReachedError("Report limit reached")
 
-        if not repetida and await self._avisa(
-            report, str(reporter.email.value), reported.display_name
-        ):
+        if not repetida:
+            enviado = await self._avisa(report, str(reporter.email.value), reported.display_name)
             async with self._uow:
-                await self._uow.player_reports.mark_notified(report.id)
+                if enviado:
+                    await self._uow.player_reports.mark_notified(report.id)
+                else:
+                    # Fallido, apuntado: la siguiente del mismo al mismo avisará
+                    await self._uow.player_reports.mark_notice_failed(report.id, self._reloj())
 
         return ReportPlayerResponseDTO(
             message="Thank you. We have received your report and will review it."

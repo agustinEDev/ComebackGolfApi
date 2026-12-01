@@ -373,3 +373,39 @@ class TestExistsWithPlayer:
         repo = SQLAlchemyMatchRepository(db_session)
 
         assert await repo.exists_with_player_in_unfinished_competition(rival_id) is cuenta
+
+
+class TestLockActivePlayers:
+    """
+    `lock_active_players` (1 dic 2026, ADR-059): bloquea (FOR KEY SHARE) a los jugadores de
+    un emparejamiento y dice cuáles siguen existiendo y activos. Que el bloqueo choque con
+    el FOR UPDATE del borrado de una cuenta lo garantiza Postgres (tabla de conflictos de
+    bloqueos de fila); aquí se prueba qué devuelve y que el bloqueo se toma.
+    """
+
+    async def test_returns_only_existing_active_players(self, db_session, player_id, rival_id):
+        borrado = UserId.generate()
+        await db_session.execute(
+            text("UPDATE users SET is_active = false WHERE id = :id"),
+            {"id": str(rival_id.value)},
+        )
+        await db_session.commit()
+
+        repo = SQLAlchemyMatchRepository(db_session)
+        siguen = await repo.lock_active_players([player_id, rival_id, borrado])
+
+        assert siguen == {player_id}
+
+    async def test_takes_a_row_lock_until_the_end_of_the_transaction(self, db_session, player_id):
+        repo = SQLAlchemyMatchRepository(db_session)
+        await repo.lock_active_players([player_id])
+
+        bloqueos = await db_session.execute(
+            text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' "
+                "AND pid = pg_backend_pid()"
+            )
+        )
+        # FOR KEY SHARE marca la fila con el id de la transacción: ya tiene uno
+        assert bloqueos.scalar_one() >= 1
+        await db_session.rollback()
