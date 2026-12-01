@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import and_, exists, func, or_, select, text, update
+from sqlalchemy import exists, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,26 +74,16 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
         )
         return int((await self._session.execute(stmt)).scalar_one())
 
-    async def exists_sent_or_pending_by_pair_since(
-        self,
-        reporter_id: UserId,
-        reported_id: UserId,
-        since: datetime,
-        pending_since: datetime,
+    async def exists_sent_by_pair_since(
+        self, reporter_id: UserId, reported_id: UserId, since: datetime
     ) -> bool:
         tabla = player_reports_table
-        # Saliendo: reciente, sin fallar y sin callarse a propósito
-        saliendo = and_(
-            tabla.c.created_at > pending_since,
-            tabla.c.notice_failed_at.is_(None),
-            tabla.c.notice_skipped.is_(False),
-        )
         stmt = select(
             exists().where(
                 tabla.c.reporter_id == reporter_id,
                 tabla.c.reported_id == reported_id,
                 tabla.c.created_at > since,
-                or_(tabla.c.notified.is_(True), saliendo),
+                tabla.c.notified.is_(True),
             )
         )
         return bool((await self._session.execute(stmt)).scalar_one())

@@ -126,6 +126,11 @@ class GenerateMatchesUseCase:
     ):
         """
         Args:
+            user_repository: Las cuentas de los jugadores. Tiene que ir en la MISMA
+                sesión (y transacción) que `uow`: antes de guardar cada partido bloquea
+                sus cuentas (FOR KEY SHARE, ADR-059), y en otra sesión ese bloqueo no
+                serviría de nada frente al borrado de una cuenta. La composition root
+                los monta así, sobre la sesión de la petición
             actividad: Los avisos de partido en Actividad (G); sin el, no se avisa
         """
         self._uow = uow

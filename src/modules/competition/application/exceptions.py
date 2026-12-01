@@ -443,13 +443,14 @@ class EnrollmentNotApprovedError(Exception):
 class PlayerNoLongerAvailableError(Exception):
     """
     Un jugador del emparejamiento ya no existe: borró su cuenta mientras se emparejaba
-    (1 dic 2026, ADR-059). Se traduce a 409: el organizador lo reintenta. El mensaje lleva
-    solo los ids de las cuentas que faltan.
+    (1 dic 2026, ADR-059). Se traduce a 409 con un texto fijo: el organizador lo
+    reintenta. Los ids de las cuentas que faltan van en `missing_user_ids`.
     """
 
     error_code = "PLAYER_NO_LONGER_AVAILABLE"
 
     def __init__(self, missing_user_ids: list[UserId]):
+        # Los ids, aparte (van al log del servidor); el mensaje, que es el `detail` del
+        # 409, es fijo
         self.missing_user_ids = missing_user_ids
-        ids = ", ".join(str(uid) for uid in missing_user_ids)
-        super().__init__(f"These players no longer exist; generate the pairing again: {ids}")
+        super().__init__("A player of this pairing no longer exists; generate it again.")

@@ -42,18 +42,13 @@ class PlayerReportRepositoryInterface(ABC):
         """Cuántas ha hecho ese jugador desde `since`."""
 
     @abstractmethod
-    async def exists_sent_or_pending_by_pair_since(
-        self,
-        reporter_id: UserId,
-        reported_id: UserId,
-        since: datetime,
-        pending_since: datetime,
+    async def exists_sent_by_pair_since(
+        self, reporter_id: UserId, reported_id: UserId, since: datetime
     ) -> bool:
         """
-        Si ese jugador ya denunció a ese otro desde `since` con un aviso que salió, o
-        desde `pending_since` con uno que aún puede estar saliendo (ni avisada, ni
-        fallida, ni callada a propósito): dos a la vez no mandan dos. Una fallida o una
-        callada nunca cuentan.
+        Si ese jugador ya denunció a ese otro desde `since` con un aviso que SALIÓ. Solo
+        esa calla a la siguiente: una sin avisar (saliendo o fallida) no, así ninguna
+        denuncia se pierde (a cambio, alguna vez llegan dos avisos).
         """
 
     @abstractmethod

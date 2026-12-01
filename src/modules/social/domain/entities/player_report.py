@@ -10,9 +10,6 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 # Cuántas denuncias puede hacer un jugador en 24 horas, a quien sea
 MAX_REPORTS_PER_DAY = 10
 REPORTS_WINDOW = timedelta(hours=24)
-# Una denuncia sin avisar ni fallida de hace menos de esto puede estar mandando su aviso
-# ahora mismo: otra del mismo al mismo no manda un segundo (dos a la vez, 1 dic 2026)
-NOTICE_IN_PROGRESS_WINDOW = timedelta(minutes=5)
 # Los detalles, en texto libre y opcionales
 MAX_DETAILS_LENGTH = 500
 
@@ -78,7 +75,7 @@ class PlayerReport:
     ) -> "PlayerReport":
         """
         Una denuncia nueva, sin avisar todavía; con `notice_skipped`, una que no avisa
-        porque otra del mismo al mismo ya avisó o está avisando.
+        porque otra del mismo al mismo ya avisó.
         """
         return cls(
             id=PlayerReportId.generate(),
@@ -121,8 +118,8 @@ class PlayerReport:
     @property
     def notice_skipped(self) -> bool:
         """
-        Si no avisó a propósito, por otra del mismo al mismo: nunca está «saliendo», así
-        que no calla a la siguiente.
+        Si no avisó a propósito porque otra del mismo al mismo ya avisó (queda constancia;
+        no calla a ninguna: solo calla una avisada).
         """
         return self._notice_skipped
 
@@ -137,8 +134,8 @@ class PlayerReport:
 
     def mark_notice_failed(self, at: datetime) -> None:
         """
-        Su aviso no salió: la siguiente denuncia del mismo al mismo tiene que avisar,
-        aunque llegue dentro de los minutos en que un aviso podría estar saliendo.
+        Su aviso no salió: queda constancia de cuándo (la siguiente del mismo al mismo
+        avisará, como con cualquiera sin avisar).
         """
         self._notice_failed_at = at
 

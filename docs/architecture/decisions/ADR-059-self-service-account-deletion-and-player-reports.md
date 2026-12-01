@@ -41,7 +41,8 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
     key). Pairings are JSONB without a foreign key, so generating or reassigning matches
     takes `FOR KEY SHARE` on its players' accounts first, through the user repository on
     the same session (`lock_for_pairing`; no `users` SQL in competition), and refuses one
-    that no longer exists (409 `PLAYER_NO_LONGER_AVAILABLE`, with the ids). A deactivated
+    that no longer exists (409 `PLAYER_NO_LONGER_AVAILABLE`, fixed text, ids logged; at
+    envelope opening, the session's block reason). A deactivated
     account still pairs: it stays in frozen teams. One waits for the other.
 - **Confirmation**: the current password; accounts without one (Google only) ask
   `POST /users/me/deletion-code` for a 6-digit code by email. Only its **bcrypt** is stored
@@ -69,10 +70,9 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   persistence. The mailbox is the only thing shared, and both modules reach it through
   their own port, fulfilled by the contact form's `ContactMailer` in the composition root.
 - At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). A report
-  of the same pair within 24 hours is stored without a second notice if an earlier one was
-  **sent**, or is **pending** (under 5 minutes, neither sent, failed nor skipped: two at
-  once send one). A **failed** notice (`notice_failed_at`) or a report **skipped** as a
-  duplicate (`notice_skipped`) never suppresses the next. Recording the outcome cannot
+  of the same pair within 24 hours is stored without a second notice (`notice_skipped`)
+  only if an earlier one was **sent**: no report is lost, at the price of a rare double
+  notice. A failed notice is recorded (`notice_failed_at`). Recording the outcome cannot
   turn a stored report into a 500. Details lose
   control characters (NUL included) before the insert. If either account is deleted just
   before the insert, the named foreign key tells which: 404 or 401, never 500.

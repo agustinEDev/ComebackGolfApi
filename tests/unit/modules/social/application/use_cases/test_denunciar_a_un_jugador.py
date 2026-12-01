@@ -12,11 +12,11 @@ Denunciar a un jugador (1 dic 2026): ReportPlayerUseCase.
 | R7   | detalles con HTML, enlaces y caracteres de control | llegan tal cual, como texto, sin control      |
 | N1   | el buzón no acepta el aviso                        | guardada, sin marcar como avisada             |
 | N2   | otra al mismo tras un aviso que no salió           | esta sí avisa (solo cuenta la avisada)        |
-| N3   | otra al mismo mientras el aviso anterior sale      | sin otro aviso (dos a la vez, un aviso)       |
+| N3   | otra al mismo mientras la anterior está sin avisar | esta avisa: solo calla una ya avisada         |
 | R3e  | una cuenta se borra antes de guardar (clave ajena) | 404 o 401, nunca 500                          |
 | N4   | otra al mismo a los 2 min de un aviso que FALLÓ    | esta avisa: una fallida nunca calla           |
 | R9   | detalles con NUL y otros caracteres de control     | se guardan sin ellos (Postgres no admite NUL) |
-| N5   | A en curso, B se calla, A falla, llega C           | B queda «callada» y C avisa                    |
+| N5   | una repetida de una ya avisada                     | se guarda marcada como callada                |
 | N6   | falla apuntar si el aviso salió o no               | la denuncia sigue en pie: sin 500              |
 | R3b  | el denunciado está desactivado                     | ReportedPlayerNotFoundError                   |
 | R3c  | la cuenta de quien denuncia ya no está             | ReporterNotFoundError (401)                   |
@@ -214,6 +214,7 @@ async def test_denunciar_otra_vez_al_mismo_en_24_horas_se_guarda_sin_otro_aviso(
 
     assert len(e.guardadas()) == 2
     assert [r.notified for r in e.guardadas()] == [True, False]
+    assert [r.notice_skipped for r in e.guardadas()] == [False, True]
     assert len(e.buzon.enviados) == 1
     e.ahora = inicio + timedelta(hours=23 + 24, seconds=1)
     await e.denuncia(ana, luis)
@@ -463,12 +464,13 @@ async def test_denunciar_dice_el_motivo_en_espanol_y_marca_el_correo(motivo, tex
     assert "ana@example.com (correo de su cuenta, puede estar sin verificar)" in aviso["text"]
 
 
-async def test_denunciar_dos_veces_seguidas_al_mismo_solo_avisa_una():
+async def test_denunciar_otra_vez_mientras_la_anterior_esta_sin_avisar_avisa():
     """
-    Given: Una denuncia de Ana a Luis guardada hace un minuto y aún sin marcar como avisada
-           (su aviso está saliendo: dos peticiones a la vez)
+    Given: Una denuncia de Ana a Luis de hace un minuto, aún sin avisar (su aviso podría
+           estar saliendo, o fallar)
     When: Llega otra de Ana a Luis
-    Then: Se guarda sin otro aviso: la de hace un momento cuenta como en curso
+    Then: Esta avisa también: solo calla una ya avisada, y ninguna denuncia se pierde (a
+          cambio, alguna vez llegan dos avisos)
     """
     e = _Escenario()
     ana = await e.cuenta("Ana")
@@ -486,7 +488,7 @@ async def test_denunciar_dos_veces_seguidas_al_mismo_solo_avisa_una():
     await e.denuncia(ana, luis)
 
     assert len(e.guardadas()) == 2
-    assert e.buzon.enviados == []
+    assert len(e.buzon.enviados) == 1
 
 
 @pytest.mark.parametrize(
@@ -518,8 +520,8 @@ async def test_denunciar_si_una_cuenta_se_borra_antes_de_guardar_no_da_500(se_fu
 async def test_denunciar_otra_vez_enseguida_tras_un_aviso_fallido_avisa():
     """
     Given: Una denuncia de Ana a Luis de hace 2 minutos cuyo aviso FALLÓ (apuntado)
-    When: Ana vuelve a denunciarle, aún dentro de los 5 minutos
-    Then: Esta sí avisa: una fallida nunca cuenta como «saliendo»
+    When: Ana vuelve a denunciarle enseguida
+    Then: Esta sí avisa: solo calla una ya avisada
     """
     e = _Escenario()
     ana = await e.cuenta("Ana")
@@ -555,37 +557,6 @@ async def test_denunciar_con_nul_y_caracteres_de_control_los_quita_antes_de_guar
     assert segunda.details is None
 
 
-async def test_denunciar_tras_una_callada_y_una_fallida_avisa():
-    """
-    Given: A (Ana a Luis) aún con su aviso saliendo; B, enseguida, se calla por A; después
-           el aviso de A falla
-    When: Llega C, dentro de los 5 minutos de B
-    Then: B queda marcada como callada (no es «saliendo») y C avisa: ni la fallida ni la
-          callada callan a la siguiente
-    """
-    e = _Escenario()
-    ana = await e.cuenta("Ana")
-    luis = await e.cuenta("Luis")
-    a = PlayerReport.create(
-        reporter_id=ana.id, reported_id=luis.id, reason="OTHER", created_at=e.ahora
-    )
-    async with e.social:
-        await e.social.player_reports.add(a)
-    e.ahora += timedelta(minutes=1)
-    await e.denuncia(ana, luis)  # B
-    b = next(r for r in e.guardadas() if r.id != a.id)
-    assert b.notice_skipped is True and e.buzon.enviados == []
-    async with e.social:
-        await e.social.player_reports.mark_notice_failed(a.id, e.ahora)
-    e.ahora += timedelta(minutes=1)
-
-    await e.denuncia(ana, luis)  # C
-
-    assert len(e.buzon.enviados) == 1
-    c = next(r for r in e.guardadas() if r.id not in (a.id, b.id))
-    assert c.notified is True and c.notice_skipped is False
-
-
 @pytest.mark.parametrize("metodo", ["mark_notified", "mark_notice_failed"])
 async def test_denunciar_si_falla_apuntar_el_aviso_la_denuncia_sigue_en_pie(metodo, caplog):
     """
@@ -604,5 +575,10 @@ async def test_denunciar_si_falla_apuntar_el_aviso_la_denuncia_sigue_en_pie(meto
     assert respuesta.message
     assert len(e.guardadas()) == 1
     textos = [r.getMessage() for r in caplog.records if r.levelno >= 30]
-    assert any("RuntimeError" in t for t in textos)
+    [guardada] = e.guardadas()
+    # Con el id de la denuncia y si el aviso salió, para poder arreglarlo a mano
+    assert any(
+        "RuntimeError" in t and str(guardada.id) in t and f"sent={e.buzon.acepta}" in t
+        for t in textos
+    )
     assert all("ana@example.com" not in t and "Luis" not in t for t in textos)

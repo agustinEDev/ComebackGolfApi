@@ -76,11 +76,12 @@ async def test_apartar_a_un_jugador_desactivado_lo_deja_emparejar():
     await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(luis.id)])
 
 
-async def test_apartar_a_un_jugador_borrado_da_conflicto_con_su_id():
+async def test_apartar_a_un_jugador_borrado_da_conflicto_y_apunta_su_id(caplog):
     """
     Given: un jugador cuya cuenta ya no existe
     When: se aparta para un partido
-    Then: PlayerNoLongerAvailableError con su id (solo el id) en el mensaje
+    Then: PlayerNoLongerAvailableError con su id en `missing_user_ids` y un mensaje fijo;
+          el id queda en el log del servidor (solo el id)
     """
     repo = InMemoryUserRepository()
     ana = await _cuenta(repo, "Ana")
@@ -90,5 +91,6 @@ async def test_apartar_a_un_jugador_borrado_da_conflicto_con_su_id():
         await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(borrado)])
 
     assert error.value.missing_user_ids == [borrado]
-    assert str(borrado) in str(error.value)
-    assert "ana@example.com" not in str(error.value)
+    # El mensaje (el `detail` del 409) es fijo: los ids van aparte, y al log
+    assert str(borrado) not in str(error.value)
+    assert any(str(borrado) in r.getMessage() for r in caplog.records)

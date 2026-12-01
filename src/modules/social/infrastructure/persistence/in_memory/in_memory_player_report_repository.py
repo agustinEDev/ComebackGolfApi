@@ -37,25 +37,14 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
             if r.reporter_id == reporter_id and r.created_at > since
         )
 
-    async def exists_sent_or_pending_by_pair_since(
-        self,
-        reporter_id: UserId,
-        reported_id: UserId,
-        since: datetime,
-        pending_since: datetime,
+    async def exists_sent_by_pair_since(
+        self, reporter_id: UserId, reported_id: UserId, since: datetime
     ) -> bool:
         return any(
             r.reporter_id == reporter_id
             and r.reported_id == reported_id
             and r.created_at > since
-            and (
-                r.notified
-                or (
-                    r.created_at > pending_since
-                    and r.notice_failed_at is None
-                    and not r.notice_skipped
-                )
-            )
+            and r.notified
             for r in self._reports.values()
         )
 

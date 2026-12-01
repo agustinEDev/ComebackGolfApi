@@ -32,9 +32,8 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   opcionales (hasta 500 caracteres). Se guarda en `player_reports` y avisa al buzón de la app
   en texto plano; al denunciado no se le dice nada. Como mucho 10 denuncias al día por
   usuario (429 `REPORT_LIMIT_REACHED`); repetir la del mismo jugador en 24 horas se guarda sin
-  otro aviso si una anterior se avisó o aún está saliendo (menos de 5 minutos, ni avisada ni
-  fallida: dos a la vez mandan uno); una cuyo aviso falló (`notice_failed_at`) nunca calla a la
-  siguiente, ni tampoco una que se calló por repetida (`notice_skipped`). Los detalles se
+  otro aviso (`notice_skipped`) solo si una anterior se avisó: ninguna denuncia se pierde, y a
+  cambio alguna vez llegan dos avisos. Un aviso que falla queda apuntado (`notice_failed_at`). Los detalles se
   guardan sin caracteres de control (un NUL daba un 500), y si falla apuntar cómo acabó el aviso
   la denuncia sigue en pie (201). No se puede uno denunciar a sí mismo (400
   `CANNOT_REPORT_YOURSELF`); un jugador que no existe, está desactivado o ha bloqueado a quien
@@ -54,7 +53,9 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
 - **Generar y reasignar partidos bloquean las cuentas de sus jugadores** (`FOR KEY SHARE`, con
   el repositorio de usuarios en la misma transacción) antes de guardar: un borrado de cuenta a
   la vez espera, o el emparejamiento ve que el jugador ya no existe y responde 409
-  `PLAYER_NO_LONGER_AVAILABLE` con sus ids (que se reintente). Uno desactivado se sigue
+  `PLAYER_NO_LONGER_AVAILABLE` con un texto fijo (los ids, al log del servidor), que se
+  reintente; al abrir los sobres queda apuntado en la sesión con ese motivo, no como
+  inesperado. Uno desactivado se sigue
   emparejando: sigue en los equipos ya formados. Los
   jugadores de un partido no tienen clave ajena: sin esto podía quedar uno que ya no existe.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**

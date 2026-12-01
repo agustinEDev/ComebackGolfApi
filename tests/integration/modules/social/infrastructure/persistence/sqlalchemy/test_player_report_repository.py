@@ -3,8 +3,8 @@ Tests de integracion del repositorio de denuncias (1 dic 2026).
 
   P1 guarda y lee una denuncia con su motivo, detalles y si se aviso
   P2 cuenta las de quien denuncia desde una hora, y solo las suyas
-  P3 sabe si ya denuncio a ese jugador desde una hora con un aviso que salio o que sigue
-     en curso (ni avisada ni fallida, de hace unos minutos); una fallida nunca cuenta
+  P3 sabe si ya denuncio a ese jugador desde una hora con un aviso que SALIO; las demas
+     (saliendo, fallidas o calladas) no cuentan
   P4 marca una como avisada
   P5 borrar la cuenta de quien denuncia, o del denunciado, se lleva sus denuncias (CASCADE)
   P6 el candado de quien denuncia no falla y se suelta con la transaccion
@@ -99,15 +99,14 @@ async def test_contar_las_denuncias_desde_una_hora_solo_cuenta_las_suyas_y_recie
     assert await repo.count_by_reporter_since(ana.id, AHORA - timedelta(hours=24)) == 2
 
 
-async def test_saber_si_ya_denuncio_con_aviso_o_en_curso_solo_cuenta_esas(db_session):
+async def test_saber_si_ya_denuncio_con_aviso_solo_cuenta_las_avisadas(db_session):
     """
     Given Ana denuncio a Luis hace 2 h (avisada), a Pepe hace 2 dias (avisada), a Rosa
-          hace 1 h sin aviso, a Juan hace 1 minuto (su aviso aun saliendo) y a Eva hace 1
-          minuto con el aviso FALLIDO, y a Sara hace 1 minuto callada a proposito
-    When se pregunta desde hace 24 h, con lo de los ultimos 5 minutos en curso
-    Then Luis si; Pepe no (fuera de plazo); Rosa no (ya no puede estar saliendo); Juan si
-         (dos a la vez no mandan dos); Eva no (una fallida nunca calla); Sara no (una callada
-         tampoco); Luis a Ana no
+          hace 1 h sin aviso, a Juan hace 1 minuto (su aviso aun saliendo), a Eva hace 1
+          minuto con el aviso FALLIDO y a Sara hace 1 minuto callada a proposito
+    When se pregunta desde hace 24 h
+    Then solo Luis: solo calla una ya avisada (Pepe esta fuera de plazo; las demas no
+         salieron). Luis a Ana no
     """
     ana = await _cuenta(db_session, "rep-6@example.com")
     luis = await _cuenta(db_session, "rep-7@example.com")
@@ -123,17 +122,14 @@ async def test_saber_si_ya_denuncio_con_aviso_o_en_curso_solo_cuenta_esas(db_ses
     await _denuncia(db_session, ana, eva, hace=timedelta(minutes=1), fallida=True)
     await _denuncia(db_session, ana, sara, hace=timedelta(minutes=1), callada=True)
     repo = SQLAlchemyPlayerReportRepository(db_session)
-    desde, en_curso = AHORA - timedelta(hours=24), AHORA - timedelta(minutes=5)
+    desde = AHORA - timedelta(hours=24)
 
     def hay(a, b):
-        return repo.exists_sent_or_pending_by_pair_since(a.id, b.id, desde, en_curso)
+        return repo.exists_sent_by_pair_since(a.id, b.id, desde)
 
     assert await hay(ana, luis) is True
-    assert await hay(ana, pepe) is False
-    assert await hay(ana, rosa) is False
-    assert await hay(ana, juan) is True
-    assert await hay(ana, eva) is False
-    assert await hay(ana, sara) is False
+    for otro in (pepe, rosa, juan, eva, sara):
+        assert await hay(ana, otro) is False
     assert await hay(luis, ana) is False
 
 

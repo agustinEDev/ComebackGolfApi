@@ -324,9 +324,9 @@ class TestGenerateMatchesUseCase:
             ).execute(GenerateMatchesRequestDTO(round_id=round_entity.id.value), creator_id)
 
         assert await uow.matches.find_by_round(round_entity.id) == []
-        # El mensaje dice qué cuenta falta, solo por su id
+        # Qué cuenta falta va aparte (al log); el mensaje del 409 es fijo
         assert len(error.value.missing_user_ids) == 1
-        assert str(error.value.missing_user_ids[0]) in str(error.value)
+        assert str(error.value.missing_user_ids[0]) not in str(error.value)
 
     @pytest.mark.parametrize(
         ("match_format", "partidos"),

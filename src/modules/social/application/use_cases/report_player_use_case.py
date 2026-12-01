@@ -27,7 +27,6 @@ from src.modules.social.application.exceptions import (
 from src.modules.social.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
 from src.modules.social.domain.entities.player_report import (
     MAX_REPORTS_PER_DAY,
-    NOTICE_IN_PROGRESS_WINDOW,
     REPORTS_WINDOW,
     CannotReportYourselfError,
     PlayerReport,
@@ -120,10 +119,10 @@ class ReportPlayerUseCase:
                 limite_alcanzado = True
             else:
                 limite_alcanzado = False
-                # Cuenta la que se avisó y la de hace un momento cuyo aviso puede estar
-                # saliendo (dos a la vez, un aviso); una fallida nunca calla a esta
-                repetida = await self._uow.player_reports.exists_sent_or_pending_by_pair_since(
-                    reporter_id, reported_id, desde, ahora - NOTICE_IN_PROGRESS_WINDOW
+                # Solo calla una ya avisada: una sin avisar (saliendo o fallida) no,
+                # así ninguna se pierde (alguna vez llegarán dos avisos)
+                repetida = await self._uow.player_reports.exists_sent_by_pair_since(
+                    reporter_id, reported_id, desde
                 )
                 report = PlayerReport.create(
                     reporter_id=reporter_id,
@@ -135,7 +134,7 @@ class ReportPlayerUseCase:
                         cuerpo_sin_control(request.details) if request.details is not None else None
                     ),
                     created_at=ahora,
-                    # Se calla por otra del mismo al mismo: nunca contará como «saliendo»
+                    # Se calla porque otra del mismo al mismo ya avisó: queda constancia
                     notice_skipped=repetida,
                 )
                 try:
@@ -173,8 +172,11 @@ class ReportPlayerUseCase:
                     # Fallido, apuntado: la siguiente del mismo al mismo avisará
                     await self._uow.player_reports.mark_notice_failed(report.id, self._reloj())
         except Exception as error:
+            # El id de la denuncia y si salió: para apuntarlo a mano (sin datos personales)
             logger.warning(
-                "Could not record the notice outcome of a player report: %s",
+                "Could not record the notice outcome of player report %s (sent=%s): %s",
+                report.id,
+                enviado,
                 type(error).__name__,
             )
 

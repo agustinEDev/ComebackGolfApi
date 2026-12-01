@@ -80,6 +80,11 @@ class ReassignMatchPlayersUseCase:
         actividad: CompetitionActivityPublisherInterface | None = None,
     ):
         """
+        `user_repository` tiene que ir en la MISMA sesión (y transacción) que `uow`:
+        antes de guardar el partido nuevo bloquea las cuentas de sus jugadores (FOR KEY
+        SHARE, ADR-059), y en otra sesión ese bloqueo no serviría de nada frente al
+        borrado de una cuenta. La composition root los monta así.
+
         Recibe el reparto de golpes del partido y el sorteo de marcadores (BE #520),
         y los avisos de partido en Actividad (G); sin ellos, no se avisa.
         """

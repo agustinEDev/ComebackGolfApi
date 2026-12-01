@@ -271,8 +271,7 @@ async def test_denunciar_otra_vez_tras_un_aviso_fallido_ya_pasado_avisa(
     client: AsyncClient, buzon_que_falla_una_vez
 ):
     """
-    Given: Una denuncia de Ana a Luis cuyo aviso no salió, de hace más de 5 minutos (ya no
-           puede estar saliendo: NOTICE_IN_PROGRESS_WINDOW)
+    Given: Una denuncia de Ana a Luis cuyo aviso no salió, de hace 10 minutos
     When: Ana vuelve a denunciarle
     Then: 201 y esta sí avisa
     """
@@ -298,8 +297,8 @@ async def test_denunciar_otra_vez_enseguida_tras_un_aviso_fallido_avisa(
 ):
     """
     Given: Una denuncia de Ana a Luis de hace un momento cuyo aviso FALLÓ
-    When: Ana vuelve a denunciarle enseguida, dentro de los 5 minutos
-    Then: 201 y esta sí avisa: una fallida nunca cuenta como «saliendo»
+    When: Ana vuelve a denunciarle enseguida
+    Then: 201 y esta sí avisa: solo calla una ya avisada
     """
     luis = await _jugador(client, "rep_n4_luis@example.com")
     ana = await _jugador(client, "rep_n4_ana@example.com", "Ana")
@@ -313,14 +312,14 @@ async def test_denunciar_otra_vez_enseguida_tras_un_aviso_fallido_avisa(
     assert len(buzon_que_falla_una_vez.enviados) == 2
 
 
-async def test_denunciar_otra_vez_mientras_el_aviso_puede_estar_saliendo_no_avisa(
+async def test_denunciar_otra_vez_mientras_la_anterior_esta_sin_avisar_avisa(
     client: AsyncClient, buzon
 ):
     """
-    Given: Una denuncia de Ana a Luis de hace un momento, ni avisada ni fallida (su aviso
-           puede estar saliendo: otra petición a la vez)
+    Given: Una denuncia de Ana a Luis de hace un momento, aún sin avisar (su aviso podría
+           estar saliendo en otra petición)
     When: Ana vuelve a denunciarle
-    Then: 201, guardada, y sin otro aviso: dos a la vez no mandan dos
+    Then: 201 y esta avisa también: solo calla una ya avisada, así ninguna se pierde
     """
     luis = await _jugador(client, "rep_n3_luis@example.com")
     ana = await _jugador(client, "rep_n3_ana@example.com", "Ana")
@@ -336,7 +335,7 @@ async def test_denunciar_otra_vez_mientras_el_aviso_puede_estar_saliendo_no_avis
 
     assert r.status_code == 201, r.text
     assert len(await _guardadas(ana["user"]["id"])) == 2
-    assert buzon.enviados == []
+    assert len(buzon.enviados) == 1
 
 
 async def test_denunciar_con_un_nul_en_los_detalles_no_da_500(client: AsyncClient, buzon):
