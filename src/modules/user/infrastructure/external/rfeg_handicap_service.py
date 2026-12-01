@@ -51,13 +51,20 @@ class RFEGHandicapService(HandicapService):
     _CENTINELA_ENIE = "\x00"
     _CENTINELA_ENIE_MAYUSCULA = "\x01"
 
-    # La consulta se presenta como lo que es: esta aplicación. Antes imitaba un
-    # Safari llegando desde rfegolf.es (Origin y Referer); su buscador responde
-    # igual sin eso (medido el 20 oct 2026), y hacerse pasar por su web empeora la
-    # posición legal ante la federación. Se identifica como «RCF», sin el nombre
-    # comercial (decisión del 20 oct 2026, mientras se elige uno nuevo).
+    # La consulta se identifica como esta aplicación, salvo el Referer que exige
+    # su cortafuegos (abajo). Antes imitaba un Safari llegando desde rfegolf.es
+    # (Origin y Referer); su buscador respondía igual sin eso (medido el 20 oct
+    # 2026), y hacerse pasar por su web empeora la posición legal ante la
+    # federación. Se identifica como «CG», de Comeback Golf, sin el nombre entero
+    # (hasta el 1 dic 2026, «RCF», decidido el 20 oct mientras se elegía uno).
+    #
+    # Desde el 1 dic 2026 su cortafuegos (CloudFront) responde 403 «Request
+    # blocked» a toda consulta sin un Referer de rfegolf.es; el Origin solo no
+    # basta. Se manda ese Referer y nada más de su web, con el User-Agent propio,
+    # y se pide a la federación un acceso oficial (decisión de Agustín ese día).
     HEADERS: ClassVar[dict[str, str]] = {
-        "User-Agent": "RCF/1.0",
+        "User-Agent": "CG/1.0",
+        "Referer": "https://rfegolf.es/",
     }
 
     def __init__(self, timeout: int = 10):
@@ -165,6 +172,24 @@ class RFEGHandicapService(HandicapService):
                 getattr(e, "response", None) if isinstance(e, httpx.HTTPStatusError) else None
             )
             codigo = f" {respuesta.status_code}" if respuesta is not None else ""
+            # Un rechazo (4xx) no se arregla solo: va como ERROR, que es lo que Sentry
+            # convierte en incidencia. El 1 dic 2026 su cortafuegos bloqueó todas las
+            # búsquedas con un 403 y no lo vimos, porque cada llamante lo apunta como
+            # aviso. Una caída (5xx) o un tiempo agotado sí se arreglan solos y siguen
+            # como estaban. Solo el código y quién respondió (`server`, `x-cache`:
+            # CloudFront o su WordPress), nunca la URL ni el nombre
+            codigo_http = getattr(respuesta, "status_code", None)
+            if (
+                respuesta is not None
+                and isinstance(codigo_http, int)
+                and httpx.codes.is_client_error(codigo_http)
+            ):
+                logger.error(
+                    "La RFEG rechazó la búsqueda de hándicap: %s (server=%s, x-cache=%s)",
+                    codigo_http,
+                    respuesta.headers.get("server", "-"),
+                    respuesta.headers.get("x-cache", "-"),
+                )
             raise HandicapServiceUnavailableError(
                 f"Error de conexión con el servicio RFEG: {type(e).__name__}{codigo}"
             ) from None

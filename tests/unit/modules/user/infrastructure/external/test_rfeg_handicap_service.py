@@ -590,12 +590,15 @@ class TestRFEGHandicapServiceBuscadorNuevo:
 
 class TestRFEGHandicapServiceCabeceras:
     """
-    La consulta a la RFEG se presenta como lo que es: esta aplicación.
+    La consulta a la RFEG se identifica como esta aplicación, salvo el Referer
+    que exige su cortafuegos.
 
     Antes imitaba un Safari que llegaba desde `rfegolf.es` (Origin y Referer). No
     hacía falta —medido el 20 oct 2026, su buscador responde igual sin esas
     cabeceras— y hacerse pasar por su propia web empeora la posición legal ante
-    la federación (auditoría legal del 20 oct 2026).
+    la federación (auditoría legal del 20 oct 2026). Desde el 1 dic 2026 su
+    cortafuegos exige el Referer: se manda solo ese, con el User-Agent propio, y
+    se pide a la federación un acceso oficial (decisión de Agustín ese día).
     """
 
     @staticmethod
@@ -612,26 +615,164 @@ class TestRFEGHandicapServiceCabeceras:
         assert "Origin" not in cabeceras
 
     @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
-    async def test_no_dice_que_la_pagina_anterior_es_la_rfeg(self, mock_client_class):
-        """R2: sin cabecera Referer."""
+    async def test_buscar_handicap_cualquier_jugador_envia_referer_de_rfegolf(
+        self, mock_client_class
+    ):
+        """
+        R2: Referer de la portada de la RFEG, y nada más de su web.
+
+        Given: Una búsqueda de hándicap cualquiera
+        When: Se consulta el buscador de la RFEG
+        Then: La petición lleva `Referer: https://rfegolf.es/`
+
+        Desde el 1 dic 2026 su cortafuegos (CloudFront) responde 403 «Request
+        blocked» a toda consulta del buscador sin un Referer de rfegolf.es, diga lo
+        que diga el User-Agent; el Origin solo no basta (medido ese día). Es lo
+        mínimo que piden: el resto sigue diciendo que somos nosotros (R3).
+        """
         cabeceras = await self._cabeceras_enviadas(mock_client_class)
-        assert "Referer" not in cabeceras
+        assert cabeceras["Referer"] == "https://rfegolf.es/"
 
     @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
     async def test_se_identifica_como_la_aplicacion_y_no_como_un_navegador(self, mock_client_class):
-        """R3: el User-Agent dice RCF, sin el nombre comercial, y no imita a un navegador."""
+        """R3: el User-Agent dice CG (Comeback Golf, sin el nombre entero) y no imita a un navegador."""
         cabeceras = await self._cabeceras_enviadas(mock_client_class)
         agente = cabeceras["User-Agent"]
-        assert agente.startswith("RCF/")
+        assert agente == "CG/1.0"
         assert "RyderCup" not in agente
         assert "Safari" not in agente
         assert "Mozilla" not in agente
+
+    @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
+    async def test_buscar_handicap_cualquier_jugador_envia_solo_las_cabeceras_minimas(
+        self, mock_client_class
+    ):
+        """
+        R5: ni una cabecera más que las de R2-R4.
+
+        Given: Una búsqueda de hándicap cualquiera
+        When: Se consulta el buscador de la RFEG
+        Then: Solo van User-Agent, Referer y Accept: nada más que imite a su web
+            o a un navegador (`Sec-Fetch-*`, `Origin`...) sin que se decida aposta
+        """
+        cabeceras = await self._cabeceras_enviadas(mock_client_class)
+        assert set(cabeceras) == {"User-Agent", "Referer", "Accept"}
 
     @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
     async def test_sigue_pidiendo_la_respuesta_en_json(self, mock_client_class):
         """R4: lo que ya funcionaba se queda igual."""
         cabeceras = await self._cabeceras_enviadas(mock_client_class)
         assert cabeceras["Accept"] == "application/json"
+
+
+def respuesta_con_codigo(codigo: int, cabeceras: dict[str, str] | None = None):
+    """Una respuesta de la RFEG que `raise_for_status` convierte en error HTTP."""
+    request = httpx.Request(
+        "GET", "https://rfegolf.es/wp-json/handicap-search/v1/search?q=Agustin+Estevez"
+    )
+    real = httpx.Response(codigo, headers=cabeceras or {}, request=request)
+    respuesta = MagicMock()
+    respuesta.raise_for_status = MagicMock(
+        side_effect=httpx.HTTPStatusError(f"{codigo}", request=request, response=real)
+    )
+    return respuesta
+
+
+class TestRFEGHandicapServiceRechazoEnSentry:
+    """
+    Un rechazo de la RFEG sale como ERROR, que es lo que Sentry convierte en
+    incidencia (1 dic 2026).
+
+    Ese día su cortafuegos bloqueó todas las búsquedas con un 403 y no lo vimos:
+    cada fallo quedaba como aviso, y Sentry solo levanta incidencias con los
+    errores. Un rechazo (4xx) no se arregla solo; una caída (5xx) o un tiempo
+    agotado sí, y siguen como estaban.
+
+    | caso | qué devuelve la RFEG           | ERROR en el log |
+    |------|--------------------------------|-----------------|
+    | E1   | 403 de CloudFront              | sí, con server y x-cache |
+    | E2   | 429                            | sí              |
+    | E3   | 503                            | no              |
+    | E4   | tiempo agotado                 | no              |
+    | E5   | cualquiera de los anteriores   | lanza HandicapServiceUnavailableError |
+    """
+
+    @staticmethod
+    def _errores(caplog) -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+
+    @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
+    async def test_buscar_handicap_bloqueo_403_registra_error_sin_datos_personales(
+        self, mock_client_class, caplog
+    ):
+        """
+        E1, E5
+        Given: El cortafuegos de la RFEG responde 403
+        When: Se busca un hándicap
+        Then: Queda UN error con el código y quién respondió, sin nombre ni URL, y
+            se lanza el error de servicio no disponible
+        """
+        mock_client_class.return_value = cliente_que_devuelve(
+            respuesta_con_codigo(403, {"server": "CloudFront", "x-cache": "Error from cloudfront"})
+        )
+
+        with caplog.at_level("ERROR"), pytest.raises(HandicapServiceUnavailableError):
+            await RFEGHandicapService().search_handicap("Agustín Estévez")
+
+        errores = self._errores(caplog)
+        assert len(errores) == 1
+        assert "403" in errores[0]
+        assert "CloudFront" in errores[0]
+        assert "Error from cloudfront" in errores[0]
+        for dato_personal in ("Agust", "Estevez", "Estévez", "q=", "rfegolf.es/wp-json"):
+            assert dato_personal not in errores[0]
+
+    @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
+    async def test_buscar_handicap_rechazo_429_registra_error(self, mock_client_class, caplog):
+        """
+        E2
+        Given: La RFEG responde 429 (demasiadas peticiones)
+        When: Se busca un hándicap
+        Then: Queda un error: es un rechazo, no algo pasajero
+        """
+        mock_client_class.return_value = cliente_que_devuelve(respuesta_con_codigo(429))
+
+        with caplog.at_level("ERROR"), pytest.raises(HandicapServiceUnavailableError):
+            await RFEGHandicapService().search_handicap("Agustín Estévez")
+
+        assert len(self._errores(caplog)) == 1
+
+    @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
+    async def test_buscar_handicap_caida_503_no_registra_error(self, mock_client_class, caplog):
+        """
+        E3, E5
+        Given: Su servidor responde 503
+        When: Se busca un hándicap
+        Then: Sin error en el log (es pasajero), y se lanza el de servicio no disponible
+        """
+        mock_client_class.return_value = cliente_que_devuelve(respuesta_con_codigo(503))
+
+        with caplog.at_level("ERROR"), pytest.raises(HandicapServiceUnavailableError):
+            await RFEGHandicapService().search_handicap("Agustín Estévez")
+
+        assert self._errores(caplog) == []
+
+    @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
+    async def test_buscar_handicap_tiempo_agotado_no_registra_error(
+        self, mock_client_class, caplog
+    ):
+        """
+        E4, E5
+        Given: La RFEG no contesta a tiempo
+        When: Se busca un hándicap
+        Then: Sin error en el log, y se lanza el de servicio no disponible
+        """
+        mock_client_class.return_value = cliente_que_devuelve(httpx.ReadTimeout("timed out"))
+
+        with caplog.at_level("ERROR"), pytest.raises(HandicapServiceUnavailableError):
+            await RFEGHandicapService().search_handicap("Agustín Estévez")
+
+        assert self._errores(caplog) == []
 
 
 class TestRFEGHandicapServiceSinDatosPersonalesEnElLog:
