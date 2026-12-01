@@ -95,6 +95,8 @@ class TestReassignMatchPlayersUseCase:
         """Fixture que proporciona un mock del repositorio de usuarios."""
         repo = AsyncMock(spec=UserRepositoryInterface)
         repo.find_by_id = AsyncMock(return_value=None)
+        # Bloquear para emparejar (ADR-059): aquí todas las cuentas existen
+        repo.lock_for_pairing = AsyncMock(side_effect=set)
         return repo
 
     async def _create_closed_competition(
@@ -319,7 +321,7 @@ class TestReassignMatchPlayersUseCase:
             orden.append("partido")
             await guarda(match)
 
-        uow.matches.lock_active_players = bloquea
+        user_repo.lock_for_pairing = bloquea
         uow.matches.add = anade
 
         await ReassignMatchPlayersUseCase(
@@ -344,7 +346,7 @@ class TestReassignMatchPlayersUseCase:
         async def falta_uno(user_ids):
             return {nuevos[0]}
 
-        uow.matches.lock_active_players = falta_uno
+        user_repo.lock_for_pairing = falta_uno
         uow.matches.add = anade
 
         with pytest.raises(PlayerNoLongerAvailableError):

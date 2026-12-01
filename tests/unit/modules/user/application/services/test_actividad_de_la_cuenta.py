@@ -56,7 +56,7 @@ def _actividad(inscrito=False, emparejado=False):
         (False, False, []),
     ],
 )
-async def test_los_motivos_cuentan_la_inscripcion_viva_y_el_emparejamiento(
+async def test_leer_los_motivos_con_inscripcion_o_emparejamiento_vivos_los_cuenta(
     inscrito, emparejado, esperado
 ):
     """

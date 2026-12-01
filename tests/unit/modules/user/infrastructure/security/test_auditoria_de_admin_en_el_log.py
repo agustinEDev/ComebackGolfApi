@@ -95,9 +95,7 @@ def test_the_admin_email_change_is_a_critical_event_without_emails(registros):
 @pytest.mark.parametrize(
     ("resultado", "severidad"), [("deleted", "CRITICAL"), ("deactivated", "HIGH")]
 )
-def test_the_account_closed_by_its_owner_is_logged_with_its_outcome(
-    registros, resultado, severidad
-):
+def test_log_the_account_closed_by_its_owner_carries_its_outcome(registros, resultado, severidad):
     """
     Given: El adaptador del log de seguridad
     When: Se apunta que el dueño cerró su propia cuenta (1 dic 2026)

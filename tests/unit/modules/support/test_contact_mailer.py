@@ -74,7 +74,7 @@ async def test_by_default_it_goes_to_the_configured_mailbox(monkeypatch):
     assert envio.correos[0].to == "otro@example.com"
 
 
-async def test_without_reply_to_it_goes_without_one():
+async def test_send_without_reply_to_goes_without_one():
     """
     Given: Un aviso sin «Responder a» (una cuenta borrada, 1 dic 2026: no se deja su correo)
     When: Se manda

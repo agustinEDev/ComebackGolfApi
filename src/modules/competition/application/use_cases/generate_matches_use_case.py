@@ -723,7 +723,7 @@ class GenerateMatchesUseCase:
             match.set_marker_assignments(marker_assignments)
             # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
             await aparta_a_los_jugadores(
-                self._uow.matches, team_a_match_players, team_b_match_players
+                self._user_repo, team_a_match_players, team_b_match_players
             )
             await self._uow.matches.add(match)
             creados.append(match)
@@ -788,7 +788,7 @@ class GenerateMatchesUseCase:
             match.set_marker_assignments(marker_assignments)
             # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
             await aparta_a_los_jugadores(
-                self._uow.matches, team_a_match_players, team_b_match_players
+                self._user_repo, team_a_match_players, team_b_match_players
             )
             await self._uow.matches.add(match)
             creados.append(match)

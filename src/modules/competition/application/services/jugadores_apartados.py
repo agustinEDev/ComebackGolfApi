@@ -3,32 +3,34 @@ Apartar a los jugadores de un partido antes de guardarlo (1 dic 2026, ADR-059).
 
 Los jugadores de un partido son JSONB, sin clave ajena: nada impedía guardar un partido
 con alguien que borraba su cuenta a la vez. Generar y reasignar bloquean (FOR KEY SHARE)
-a sus jugadores en su transacción, y el borrado de una cuenta bloquea la suya con FOR
-UPDATE: uno espera al otro. Si al bloquearlos alguno ya no está (borrado o desactivado),
-el emparejamiento no se guarda.
+las cuentas de sus jugadores con el repositorio de usuarios, que va en la misma sesión y
+transacción que la de competiciones (las monta la composition root sobre la sesión de la
+petición). El borrado de una cuenta bloquea la suya con FOR UPDATE: uno espera al otro.
+
+Solo cuenta que la cuenta exista: una desactivada (pidió borrarse y tenía actividad)
+sigue en los equipos ya formados y se sigue emparejando, como antes.
 """
 
 from collections.abc import Iterable
 
 from src.modules.competition.application.exceptions import PlayerNoLongerAvailableError
-from src.modules.competition.domain.repositories.match_repository_interface import (
-    MatchRepositoryInterface,
-)
 from src.modules.competition.domain.value_objects.match_player import MatchPlayer
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 
 
 async def aparta_a_los_jugadores(
-    matches: MatchRepositoryInterface, *bandos: Iterable[MatchPlayer]
+    users: UserRepositoryInterface, *bandos: Iterable[MatchPlayer]
 ) -> None:
     """
-    Bloquea a los jugadores de los bandos hasta el final de la transacción.
+    Bloquea las cuentas de los jugadores de los bandos hasta el final de la transacción.
 
     Raises:
-        PlayerNoLongerAvailableError: si alguno ya no existe o está desactivado
+        PlayerNoLongerAvailableError: si alguna ya no existe (con sus ids)
     """
     jugadores = {jugador.user_id for bando in bandos for jugador in bando}
-    siguen = await matches.lock_active_players(jugadores)
-    if jugadores - set(siguen):
-        raise PlayerNoLongerAvailableError(
-            "A player of this pairing is no longer available; generate the pairing again."
-        )
+    existen = await users.lock_for_pairing(jugadores)
+    faltan = sorted(jugadores - set(existen), key=str)
+    if faltan:
+        raise PlayerNoLongerAvailableError(faltan)

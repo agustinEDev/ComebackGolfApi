@@ -253,7 +253,7 @@ class TestAdminDeleteUserUseCase:
         async with user_uow:
             assert await user_uow.users.find_by_id(existing_user.id) is not None
 
-    async def test_reads_the_activity_with_the_row_locked(self, user_uow, existing_user):
+    async def test_delete_reads_the_activity_with_the_row_locked(self, user_uow, existing_user):
         """
         Given: una cuenta sin actividad
         When: un administrador la borra
@@ -279,7 +279,9 @@ class TestAdminDeleteUserUseCase:
 
         assert orden == ["bloqueo", "motivos"]
 
-    async def test_a_late_foreign_key_answers_has_activity_not_a_500(self, user_uow, existing_user):
+    async def test_delete_with_a_late_foreign_key_raises_has_activity(
+        self, user_uow, existing_user
+    ):
         """
         Given: una cuenta sin motivos conocidos que otra fila aún referencia
         When: un administrador la borra y el borrado choca con la clave ajena

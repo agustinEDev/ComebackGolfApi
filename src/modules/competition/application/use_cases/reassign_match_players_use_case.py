@@ -84,6 +84,8 @@ class ReassignMatchPlayersUseCase:
         y los avisos de partido en Actividad (G); sin ellos, no se avisa.
         """
         self._uow = uow
+        # Las cuentas de los jugadores, para bloquearlas antes de guardar (ADR-059)
+        self._user_repo = user_repository
         self._actividad = AvisosDeActividad(actividad)
         self._scoring_service = scoring_service or ScoringService()
         self._jugadores = JugadoresDelPartido(
@@ -158,7 +160,7 @@ class ReassignMatchPlayersUseCase:
                 )
             )
             # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
-            await aparta_a_los_jugadores(self._uow.matches, team_a_players, team_b_players)
+            await aparta_a_los_jugadores(self._user_repo, team_a_players, team_b_players)
             await self._uow.matches.add(new_match)
             despues = de_los_partidos(
                 round_entity, await self._uow.matches.find_by_round(round_entity.id)

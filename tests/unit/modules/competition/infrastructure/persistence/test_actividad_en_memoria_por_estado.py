@@ -74,7 +74,7 @@ def _jugador(user_id: UserId) -> MatchPlayer:
     ("estado", "cuenta"),
     [("ACTIVE", True), ("IN_PROGRESS", True), ("COMPLETED", False), ("CANCELLED", False)],
 )
-async def test_la_inscripcion_aprobada_cuenta_solo_si_la_competicion_sigue(estado, cuenta):
+async def test_preguntar_por_la_inscripcion_segun_el_estado_cuenta_solo_las_vivas(estado, cuenta):
     """
     Given: Una inscripción aprobada en una competición en cada estado
     When: Se pregunta, en memoria, si cuenta para el borrado
@@ -99,7 +99,9 @@ async def test_la_inscripcion_aprobada_cuenta_solo_si_la_competicion_sigue(estad
     ("estado", "cuenta"),
     [("ACTIVE", True), ("IN_PROGRESS", True), ("COMPLETED", False), ("CANCELLED", False)],
 )
-async def test_el_emparejamiento_cuenta_solo_si_la_competicion_sigue(estado, cuenta):
+async def test_preguntar_por_el_emparejamiento_segun_el_estado_cuenta_solo_los_vivos(
+    estado, cuenta
+):
     """
     Given: Un partido, con su ronda, en una competición en cada estado
     When: Se pregunta, en memoria, si el jugador está emparejado para el borrado
@@ -131,7 +133,7 @@ async def test_el_emparejamiento_cuenta_solo_si_la_competicion_sigue(estado, cue
     assert await uow.matches.exists_with_player_in_unfinished_competition(jugador) is cuenta
 
 
-async def test_sigue_funcionando_tras_deshacer_un_savepoint():
+async def test_preguntar_tras_deshacer_un_savepoint_mira_la_competicion_viva():
     """
     Given: Una inscripción en una competición que se termina dentro de un savepoint que
            se deshace

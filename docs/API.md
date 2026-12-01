@@ -375,8 +375,9 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `PUT` | `/api/v1/competitions/matches/{match_id}/players` | Reassign a match's players | ✅ |
 
 Generating and reassigning lock the players' accounts before saving (ADR-059): if one of
-them deleted their account or was deactivated meanwhile, they answer 409
-`PLAYER_NO_LONGER_AVAILABLE` and nothing is saved; generate again.
+them deleted their account meanwhile, they answer 409 `PLAYER_NO_LONGER_AVAILABLE` (the
+detail lists the missing account ids) and nothing is saved; generate again. A deactivated
+player still pairs.
 
 ### Competitions: match play scoring
 
@@ -501,7 +502,7 @@ them deleted their account or was deactivated meanwhile, they answer 409
 characters, sent as plain text) and answers 201 `{"message": "..."}`. The reported player
 is not told anything. Reporting the same player again within 24 hours is stored without a
 second notice if an earlier one was sent or is still being sent (under 5 minutes); a failed
-notice never suppresses the next. Control characters (NUL included) are removed from details. Errors: 400 `CANNOT_REPORT_YOURSELF`,
+notice, or a report already skipped as a duplicate, never suppresses the next. Control characters (NUL included) are removed from details. Errors: 400 `CANNOT_REPORT_YOURSELF`,
 404 `USER_NOT_FOUND` (missing, deactivated, or has blocked you), 422 invalid reason or
 details too long, 429 `REPORT_LIMIT_REACHED` (10 reports per 24 hours).
 

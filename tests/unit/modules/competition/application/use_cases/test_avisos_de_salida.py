@@ -798,6 +798,8 @@ class _Ryder:
         self.campos = AsyncMock()
         self.campos.find_by_id.return_value = None
         self.usuarios = AsyncMock()
+        # Bloquear para emparejar (ADR-059): aquí todas las cuentas existen
+        self.usuarios.lock_for_pairing = AsyncMock(side_effect=set)
         self.usuarios.find_by_id.return_value = None
         self.competicion = Competition.create(
             id=CompetitionId(uuid4()),

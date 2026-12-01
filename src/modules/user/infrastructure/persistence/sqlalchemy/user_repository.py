@@ -51,6 +51,22 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
             .with_for_update(read=True, key_share=True)
         )
 
+    async def lock_for_pairing(self, user_ids: Collection[UserId]) -> set[UserId]:
+        """
+        SELECT … FOR KEY SHARE de esas filas (ver la interfaz, ADR-059), ordenadas por id:
+        dos emparejamientos a la vez bloquean en el mismo orden y no se esperan en cruz.
+        Solo por existencia: una cuenta desactivada sigue en los equipos ya formados.
+        """
+        if not user_ids:
+            return set()
+        resultado = await self._session.execute(
+            select(users_table.c.id)
+            .where(users_table.c.id.in_(sorted({str(uid.value) for uid in user_ids})))
+            .order_by(users_table.c.id)
+            .with_for_update(read=True, key_share=True)
+        )
+        return {UserId(str(fila)) for fila in resultado.scalars()}
+
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         """
         Busca un usuario por su ID con bloqueo de fila (SELECT ... FOR UPDATE).

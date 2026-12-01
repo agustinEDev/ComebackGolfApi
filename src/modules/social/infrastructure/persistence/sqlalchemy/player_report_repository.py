@@ -82,7 +82,12 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
         pending_since: datetime,
     ) -> bool:
         tabla = player_reports_table
-        saliendo = and_(tabla.c.created_at > pending_since, tabla.c.notice_failed_at.is_(None))
+        # Saliendo: reciente, sin fallar y sin callarse a propósito
+        saliendo = and_(
+            tabla.c.created_at > pending_since,
+            tabla.c.notice_failed_at.is_(None),
+            tabla.c.notice_skipped.is_(False),
+        )
         stmt = select(
             exists().where(
                 tabla.c.reporter_id == reporter_id,

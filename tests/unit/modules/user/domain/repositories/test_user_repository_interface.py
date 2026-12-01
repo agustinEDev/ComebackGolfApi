@@ -176,6 +176,9 @@ class TestUserRepositoryInterface:
             async def lock_for_sessions(self, user_id: UserId):
                 pass
 
+            async def lock_for_pairing(self, user_ids):
+                return set()
+
             async def find_by_id_for_update(self, user_id: UserId):
                 # Mock implementation - returns None for test
                 pass

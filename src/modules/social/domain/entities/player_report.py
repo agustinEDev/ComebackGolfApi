@@ -50,6 +50,7 @@ class PlayerReport:
         created_at: datetime | None = None,
         notified: bool = False,
         notice_failed_at: datetime | None = None,
+        notice_skipped: bool = False,
     ):
         if reporter_id == reported_id:
             raise CannotReportYourselfError("You cannot report yourself.")
@@ -63,6 +64,7 @@ class PlayerReport:
         self._created_at = created_at or ahora_utc_sin_zona()
         self._notified = notified
         self._notice_failed_at = notice_failed_at
+        self._notice_skipped = notice_skipped
 
     @classmethod
     def create(
@@ -72,8 +74,12 @@ class PlayerReport:
         reason: ReportReason,
         details: str | None = None,
         created_at: datetime | None = None,
+        notice_skipped: bool = False,
     ) -> "PlayerReport":
-        """Una denuncia nueva, sin avisar todavía."""
+        """
+        Una denuncia nueva, sin avisar todavía; con `notice_skipped`, una que no avisa
+        porque otra del mismo al mismo ya avisó o está avisando.
+        """
         return cls(
             id=PlayerReportId.generate(),
             reporter_id=reporter_id,
@@ -81,6 +87,7 @@ class PlayerReport:
             reason=reason,
             details=details,
             created_at=created_at,
+            notice_skipped=notice_skipped,
         )
 
     @property
@@ -110,6 +117,14 @@ class PlayerReport:
     @property
     def notified(self) -> bool:
         return self._notified
+
+    @property
+    def notice_skipped(self) -> bool:
+        """
+        Si no avisó a propósito, por otra del mismo al mismo: nunca está «saliendo», así
+        que no calla a la siguiente.
+        """
+        return self._notice_skipped
 
     @property
     def notice_failed_at(self) -> datetime | None:

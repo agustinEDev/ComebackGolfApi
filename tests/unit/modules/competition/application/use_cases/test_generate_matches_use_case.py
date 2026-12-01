@@ -105,6 +105,8 @@ class TestGenerateMatchesUseCase:
         """Fixture que proporciona un mock del repositorio de usuarios."""
         repo = AsyncMock()
         repo.find_by_id = AsyncMock(return_value=None)
+        # Bloquear para emparejar (ADR-059): aquí todas las cuentas existen
+        repo.lock_for_pairing = AsyncMock(side_effect=set)
         return repo
 
     async def _create_closed_competition(
@@ -252,7 +254,8 @@ class TestGenerateMatchesUseCase:
         """
         Given: Una ronda lista para emparejar 2 contra 2 en individual, por ranking o a mano
         When: Se generan los partidos
-        Then: Antes de guardar cada partido se bloquean (FOR KEY SHARE) sus jugadores: un
+        Then: Antes de guardar cada partido se bloquean (FOR KEY SHARE, en el repositorio de
+              usuarios, en la misma transacción) sus jugadores: un
               borrado de cuenta a la vez espera, o el emparejamiento lo ve (ADR-059)
         """
         competition = await self._create_closed_competition(uow, creator_id)
@@ -275,7 +278,7 @@ class TestGenerateMatchesUseCase:
             orden.append("partido")
             await guarda(match)
 
-        uow.matches.lock_active_players = bloquea
+        user_repo.lock_for_pairing = bloquea
         uow.matches.add = anade
 
         await GenerateMatchesUseCase(
@@ -313,14 +316,17 @@ class TestGenerateMatchesUseCase:
         async def falta_uno(user_ids):
             return set(list(user_ids)[1:])
 
-        uow.matches.lock_active_players = falta_uno
+        user_repo.lock_for_pairing = falta_uno
 
-        with pytest.raises(PlayerNoLongerAvailableError):
+        with pytest.raises(PlayerNoLongerAvailableError) as error:
             await GenerateMatchesUseCase(
                 uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
             ).execute(GenerateMatchesRequestDTO(round_id=round_entity.id.value), creator_id)
 
         assert await uow.matches.find_by_round(round_entity.id) == []
+        # El mensaje dice qué cuenta falta, solo por su id
+        assert len(error.value.missing_user_ids) == 1
+        assert str(error.value.missing_user_ids[0]) in str(error.value)
 
     @pytest.mark.parametrize(
         ("match_format", "partidos"),
@@ -2145,6 +2151,7 @@ class TestEmparejadosEnSuEquipo:
         gc_repo.find_by_id = AsyncMock(return_value=None)
         user_repo = AsyncMock()
         user_repo.find_by_id = AsyncMock(return_value=None)
+        user_repo.lock_for_pairing = AsyncMock(side_effect=set)
         use_case = GenerateMatchesUseCase(
             uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
         )

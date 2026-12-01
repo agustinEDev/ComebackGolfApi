@@ -48,7 +48,14 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
             r.reporter_id == reporter_id
             and r.reported_id == reported_id
             and r.created_at > since
-            and (r.notified or (r.created_at > pending_since and r.notice_failed_at is None))
+            and (
+                r.notified
+                or (
+                    r.created_at > pending_since
+                    and r.notice_failed_at is None
+                    and not r.notice_skipped
+                )
+            )
             for r in self._reports.values()
         )
 

@@ -62,6 +62,15 @@ class UserRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def lock_for_pairing(self, user_ids: Collection[UserId]) -> set[UserId]:
+        """
+        Bloqueo compartido (FOR KEY SHARE) de las filas de esas cuentas, hasta el final de
+        la transacción, y cuáles existen (1 dic 2026, ADR-059). Lo toma quien guarda un
+        partido con ellas (generar, reasignar): choca con el FOR UPDATE del borrado de una
+        cuenta, así que uno espera al otro. Una desactivada existe: sigue emparejable.
+        """
+
+    @abstractmethod
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         """
         Busca un usuario por su ID con bloqueo de fila (SELECT ... FOR UPDATE).

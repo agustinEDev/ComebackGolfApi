@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Sequence
 
-from sqlalchemy import cast, exists, or_, select, text
+from sqlalchemy import cast, exists, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,20 +167,6 @@ class SQLAlchemyMatchRepository(MatchRepositoryInterface):
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
-
-    async def lock_active_players(self, user_ids: Collection[UserId]) -> set[UserId]:
-        if not user_ids:
-            return set()
-        # Ordenados por id: dos emparejamientos a la vez bloquean en el mismo orden y no
-        # se esperan en cruz. La tabla `users` es del módulo de usuarios: aquí solo se
-        # bloquean sus filas, sin leer nada de ellas más que si están activas
-        resultado = await self._session.execute(
-            text(
-                "SELECT id FROM users WHERE id = ANY(:ids) AND is_active ORDER BY id FOR KEY SHARE"
-            ),
-            {"ids": sorted(str(uid.value) for uid in set(user_ids))},
-        )
-        return {UserId(fila.id) for fila in resultado}
 
     async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
         # Por contención, como `find_completed_for_player`: los dos bandos son JSONB. La

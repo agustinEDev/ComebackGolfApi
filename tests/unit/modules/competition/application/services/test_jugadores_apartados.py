@@ -1,0 +1,94 @@
+"""
+Apartar a los jugadores de un partido antes de guardarlo (ADR-059): se bloquean sus
+cuentas por existencia, en el repositorio de usuarios y en la misma transacción.
+
+| Caso | Situación                         | Resultado                                     |
+|------|-----------------------------------|-----------------------------------------------|
+| J1   | todos existen                     | nada que decir                                |
+| J2   | uno está desactivado              | se empareja igual (sigue en equipos fijados)  |
+| J3   | uno se ha borrado                 | PlayerNoLongerAvailableError con su id         |
+"""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src.modules.competition.application.exceptions import PlayerNoLongerAvailableError
+from src.modules.competition.application.services.jugadores_apartados import (
+    aparta_a_los_jugadores,
+)
+from src.modules.competition.domain.value_objects.match_player import MatchPlayer
+from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.user.domain.entities.user import User
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.modules.user.infrastructure.persistence.in_memory.in_memory_user_repository import (
+    InMemoryUserRepository,
+)
+from src.shared.domain.value_objects.gender import Gender
+
+pytestmark = pytest.mark.asyncio
+
+
+def _jugador(user_id: UserId) -> MatchPlayer:
+    return MatchPlayer.create(
+        user_id=user_id,
+        playing_handicap=0,
+        tee_color=TeeColor.YELLOW,
+        strokes_received=[],
+        tee_gender=Gender.MALE,
+    )
+
+
+async def _cuenta(repo: InMemoryUserRepository, nombre: str) -> User:
+    user = User.create(
+        first_name=nombre,
+        last_name="Prueba",
+        email_str=f"{nombre.lower()}@example.com",
+        plain_password="SecureP@ssw0rd123",
+    )
+    await repo.save(user)
+    return user
+
+
+async def test_apartar_con_todos_existiendo_no_dice_nada():
+    """Given: dos cuentas que existen / When: se apartan / Then: sin error, y se bloquean."""
+    repo = InMemoryUserRepository()
+    ana, luis = await _cuenta(repo, "Ana"), await _cuenta(repo, "Luis")
+    espia = AsyncMock(side_effect=repo.lock_for_pairing)
+    repo.lock_for_pairing = espia
+
+    await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(luis.id)])
+
+    espia.assert_awaited_once_with({ana.id, luis.id})
+
+
+async def test_apartar_a_un_jugador_desactivado_lo_deja_emparejar():
+    """
+    Given: un jugador desactivado (pidió borrar su cuenta y tenía actividad: sigue en los
+           equipos ya formados)
+    When: se aparta para un partido
+    Then: se empareja igual, como antes de este cambio: solo falta quien ya no existe
+    """
+    repo = InMemoryUserRepository()
+    ana, luis = await _cuenta(repo, "Ana"), await _cuenta(repo, "Luis")
+    luis.deactivate()
+
+    await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(luis.id)])
+
+
+async def test_apartar_a_un_jugador_borrado_da_conflicto_con_su_id():
+    """
+    Given: un jugador cuya cuenta ya no existe
+    When: se aparta para un partido
+    Then: PlayerNoLongerAvailableError con su id (solo el id) en el mensaje
+    """
+    repo = InMemoryUserRepository()
+    ana = await _cuenta(repo, "Ana")
+    borrado = UserId.generate()
+
+    with pytest.raises(PlayerNoLongerAvailableError) as error:
+        await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(borrado)])
+
+    assert error.value.missing_user_ids == [borrado]
+    assert str(borrado) in str(error.value)
+    assert "ana@example.com" not in str(error.value)

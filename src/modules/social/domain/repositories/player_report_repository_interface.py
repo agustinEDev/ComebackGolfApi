@@ -51,8 +51,9 @@ class PlayerReportRepositoryInterface(ABC):
     ) -> bool:
         """
         Si ese jugador ya denunció a ese otro desde `since` con un aviso que salió, o
-        desde `pending_since` con uno que aún puede estar saliendo (ni avisada ni
-        fallida): dos a la vez no mandan dos. Una fallida nunca cuenta.
+        desde `pending_since` con uno que aún puede estar saliendo (ni avisada, ni
+        fallida, ni callada a propósito): dos a la vez no mandan dos. Una fallida o una
+        callada nunca cuentan.
         """
 
     @abstractmethod

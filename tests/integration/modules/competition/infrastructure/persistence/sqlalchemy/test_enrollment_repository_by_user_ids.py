@@ -233,9 +233,14 @@ class TestExistsApprovedInUnfinishedCompetition:
             ("CANCELLED", False),
         ],
     )
-    async def test_only_unfinished_competitions_count(
+    async def test_exists_approved_by_competition_status_counts_only_unfinished(
         self, db_session, competition_id, estado_de_la_competicion, cuenta
     ):
+        """
+        Given: una inscripción aprobada en una competición en cada estado
+        When: se pregunta por su jugador
+        Then: cuenta en las vivas; no en las terminadas ni canceladas
+        """
         jugador = UserId.generate()
         await _insert_user(db_session, jugador)
         await _enroll(db_session, competition_id, jugador, use_real_name=True)
@@ -250,9 +255,14 @@ class TestExistsApprovedInUnfinishedCompetition:
         assert await repo.exists_approved_in_unfinished_competition(jugador) is cuenta
 
     @pytest.mark.parametrize("estado", ["REQUESTED", "INVITED", "WITHDRAWN", "REJECTED"])
-    async def test_an_enrollment_that_is_not_approved_does_not_count(
+    async def test_exists_approved_with_an_enrollment_not_approved_is_false(
         self, db_session, competition_id, estado
     ):
+        """
+        Given: una inscripción pedida, invitada, retirada o rechazada
+        When: se pregunta por su jugador
+        Then: False: solo una aprobada deja hueco en los equipos
+        """
         jugador = UserId.generate()
         await _insert_user(db_session, jugador)
         enrollment = await _enroll(db_session, competition_id, jugador, use_real_name=True)

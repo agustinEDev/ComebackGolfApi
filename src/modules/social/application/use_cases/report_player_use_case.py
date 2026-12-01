@@ -135,6 +135,8 @@ class ReportPlayerUseCase:
                         cuerpo_sin_control(request.details) if request.details is not None else None
                     ),
                     created_at=ahora,
+                    # Se calla por otra del mismo al mismo: nunca contará como «saliendo»
+                    notice_skipped=repetida,
                 )
                 try:
                     await self._uow.player_reports.add_now(report)
@@ -152,16 +154,29 @@ class ReportPlayerUseCase:
 
         if not repetida:
             enviado = await self._avisa(report, str(reporter.email.value), reported.display_name)
+            await self._apunta_el_aviso(report, enviado)
+
+        return ReportPlayerResponseDTO(
+            message="Thank you. We have received your report and will review it."
+        )
+
+    async def _apunta_el_aviso(self, report: PlayerReport, enviado: bool) -> None:
+        """
+        Apunta si el aviso salió o falló. La denuncia ya está guardada: si apuntarlo
+        falla, se dice en el log (sin datos personales) y la respuesta sigue siendo 201.
+        """
+        try:
             async with self._uow:
                 if enviado:
                     await self._uow.player_reports.mark_notified(report.id)
                 else:
                     # Fallido, apuntado: la siguiente del mismo al mismo avisará
                     await self._uow.player_reports.mark_notice_failed(report.id, self._reloj())
-
-        return ReportPlayerResponseDTO(
-            message="Thank you. We have received your report and will review it."
-        )
+        except Exception as error:
+            logger.warning(
+                "Could not record the notice outcome of a player report: %s",
+                type(error).__name__,
+            )
 
     async def _avisa(self, report: PlayerReport, correo: str, nombre_publico: str) -> bool:
         """El aviso al buzón, en texto plano; si no sale, la denuncia queda sin avisar."""

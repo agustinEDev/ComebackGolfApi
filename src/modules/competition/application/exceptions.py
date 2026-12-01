@@ -3,6 +3,8 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, ClassVar
 
+from src.modules.user.domain.value_objects.user_id import UserId
+
 if TYPE_CHECKING:
     from src.modules.competition.domain.services.ventana_de_actualizacion import CodigoDeVentana
 
@@ -440,9 +442,14 @@ class EnrollmentNotApprovedError(Exception):
 
 class PlayerNoLongerAvailableError(Exception):
     """
-    Un jugador del emparejamiento ya no está: borró su cuenta o quedó desactivada
-    mientras se emparejaba (1 dic 2026, ADR-059). Se traduce a 409: el organizador lo
-    reintenta y la pantalla ya no lo ofrece.
+    Un jugador del emparejamiento ya no existe: borró su cuenta mientras se emparejaba
+    (1 dic 2026, ADR-059). Se traduce a 409: el organizador lo reintenta. El mensaje lleva
+    solo los ids de las cuentas que faltan.
     """
 
     error_code = "PLAYER_NO_LONGER_AVAILABLE"
+
+    def __init__(self, missing_user_ids: list[UserId]):
+        self.missing_user_ids = missing_user_ids
+        ids = ", ".join(str(uid) for uid in missing_user_ids)
+        super().__init__(f"These players no longer exist; generate the pairing again: {ids}")

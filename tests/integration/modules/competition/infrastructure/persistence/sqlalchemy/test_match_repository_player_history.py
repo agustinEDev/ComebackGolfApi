@@ -326,9 +326,14 @@ class TestExistsWithPlayer:
     jugador que no existe, aunque aún no haya golpes.
     """
 
-    async def test_a_scheduled_match_without_scores_counts_on_both_sides(
+    async def test_exists_with_a_scheduled_match_without_scores_is_true_on_both_sides(
         self, db_session, player_id, rival_id, golf_course_id
     ):
+        """
+        Given: un partido aún sin jugar ni golpes, de una competición viva
+        When: se pregunta por cada uno de sus dos jugadores
+        Then: True para los dos bandos
+        """
         competition = await _create_competition(db_session, player_id)
         round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
         await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
@@ -337,9 +342,14 @@ class TestExistsWithPlayer:
         assert await repo.exists_with_player_in_unfinished_competition(player_id) is True
         assert await repo.exists_with_player_in_unfinished_competition(rival_id) is True
 
-    async def test_a_player_in_no_match_does_not_count(
+    async def test_exists_with_a_player_in_no_match_is_false(
         self, db_session, player_id, rival_id, golf_course_id
     ):
+        """
+        Given: un partido entre otros dos jugadores
+        When: se pregunta por alguien que no juega
+        Then: False
+        """
         outsider_id = UserId.generate()
         await _insert_user(db_session, outsider_id)
         competition = await _create_competition(db_session, player_id)
@@ -357,10 +367,14 @@ class TestExistsWithPlayer:
         ("estado", "cuenta"),
         [("ACTIVE", True), ("IN_PROGRESS", True), ("COMPLETED", False), ("CANCELLED", False)],
     )
-    async def test_only_matches_of_unfinished_competitions_count(
+    async def test_exists_with_a_match_by_competition_status_counts_only_unfinished(
         self, db_session, player_id, rival_id, golf_course_id, estado, cuenta
     ):
-        """Emparejado en una competición cancelada o terminada: la cuenta se puede borrar."""
+        """
+        Given: un partido en una competición en cada estado
+        When: se pregunta por su jugador
+        Then: cuenta en las vivas; no en las terminadas ni canceladas (se puede borrar)
+        """
         competition = await _create_competition(db_session, player_id)
         round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
         await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
@@ -373,39 +387,3 @@ class TestExistsWithPlayer:
         repo = SQLAlchemyMatchRepository(db_session)
 
         assert await repo.exists_with_player_in_unfinished_competition(rival_id) is cuenta
-
-
-class TestLockActivePlayers:
-    """
-    `lock_active_players` (1 dic 2026, ADR-059): bloquea (FOR KEY SHARE) a los jugadores de
-    un emparejamiento y dice cuáles siguen existiendo y activos. Que el bloqueo choque con
-    el FOR UPDATE del borrado de una cuenta lo garantiza Postgres (tabla de conflictos de
-    bloqueos de fila); aquí se prueba qué devuelve y que el bloqueo se toma.
-    """
-
-    async def test_returns_only_existing_active_players(self, db_session, player_id, rival_id):
-        borrado = UserId.generate()
-        await db_session.execute(
-            text("UPDATE users SET is_active = false WHERE id = :id"),
-            {"id": str(rival_id.value)},
-        )
-        await db_session.commit()
-
-        repo = SQLAlchemyMatchRepository(db_session)
-        siguen = await repo.lock_active_players([player_id, rival_id, borrado])
-
-        assert siguen == {player_id}
-
-    async def test_takes_a_row_lock_until_the_end_of_the_transaction(self, db_session, player_id):
-        repo = SQLAlchemyMatchRepository(db_session)
-        await repo.lock_active_players([player_id])
-
-        bloqueos = await db_session.execute(
-            text(
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' "
-                "AND pid = pg_backend_pid()"
-            )
-        )
-        # FOR KEY SHARE marca la fila con el id de la transacción: ya tiene uno
-        assert bloqueos.scalar_one() >= 1
-        await db_session.rollback()

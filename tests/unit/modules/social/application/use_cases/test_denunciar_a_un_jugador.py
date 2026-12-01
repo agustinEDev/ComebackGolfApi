@@ -16,6 +16,8 @@ Denunciar a un jugador (1 dic 2026): ReportPlayerUseCase.
 | R3e  | una cuenta se borra antes de guardar (clave ajena) | 404 o 401, nunca 500                          |
 | N4   | otra al mismo a los 2 min de un aviso que FALLÓ    | esta avisa: una fallida nunca calla           |
 | R9   | detalles con NUL y otros caracteres de control     | se guardan sin ellos (Postgres no admite NUL) |
+| N5   | A en curso, B se calla, A falla, llega C           | B queda «callada» y C avisa                    |
+| N6   | falla apuntar si el aviso salió o no               | la denuncia sigue en pie: sin 500              |
 | R3b  | el denunciado está desactivado                     | ReportedPlayerNotFoundError                   |
 | R3c  | la cuenta de quien denuncia ya no está             | ReporterNotFoundError (401)                   |
 | R3d  | el denunciado bloqueó a quien denuncia             | ReportedPlayerNotFoundError (no delata)       |
@@ -293,12 +295,16 @@ def test_denunciar_con_motivo_invalido_o_detalles_largos_no_pasa_la_validacion(c
         ReportPlayerBodyDTO(**cuerpo)
 
 
-def test_denunciar_con_500_caracteres_de_detalles_vale():
-    """El tope son 500: justo 500 pasan."""
+def test_denunciar_con_500_caracteres_de_detalles_es_valido():
+    """
+    Given: unos detalles de exactamente 500 caracteres
+    When: se valida el cuerpo
+    Then: pasa (el tope son 500)
+    """
     assert ReportPlayerBodyDTO(reason="OTHER", details="x" * 500).details == "x" * 500
 
 
-async def test_denunciar_lo_que_cuenta_el_tope_lo_bloquea_antes():
+async def test_denunciar_bloquea_a_quien_denuncia_antes_de_contar():
     """
     Given: El repositorio de denuncias
     When: Se denuncia
@@ -547,3 +553,56 @@ async def test_denunciar_con_nul_y_caracteres_de_control_los_quita_antes_de_guar
     primera, segunda = e.guardadas()
     assert primera.details == "hola mundo\nsegunda línea"
     assert segunda.details is None
+
+
+async def test_denunciar_tras_una_callada_y_una_fallida_avisa():
+    """
+    Given: A (Ana a Luis) aún con su aviso saliendo; B, enseguida, se calla por A; después
+           el aviso de A falla
+    When: Llega C, dentro de los 5 minutos de B
+    Then: B queda marcada como callada (no es «saliendo») y C avisa: ni la fallida ni la
+          callada callan a la siguiente
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    a = PlayerReport.create(
+        reporter_id=ana.id, reported_id=luis.id, reason="OTHER", created_at=e.ahora
+    )
+    async with e.social:
+        await e.social.player_reports.add(a)
+    e.ahora += timedelta(minutes=1)
+    await e.denuncia(ana, luis)  # B
+    b = next(r for r in e.guardadas() if r.id != a.id)
+    assert b.notice_skipped is True and e.buzon.enviados == []
+    async with e.social:
+        await e.social.player_reports.mark_notice_failed(a.id, e.ahora)
+    e.ahora += timedelta(minutes=1)
+
+    await e.denuncia(ana, luis)  # C
+
+    assert len(e.buzon.enviados) == 1
+    c = next(r for r in e.guardadas() if r.id not in (a.id, b.id))
+    assert c.notified is True and c.notice_skipped is False
+
+
+@pytest.mark.parametrize("metodo", ["mark_notified", "mark_notice_failed"])
+async def test_denunciar_si_falla_apuntar_el_aviso_la_denuncia_sigue_en_pie(metodo, caplog):
+    """
+    Given: Una denuncia guardada cuyo aviso sale (o falla), y apuntarlo después falla
+    When: Se denuncia
+    Then: La respuesta es la de siempre (201), con un aviso en el log sin datos personales
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    e.buzon.acepta = metodo == "mark_notified"
+    setattr(e.social.player_reports, metodo, AsyncMock(side_effect=RuntimeError("bd caída")))
+
+    respuesta = await e.denuncia(ana, luis)
+
+    assert respuesta.message
+    assert len(e.guardadas()) == 1
+    textos = [r.getMessage() for r in caplog.records if r.levelno >= 30]
+    assert any("RuntimeError" in t for t in textos)
+    assert all("ana@example.com" not in t and "Luis" not in t for t in textos)

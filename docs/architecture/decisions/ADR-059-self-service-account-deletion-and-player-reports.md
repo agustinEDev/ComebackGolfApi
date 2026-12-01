@@ -39,8 +39,10 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   - The activity is read **with the user's row locked** (`FOR UPDATE`), in the
     transaction that deletes or deactivates; the admin delete too (409 on a late foreign
     key). Pairings are JSONB without a foreign key, so generating or reassigning matches
-    takes `FOR KEY SHARE` on its players first and refuses one that is gone or inactive
-    (409 `PLAYER_NO_LONGER_AVAILABLE`): one waits for the other, and neither misses it.
+    takes `FOR KEY SHARE` on its players' accounts first, through the user repository on
+    the same session (`lock_for_pairing`; no `users` SQL in competition), and refuses one
+    that no longer exists (409 `PLAYER_NO_LONGER_AVAILABLE`, with the ids). A deactivated
+    account still pairs: it stays in frozen teams. One waits for the other.
 - **Confirmation**: the current password; accounts without one (Google only) ask
   `POST /users/me/deletion-code` for a 6-digit code by email. Only its **bcrypt** is stored
   (a SHA-256 of a million values is reversed at once, and CodeQL flags it), valid 15 minutes,
@@ -68,21 +70,21 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   their own port, fulfilled by the contact form's `ContactMailer` in the composition root.
 - At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). A report
   of the same pair within 24 hours is stored without a second notice if an earlier one was
-  **sent**, or is **pending** (under 5 minutes, neither sent nor failed: two at once send
-  one). A **failed** notice (`notice_failed_at`) never suppresses the next. Details lose
+  **sent**, or is **pending** (under 5 minutes, neither sent, failed nor skipped: two at
+  once send one). A **failed** notice (`notice_failed_at`) or a report **skipped** as a
+  duplicate (`notice_skipped`) never suppresses the next. Recording the outcome cannot
+  turn a stored report into a 500. Details lose
   control characters (NUL included) before the insert. If either account is deleted just
   before the insert, the named foreign key tells which: 404 or 401, never 500.
 - A missing or deactivated reported player, or one who has blocked the reporter, answers
   the same 404 `USER_NOT_FOUND` (it reveals neither). A reporter whose account is gone
   mid-request answers 401, like a session without an account.
-- The notice shows the reason in Spanish (subject and body) and flags the reporter's
-  address as the account's own, possibly unverified, like the contact form.
+- The notice shows the reason in Spanish and flags the reporter's (unverified) address.
 
 ## Alternatives Considered
 
 - **Always deactivate and delete by hand**: what we had; the stores want deletion now.
-- **Always delete, cascading everything**: would erase competitions and scores of other
-  players (the reason the admin rule exists).
+- **Always delete, cascading everything**: would erase other players' competitions.
 - **The code as SHA-256 like email links**: links carry 256 bits; 6 digits do not.
 
 ## Consequences

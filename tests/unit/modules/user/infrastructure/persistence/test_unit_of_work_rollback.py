@@ -136,7 +136,7 @@ class _AsyncpgError(Exception):
 
 
 @pytest.mark.asyncio
-async def test_a_foreign_key_violation_on_a_plain_flush_is_not_translated():
+async def test_flush_with_a_foreign_key_violation_is_not_translated():
     """
     Given: un flush que choca con una clave ajena (23503) al guardar, no al borrar (un
            alta con un país que no existe)
@@ -161,7 +161,7 @@ async def test_a_foreign_key_violation_on_a_plain_flush_is_not_translated():
 
 
 @pytest.mark.asyncio
-async def test_a_unique_violation_on_flush_is_not_a_foreign_key():
+async def test_flush_with_a_unique_violation_is_not_translated():
     """
     Given: un flush que choca con otra restricción única (23505), que no es ni el alias
            ni el correo
@@ -199,7 +199,7 @@ def _repo_que_choca(sqlstate: str):
 
 
 @pytest.mark.asyncio
-async def test_deleting_now_a_still_referenced_account_becomes_user_still_referenced():
+async def test_delete_now_with_a_still_referenced_account_raises_user_still_referenced():
     """
     Given: una cuenta que otra fila aún referencia (el borrado choca con 23503)
     When: se borra con `delete_by_id_now` (borra y envía el borrado ya)
@@ -213,7 +213,7 @@ async def test_deleting_now_a_still_referenced_account_becomes_user_still_refere
 
 
 @pytest.mark.asyncio
-async def test_deleting_now_with_another_integrity_error_is_not_translated():
+async def test_delete_now_with_another_integrity_error_is_not_translated():
     """Given: otro choque (23505) al borrar / When: delete_by_id_now / Then: sube tal cual."""
     from sqlalchemy.exc import IntegrityError
 

@@ -94,19 +94,6 @@ class MatchRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def lock_active_players(self, user_ids: Collection[UserId]) -> set[UserId]:
-        """
-        Bloquea (FOR KEY SHARE) las filas de esos usuarios hasta el final de la
-        transacción y devuelve los que siguen existiendo y activos (1 dic 2026, ADR-059).
-
-        El borrado de una cuenta bloquea su fila con FOR UPDATE, que choca con esto: o el
-        emparejamiento espera y ve la cuenta ya borrada, o el borrado espera y, al leer la
-        actividad con la fila bloqueada, ve el partido. Así ningún partido se queda con un
-        jugador que no existe (los jugadores son JSONB, sin clave ajena).
-        """
-        pass
-
-    @abstractmethod
     async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
         """
         Si el usuario sale en algún partido, en cualquier estado y bando, de una

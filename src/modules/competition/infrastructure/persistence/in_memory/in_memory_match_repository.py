@@ -78,10 +78,6 @@ class InMemoryMatchRepository(MatchRepositoryInterface):
             if m.round_id in rondas and m.find_player(user_id) is not None
         ]
 
-    async def lock_active_players(self, user_ids: Collection[UserId]) -> set[UserId]:
-        # En memoria no hay cuentas ni bloqueos: todos siguen
-        return set(user_ids)
-
     async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
         acabadas = (CompetitionStatus.COMPLETED, CompetitionStatus.CANCELLED)
         return any(

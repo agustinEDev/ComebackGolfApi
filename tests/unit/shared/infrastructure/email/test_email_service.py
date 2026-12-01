@@ -1128,7 +1128,7 @@ class TestTheAccountDeletionEmails:
     """Los correos del borrado de la propia cuenta (1 dic 2026)."""
 
     @pytest.mark.asyncio
-    async def test_the_deletion_code_email_carries_the_code_and_its_15_minutes(self, correo):
+    async def test_send_the_deletion_code_carries_the_code_and_its_15_minutes(self, correo):
         """
         Given: Un código de borrado pedido
         When: Sale su correo
@@ -1145,7 +1145,7 @@ class TestTheAccountDeletionEmails:
         assert "¿No lo has pedido tú?" in cuerpo
 
     @pytest.mark.asyncio
-    async def test_the_deleted_notice_says_the_account_is_gone(self, correo):
+    async def test_send_the_deleted_notice_says_the_account_is_gone(self, correo):
         """
         Given: Una cuenta borrada por su dueño
         When: Sale el aviso
@@ -1159,7 +1159,7 @@ class TestTheAccountDeletionEmails:
         assert "We have deleted your Comeback Golf account" in texto
 
     @pytest.mark.asyncio
-    async def test_the_deactivated_notice_explains_the_month_of_the_privacy_policy(self, correo):
+    async def test_send_the_deactivated_notice_explains_the_month_of_the_policy(self, correo):
         """
         Given: Una cuenta que quedó desactivada al pedir borrarla (tenía actividad de otros)
         When: Sale el aviso
