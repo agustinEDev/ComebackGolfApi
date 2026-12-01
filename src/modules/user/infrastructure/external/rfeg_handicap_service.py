@@ -52,12 +52,18 @@ class RFEGHandicapService(HandicapService):
     _CENTINELA_ENIE_MAYUSCULA = "\x01"
 
     # La consulta se presenta como lo que es: esta aplicación. Antes imitaba un
-    # Safari llegando desde rfegolf.es (Origin y Referer); su buscador responde
+    # Safari llegando desde rfegolf.es (Origin y Referer); su buscador respondía
     # igual sin eso (medido el 20 oct 2026), y hacerse pasar por su web empeora la
     # posición legal ante la federación. Se identifica como «RCF», sin el nombre
     # comercial (decisión del 20 oct 2026, mientras se elige uno nuevo).
+    #
+    # Desde el 1 dic 2026 su cortafuegos (CloudFront) responde 403 «Request
+    # blocked» a toda consulta sin un Referer de rfegolf.es; el Origin solo no
+    # basta. Se manda ese Referer y nada más de su web, con el User-Agent propio,
+    # y se pide a la federación un acceso oficial (decisión de Agustín ese día).
     HEADERS: ClassVar[dict[str, str]] = {
         "User-Agent": "RCF/1.0",
+        "Referer": "https://rfegolf.es/",
     }
 
     def __init__(self, timeout: int = 10):

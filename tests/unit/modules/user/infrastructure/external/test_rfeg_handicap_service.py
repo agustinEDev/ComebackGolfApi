@@ -595,7 +595,9 @@ class TestRFEGHandicapServiceCabeceras:
     Antes imitaba un Safari que llegaba desde `rfegolf.es` (Origin y Referer). No
     hacía falta —medido el 20 oct 2026, su buscador responde igual sin esas
     cabeceras— y hacerse pasar por su propia web empeora la posición legal ante
-    la federación (auditoría legal del 20 oct 2026).
+    la federación (auditoría legal del 20 oct 2026). Desde el 1 dic 2026 su
+    cortafuegos exige el Referer: se manda solo ese, con el User-Agent propio, y
+    se pide a la federación un acceso oficial (decisión de Agustín ese día).
     """
 
     @staticmethod
@@ -612,10 +614,17 @@ class TestRFEGHandicapServiceCabeceras:
         assert "Origin" not in cabeceras
 
     @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
-    async def test_no_dice_que_la_pagina_anterior_es_la_rfeg(self, mock_client_class):
-        """R2: sin cabecera Referer."""
+    async def test_lleva_el_referer_de_la_rfeg_que_exige_su_cortafuegos(self, mock_client_class):
+        """
+        R2: Referer de la portada de la RFEG, y nada más de su web.
+
+        Desde el 1 dic 2026 su cortafuegos (CloudFront) responde 403 «Request
+        blocked» a toda consulta del buscador sin un Referer de rfegolf.es, diga lo
+        que diga el User-Agent; el Origin solo no basta (medido ese día). Es lo
+        mínimo que piden: el resto sigue diciendo que somos nosotros (R3).
+        """
         cabeceras = await self._cabeceras_enviadas(mock_client_class)
-        assert "Referer" not in cabeceras
+        assert cabeceras["Referer"] == "https://rfegolf.es/"
 
     @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
     async def test_se_identifica_como_la_aplicacion_y_no_como_un_navegador(self, mock_client_class):
