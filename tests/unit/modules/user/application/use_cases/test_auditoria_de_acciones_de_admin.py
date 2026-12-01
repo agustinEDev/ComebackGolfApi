@@ -219,7 +219,7 @@ def _borrar(uow, auditoria, *, competiciones: int = 0):
     enrollments = AsyncMock()
     enrollments.exists_approved_in_unfinished_competition = AsyncMock(return_value=False)
     matches = AsyncMock()
-    matches.exists_with_player = AsyncMock(return_value=False)
+    matches.exists_with_player_in_unfinished_competition = AsyncMock(return_value=False)
     quick_matches = AsyncMock()
     quick_matches.exists_created_by = AsyncMock(return_value=False)
     golf_courses = AsyncMock()

@@ -41,7 +41,7 @@ def _actividad(inscrito=False, emparejado=False):
         drafts=repo(exists_by_captain=False),
         partidas=repo(existe_con_jugador=False),
         enrollments=repo(exists_approved_in_unfinished_competition=inscrito),
-        matches=repo(exists_with_player=emparejado),
+        matches=repo(exists_with_player_in_unfinished_competition=emparejado),
     )
     quick = _uow(quick_matches=repo(exists_created_by=False))
     golf = _uow(golf_courses=repo(count_by_creator=0))
@@ -61,13 +61,12 @@ async def test_los_motivos_cuentan_la_inscripcion_viva_y_el_emparejamiento(
 ):
     """
     Given: Una cuenta inscrita en una competición viva, emparejada en un partido, o nada
-    When: Se piden los motivos (por los dos caminos)
+    When: Se piden los motivos
     Then: Sale el motivo de cada cosa, y sin nada no sale ninguno
     """
     actividad, _ = _actividad(inscrito, emparejado)
     user_id = UserId.generate()
 
-    assert await actividad.motivos(user_id) == esperado
     assert await actividad.motivos_en_la_transaccion_abierta(user_id) == esperado
 
 

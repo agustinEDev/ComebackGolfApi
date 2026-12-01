@@ -2,9 +2,11 @@ from collections.abc import Collection
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.user.domain.entities.user import User
+from src.modules.user.domain.errors.user_errors import UserStillReferencedError
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -140,6 +142,23 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
             return False
         await self._session.delete(user)
         return True
+
+    async def delete_by_id_now(self, user_id: UserId) -> bool:
+        """
+        Elimina el usuario y hace el flush: una clave ajena (23503) salta aquí y sale como
+        UserStillReferencedError. Solo en este camino: un 23503 al guardar (un alta con un
+        país que no existe) no es «cuenta referenciada» y sube tal cual.
+        """
+        borrado = await self.delete_by_id(user_id)
+        try:
+            await self._session.flush()
+        except IntegrityError as error:
+            if _es_una_clave_ajena(error):
+                raise UserStillReferencedError(
+                    "Other data still refers to this account."
+                ) from error
+            raise
+        return borrado
 
     async def update(self, user: User) -> None:
         """
@@ -298,3 +317,16 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         statement = select(User).filter_by(_password_reset_token=token_hash)
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
+
+
+# La clase de error de Postgres de una clave ajena que no se cumple (foreign_key_violation)
+CLAVE_AJENA_VIOLADA = "23503"
+
+
+def _es_una_clave_ajena(error: IntegrityError) -> bool:
+    """True si lo que saltó es una clave ajena: borrar una fila que otra aún referencia."""
+    causa = getattr(error.orig, "__cause__", None)
+    codigo = getattr(causa, "sqlstate", None) or getattr(error.orig, "sqlstate", None)
+    if codigo:
+        return codigo == CLAVE_AJENA_VIOLADA
+    return "foreign key" in str(error.orig).lower()

@@ -16,7 +16,10 @@ from src.modules.user.application.services.actividad_de_la_cuenta import (
     purga_sus_partidas_rapidas,
 )
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.domain.errors.user_errors import UserNotFoundError
+from src.modules.user.domain.errors.user_errors import (
+    UserNotFoundError,
+    UserStillReferencedError,
+)
 from src.modules.user.domain.exceptions import UserHasActivityException
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -88,20 +91,27 @@ class AdminDeleteUserUseCase:
         """
         user_id = UserId(user_id_str)
 
-        async with self._user_uow:
-            user = await self._user_uow.users.find_by_id(user_id)
-            if not user:
-                raise UserNotFoundError(f"User not found: {user_id_str}")
-
-        reasons = await self._collect_activity_reasons(user_id)
-        if reasons:
-            raise UserHasActivityException(reasons)
-
+        # Todo con la fila bloqueada y en una transacción (1 dic 2026, como el borrado
+        # propio): la actividad que se apunte mientras tanto cuenta, y una clave ajena
+        # que la regla no conozca da 409 en vez de un 500.
         # El historial de aceptaciones de los Términos sobrevive al borrado:
         # lo desvincula y lo fecha la propia base de datos (FK SET NULL y
         # trigger BEFORE DELETE ON users), sea cual sea el camino del borrado
         async with self._user_uow:
-            borrada = await self._user_uow.users.delete_by_id(user_id)
+            user = await self._user_uow.users.find_by_id_for_update(user_id)
+            if not user:
+                raise UserNotFoundError(f"User not found: {user_id_str}")
+
+            reasons = await self._collect_activity_reasons(user_id)
+            if reasons:
+                raise UserHasActivityException(reasons)
+
+            try:
+                borrada = await self._user_uow.users.delete_by_id_now(user_id)
+            except UserStillReferencedError as error:
+                raise UserHasActivityException(
+                    ["other data still refers to the account"]
+                ) from error
         # Otro administrador la borró entre la comprobación y aquí: no se borró nada,
         # así que no se apunta (la ruta lo da como 404)
         if not borrada:
@@ -125,7 +135,10 @@ class AdminDeleteUserUseCase:
         await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
 
     async def _collect_activity_reasons(self, user_id: UserId) -> list[str]:
-        """Los motivos por los que no se puede borrar (vacia si se puede)."""
+        """
+        Los motivos por los que no se puede borrar (vacia si se puede), leidos en la
+        transaccion abierta, con la fila del usuario bloqueada.
+        """
         return await ActividadDeLaCuenta(
             self._competition_uow, self._quick_match_uow, self._golf_course_uow
-        ).motivos(user_id)
+        ).motivos_en_la_transaccion_abierta(user_id)

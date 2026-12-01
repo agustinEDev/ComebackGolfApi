@@ -20,7 +20,8 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   (`deleted`); con ella, se desactiva, se cierran sus sesiones y se apunta
   `users.deletion_requested_at` en la misma transacción (`deactivated`), y el buzón de la app
   recibe el id y los motivos para terminar la supresión a mano en el mes que dice la política
-  de privacidad (si ese aviso no sale, queda un ERROR con el id). La actividad se lee con la
+  de privacidad (si ese aviso no sale, queda un ERROR con el id; reactivar la cuenta desde el
+  panel quita la marca). La actividad se lee con la
   fila de la cuenta bloqueada, y un borrado que aún choque con una clave ajena la desactiva
   en vez de dar un 500. El aviso de una cuenta borrada no guarda su correo. Borra las cookies de sesión, avisa al usuario por correo y queda en
   el log de seguridad. Un administrador no puede borrarse (403
@@ -31,7 +32,7 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   opcionales (hasta 500 caracteres). Se guarda en `player_reports` y avisa al buzón de la app
   en texto plano; al denunciado no se le dice nada. Como mucho 10 denuncias al día por
   usuario (429 `REPORT_LIMIT_REACHED`); repetir la del mismo jugador en 24 horas se guarda sin
-  otro aviso, salvo que el anterior no saliera. No se puede uno denunciar a sí mismo (400
+  otro aviso, salvo que el anterior no saliera (y dos a la vez, en 5 minutos, mandan uno). No se puede uno denunciar a sí mismo (400
   `CANNOT_REPORT_YOURSELF`); un jugador que no existe, está desactivado o ha bloqueado a quien
   denuncia da el mismo 404 `USER_NOT_FOUND`. El aviso dice el motivo en español y marca el
   correo de quien denuncia como el de su cuenta, quizá sin verificar.
@@ -41,9 +42,11 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
 
 ### Changed
 
-- **El borrado del administrador tampoco borra a quien está inscrito en una competición sin
-  terminar o emparejado en un partido**, aunque aún no tenga golpes (409, como el resto de la
-  actividad): la regla es la misma que la del borrado propio y dejaba huecos en los equipos.
+- **El borrado del administrador tampoco borra a quien está inscrito o emparejado en un
+  partido de una competición sin terminar ni cancelar**, aunque aún no tenga golpes (409, como
+  el resto de la actividad): la regla es la misma que la del borrado propio y dejaba huecos en
+  los equipos. Ahora lee la actividad con la fila de la cuenta bloqueada, y si el borrado
+  choca con una clave ajena responde 409 en vez de 500.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**
   (`texto_plano`, en el dominio compartido), sin cambiar lo que llega al buzón.
 

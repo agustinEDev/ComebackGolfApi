@@ -26,20 +26,22 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
 - `POST /users/me/delete` decides by itself, with **the admin's rule, not a copy of it**:
   the activity check moved to `application/services/actividad_de_la_cuenta.py`, used by
   both paths, together with the purge of quick matches trashed by everyone.
-  The rule now also counts an approved enrollment in a competition that is not
-  `COMPLETED`/`CANCELLED`, and any match pairing (`team_a_players`/`team_b_players`),
-  even before any hole score: deleting would leave a gap in teams or a pairing with a
-  player who does not exist. The admin delete blocks on them too.
+  The rule now also counts an approved enrollment, or a match pairing
+  (`team_a_players`/`team_b_players`), in a competition that is not
+  `COMPLETED`/`CANCELLED`, even before any hole score: deleting would leave a gap in
+  teams or a pairing with a player who does not exist. The admin delete blocks on them too.
   - No such activity: the account is deleted now (`deleted`). If the delete still hits a
     foreign key the rule did not know, the transaction is undone and the account is
     deactivated instead (no 500).
   - With it: deactivated now, devices and refresh tokens revoked and
-    `users.deletion_requested_at` set, all in the same transaction (`deactivated`), so the
+    `users.deletion_requested_at` set (cleared if an admin reactivates the account), all
+    in the same transaction (`deactivated`), so the
     pending manual suppression does not depend on an email arriving. The app's mailbox
     gets the user id and the reasons; if that notice fails it is logged as an ERROR with
     the account id (no email, no name).
   - The activity is read **with the user's row locked**, inside the same transaction that
-    deletes or deactivates (the units of work share the request's session).
+    deletes or deactivates (the units of work share the request's session). The admin
+    delete does the same and answers 409 if the delete still hits a foreign key.
 - **Confirmation**: the current password; accounts without one (Google only) ask
   `POST /users/me/deletion-code` for a 6-digit code by email. Only its **bcrypt** is stored
   (a SHA-256 of a million values is reversed at once, and CodeQL flags it), valid 15 minutes,
@@ -67,8 +69,10 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   their own port, fulfilled by the contact form's `ContactMailer` in the composition root.
 - At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). The same
   reporter reporting the same player again within 24 hours of a report **whose notice was
-  sent** is stored without a second notice (`notified` false); if the earlier notice
-  failed, the new one is sent.
+  sent, or made in the last 5 minutes** (its notice may still be on its way), is stored
+  without a second notice (`notified` false); if an older notice failed, the new one is
+  sent. If either account is deleted just before the insert, the named foreign key tells
+  which: 404 or 401, never 500.
 - A missing or deactivated reported player, or one who has blocked the reporter, answers
   the same 404 `USER_NOT_FOUND` (it reveals neither). A reporter whose account is gone
   mid-request answers 401, like a session without an account.
@@ -80,10 +84,8 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
 - **Always deactivate and delete by hand**: what we had; the stores want deletion now.
 - **Always delete, cascading everything**: would erase competitions and scores of other
   players (the reason the admin rule exists).
-- **Storing the code as SHA-256 like email links**: links carry 256 bits; a 6-digit code
-  does not.
-- **Re-authentication with Google for passwordless accounts**: a full OAuth round trip
-  inside a destructive flow; the email code is simpler and proves mailbox ownership.
+- **The code as SHA-256 like email links**: links carry 256 bits; 6 digits do not.
+- **Re-authenticating with Google**: an OAuth round trip inside a destructive flow.
 
 ## Consequences
 
@@ -94,4 +96,4 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   live competition or paired in a match (409, deactivate instead).
 - The manual suppression after a `deactivated` closure is still a task for the owner:
   `SELECT id FROM users WHERE deletion_requested_at IS NOT NULL` lists what is pending.
-- Reports have no admin screen yet: they are read in the mailbox and in the table.
+- Reports have no admin screen yet: mailbox and table only.

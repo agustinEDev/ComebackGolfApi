@@ -71,7 +71,8 @@ class InMemoryMatchRepository(MatchRepositoryInterface):
             if m.round_id in rondas and m.find_player(user_id) is not None
         ]
 
-    async def exists_with_player(self, user_id: UserId) -> bool:
+    async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
+        # En memoria no hay competiciones que mirar: todo partido cuenta
         return any(m.find_player(user_id) is not None for m in self._matches.values())
 
     async def find_by_round_for_update(self, round_id: RoundId) -> list[Match]:

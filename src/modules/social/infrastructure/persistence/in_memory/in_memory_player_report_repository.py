@@ -19,6 +19,10 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
     async def add(self, report: PlayerReport) -> None:
         self._reports[report.id] = report
 
+    async def add_now(self, report: PlayerReport) -> None:
+        # En memoria no hay claves ajenas que puedan chocar
+        await self.add(report)
+
     async def find_by_id(self, report_id: PlayerReportId) -> PlayerReport | None:
         return self._reports.get(report_id)
 
@@ -33,14 +37,18 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
             if r.reporter_id == reporter_id and r.created_at > since
         )
 
-    async def exists_notified_by_pair_since(
-        self, reporter_id: UserId, reported_id: UserId, since: datetime
+    async def exists_notified_or_pending_by_pair_since(
+        self,
+        reporter_id: UserId,
+        reported_id: UserId,
+        since: datetime,
+        pending_since: datetime,
     ) -> bool:
         return any(
             r.reporter_id == reporter_id
             and r.reported_id == reported_id
             and r.created_at > since
-            and r.notified
+            and (r.notified or r.created_at > pending_since)
             for r in self._reports.values()
         )
 

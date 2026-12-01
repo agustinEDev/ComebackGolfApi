@@ -88,3 +88,34 @@ class TestAdminSetUserActiveUseCase:
         async with uow:
             user = await uow.users.find_by_id(existing_user.id)
         assert user.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_reactivar_desde_el_panel_quita_la_baja_pedida():
+    """
+    Given: Una cuenta que su dueño pidió borrar y quedó desactivada (baja pedida apuntada)
+    When: Un administrador la reactiva
+    Then: Queda activa y sin la baja pedida (ya no está pendiente de suprimir)
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    uow = InMemoryUnitOfWork()
+    user = User.create(
+        first_name="Carlos",
+        last_name="Ruiz",
+        email_str="carlos.baja@test.com",
+        plain_password="SecureP@ssw0rd123",
+    )
+    user.deactivate()
+    user.apunta_la_baja_pedida(ahora_utc_sin_zona())
+    async with uow:
+        await uow.users.save(user)
+
+    await AdminSetUserActiveUseCase(uow, Mock()).execute(
+        str(user.id.value), True, actor_user_id="admin-id"
+    )
+
+    async with uow:
+        guardada = await uow.users.find_by_id(user.id)
+    assert guardada.is_active is True
+    assert guardada.deletion_requested_at is None

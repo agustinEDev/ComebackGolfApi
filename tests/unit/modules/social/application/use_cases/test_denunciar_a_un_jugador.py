@@ -12,6 +12,8 @@ Denunciar a un jugador (1 dic 2026): ReportPlayerUseCase.
 | R7   | detalles con HTML, enlaces y caracteres de control | llegan tal cual, como texto, sin control      |
 | N1   | el buzón no acepta el aviso                        | guardada, sin marcar como avisada             |
 | N2   | otra al mismo tras un aviso que no salió           | esta sí avisa (solo cuenta la avisada)        |
+| N3   | otra al mismo mientras el aviso anterior sale      | sin otro aviso (dos a la vez, un aviso)       |
+| R3e  | una cuenta se borra antes de guardar (clave ajena) | 404 o 401, nunca 500                          |
 | R3b  | el denunciado está desactivado                     | ReportedPlayerNotFoundError                   |
 | R3c  | la cuenta de quien denuncia ya no está             | ReporterNotFoundError (401)                   |
 | R3d  | el denunciado bloqueó a quien denuncia             | ReportedPlayerNotFoundError (no delata)       |
@@ -21,7 +23,7 @@ R4 (motivo inválido, detalles de más de 500) lo cubre el DTO: ver el final.
 """
 
 from datetime import timedelta
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
@@ -40,6 +42,9 @@ from src.modules.social.domain.entities.friendship import Friendship
 from src.modules.social.domain.entities.player_report import (
     MAX_REPORTS_PER_DAY,
     CannotReportYourselfError,
+    PlayerReport,
+    ReportedAccountGoneError,
+    ReporterAccountGoneError,
 )
 from src.modules.social.domain.value_objects.friendship_id import FriendshipId
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_social_unit_of_work import (
@@ -446,3 +451,55 @@ async def test_denunciar_dice_el_motivo_en_espanol_y_marca_el_correo(motivo, tex
     [aviso] = e.buzon.enviados
     assert texto in aviso["subject"] and texto in aviso["text"]
     assert "ana@example.com (correo de su cuenta, puede estar sin verificar)" in aviso["text"]
+
+
+async def test_denunciar_dos_veces_seguidas_al_mismo_solo_avisa_una():
+    """
+    Given: Una denuncia de Ana a Luis guardada hace un minuto y aún sin marcar como avisada
+           (su aviso está saliendo: dos peticiones a la vez)
+    When: Llega otra de Ana a Luis
+    Then: Se guarda sin otro aviso: la de hace un momento cuenta como en curso
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    async with e.social:
+        await e.social.player_reports.add(
+            PlayerReport.create(
+                reporter_id=ana.id,
+                reported_id=luis.id,
+                reason="OTHER",
+                created_at=e.ahora - timedelta(minutes=1),
+            )
+        )
+
+    await e.denuncia(ana, luis)
+
+    assert len(e.guardadas()) == 2
+    assert e.buzon.enviados == []
+
+
+@pytest.mark.parametrize(
+    ("se_fue", "error"),
+    [
+        (ReportedAccountGoneError, ReportedPlayerNotFoundError),
+        (ReporterAccountGoneError, ReporterNotFoundError),
+    ],
+)
+async def test_denunciar_si_una_cuenta_se_borra_antes_de_guardar_no_da_500(se_fue, error):
+    """
+    Given: El denunciado (o quien denuncia) se borra entre la lectura y el guardado: la
+           clave ajena de player_reports choca
+    When: Se denuncia
+    Then: El denunciado ausente da ReportedPlayerNotFoundError (404); quien denuncia
+          ausente, ReporterNotFoundError (401); nada se avisa
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    e.social.player_reports.add_now = AsyncMock(side_effect=se_fue("gone"))
+
+    with pytest.raises(error):
+        await e.denuncia(ana, luis)
+
+    assert e.buzon.enviados == []

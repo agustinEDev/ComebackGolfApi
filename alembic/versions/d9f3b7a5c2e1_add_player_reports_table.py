@@ -44,8 +44,19 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("notified", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.PrimaryKeyConstraint("id"),
-        sa.ForeignKeyConstraint(["reporter_id"], ["users.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["reported_id"], ["users.id"], ondelete="CASCADE"),
+        # Con nombre: la app los mira para saber qué cuenta falta al guardar una denuncia
+        sa.ForeignKeyConstraint(
+            ["reporter_id"],
+            ["users.id"],
+            ondelete="CASCADE",
+            name="fk_player_reports_reporter_id_users",
+        ),
+        sa.ForeignKeyConstraint(
+            ["reported_id"],
+            ["users.id"],
+            ondelete="CASCADE",
+            name="fk_player_reports_reported_id_users",
+        ),
     )
     op.create_index(
         "ix_player_reports_reporter_created",

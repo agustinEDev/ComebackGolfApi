@@ -42,8 +42,8 @@ class ActividadDeLaCuenta:
       base tambien lo impide, porque borrarlos falsearia el resultado del partido para
       sus rivales; migracion e7b9d1f3a5c2).
     - Capitanea una sala de draft viva, o esta en algun grupo de salida (RESTRICT, #251).
-    - Esta inscrito (aprobado) en una competicion sin terminar ni cancelar, o sale en
-      algun partido: aunque aun no haya golpes, quedaria un hueco en los equipos o un
+    - Esta inscrito (aprobado) o emparejado en un partido de una competicion sin terminar
+      ni cancelar: aunque aun no haya golpes, quedaria un hueco en los equipos o un
       emparejamiento con un jugador que no existe (1 dic 2026).
 
     Las invitaciones NO bloquean: ambas FKs de `invitations` hacia `users` son
@@ -60,24 +60,12 @@ class ActividadDeLaCuenta:
         self._quick_match_uow = quick_match_uow
         self._golf_course_uow = golf_course_uow
 
-    async def motivos(self, user_id: UserId) -> list[str]:
-        """
-        Los motivos, en inglés y sin datos personales; vacía si se puede borrar. Abre y
-        cierra la transacción de cada unidad de trabajo (el borrado del administrador).
-        """
-        async with self._competition_uow:
-            reasons = await self._de_competiciones(user_id)
-        async with self._quick_match_uow:
-            reasons += await self._de_partidas_rapidas(user_id)
-        async with self._golf_course_uow:
-            reasons += await self._de_campos(user_id)
-        return reasons
-
     async def motivos_en_la_transaccion_abierta(self, user_id: UserId) -> list[str]:
         """
-        Los mismos motivos, leídos dentro de la transacción que ya tiene abierta quien
-        llama, sin abrir ni cerrar ninguna: con la fila del usuario bloqueada, decidir
-        borrar o desactivar no se basa en una foto vieja (borrado propio, 1 dic 2026).
+        Los motivos, en inglés y sin datos personales (vacía si se puede borrar), leídos
+        dentro de la transacción que ya tiene abierta quien llama, sin abrir ni cerrar
+        ninguna: con la fila del usuario bloqueada, decidir borrar, desactivar o dar 409
+        no se basa en una foto vieja (los dos borrados, 1 dic 2026).
 
         Cuenta con que las unidades de trabajo comparten la sesión de la petición, como
         las monta la composition root: entrar en una aquí confirmaría la transacción y
@@ -113,7 +101,7 @@ class ActividadDeLaCuenta:
         # que no existe (revisión del 1 dic 2026, ADR-059)
         if await competitions.enrollments.exists_approved_in_unfinished_competition(user_id):
             reasons.append("is enrolled in a competition that is not finished")
-        if await competitions.matches.exists_with_player(user_id):
+        if await competitions.matches.exists_with_player_in_unfinished_competition(user_id):
             reasons.append("is paired in one or more matches")
         return reasons
 

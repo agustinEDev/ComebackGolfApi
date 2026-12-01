@@ -10,6 +10,9 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 # Cuántas denuncias puede hacer un jugador en 24 horas, a quien sea
 MAX_REPORTS_PER_DAY = 10
 REPORTS_WINDOW = timedelta(hours=24)
+# Una denuncia sin marcar como avisada de hace menos de esto puede estar mandando su aviso
+# ahora mismo: otra del mismo al mismo no manda un segundo (dos a la vez, 1 dic 2026)
+NOTICE_IN_PROGRESS_WINDOW = timedelta(minutes=5)
 # Los detalles, en texto libre y opcionales
 MAX_DETAILS_LENGTH = 500
 
@@ -18,6 +21,14 @@ class CannotReportYourselfError(ValueError):
     """Nadie se denuncia a sí mismo."""
 
     error_code = "CANNOT_REPORT_YOURSELF"
+
+
+class ReportedAccountGoneError(Exception):
+    """La cuenta denunciada se borró antes de guardar la denuncia (su clave ajena choca)."""
+
+
+class ReporterAccountGoneError(Exception):
+    """La cuenta de quien denuncia se borró antes de guardar la denuncia."""
 
 
 class PlayerReport:

@@ -1044,7 +1044,7 @@ class User:
     def apunta_la_baja_pedida(self, ahora: datetime) -> None:
         """Deja constancia de que su dueño pidió borrarla y queda la supresión a mano."""
         self._deletion_requested_at = ahora
-        self._updated_at = ahora_utc_sin_zona()
+        self._updated_at = ahora
 
     def guarda_el_codigo_de_borrado(self, hash_del_codigo: str, ahora: datetime) -> None:
         """
@@ -1410,6 +1410,8 @@ class User:
 
         now = ahora_utc_sin_zona()
         self._is_active = True
+        # Reactivada, ya no está pendiente de suprimir (la baja pedida queda anulada)
+        self._deletion_requested_at = None
         self._updated_at = now
 
     def __str__(self) -> str:

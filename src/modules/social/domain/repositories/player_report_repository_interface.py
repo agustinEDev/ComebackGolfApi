@@ -16,6 +16,17 @@ class PlayerReportRepositoryInterface(ABC):
         """Guarda una denuncia nueva."""
 
     @abstractmethod
+    async def add_now(self, report: PlayerReport) -> None:
+        """
+        Guarda la denuncia y la envía ya, dentro de la transacción abierta: si una de las
+        dos cuentas acaba de borrarse, lo dice aquí.
+
+        Raises:
+            ReportedAccountGoneError: si la cuenta denunciada ya no existe
+            ReporterAccountGoneError: si la de quien denuncia ya no existe
+        """
+
+    @abstractmethod
     async def find_by_id(self, report_id: PlayerReportId) -> PlayerReport | None:
         """La denuncia, o None."""
 
@@ -31,12 +42,18 @@ class PlayerReportRepositoryInterface(ABC):
         """Cuántas ha hecho ese jugador desde `since`."""
 
     @abstractmethod
-    async def exists_notified_by_pair_since(
-        self, reporter_id: UserId, reported_id: UserId, since: datetime
+    async def exists_notified_or_pending_by_pair_since(
+        self,
+        reporter_id: UserId,
+        reported_id: UserId,
+        since: datetime,
+        pending_since: datetime,
     ) -> bool:
         """
-        Si ese jugador ya denunció a ese otro desde `since` con un aviso que salió. Las
-        no avisadas no cuentan: si el buzón falló, la siguiente tiene que avisar.
+        Si ese jugador ya denunció a ese otro desde `since` con un aviso que salió, o
+        desde `pending_since` aunque no conste avisada (su aviso puede estar saliendo:
+        dos a la vez no mandan dos). Una de antes sin avisar no cuenta: su aviso falló y
+        la siguiente tiene que avisar.
         """
 
     @abstractmethod

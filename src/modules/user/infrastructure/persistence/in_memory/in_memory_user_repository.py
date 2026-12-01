@@ -134,6 +134,10 @@ class InMemoryUserRepository(UserRepositoryInterface):
             return True
         return False
 
+    async def delete_by_id_now(self, user_id: UserId) -> bool:
+        # En memoria no hay claves ajenas que puedan chocar
+        return await self.delete_by_id(user_id)
+
     async def update(self, user: User) -> None:
         if user.id in self._users:
             self._guard_alias_is_free(user)

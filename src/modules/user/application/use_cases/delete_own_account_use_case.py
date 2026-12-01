@@ -230,9 +230,8 @@ class DeleteOwnAccountUseCase:
                     "deactivated", destino, nombre, dispositivos, sesiones, tuple(motivos)
                 )
 
-            await self._uow.users.delete_by_id(user_id)
             # El borrado, ya enviado: una clave ajena salta aquí, dentro del bloque
-            await self._uow.flush()
+            await self._uow.users.delete_by_id_now(user_id)
             return _Cerrada("deleted", destino, nombre)
 
     def _apunta(

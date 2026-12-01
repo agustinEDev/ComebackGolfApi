@@ -189,6 +189,20 @@ class UserRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def delete_by_id_now(self, user_id: UserId) -> bool:
+        """
+        Elimina el usuario y envía el borrado ya, dentro de la transacción abierta (1 dic
+        2026, ADR-059): si otra fila aún lo referencia, lo dice aquí y no al confirmar.
+
+        Returns:
+            bool: True si se eliminó, False si no existía
+
+        Raises:
+            UserStillReferencedError: si el borrado choca con una clave ajena
+        """
+        pass
+
+    @abstractmethod
     async def delete_by_id(self, user_id: UserId) -> bool:
         """
         Elimina un usuario del repositorio por su ID.

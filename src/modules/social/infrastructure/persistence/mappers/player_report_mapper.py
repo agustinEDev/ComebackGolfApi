@@ -21,6 +21,11 @@ from src.shared.infrastructure.persistence.sqlalchemy.tipos_de_id import tipo_de
 
 PlayerReportIdType = tipo_de_id(PlayerReportId, columna="uuid")
 
+# Los nombres de las dos claves ajenas, los mismos que en la migración d9f3b7a5c2e1: el
+# repositorio los mira para saber cuál de las dos cuentas falta al guardar
+FK_DE_QUIEN_DENUNCIA = "fk_player_reports_reporter_id_users"
+FK_DEL_DENUNCIADO = "fk_player_reports_reported_id_users"
+
 
 class ReportReasonType(TypeDecorator[ReportReason]):
     """El motivo como texto en la BD y como ReportReason en el dominio."""
@@ -45,13 +50,13 @@ player_reports_table = Table(
     Column(
         "reporter_id",
         SocialUserIdType,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="CASCADE", name=FK_DE_QUIEN_DENUNCIA),
         nullable=False,
     ),
     Column(
         "reported_id",
         SocialUserIdType,
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="CASCADE", name=FK_DEL_DENUNCIADO),
         nullable=False,
     ),
     Column("reason", ReportReasonType(), nullable=False),

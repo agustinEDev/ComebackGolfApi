@@ -27,9 +27,12 @@ from src.modules.social.application.exceptions import (
 from src.modules.social.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
 from src.modules.social.domain.entities.player_report import (
     MAX_REPORTS_PER_DAY,
+    NOTICE_IN_PROGRESS_WINDOW,
     REPORTS_WINDOW,
     CannotReportYourselfError,
     PlayerReport,
+    ReportedAccountGoneError,
+    ReporterAccountGoneError,
 )
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
@@ -117,9 +120,10 @@ class ReportPlayerUseCase:
                 limite_alcanzado = True
             else:
                 limite_alcanzado = False
-                # Solo cuenta la que se avisó: si el buzón falló, esta tiene que avisar
-                repetida = await self._uow.player_reports.exists_notified_by_pair_since(
-                    reporter_id, reported_id, desde
+                # Cuenta la que se avisó y la de hace un momento, cuyo aviso puede estar
+                # saliendo (dos a la vez, un aviso); si el de una anterior falló, esta avisa
+                repetida = await self._uow.player_reports.exists_notified_or_pending_by_pair_since(
+                    reporter_id, reported_id, desde, ahora - NOTICE_IN_PROGRESS_WINDOW
                 )
                 report = PlayerReport.create(
                     reporter_id=reporter_id,
@@ -128,7 +132,15 @@ class ReportPlayerUseCase:
                     details=request.details,
                     created_at=ahora,
                 )
-                await self._uow.player_reports.add(report)
+                try:
+                    await self._uow.player_reports.add_now(report)
+                except ReportedAccountGoneError as error:
+                    # Se borró entre la lectura y el guardado: como si no existiera
+                    raise ReportedPlayerNotFoundError(
+                        f"User not found: {request.reported_id}"
+                    ) from error
+                except ReporterAccountGoneError as error:
+                    raise ReporterNotFoundError("The reporter's account is gone") from error
         if limite_alcanzado:
             # Sin quién: el id de una cuenta tampoco hace falta para saber que pasa
             logger.warning("Player report daily limit reached")

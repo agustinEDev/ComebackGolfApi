@@ -458,8 +458,7 @@ async def test_borrar_si_el_borrado_choca_con_una_clave_ajena_la_desactiva():
     """
     e = _Escenario()
     user = await e.con_contrasena()
-    e.uow.users.delete_by_id = AsyncMock(return_value=True)
-    e.uow.flush = AsyncMock(side_effect=UserStillReferencedError("referenced"))
+    e.uow.users.delete_by_id_now = AsyncMock(side_effect=UserStillReferencedError("referenced"))
 
     respuesta = await e.borra(user, password=CLAVE)
 
