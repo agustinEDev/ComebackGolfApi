@@ -230,6 +230,15 @@ class EnrollmentRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def exists_approved_in_unfinished_competition(self, user_id: UserId) -> bool:
+        """
+        Si el usuario tiene una inscripción aprobada en una competición que no ha
+        terminado ni se ha cancelado (1 dic 2026, ADR-059). Borrar su cuenta dejaría un
+        hueco en sus equipos y emparejamientos: se desactiva en vez de borrarla.
+        """
+        pass
+
+    @abstractmethod
     async def count_pending(self, competition_id: CompetitionId) -> int:
         """
         Cuenta el total de inscripciones pendientes (REQUESTED) en una competición.

@@ -7,7 +7,8 @@ denunciado no se le dice nada.
 Las dos claves ajenas son ON DELETE CASCADE: si se borra la cuenta de quien denuncia o
 de quien es denunciado, sus denuncias se van con ella (no quedan datos de una cuenta
 borrada). El índice (reporter_id, created_at) sirve las dos preguntas de cada denuncia:
-cuántas ha hecho en 24 horas y si ya denunció a ese jugador.
+cuántas ha hecho en 24 horas y si ya denunció a ese jugador. El de reported_id sirve el
+borrado en cascada de la cuenta denunciada y las denuncias que recibe un jugador.
 
 Compatibilidad: tabla nueva; la release anterior no la conoce.
 
@@ -30,6 +31,9 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Las claves ajenas bloquean `users` un instante: mejor fallar a los 5 s que dejar los
+    # inicios de sesión en cola detrás. SET LOCAL: solo en esta transacción
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.create_table(
         "player_reports",
         sa.Column("id", sa.dialects.postgresql.UUID(as_uuid=True), nullable=False),
@@ -48,8 +52,10 @@ def upgrade() -> None:
         "player_reports",
         ["reporter_id", "created_at"],
     )
+    op.create_index("ix_player_reports_reported_id", "player_reports", ["reported_id"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_player_reports_reported_id", table_name="player_reports")
     op.drop_index("ix_player_reports_reporter_created", table_name="player_reports")
     op.drop_table("player_reports")

@@ -14,12 +14,14 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 
+from src.modules.social.application.bloqueos import me_bloqueo
 from src.modules.social.application.dto.player_report_dto import (
     ReportPlayerRequestDTO,
     ReportPlayerResponseDTO,
 )
 from src.modules.social.application.exceptions import (
     ReportedPlayerNotFoundError,
+    ReporterNotFoundError,
     ReportLimitReachedError,
 )
 from src.modules.social.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
@@ -32,6 +34,7 @@ from src.modules.social.domain.entities.player_report import (
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.social.domain.value_objects.report_reason import ReportReason
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -40,6 +43,15 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.services.texto_plano import cuerpo_sin_control, en_una_linea
 
 logger = logging.getLogger(__name__)
+
+# El motivo en el aviso, en español (lo pidió Agustín, 1 dic 2026)
+MOTIVO_EN_ESPANOL = {
+    ReportReason.INAPPROPRIATE_PHOTO: "Foto inapropiada",
+    ReportReason.OFFENSIVE_NAME: "Nombre o alias ofensivo",
+    ReportReason.IMPERSONATION: "Se hace pasar por otra persona",
+    ReportReason.HARASSMENT: "Acoso o insultos",
+    ReportReason.OTHER: "Otro motivo",
+}
 
 
 class ReportPlayerUseCase:
@@ -69,7 +81,9 @@ class ReportPlayerUseCase:
         """
         Raises:
             CannotReportYourselfError: si se denuncia a sí mismo
-            ReportedPlayerNotFoundError: si el denunciado no existe
+            ReporterNotFoundError: si la cuenta de quien denuncia ya no está
+            ReportedPlayerNotFoundError: si el denunciado no existe, está desactivado o
+                ha bloqueado a quien denuncia (las tres, igual: no delata nada)
             ReportLimitReachedError: si ya ha hecho 10 en 24 horas (no se guarda)
         """
         reporter_id = UserId(request.reporter_id)
@@ -80,11 +94,19 @@ class ReportPlayerUseCase:
         async with self._user_uow:
             reporter = await self._user_uow.users.find_by_id(reporter_id)
             reported = await self._user_uow.users.find_by_id(reported_id)
-        if reported is None or reporter is None:
+        if reporter is None:
+            raise ReporterNotFoundError("The reporter's account is gone")
+        if reported is None or not reported.is_active:
             raise ReportedPlayerNotFoundError(f"User not found: {request.reported_id}")
 
         ahora = self._reloj()
         desde = ahora - REPORTS_WINDOW
+        async with self._uow:
+            # Quien le bloqueó no existe para él (F-09): como el front, que no lo ofrece
+            bloqueado = await me_bloqueo(self._uow.friendships, reporter_id, reported_id)
+        if bloqueado:
+            raise ReportedPlayerNotFoundError(f"User not found: {request.reported_id}")
+
         async with self._uow:
             # Con las suyas bloqueadas: dos a la vez cuentan una detrás de otra
             await self._uow.player_reports.lock_reporter(reporter_id)
@@ -95,7 +117,8 @@ class ReportPlayerUseCase:
                 limite_alcanzado = True
             else:
                 limite_alcanzado = False
-                repetida = await self._uow.player_reports.exists_by_pair_since(
+                # Solo cuenta la que se avisó: si el buzón falló, esta tiene que avisar
+                repetida = await self._uow.player_reports.exists_notified_by_pair_since(
                     reporter_id, reported_id, desde
                 )
                 report = PlayerReport.create(
@@ -126,16 +149,16 @@ class ReportPlayerUseCase:
         texto = (
             "Denuncia de un jugador\n\n"
             f"Denuncia: {report.reporter_id}\n"
-            f"Su correo: {correo}\n"
+            f"Su correo: {correo} (correo de su cuenta, puede estar sin verificar)\n"
             f"Denunciado: {report.reported_id}\n"
             f"Nombre público: {en_una_linea(nombre_publico, '(sin nombre)')}\n"
-            f"Motivo: {report.reason.value}\n\n"
+            f"Motivo: {MOTIVO_EN_ESPANOL[report.reason]} ({report.reason.value})\n\n"
             "Detalles (texto escrito por quien denuncia, sin comprobar):\n"
             f"{cuerpo_sin_control(report.details or '(sin detalles)')}\n"
         )
         try:
             enviado = await self._buzon.send(
-                subject=f"[Denuncia · {report.reason.value}] {report.reported_id}",
+                subject=f"[Denuncia · {MOTIVO_EN_ESPANOL[report.reason]}] {report.reported_id}",
                 text=texto,
                 reply_to=correo,
             )

@@ -55,6 +55,8 @@ class TestAdminDeleteUserUseCase:
         golf_courses_created=0,
         capitanea_un_draft=False,
         juega_una_partida=False,
+        inscrito_en_una_viva=False,
+        emparejado_en_un_partido=False,
     ):
         competitions_repo = AsyncMock()
         competitions_repo.count_by_creator = AsyncMock(return_value=competitions_created)
@@ -64,11 +66,19 @@ class TestAdminDeleteUserUseCase:
         drafts_repo.exists_by_captain = AsyncMock(return_value=capitanea_un_draft)
         partidas_repo = AsyncMock()
         partidas_repo.existe_con_jugador = AsyncMock(return_value=juega_una_partida)
+        enrollments_repo = AsyncMock()
+        enrollments_repo.exists_approved_in_unfinished_competition = AsyncMock(
+            return_value=inscrito_en_una_viva
+        )
+        matches_repo = AsyncMock()
+        matches_repo.exists_with_player = AsyncMock(return_value=emparejado_en_un_partido)
         competition_uow = _make_uow_mock(
             competitions=competitions_repo,
             hole_scores=hole_scores_repo,
             drafts=drafts_repo,
             partidas=partidas_repo,
+            enrollments=enrollments_repo,
+            matches=matches_repo,
         )
 
         quick_matches_repo = AsyncMock()
@@ -206,5 +216,37 @@ class TestAdminDeleteUserUseCase:
             await use_case.execute(str(existing_user.id.value), actor_user_id=ADMIN)
 
         assert "draft" in str(error.value).lower()
+        async with user_uow:
+            assert await user_uow.users.find_by_id(existing_user.id) is not None
+
+    async def test_blocks_delete_when_user_is_enrolled_in_an_unfinished_competition(
+        self, user_uow, existing_user
+    ):
+        """
+        Given: un usuario inscrito (aprobado) en una competición sin terminar, sin golpes
+        When: un administrador intenta borrarlo
+        Then: se le dice que tiene actividad: borrarlo dejaría un hueco en los equipos
+        """
+        use_case = self._make_use_case(user_uow, inscrito_en_una_viva=True)
+
+        with pytest.raises(UserHasActivityException) as error:
+            await use_case.execute(str(existing_user.id.value), actor_user_id=ADMIN)
+
+        assert "enrolled" in str(error.value).lower()
+        async with user_uow:
+            assert await user_uow.users.find_by_id(existing_user.id) is not None
+
+    async def test_blocks_delete_when_user_is_paired_in_a_match(self, user_uow, existing_user):
+        """
+        Given: un usuario emparejado en un partido, todavía sin golpes
+        When: un administrador intenta borrarlo
+        Then: se le dice que tiene actividad: el partido se quedaría con un jugador fantasma
+        """
+        use_case = self._make_use_case(user_uow, emparejado_en_un_partido=True)
+
+        with pytest.raises(UserHasActivityException) as error:
+            await use_case.execute(str(existing_user.id.value), actor_user_id=ADMIN)
+
+        assert "match" in str(error.value).lower()
         async with user_uow:
             assert await user_uow.users.find_by_id(existing_user.id) is not None

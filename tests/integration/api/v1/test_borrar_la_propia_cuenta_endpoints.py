@@ -21,6 +21,7 @@ from tests.conftest import (
     create_admin_user,
     create_authenticated_user,
     create_competition,
+    inscrito_por_invitacion,
     set_auth_cookies,
     sql_en_la_bd_de_test as _sql,
 )
@@ -102,6 +103,8 @@ async def test_borrar_sin_actividad_con_su_contrasena_la_borra_y_quita_las_cooki
     _CORREO_DEL_TEST["mock"].send_account_deleted_notice.assert_awaited_once()
     [aviso] = buzon.enviados
     assert datos["user"]["id"] in aviso["text"]
+    # Borrada del todo: no queda su correo en el buzón
+    assert aviso["reply_to"] is None
 
 
 async def test_borrar_con_actividad_la_desactiva_y_cierra_sus_sesiones(client: AsyncClient, buzon):
@@ -121,6 +124,8 @@ async def test_borrar_con_actividad_la_desactiva_y_cierra_sus_sesiones(client: A
     assert r.json() == {"result": "deactivated"}
     fila = await _fila("borra_d2@example.com")
     assert fila is not None and fila.is_active is False
+    # La supresión pendiente, apuntada en la cuenta
+    assert fila.deletion_requested_at is not None
     vivas = await _sql(
         "select count(*) from refresh_tokens where user_id = :id and revoked = false",
         id=datos["user"]["id"],
@@ -292,3 +297,48 @@ async def test_pedir_el_codigo_con_contrasena_da_400(client: AsyncClient, buzon)
     assert r.status_code == 400, r.text
     assert r.json()["error_code"] == "ACCOUNT_HAS_PASSWORD"
     _CORREO_DEL_TEST["mock"].send_account_deletion_code.assert_not_awaited()
+
+
+async def test_borrar_inscrito_en_un_torneo_vivo_ajeno_la_desactiva(client: AsyncClient, buzon):
+    """
+    Given: Ana, inscrita (aceptó la invitación) en un torneo de Luis que no ha terminado,
+           sin golpes ni partidos
+    When: Ana borra su cuenta con su contraseña
+    Then: 200 deactivated, no deleted: borrarla dejaría un hueco en los equipos; y si el
+          torneo ya terminó, sí se borra
+    """
+    luis = await create_authenticated_user(
+        client, "borra_ins_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    competicion = await create_competition(client, luis["cookies"])
+    ana = await create_authenticated_user(client, "borra_ins_ana@example.com", CLAVE, "Ana", "J")
+    await inscrito_por_invitacion(client, luis["cookies"], competicion["id"], ana)
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"result": "deactivated"}
+    [aviso] = buzon.enviados
+    assert "enrolled" in aviso["text"]
+
+
+async def test_borrar_inscrito_en_un_torneo_terminado_la_borra(client: AsyncClient, buzon):
+    """
+    Given: Ana, inscrita en un torneo de Luis que ya está COMPLETED, sin golpes ni partidos
+    When: Ana borra su cuenta
+    Then: 200 deleted
+    """
+    luis = await create_authenticated_user(
+        client, "borra_fin_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    competicion = await create_competition(client, luis["cookies"])
+    ana = await create_authenticated_user(client, "borra_fin_ana@example.com", CLAVE, "Ana", "J")
+    await inscrito_por_invitacion(client, luis["cookies"], competicion["id"], ana)
+    await _sql("update competitions set status = 'COMPLETED' where id = :id", id=competicion["id"])
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"result": "deleted"}

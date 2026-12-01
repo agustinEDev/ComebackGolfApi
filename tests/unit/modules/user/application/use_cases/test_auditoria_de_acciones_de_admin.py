@@ -215,6 +215,11 @@ def _borrar(uow, auditoria, *, competiciones: int = 0):
     drafts.exists_by_captain = AsyncMock(return_value=False)
     partidas = AsyncMock()
     partidas.existe_con_jugador = AsyncMock(return_value=False)
+    # Inscrito en una competición viva o emparejado en un partido (1 dic 2026)
+    enrollments = AsyncMock()
+    enrollments.exists_approved_in_unfinished_competition = AsyncMock(return_value=False)
+    matches = AsyncMock()
+    matches.exists_with_player = AsyncMock(return_value=False)
     quick_matches = AsyncMock()
     quick_matches.exists_created_by = AsyncMock(return_value=False)
     golf_courses = AsyncMock()
@@ -222,7 +227,12 @@ def _borrar(uow, auditoria, *, competiciones: int = 0):
     return AdminDeleteUserUseCase(
         uow,
         _uow_falso(
-            competitions=competitions, hole_scores=hole_scores, drafts=drafts, partidas=partidas
+            competitions=competitions,
+            hole_scores=hole_scores,
+            drafts=drafts,
+            partidas=partidas,
+            enrollments=enrollments,
+            matches=matches,
         ),
         _uow_falso(quick_matches=quick_matches),
         _uow_falso(golf_courses=golf_courses),

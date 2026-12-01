@@ -205,6 +205,7 @@ class User:
         deletion_code_hash: str | None = None,
         deletion_code_expires_at: datetime | None = None,
         deletion_code_attempts: int = 0,
+        deletion_requested_at: datetime | None = None,
     ):
         # Asignación de atributos privados (encapsulación)
         """La cuenta, con todos sus campos (también el correo pendiente, #749)."""
@@ -252,6 +253,7 @@ class User:
         self._deletion_code_hash = deletion_code_hash
         self._deletion_code_expires_at = deletion_code_expires_at
         self._deletion_code_attempts = deletion_code_attempts
+        self._deletion_requested_at = deletion_requested_at
 
     # ===========================================
     # PROPERTIES (Encapsulación — solo lectura)
@@ -1030,6 +1032,19 @@ class User:
     def deletion_code_attempts(self) -> int:
         """Los fallos con el código de borrado vigente."""
         return self._deletion_code_attempts or 0
+
+    @property
+    def deletion_requested_at(self) -> datetime | None:
+        """
+        Cuándo pidió su dueño borrarla y quedó desactivada en vez de borrada (tenía
+        actividad de otros): la supresión del resto está pendiente. None si no la pidió.
+        """
+        return self._deletion_requested_at
+
+    def apunta_la_baja_pedida(self, ahora: datetime) -> None:
+        """Deja constancia de que su dueño pidió borrarla y queda la supresión a mano."""
+        self._deletion_requested_at = ahora
+        self._updated_at = ahora_utc_sin_zona()
 
     def guarda_el_codigo_de_borrado(self, hash_del_codigo: str, ahora: datetime) -> None:
         """

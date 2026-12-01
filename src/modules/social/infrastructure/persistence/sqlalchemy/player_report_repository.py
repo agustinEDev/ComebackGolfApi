@@ -50,7 +50,7 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
         )
         return int((await self._session.execute(stmt)).scalar_one())
 
-    async def exists_by_pair_since(
+    async def exists_notified_by_pair_since(
         self, reporter_id: UserId, reported_id: UserId, since: datetime
     ) -> bool:
         stmt = select(
@@ -58,6 +58,7 @@ class SQLAlchemyPlayerReportRepository(PlayerReportRepositoryInterface):
                 player_reports_table.c.reporter_id == reporter_id,
                 player_reports_table.c.reported_id == reported_id,
                 player_reports_table.c.created_at > since,
+                player_reports_table.c.notified.is_(True),
             )
         )
         return bool((await self._session.execute(stmt)).scalar_one())

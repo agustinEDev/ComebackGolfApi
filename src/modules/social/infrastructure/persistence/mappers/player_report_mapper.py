@@ -61,6 +61,8 @@ player_reports_table = Table(
     Column("notified", Boolean, nullable=False, default=False, server_default="false"),
     # El tope diario y la repetida se preguntan siempre por quien denuncia y desde cuándo
     Index("ix_player_reports_reporter_created", "reporter_id", "created_at"),
+    # El borrado en cascada de la cuenta denunciada, y lo que recibe un jugador
+    Index("ix_player_reports_reported_id", "reported_id"),
 )
 
 

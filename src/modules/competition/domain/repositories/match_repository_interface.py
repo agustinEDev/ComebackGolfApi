@@ -94,6 +94,15 @@ class MatchRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def exists_with_player(self, user_id: UserId) -> bool:
+        """
+        Si el usuario sale en algún partido, en cualquier estado y bando (1 dic 2026,
+        ADR-059): borrar su cuenta dejaría un emparejamiento con un jugador que no
+        existe, aunque todavía no haya golpes.
+        """
+        pass
+
+    @abstractmethod
     async def find_finished_for_players(self, user_ids: Collection[UserId]) -> list[Match]:
         """
         Todos los partidos acabados (terminados, concedidos o por

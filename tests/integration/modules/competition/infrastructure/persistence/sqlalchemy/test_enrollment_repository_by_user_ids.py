@@ -213,3 +213,55 @@ class TestNoHiddenLimit:
 
         assert len(await repo.find_by_user(jugador)) == 120
         assert len(await repo.find_by_user(jugador, limit=50, offset=100)) == 20
+
+
+class TestExistsApprovedInUnfinishedCompetition:
+    """
+    `exists_approved_in_unfinished_competition` (1 dic 2026, ADR-059): una inscripción
+    aprobada en una competición que no ha terminado ni se ha cancelado impide borrar la
+    cuenta del todo (quedaría un hueco en sus equipos y emparejamientos).
+    """
+
+    @pytest.mark.parametrize(
+        ("estado_de_la_competicion", "cuenta"),
+        [
+            ("DRAFT", True),
+            ("ACTIVE", True),
+            ("CLOSED", True),
+            ("IN_PROGRESS", True),
+            ("COMPLETED", False),
+            ("CANCELLED", False),
+        ],
+    )
+    async def test_only_unfinished_competitions_count(
+        self, db_session, competition_id, estado_de_la_competicion, cuenta
+    ):
+        jugador = UserId.generate()
+        await _insert_user(db_session, jugador)
+        await _enroll(db_session, competition_id, jugador, use_real_name=True)
+        await db_session.execute(
+            text("UPDATE competitions SET status = :s WHERE id = :id"),
+            {"s": estado_de_la_competicion, "id": str(competition_id.value)},
+        )
+        await db_session.commit()
+
+        repo = SQLAlchemyEnrollmentRepository(db_session)
+
+        assert await repo.exists_approved_in_unfinished_competition(jugador) is cuenta
+
+    @pytest.mark.parametrize("estado", ["REQUESTED", "INVITED", "WITHDRAWN", "REJECTED"])
+    async def test_an_enrollment_that_is_not_approved_does_not_count(
+        self, db_session, competition_id, estado
+    ):
+        jugador = UserId.generate()
+        await _insert_user(db_session, jugador)
+        enrollment = await _enroll(db_session, competition_id, jugador, use_real_name=True)
+        await db_session.execute(
+            text("UPDATE enrollments SET status = :s WHERE id = :id"),
+            {"s": estado, "id": str(enrollment.id.value)},
+        )
+        await db_session.commit()
+
+        repo = SQLAlchemyEnrollmentRepository(db_session)
+
+        assert await repo.exists_approved_in_unfinished_competition(jugador) is False

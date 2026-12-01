@@ -27,7 +27,10 @@ from src.modules.user.application.use_cases.delete_own_account_use_case import (
     DeleteOwnAccountUseCase,
 )
 from src.modules.user.domain.entities.user import User
-from src.modules.user.domain.errors.user_errors import InvalidCredentialsError
+from src.modules.user.domain.errors.user_errors import (
+    InvalidCredentialsError,
+    UserStillReferencedError,
+)
 from src.modules.user.domain.exceptions import (
     AdminCannotDeleteOwnAccountError,
     ConfirmationMethodMismatchError,
@@ -51,7 +54,7 @@ class _Buzon:
         self.acepta = acepta
         self.enviados: list[dict] = []
 
-    async def send(self, subject: str, text: str, reply_to: str) -> bool:
+    async def send(self, subject: str, text: str, reply_to: str | None) -> bool:
         self.enviados.append({"subject": subject, "text": text, "reply_to": reply_to})
         return self.acepta
 
@@ -62,7 +65,9 @@ class _Escenario:
     def __init__(self, motivos: list[str] | None = None):
         self.uow = InMemoryUnitOfWork()
         self.actividad = Mock()
-        self.actividad.motivos = AsyncMock(return_value=list(motivos or []))
+        self.actividad.motivos_en_la_transaccion_abierta = AsyncMock(
+            return_value=list(motivos or [])
+        )
         self.correo = Mock()
         self.correo.send_account_deleted_notice = AsyncMock(return_value=True)
         self.correo.send_account_deactivated_notice = AsyncMock(return_value=True)
@@ -262,7 +267,7 @@ async def test_borrar_con_un_codigo_equivocado_cuenta_un_fallo_y_no_cambia_nada(
     assert guardada is not None and guardada.is_active is True
     assert guardada.deletion_code_attempts == 1
     assert e.buzon.enviados == []
-    e.actividad.motivos.assert_not_awaited()
+    e.actividad.motivos_en_la_transaccion_abierta.assert_not_awaited()
 
 
 async def test_borrar_con_un_codigo_caducado_no_vale():
@@ -391,7 +396,8 @@ async def test_borrar_con_los_correos_caidos_la_borra_igual_y_lo_avisa_sin_datos
     """
     Given: El correo al usuario lanza un error y el buzón no lo acepta
     When: Su dueño borra la cuenta
-    Then: deleted igualmente; dos avisos en el log, sin su correo ni su nombre
+    Then: deleted igualmente; un aviso (WARNING) por el correo al usuario y un ERROR por
+          el buzón, que lleva el id de la cuenta (para Sentry) y nunca su correo ni su nombre
     """
     e = _Escenario()
     e.correo.send_account_deleted_notice = AsyncMock(side_effect=RuntimeError("caído"))
@@ -404,6 +410,93 @@ async def test_borrar_con_los_correos_caidos_la_borra_igual_y_lo_avisa_sin_datos
     assert respuesta.result == "deleted"
     assert await e.lee(user) is None
     avisos = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(avisos) == 2
-    for texto in avisos:
+    errores = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(avisos) == 1 and len(errores) == 1
+    assert str(user.id) in errores[0]
+    for texto in avisos + errores:
         assert "carlos@test.com" not in texto and "Carlos" not in texto
+
+
+# --- Revisión del 1 dic 2026 ------------------------------------------------------------
+
+
+async def test_borrar_decide_con_la_actividad_leida_con_la_fila_bloqueada():
+    """
+    Given: Una cuenta con contraseña
+    When: Su dueño la borra
+    Then: Los motivos se leen DESPUÉS de bloquear su fila, en la misma transacción: una
+          inscripción o un torneo creados mientras se comprobaba la contraseña cuentan
+    """
+    e = _Escenario()
+    user = await e.con_contrasena()
+    orden: list[str] = []
+    bloquea = e.uow.users.find_by_id_for_update
+
+    async def con_bloqueo(user_id):
+        orden.append("bloqueo")
+        return await bloquea(user_id)
+
+    async def motivos(user_id):
+        orden.append("motivos")
+        return []
+
+    e.uow.users.find_by_id_for_update = con_bloqueo
+    e.actividad.motivos_en_la_transaccion_abierta = AsyncMock(side_effect=motivos)
+
+    await e.borra(user, password=CLAVE)
+
+    assert orden == ["bloqueo", "motivos"]
+
+
+async def test_borrar_si_el_borrado_choca_con_una_clave_ajena_la_desactiva():
+    """
+    Given: Una cuenta sin motivos conocidos, pero que algo de la base de datos aún
+           referencia (el borrado choca con una clave ajena)
+    When: Su dueño la borra
+    Then: No da un 500: queda deactivated, con la baja pedida apuntada, y el buzón recibe
+          el motivo para terminar a mano
+    """
+    e = _Escenario()
+    user = await e.con_contrasena()
+    e.uow.users.delete_by_id = AsyncMock(return_value=True)
+    e.uow.flush = AsyncMock(side_effect=UserStillReferencedError("referenced"))
+
+    respuesta = await e.borra(user, password=CLAVE)
+
+    assert respuesta.result == "deactivated"
+    guardada = await e.lee(user)
+    assert guardada is not None and guardada.is_active is False
+    assert guardada.deletion_requested_at == e.ahora
+    [aviso] = e.buzon.enviados
+    assert "could not be deleted" in aviso["text"]
+
+
+async def test_borrar_con_actividad_apunta_la_baja_pedida_en_la_cuenta():
+    """
+    Given: Una cuenta con actividad de otros
+    When: Su dueño la borra y queda desactivada
+    Then: La cuenta guarda cuándo pidió la baja (deletion_requested_at), en la misma
+          transacción: la supresión pendiente no depende de que llegue el correo
+    """
+    e = _Escenario(motivos=MOTIVOS)
+    user = await e.con_contrasena()
+
+    await e.borra(user, password=CLAVE)
+
+    guardada = await e.lee(user)
+    assert guardada.deletion_requested_at == e.ahora
+
+
+async def test_borrar_del_todo_no_deja_el_correo_en_el_aviso_al_buzon():
+    """
+    Given: Una cuenta sin actividad de otros
+    When: Su dueño la borra
+    Then: El aviso al buzón va sin «Responder a» (no queda su correo); con la cuenta
+          desactivada sí va, para poder escribirle durante la supresión
+    """
+    borrada, desactivada = _Escenario(), _Escenario(motivos=MOTIVOS)
+    await borrada.borra(await borrada.con_contrasena(), password=CLAVE)
+    await desactivada.borra(await desactivada.con_contrasena(), password=CLAVE)
+
+    assert borrada.buzon.enviados[0]["reply_to"] is None
+    assert desactivada.buzon.enviados[0]["reply_to"] == "carlos@test.com"

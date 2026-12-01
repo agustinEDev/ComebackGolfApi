@@ -33,11 +33,14 @@ class InMemoryPlayerReportRepository(PlayerReportRepositoryInterface):
             if r.reporter_id == reporter_id and r.created_at > since
         )
 
-    async def exists_by_pair_since(
+    async def exists_notified_by_pair_since(
         self, reporter_id: UserId, reported_id: UserId, since: datetime
     ) -> bool:
         return any(
-            r.reporter_id == reporter_id and r.reported_id == reported_id and r.created_at > since
+            r.reporter_id == reporter_id
+            and r.reported_id == reported_id
+            and r.created_at > since
+            and r.notified
             for r in self._reports.values()
         )
 

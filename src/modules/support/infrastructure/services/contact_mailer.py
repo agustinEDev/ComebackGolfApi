@@ -23,7 +23,7 @@ class ContactMailer(IContactMailer):
         self._envio = envio or envio_de_la_app()
         self._to_email = to_email
 
-    async def send(self, subject: str, text: str, reply_to: str) -> bool:
+    async def send(self, subject: str, text: str, reply_to: str | None) -> bool:
         """Lo manda; False si no salió (sin clave, cupo, red...)."""
         # Una dirección con tildes no se puede poner en una cabecera: sin «Responder a»
         # (la dirección ya va en el cuerpo)
@@ -32,7 +32,7 @@ class ContactMailer(IContactMailer):
                 to=self._to_email or settings.CONTACT_EMAIL,
                 subject=subject,
                 text=text,
-                reply_to=reply_to if reply_to.isascii() else None,
+                reply_to=reply_to if reply_to and reply_to.isascii() else None,
                 # Ni token ni seguridad: puede salir por Brevo si Mailgun y Resend no pueden
                 puede_ir_por_brevo=True,
             )

@@ -89,6 +89,13 @@ class InMemoryEnrollmentRepository(EnrollmentRepositoryInterface):
         """Alias para count_approved."""
         return await self.count_approved(competition_id)
 
+    async def exists_approved_in_unfinished_competition(self, user_id: UserId) -> bool:
+        # En memoria no hay competiciones que mirar: toda inscripción aprobada cuenta
+        return any(
+            e.user_id == user_id and e.status == EnrollmentStatus.APPROVED
+            for e in self._enrollments.values()
+        )
+
     async def count_active_by_user(self, user_id: UserId) -> int:
         """Cuenta el número de inscripciones activas (APPROVED/REQUESTED) de un usuario."""
         return sum(

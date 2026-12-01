@@ -71,6 +71,9 @@ class InMemoryMatchRepository(MatchRepositoryInterface):
             if m.round_id in rondas and m.find_player(user_id) is not None
         ]
 
+    async def exists_with_player(self, user_id: UserId) -> bool:
+        return any(m.find_player(user_id) is not None for m in self._matches.values())
+
     async def find_by_round_for_update(self, round_id: RoundId) -> list[Match]:
         # En memoria no hay nada que bloquear. Sin pasar por `find_by_round`:
         # los tests espían cuál de las dos lecturas usa cada camino

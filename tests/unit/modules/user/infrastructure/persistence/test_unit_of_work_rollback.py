@@ -125,3 +125,59 @@ async def test_an_alias_violation_from_autoflush_inside_the_block_is_translated(
             raise _violacion("ix_users_alias_lower")
 
     sesion.rollback.assert_awaited_once()
+
+
+class _AsyncpgError(Exception):
+    """Lo que trae asyncpg dentro del IntegrityError: el código de Postgres."""
+
+    def __init__(self, sqlstate: str, mensaje: str):
+        super().__init__(mensaje)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.asyncio
+async def test_a_foreign_key_violation_on_flush_becomes_user_still_referenced():
+    """
+    Given: un flush que borra la cuenta y choca con una clave ajena (23503)
+    When: se hace el flush
+    Then: sale UserStillReferencedError del dominio: el borrado propio la desactiva en vez
+          de responder un 500 (1 dic 2026)
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from src.modules.user.domain.errors.user_errors import UserStillReferencedError
+
+    sesion = MagicMock()
+    sesion.flush = AsyncMock(
+        side_effect=IntegrityError(
+            "DELETE FROM users ...",
+            {},
+            _AsyncpgError("23503", 'update or delete on table "users" violates ...'),
+        )
+    )
+    uow = SQLAlchemyUnitOfWork(sesion)
+
+    with pytest.raises(UserStillReferencedError):
+        await uow.flush()
+
+
+@pytest.mark.asyncio
+async def test_a_unique_violation_on_flush_is_not_a_foreign_key():
+    """
+    Given: un flush que choca con otra restricción única (23505), que no es ni el alias
+           ni el correo
+    When: se hace el flush
+    Then: sube el IntegrityError tal cual, no «cuenta referenciada»
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    sesion = MagicMock()
+    sesion.flush = AsyncMock(
+        side_effect=IntegrityError(
+            "INSERT ...", {}, _AsyncpgError("23505", "duplicate key value violates ...")
+        )
+    )
+    uow = SQLAlchemyUnitOfWork(sesion)
+
+    with pytest.raises(IntegrityError):
+        await uow.flush()

@@ -496,8 +496,9 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | "IMPERSONATION" | "HARASSMENT" | "OTHER", "details": "..." | null}` (details up to 500
 characters, sent as plain text) and answers 201 `{"message": "..."}`. The reported player
 is not told anything. Reporting the same player again within 24 hours is stored without a
-second notice. Errors: 400 `CANNOT_REPORT_YOURSELF`, 404 `USER_NOT_FOUND`, 422 invalid
-reason or details too long, 429 `REPORT_LIMIT_REACHED` (10 reports per 24 hours).
+second notice (unless the earlier notice failed). Errors: 400 `CANNOT_REPORT_YOURSELF`,
+404 `USER_NOT_FOUND` (missing, deactivated, or has blocked you), 422 invalid reason or
+details too long, 429 `REPORT_LIMIT_REACHED` (10 reports per 24 hours).
 
 ### Profile photos
 

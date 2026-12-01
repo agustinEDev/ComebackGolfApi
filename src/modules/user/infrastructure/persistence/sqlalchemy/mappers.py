@@ -223,6 +223,8 @@ users_table = Table(
     Column("deletion_code_hash", String(255), nullable=True),
     Column("deletion_code_expires_at", DateTime, nullable=True),
     Column("deletion_code_attempts", Integer, nullable=False, default=0, server_default="0"),
+    # Cuándo pidió su dueño borrarla y quedó desactivada: la supresión del resto, pendiente
+    Column("deletion_requested_at", DateTime, nullable=True),
 )
 
 
@@ -300,6 +302,7 @@ def start_mappers():
                 "_deletion_code_hash": users_table.c.deletion_code_hash,
                 "_deletion_code_expires_at": users_table.c.deletion_code_expires_at,
                 "_deletion_code_attempts": users_table.c.deletion_code_attempts,
+                "_deletion_requested_at": users_table.c.deletion_requested_at,
                 # Value Objects de una columna (Email, Password) → mapeamos la columna
                 # cruda a un atributo "_value" y componemos el VO real sobre el
                 # atributo privado "_email"/"_password" que respalda la @property

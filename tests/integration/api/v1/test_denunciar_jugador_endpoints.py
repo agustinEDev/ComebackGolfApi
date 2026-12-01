@@ -217,3 +217,65 @@ async def test_denunciar_con_html_y_enlaces_llega_como_texto(client: AsyncClient
 
     assert r.status_code == 201, r.text
     assert detalles in buzon.enviados[0]["text"]
+
+
+async def test_denunciar_a_una_cuenta_desactivada_da_404(client: AsyncClient, buzon):
+    """Given: Luis desactivado / When: Ana le denuncia / Then: 404 USER_NOT_FOUND, nada guardado."""
+    luis = await _jugador(client, "rep_r3b_luis@example.com")
+    ana = await _jugador(client, "rep_r3b_ana@example.com", "Ana")
+    await _sql("update users set is_active = false where id = :id", id=luis["user"]["id"])
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await _denuncia(client, luis["user"]["id"])
+
+    assert r.status_code == 404, r.text
+    assert r.json()["error_code"] == "USER_NOT_FOUND"
+    assert await _guardadas(ana["user"]["id"]) == []
+
+
+async def test_denunciar_a_quien_te_bloqueo_da_404(client: AsyncClient, buzon):
+    """
+    Given: Luis ha bloqueado a Ana
+    When: Ana le denuncia
+    Then: 404 USER_NOT_FOUND, como una cuenta que no está (no delata el bloqueo)
+    """
+    luis = await _jugador(client, "rep_r3d_luis@example.com")
+    ana = await _jugador(client, "rep_r3d_ana@example.com", "Ana")
+    set_auth_cookies(client, luis["cookies"])
+    bloqueo = await client.post(f"/api/v1/friends/{ana['user']['id']}/block", headers=_csrf(client))
+    assert bloqueo.status_code == 200, bloqueo.text
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await _denuncia(client, luis["user"]["id"])
+
+    assert r.status_code == 404, r.text
+    assert r.json()["error_code"] == "USER_NOT_FOUND"
+    assert buzon.enviados == []
+
+
+async def test_denunciar_otra_vez_tras_un_aviso_fallido_avisa(client: AsyncClient):
+    """
+    Given: Una denuncia de Ana a Luis cuyo aviso no salió
+    When: Ana vuelve a denunciarle
+    Then: 201 y esta sí avisa
+    """
+
+    class _BuzonQueFallaUnaVez(_Buzon):
+        async def send(self, subject, text, reply_to):
+            await super().send(subject, text, reply_to)
+            return len(self.enviados) > 1
+
+    buzon = _BuzonQueFallaUnaVez()
+    app.dependency_overrides[get_buzon_de_la_app] = lambda: buzon
+    try:
+        luis = await _jugador(client, "rep_n2_luis@example.com")
+        ana = await _jugador(client, "rep_n2_ana@example.com", "Ana")
+        set_auth_cookies(client, ana["cookies"])
+        await _denuncia(client, luis["user"]["id"])
+
+        r = await _denuncia(client, luis["user"]["id"])
+
+        assert r.status_code == 201, r.text
+        assert [f.notified for f in await _guardadas(ana["user"]["id"])] == [False, True]
+    finally:
+        app.dependency_overrides.pop(get_buzon_de_la_app, None)

@@ -26,10 +26,20 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
 - `POST /users/me/delete` decides by itself, with **the admin's rule, not a copy of it**:
   the activity check moved to `application/services/actividad_de_la_cuenta.py`, used by
   both paths, together with the purge of quick matches trashed by everyone.
-  - No such activity: the account is deleted now (`deleted`).
-  - With it: deactivated now, devices and refresh tokens revoked in the same transaction
-    (`deactivated`); the app's mailbox gets the user id and the reasons so the owner can
-    finish the manual suppression within the month the policy promises.
+  The rule now also counts an approved enrollment in a competition that is not
+  `COMPLETED`/`CANCELLED`, and any match pairing (`team_a_players`/`team_b_players`),
+  even before any hole score: deleting would leave a gap in teams or a pairing with a
+  player who does not exist. The admin delete blocks on them too.
+  - No such activity: the account is deleted now (`deleted`). If the delete still hits a
+    foreign key the rule did not know, the transaction is undone and the account is
+    deactivated instead (no 500).
+  - With it: deactivated now, devices and refresh tokens revoked and
+    `users.deletion_requested_at` set, all in the same transaction (`deactivated`), so the
+    pending manual suppression does not depend on an email arriving. The app's mailbox
+    gets the user id and the reasons; if that notice fails it is logged as an ERROR with
+    the account id (no email, no name).
+  - The activity is read **with the user's row locked**, inside the same transaction that
+    deletes or deactivates (the units of work share the request's session).
 - **Confirmation**: the current password; accounts without one (Google only) ask
   `POST /users/me/deletion-code` for a 6-digit code by email. Only its **bcrypt** is stored
   (a SHA-256 of a million values is reversed at once, and CodeQL flags it), valid 15 minutes,
@@ -40,7 +50,8 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   per-user security counter shared with `PATCH /users/security`; it goes to the security
   log as a failed security change.
 - Session cookies are cleared in the response. Emails (to the user and to the app's
-  mailbox) are sent after the database work; if they fail, the deletion stands.
+  mailbox) are sent after the database work; if they fail, the deletion stands. The
+  mailbox notice of a `deleted` account carries no reply-to: its email is not kept.
 - Every closure goes to the security log (`AccountDeletedByOwnerAuditEvent`: CRITICAL if
   deleted, HIGH if deactivated), without email or name.
 
@@ -55,8 +66,14 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
   persistence. The mailbox is the only thing shared, and both modules reach it through
   their own port, fulfilled by the contact form's `ContactMailer` in the composition root.
 - At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). The same
-  reporter reporting the same player again within 24 hours is stored without a second
-  notice (`notified` false).
+  reporter reporting the same player again within 24 hours of a report **whose notice was
+  sent** is stored without a second notice (`notified` false); if the earlier notice
+  failed, the new one is sent.
+- A missing or deactivated reported player, or one who has blocked the reporter, answers
+  the same 404 `USER_NOT_FOUND` (it reveals neither). A reporter whose account is gone
+  mid-request answers 401, like a session without an account.
+- The notice shows the reason in Spanish (subject and body) and flags the reporter's
+  address as the account's own, possibly unverified, like the contact form.
 
 ## Alternatives Considered
 
@@ -70,9 +87,11 @@ matches created, hole scores, tee groups, live drafts, requested courses) and
 
 ## Consequences
 
-- Two migrations: `c4d8e2f6a1b3` (three columns on `users`) and `d9f3b7a5c2e1`
-  (`player_reports`, both foreign keys `ON DELETE CASCADE`).
-- `AdminDeleteUserUseCase` keeps its behaviour; its rule now lives in one place.
-- The manual suppression after a `deactivated` closure is still a task for the owner,
-  triggered by the mailbox notice.
+- Two migrations: `c4d8e2f6a1b3` (four columns on `users`, `deletion_requested_at`
+  included) and `d9f3b7a5c2e1` (`player_reports`, both foreign keys `ON DELETE CASCADE`,
+  indexes on `(reporter_id, created_at)` and `reported_id`).
+- `AdminDeleteUserUseCase` shares the rule, so it now also refuses accounts enrolled in a
+  live competition or paired in a match (409, deactivate instead).
+- The manual suppression after a `deactivated` closure is still a task for the owner:
+  `SELECT id FROM users WHERE deletion_requested_at IS NOT NULL` lists what is pending.
 - Reports have no admin screen yet: they are read in the mailbox and in the table.

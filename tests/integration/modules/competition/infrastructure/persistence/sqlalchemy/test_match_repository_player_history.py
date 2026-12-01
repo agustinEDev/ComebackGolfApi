@@ -316,3 +316,33 @@ async def test_m_the_player_scorecards_of_several_matches_in_one_read(
     ]
     assert {s.player_user_id for s in leidos} == {player_id}
     assert await repo.find_by_matches_and_player([], player_id) == []
+
+
+class TestExistsWithPlayer:
+    """
+    `exists_with_player` (1 dic 2026, ADR-059): si un jugador sale en algún partido, en
+    cualquier estado y en cualquiera de los dos bandos. Borrar su cuenta dejaría un
+    emparejamiento con un jugador que no existe, aunque aún no haya golpes.
+    """
+
+    async def test_a_scheduled_match_without_scores_counts_on_both_sides(
+        self, db_session, player_id, rival_id, golf_course_id
+    ):
+        competition = await _create_competition(db_session, player_id)
+        round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
+        await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
+        repo = SQLAlchemyMatchRepository(db_session)
+
+        assert await repo.exists_with_player(player_id) is True
+        assert await repo.exists_with_player(rival_id) is True
+
+    async def test_a_player_in_no_match_does_not_count(
+        self, db_session, player_id, rival_id, golf_course_id
+    ):
+        outsider_id = UserId.generate()
+        await _insert_user(db_session, outsider_id)
+        competition = await _create_competition(db_session, player_id)
+        round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
+        await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
+
+        assert await SQLAlchemyMatchRepository(db_session).exists_with_player(outsider_id) is False

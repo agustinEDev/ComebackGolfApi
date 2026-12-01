@@ -42,6 +42,9 @@ class ActividadDeLaCuenta:
       base tambien lo impide, porque borrarlos falsearia el resultado del partido para
       sus rivales; migracion e7b9d1f3a5c2).
     - Capitanea una sala de draft viva, o esta en algun grupo de salida (RESTRICT, #251).
+    - Esta inscrito (aprobado) en una competicion sin terminar ni cancelar, o sale en
+      algun partido: aunque aun no haya golpes, quedaria un hueco en los equipos o un
+      emparejamiento con un jugador que no existe (1 dic 2026).
 
     Las invitaciones NO bloquean: ambas FKs de `invitations` hacia `users` son
     ON DELETE CASCADE (migracion c7d1e4f8a2b6).
@@ -58,41 +61,72 @@ class ActividadDeLaCuenta:
         self._golf_course_uow = golf_course_uow
 
     async def motivos(self, user_id: UserId) -> list[str]:
-        """Los motivos, en inglés y sin datos personales; vacía si se puede borrar."""
-        reasons: list[str] = []
-
+        """
+        Los motivos, en inglés y sin datos personales; vacía si se puede borrar. Abre y
+        cierra la transacción de cada unidad de trabajo (el borrado del administrador).
+        """
         async with self._competition_uow:
-            competitions_created = await self._competition_uow.competitions.count_by_creator(
-                user_id
-            )
-            if competitions_created > 0:
-                reasons.append(f"has created {competitions_created} competition(s)")
-
-            has_scores = await self._competition_uow.hole_scores.exists_by_player(user_id)
-            if has_scores:
-                reasons.append("has recorded hole scores in one or more matches")
-
-            # Una sala de draft sin capitan no existe: se dice aqui, que si no
-            # el borrado se estrella contra la clave ajena y sale un 500
-            if await self._competition_uow.drafts.exists_by_captain(user_id):
-                reasons.append("is a captain in a live draft room")
-
-            # Lo jugado en stroke play no se borra: la clave ajena es RESTRICT (#251)
-            if await self._competition_uow.partidas.existe_con_jugador(user_id):
-                reasons.append("is in one or more tee groups")
-
+            reasons = await self._de_competiciones(user_id)
         async with self._quick_match_uow:
-            if await self._quick_match_uow.quick_matches.exists_created_by(user_id):
-                reasons.append("has created one or more quick matches")
-
+            reasons += await self._de_partidas_rapidas(user_id)
         async with self._golf_course_uow:
-            golf_courses_requested = await self._golf_course_uow.golf_courses.count_by_creator(
-                user_id
-            )
-            if golf_courses_requested > 0:
-                reasons.append(f"has requested {golf_courses_requested} golf course(s)")
-
+            reasons += await self._de_campos(user_id)
         return reasons
+
+    async def motivos_en_la_transaccion_abierta(self, user_id: UserId) -> list[str]:
+        """
+        Los mismos motivos, leídos dentro de la transacción que ya tiene abierta quien
+        llama, sin abrir ni cerrar ninguna: con la fila del usuario bloqueada, decidir
+        borrar o desactivar no se basa en una foto vieja (borrado propio, 1 dic 2026).
+
+        Cuenta con que las unidades de trabajo comparten la sesión de la petición, como
+        las monta la composition root: entrar en una aquí confirmaría la transacción y
+        soltaría el bloqueo.
+        """
+        return [
+            *await self._de_competiciones(user_id),
+            *await self._de_partidas_rapidas(user_id),
+            *await self._de_campos(user_id),
+        ]
+
+    async def _de_competiciones(self, user_id: UserId) -> list[str]:
+        reasons: list[str] = []
+        competitions = self._competition_uow
+        competitions_created = await competitions.competitions.count_by_creator(user_id)
+        if competitions_created > 0:
+            reasons.append(f"has created {competitions_created} competition(s)")
+
+        if await competitions.hole_scores.exists_by_player(user_id):
+            reasons.append("has recorded hole scores in one or more matches")
+
+        # Una sala de draft sin capitan no existe: se dice aqui, que si no
+        # el borrado se estrella contra la clave ajena y sale un 500
+        if await competitions.drafts.exists_by_captain(user_id):
+            reasons.append("is a captain in a live draft room")
+
+        # Lo jugado en stroke play no se borra: la clave ajena es RESTRICT (#251)
+        if await competitions.partidas.existe_con_jugador(user_id):
+            reasons.append("is in one or more tee groups")
+
+        # Sin golpes todavía, pero con su sitio en un torneo vivo o en un partido:
+        # borrarle dejaría un hueco en los equipos o un emparejamiento con un jugador
+        # que no existe (revisión del 1 dic 2026, ADR-059)
+        if await competitions.enrollments.exists_approved_in_unfinished_competition(user_id):
+            reasons.append("is enrolled in a competition that is not finished")
+        if await competitions.matches.exists_with_player(user_id):
+            reasons.append("is paired in one or more matches")
+        return reasons
+
+    async def _de_partidas_rapidas(self, user_id: UserId) -> list[str]:
+        if await self._quick_match_uow.quick_matches.exists_created_by(user_id):
+            return ["has created one or more quick matches"]
+        return []
+
+    async def _de_campos(self, user_id: UserId) -> list[str]:
+        golf_courses_requested = await self._golf_course_uow.golf_courses.count_by_creator(user_id)
+        if golf_courses_requested > 0:
+            return [f"has requested {golf_courses_requested} golf course(s)"]
+        return []
 
 
 async def purga_sus_partidas_rapidas(purge: QuickMatchPurge | None, user_id: UserId) -> None:

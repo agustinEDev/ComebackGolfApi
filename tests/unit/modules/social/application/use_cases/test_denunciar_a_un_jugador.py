@@ -11,6 +11,11 @@ Denunciar a un jugador (1 dic 2026): ReportPlayerUseCase.
 | R6   | al denunciado                                      | nada le cambia ni le llega                    |
 | R7   | detalles con HTML, enlaces y caracteres de control | llegan tal cual, como texto, sin control      |
 | N1   | el buzón no acepta el aviso                        | guardada, sin marcar como avisada             |
+| N2   | otra al mismo tras un aviso que no salió           | esta sí avisa (solo cuenta la avisada)        |
+| R3b  | el denunciado está desactivado                     | ReportedPlayerNotFoundError                   |
+| R3c  | la cuenta de quien denuncia ya no está             | ReporterNotFoundError (401)                   |
+| R3d  | el denunciado bloqueó a quien denuncia             | ReportedPlayerNotFoundError (no delata)       |
+| R8   | el aviso                                           | motivo en español; correo marcado             |
 
 R4 (motivo inválido, detalles de más de 500) lo cubre el DTO: ver el final.
 """
@@ -27,13 +32,16 @@ from src.modules.social.application.dto.player_report_dto import (
 )
 from src.modules.social.application.exceptions import (
     ReportedPlayerNotFoundError,
+    ReporterNotFoundError,
     ReportLimitReachedError,
 )
 from src.modules.social.application.use_cases.report_player_use_case import ReportPlayerUseCase
+from src.modules.social.domain.entities.friendship import Friendship
 from src.modules.social.domain.entities.player_report import (
     MAX_REPORTS_PER_DAY,
     CannotReportYourselfError,
 )
+from src.modules.social.domain.value_objects.friendship_id import FriendshipId
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_social_unit_of_work import (
     InMemorySocialUnitOfWork,
 )
@@ -309,3 +317,132 @@ async def test_denunciar_lo_que_cuenta_el_tope_lo_bloquea_antes():
     await e.denuncia(ana, luis)
 
     assert orden[:2] == ["lock", "count"]
+
+
+# --- Revisión del 1 dic 2026 ------------------------------------------------------------
+
+
+async def test_denunciar_otra_vez_tras_un_aviso_que_no_salio_si_avisa():
+    """
+    Given: Una denuncia de Ana a Luis cuyo aviso no salió (buzón caído)
+    When: Ana vuelve a denunciar a Luis antes de 24 horas, con el buzón ya bien
+    Then: Esta sí avisa y queda avisada: solo cuenta como repetida la que se avisó
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    e.buzon.acepta = False
+    await e.denuncia(ana, luis)
+    e.buzon.acepta = True
+    e.ahora += timedelta(hours=1)
+
+    await e.denuncia(ana, luis, "HARASSMENT")
+
+    assert [r.notified for r in e.guardadas()] == [False, True]
+    assert len(e.buzon.enviados) == 2
+
+
+async def test_denunciar_a_una_cuenta_desactivada_da_no_encontrado():
+    """
+    Given: Luis, con la cuenta desactivada
+    When: Ana le denuncia
+    Then: ReportedPlayerNotFoundError, como una cuenta que no existe; nada guardado
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    luis.deactivate()
+
+    with pytest.raises(ReportedPlayerNotFoundError):
+        await e.denuncia(ana, luis)
+
+    assert e.guardadas() == [] and e.buzon.enviados == []
+
+
+async def test_denunciar_sin_la_cuenta_de_quien_denuncia_no_culpa_al_denunciado():
+    """
+    Given: La cuenta de quien denuncia ya no existe (se borró a mitad de la petición)
+    When: Denuncia a Luis
+    Then: ReporterNotFoundError (la ruta da 401), no «el denunciado no existe»
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    async with e.usuarios:
+        await e.usuarios.users.delete_by_id(ana.id)
+
+    with pytest.raises(ReporterNotFoundError):
+        await e.denuncia(ana, luis)
+
+    assert e.guardadas() == []
+
+
+async def test_denunciar_a_quien_te_bloqueo_da_no_encontrado():
+    """
+    Given: Luis ha bloqueado a Ana
+    When: Ana le denuncia
+    Then: ReportedPlayerNotFoundError, como el front (no delata el bloqueo); nada guardado
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    async with e.social:
+        await e.social.friendships.add(
+            Friendship.create_blocked(
+                id=FriendshipId.generate(), blocker_id=luis.id, blocked_id=ana.id
+            )
+        )
+
+    with pytest.raises(ReportedPlayerNotFoundError):
+        await e.denuncia(ana, luis)
+
+    assert e.guardadas() == [] and e.buzon.enviados == []
+
+
+async def test_denunciar_a_quien_bloqueaste_tu_si_se_puede():
+    """
+    Given: Ana ha bloqueado a Luis (no al revés)
+    When: Ana le denuncia
+    Then: Se guarda y avisa: el bloqueo es suyo y lo sabe
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+    async with e.social:
+        await e.social.friendships.add(
+            Friendship.create_blocked(
+                id=FriendshipId.generate(), blocker_id=ana.id, blocked_id=luis.id
+            )
+        )
+
+    await e.denuncia(ana, luis)
+
+    assert len(e.guardadas()) == 1 and len(e.buzon.enviados) == 1
+
+
+@pytest.mark.parametrize(
+    ("motivo", "texto"),
+    [
+        ("INAPPROPRIATE_PHOTO", "Foto inapropiada"),
+        ("OFFENSIVE_NAME", "Nombre o alias ofensivo"),
+        ("IMPERSONATION", "Se hace pasar por otra persona"),
+        ("HARASSMENT", "Acoso o insultos"),
+        ("OTHER", "Otro motivo"),
+    ],
+)
+async def test_denunciar_dice_el_motivo_en_espanol_y_marca_el_correo(motivo, texto):
+    """
+    Given: Una denuncia con cada motivo
+    When: Sale el aviso
+    Then: El motivo va en español en el asunto y en el cuerpo, y el correo de quien
+          denuncia va marcado como el de su cuenta, quizá sin verificar
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis")
+
+    await e.denuncia(ana, luis, motivo)
+
+    [aviso] = e.buzon.enviados
+    assert texto in aviso["subject"] and texto in aviso["text"]
+    assert "ana@example.com (correo de su cuenta, puede estar sin verificar)" in aviso["text"]

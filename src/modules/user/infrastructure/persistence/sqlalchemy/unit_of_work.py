@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.modules.user.domain.errors.user_errors import (
     AliasTakenConcurrentlyError,
     EmailTakenConcurrentlyError,
+    UserStillReferencedError,
 )
 from src.modules.user.domain.repositories.password_history_repository_interface import (
     PasswordHistoryRepositoryInterface,
@@ -149,6 +150,8 @@ class SQLAlchemyUnitOfWork(UserUnitOfWorkInterface):
             _traduce_la_violacion_del_alias(e)
             if _es_el_correo_repetido(e):
                 raise EmailTakenConcurrentlyError("El correo ya está en uso.") from e
+            if _es_una_clave_ajena(e):
+                raise UserStillReferencedError("Other data still refers to this row.") from e
             raise
 
     def is_active(self) -> bool:
@@ -180,3 +183,16 @@ def _es_el_correo_repetido(error: IntegrityError) -> bool:
     if nombre:
         return nombre == RESTRICCION_DEL_CORREO
     return RESTRICCION_DEL_CORREO in str(error.orig)
+
+
+# La clase de error de Postgres de una clave ajena que no se cumple (foreign_key_violation)
+CLAVE_AJENA_VIOLADA = "23503"
+
+
+def _es_una_clave_ajena(error: IntegrityError) -> bool:
+    """True si lo que saltó es una clave ajena: borrar una fila que otra aún referencia."""
+    causa = getattr(error.orig, "__cause__", None)
+    codigo = getattr(causa, "sqlstate", None) or getattr(error.orig, "sqlstate", None)
+    if codigo:
+        return codigo == CLAVE_AJENA_VIOLADA
+    return "foreign key" in str(error.orig).lower()

@@ -34,6 +34,7 @@ from src.modules.social.application.dto.profile_dto import (
 from src.modules.social.application.exceptions import (
     ProfileNotVisibleError,
     ReportedPlayerNotFoundError,
+    ReporterNotFoundError,
     ReportLimitReachedError,
 )
 from src.modules.social.application.use_cases.get_feed_unseen_count_use_case import (
@@ -220,7 +221,8 @@ _TEXTOS_DE_LA_DENUNCIA = {
     summary="Report a player",
     description=(
         "Reports another player to the app's mailbox (plain text). The reported player "
-        "is not told anything. 400 CANNOT_REPORT_YOURSELF; 404 USER_NOT_FOUND; 422 invalid "
+        "is not told anything. 400 CANNOT_REPORT_YOURSELF; 404 USER_NOT_FOUND (missing, "
+        "deactivated, or has blocked the reporter); 422 invalid "
         "reason or details over 500 characters; 429 REPORT_LIMIT_REACHED after 10 reports "
         "in 24 hours. Reporting the same player again within 24 hours is stored without "
         "a second notice. Rate limited to 20 per hour per user."
@@ -250,4 +252,9 @@ async def report_player(
         estado, codigo = status.HTTP_404_NOT_FOUND, ReportedPlayerNotFoundError.error_code
     except ReportLimitReachedError:
         estado, codigo = status.HTTP_429_TOO_MANY_REQUESTS, ReportLimitReachedError.error_code
+    except ReporterNotFoundError:
+        # Su cuenta se borró a mitad de la petición: lo mismo que una sesión sin cuenta
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no encontrado"
+        ) from None
     return respuesta_con_codigo(estado, _TEXTOS_DE_LA_DENUNCIA, codigo)

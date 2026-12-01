@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Sequence
 
-from sqlalchemy import cast, or_, select
+from sqlalchemy import cast, exists, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -165,6 +165,19 @@ class SQLAlchemyMatchRepository(MatchRepositoryInterface):
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
+
+    async def exists_with_player(self, user_id: UserId) -> bool:
+        # Por contención, como `find_completed_for_player`: los dos bandos son JSONB
+        jugador = cast([{"user_id": str(user_id.value)}], JSONB)
+        statement = select(
+            exists().where(
+                or_(
+                    matches_table.c.team_a_players.op("@>")(jugador),
+                    matches_table.c.team_b_players.op("@>")(jugador),
+                )
+            )
+        )
+        return bool((await self._session.execute(statement)).scalar_one())
 
     async def find_finished_for_players(self, user_ids: Collection[UserId]) -> list[Match]:
         if not user_ids:

@@ -31,10 +31,13 @@ class PlayerReportRepositoryInterface(ABC):
         """Cuántas ha hecho ese jugador desde `since`."""
 
     @abstractmethod
-    async def exists_by_pair_since(
+    async def exists_notified_by_pair_since(
         self, reporter_id: UserId, reported_id: UserId, since: datetime
     ) -> bool:
-        """Si ese jugador ya denunció a ese otro desde `since`."""
+        """
+        Si ese jugador ya denunció a ese otro desde `since` con un aviso que salió. Las
+        no avisadas no cuentan: si el buzón falló, la siguiente tiene que avisar.
+        """
 
     @abstractmethod
     async def mark_notified(self, report_id: PlayerReportId) -> None:

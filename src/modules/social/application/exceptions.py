@@ -81,9 +81,19 @@ class GamesTogetherNotVisibleError(Exception):
 
 
 class ReportedPlayerNotFoundError(Exception):
-    """El jugador denunciado no existe (1 dic 2026). Se traduce a 404."""
+    """
+    El jugador denunciado no existe, está desactivado o ha bloqueado a quien denuncia
+    (1 dic 2026). Se traduce a 404 en los tres casos: no delata ni la baja ni el bloqueo.
+    """
 
     error_code = "USER_NOT_FOUND"
+
+
+class ReporterNotFoundError(Exception):
+    """
+    La cuenta de quien denuncia ya no está (se borró a mitad de la petición, 1 dic 2026).
+    No es que falte el denunciado: la ruta responde 401, como una sesión sin cuenta.
+    """
 
 
 class ReportLimitReachedError(Exception):

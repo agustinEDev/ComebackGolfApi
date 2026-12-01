@@ -13,12 +13,12 @@ from typing import Protocol
 class IBuzonDeLaApp(Protocol):
     """Manda un aviso en texto plano al buzón de la app."""
 
-    async def send(self, subject: str, text: str, reply_to: str) -> bool:
+    async def send(self, subject: str, text: str, reply_to: str | None) -> bool:
         """
         Args:
             subject: El asunto, en una línea
             text: El cuerpo, en texto plano
-            reply_to: A quién va «Responder»
+            reply_to: A quién va «Responder», o None para no poner ninguno
 
         Returns:
             True si el proveedor lo aceptó
