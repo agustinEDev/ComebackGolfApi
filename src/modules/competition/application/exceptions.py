@@ -453,4 +453,4 @@ class PlayerNoLongerAvailableError(Exception):
         # Los ids, aparte (van al log del servidor); el mensaje, que es el `detail` del
         # 409, es fijo
         self.missing_user_ids = missing_user_ids
-        super().__init__("A player of this pairing no longer exists; generate it again.")
+        super().__init__("Uno de los jugadores ya no está en la aplicación: vuelve a crearlos.")
