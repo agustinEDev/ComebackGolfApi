@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.84.0] - 2026-12-01
+
+La dirección de vuelta de Google de la app de las tiendas. Aditiva y sin migraciones: sin el
+campo nuevo la API responde como en la 2.83.0, así que puede publicarse antes que el front.
+
 ### Added
 
 - **Una dirección de vuelta de Google propia para la app de las tiendas (ADR-058).**
