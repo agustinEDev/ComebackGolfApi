@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A Google return address of its own for the store app (ADR-058).** `POST /auth/google`
+  and `POST /auth/google/link` accept `from_app`, a strict boolean (default `false`). With
+  it, the `redirect_uri` sent to Google is `/auth/google/app-callback` on the site of the
+  request, the address the Android app claims with an App Link; without it, nothing
+  changes. The address has to be added to the OAuth client in the Google Cloud console.
+
 ## [2.83.0] - 2026-11-30
 
 Arreglos de la auditoría v2 (línea base del 29 nov) y de la batería del Kind. Sin migraciones.

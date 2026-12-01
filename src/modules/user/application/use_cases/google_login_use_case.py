@@ -255,7 +255,9 @@ class GoogleLoginUseCase:
 
         # 1. Intercambiar code por info de Google
         google_info = await self._google_oauth_service.exchange_code_for_user_info(
-            request.authorization_code, code_verifier=request.code_verifier
+            request.authorization_code,
+            code_verifier=request.code_verifier,
+            from_app=request.from_app,
         )
 
         # 2. Resolve user (existing OAuth, auto-link, or auto-register) — atomic

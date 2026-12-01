@@ -6,6 +6,7 @@ Intercambia authorization codes por información del usuario.
 """
 
 import logging
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -26,6 +27,35 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # nosec B105 - not a p
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 HTTP_OK = 200
 
+# La ruta de retorno de la app de las tiendas (ADR-058): la reclama la app con un App
+# Link, y por eso no puede ser la de la web. Fija: del cliente solo llega un sí o un no
+VUELTA_DE_LA_APP = "/auth/google/app-callback"
+
+
+def vuelta_de_la_app(url_del_sitio: str | None) -> str | None:
+    """
+    La dirección de retorno de la app, en el mismo sitio que la de la web.
+
+    Del sitio quedan el esquema, el host y el puerto; la ruta es la de la app, sin
+    consulta ni fragmento.
+
+    Args:
+        url_del_sitio: La dirección de retorno configurada para ese front
+
+    Returns:
+        La de la app; lo recibido tal cual si no es una URL con esquema y host (solo
+        pasa en desarrollo, donde no se valida al arrancar: Google rechazará el canje)
+    """
+    if not url_del_sitio:
+        return url_del_sitio
+    try:
+        partes = urlsplit(url_del_sitio)
+    except ValueError:
+        return url_del_sitio
+    if not partes.scheme or not partes.netloc:
+        return url_del_sitio
+    return urlunsplit((partes.scheme, partes.netloc, VUELTA_DE_LA_APP, "", ""))
+
 
 class GoogleOAuthService(IGoogleOAuthService):
     """
@@ -37,7 +67,7 @@ class GoogleOAuthService(IGoogleOAuthService):
     """
 
     async def exchange_code_for_user_info(
-        self, authorization_code: str, code_verifier: str
+        self, authorization_code: str, code_verifier: str, from_app: bool = False
     ) -> GoogleUserInfo:
         """
         Intercambia un authorization code de Google por información del usuario.
@@ -47,6 +77,8 @@ class GoogleOAuthService(IGoogleOAuthService):
             code_verifier: El verifier PKCE (RFC 7636), obligatorio desde la 2.58.0. Va
                 a Google, que rechaza el canje si no casa con el code_challenge de la
                 petición del código: el mismo error que un código malo
+            from_app: El código se pidió desde la app de las tiendas, con su propia
+                dirección de retorno (ADR-058)
 
         Returns:
             GoogleUserInfo con datos del usuario
@@ -54,6 +86,13 @@ class GoogleOAuthService(IGoogleOAuthService):
         Raises:
             ValueError: Si el código es inválido, expirado, o Google API falla
         """
+        # La del front desde el que se entra: Google exige la misma con la que se
+        # pidió el código, y hay una por dominio (ADR-056). Desde la app, la suya en
+        # ese mismo sitio (ADR-058)
+        redirect_uri = url_del_sitio_de_la_peticion(en_lista(settings.GOOGLE_REDIRECT_URI))
+        if from_app:
+            redirect_uri = vuelta_de_la_app(redirect_uri)
+
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 # 1. Exchange code for tokens
@@ -61,11 +100,7 @@ class GoogleOAuthService(IGoogleOAuthService):
                     "code": authorization_code,
                     "client_id": settings.GOOGLE_CLIENT_ID,
                     "client_secret": settings.GOOGLE_CLIENT_SECRET,
-                    # La del front desde el que se entra: Google exige la misma con
-                    # la que se pidió el código, y hay una por dominio (ADR-056)
-                    "redirect_uri": url_del_sitio_de_la_peticion(
-                        en_lista(settings.GOOGLE_REDIRECT_URI)
-                    ),
+                    "redirect_uri": redirect_uri,
                     "grant_type": "authorization_code",
                     "code_verifier": code_verifier,
                 }

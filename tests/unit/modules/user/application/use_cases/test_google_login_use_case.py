@@ -150,6 +150,32 @@ class TestGoogleLoginUseCaseAutoRegister:
         assert response.access_token is not None
         assert response.refresh_token is not None
 
+    @pytest.mark.parametrize("from_app", [False, True])
+    async def test_r6_login_tells_the_exchange_whether_the_code_came_from_the_app(
+        self, use_case, google_oauth_service, google_user_info, from_app
+    ):
+        """
+        Given: A Google login, asked from the store app or not (ADR-058)
+        When: The code is exchanged
+        Then: The exchange gets that flag, with the code and the verifier: Google
+              demands the return address the code was asked with
+        """
+        google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
+
+        await use_case.execute(
+            GoogleLoginRequestDTO(
+                authorization_code="code-app",
+                code_verifier="v" * 43,
+                from_app=from_app,
+                ip_address="192.168.1.1",
+                user_agent="Mozilla/5.0",
+            )
+        )
+
+        google_oauth_service.exchange_code_for_user_info.assert_awaited_once_with(
+            "code-app", code_verifier="v" * 43, from_app=from_app
+        )
+
     async def test_auto_register_user_has_no_password(
         self, use_case, uow, google_oauth_service, google_user_info, login_request
     ):

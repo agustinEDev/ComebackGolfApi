@@ -4,7 +4,7 @@ OAuth DTOs - Application Layer
 DTOs para los endpoints de Google OAuth (login, link, unlink).
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from pydantic.json_schema import SkipJsonSchema
 
 from .user_dto import UserResponseDTO
@@ -28,6 +28,14 @@ class GoogleLoginRequestDTO(BaseModel):
         description=(
             "PKCE (RFC 7636): el verifier del code_challenge con el que se pidió el "
             "código. Obligatorio desde la 2.58.0."
+        ),
+    )
+    from_app: StrictBool = Field(
+        default=False,
+        description=(
+            "El código se pidió desde la app de las tiendas, con su dirección de retorno "
+            "(`/auth/google/app-callback`, ADR-058). Solo un booleano: la dirección la "
+            "pone el servidor."
         ),
     )
     # Campos inyectados por la ruta (no vienen del body)
@@ -98,6 +106,14 @@ class LinkGoogleAccountRequestDTO(BaseModel):
         description=(
             "PKCE (RFC 7636): el verifier del code_challenge con el que se pidió el "
             "código. Obligatorio desde la 2.58.0."
+        ),
+    )
+    from_app: StrictBool = Field(
+        default=False,
+        description=(
+            "El código se pidió desde la app de las tiendas, con su dirección de retorno "
+            "(`/auth/google/app-callback`, ADR-058). Solo un booleano: la dirección la "
+            "pone el servidor."
         ),
     )
     # Para el log de seguridad (#750 punto 3): la ruta los pone siempre desde la

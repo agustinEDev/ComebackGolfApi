@@ -103,6 +103,29 @@ class TestLinkGoogleAccountUseCase:
         assert oauth is not None
         assert oauth.user_id == existing_user.id
 
+    @pytest.mark.parametrize("from_app", [False, True])
+    async def test_r6_link_tells_the_exchange_whether_the_code_came_from_the_app(
+        self, use_case, google_oauth_service, google_user_info, existing_user, from_app
+    ):
+        """
+        Given: A Google link, asked from the store app or not (ADR-058)
+        When: The code is exchanged
+        Then: The exchange gets that flag, with the code and the verifier
+        """
+        google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
+
+        await use_case.execute(
+            LinkGoogleAccountRequestDTO(
+                authorization_code="link-code", code_verifier="v" * 43, from_app=from_app
+            ),
+            str(existing_user.id.value),
+            reautenticado=True,
+        )
+
+        google_oauth_service.exchange_code_for_user_info.assert_awaited_once_with(
+            "link-code", code_verifier="v" * 43, from_app=from_app
+        )
+
     async def test_link_fails_when_google_account_already_linked_to_another_user(
         self, use_case, uow, google_oauth_service, google_user_info, existing_user
     ):
@@ -229,7 +252,7 @@ async def test_the_verified_email_is_checked_again_when_linking(
     """
     import copy
 
-    async def cambia_a_mitad(_code, code_verifier=None):
+    async def cambia_a_mitad(_code, code_verifier=None, from_app=False):
         """El canje de Google, que a mitad le quita la verificación a la cuenta."""
         otra = copy.deepcopy(uow.users._users[existing_user.id])
         otra._email = Email("otro.correo@example.com")

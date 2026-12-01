@@ -63,7 +63,9 @@ async def test_login_pasa_el_verifier_al_canje(client: AsyncClient):
     r = await _login(client, code_verifier=VERIFIER)
 
     assert r.status_code == 200, r.text
-    google.exchange_code_for_user_info.assert_awaited_once_with("code", code_verifier=VERIFIER)
+    google.exchange_code_for_user_info.assert_awaited_once_with(
+        "code", code_verifier=VERIFIER, from_app=False
+    )
 
 
 async def test_login_con_un_verifier_mal_formado_da_422_sin_canjear(client: AsyncClient):
@@ -102,4 +104,74 @@ async def test_vincular_pasa_el_verifier_al_canje(client: AsyncClient):
     )
 
     assert r.status_code == 200, r.text
-    google.exchange_code_for_user_info.assert_awaited_once_with("code", code_verifier=VERIFIER)
+    google.exchange_code_for_user_info.assert_awaited_once_with(
+        "code", code_verifier=VERIFIER, from_app=False
+    )
+
+
+# --- La vuelta de la app de las tiendas (ADR-058) ---
+
+
+@pytest.mark.parametrize("from_app", [True, False])
+async def test_r6_login_pasa_al_canje_si_el_codigo_se_pidio_desde_la_app(
+    client: AsyncClient, from_app: bool
+):
+    """
+    Given: Un login con Google que dice si viene de la app
+    When: Se canjea el código
+    Then: Entra, y el canje recibe ese mismo sí o no
+    """
+    google = _google(f"pkce-app-{from_app}@gmail.com".lower())
+
+    r = await _login(client, code_verifier=VERIFIER, from_app=from_app)
+
+    assert r.status_code == 200, r.text
+    google.exchange_code_for_user_info.assert_awaited_once_with(
+        "code", code_verifier=VERIFIER, from_app=from_app
+    )
+
+
+@pytest.mark.parametrize("valor", ["true", 1, "https://atacante.example/cb", None, ["x"]])
+async def test_r7_login_con_un_from_app_que_no_es_booleano_da_422_sin_canjear(
+    client: AsyncClient, valor
+):
+    """
+    Given: Un login con `from_app` que no es un booleano (texto, número, una URL)
+    When: Llega a la API
+    Then: 422 y Google no recibe nada: del cliente solo vale un sí o un no
+    """
+    google = _google("pkce-app-raro@gmail.com")
+
+    r = await _login(client, code_verifier=VERIFIER, from_app=valor)
+
+    assert r.status_code == 422
+    google.exchange_code_for_user_info.assert_not_awaited()
+
+
+async def test_r6_vincular_pasa_al_canje_que_el_codigo_se_pidio_desde_la_app(
+    client: AsyncClient,
+):
+    """
+    Given: Una cuenta verificada que acaba de escribir su contraseña, en la app
+    When: Vincula Google con from_app
+    Then: 200, y el canje recibe que viene de la app
+    """
+    email = "pkce-vincula-app@example.com"
+    datos = await create_authenticated_user(client, email, CLAVE, "Ana", "Lopez")
+    await sql_en_la_bd_de_test("update users set email_verified = true where email = :e", e=email)
+    google = _google(email)
+    set_auth_cookies(client, datos["cookies"])
+    csrf = {"X-CSRF-Token": client.cookies.get("csrf_token", "")}
+    r = await client.post("/api/v1/auth/reauthenticate", json={"password": CLAVE}, headers=csrf)
+    assert r.status_code == 200, r.text
+
+    r = await client.post(
+        "/api/v1/auth/google/link",
+        json={"authorization_code": "code", "code_verifier": VERIFIER, "from_app": True},
+        headers=csrf,
+    )
+
+    assert r.status_code == 200, r.text
+    google.exchange_code_for_user_info.assert_awaited_once_with(
+        "code", code_verifier=VERIFIER, from_app=True
+    )
