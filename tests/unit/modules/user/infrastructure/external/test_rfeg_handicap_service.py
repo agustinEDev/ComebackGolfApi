@@ -635,10 +635,10 @@ class TestRFEGHandicapServiceCabeceras:
 
     @patch("src.modules.user.infrastructure.external.rfeg_handicap_service.httpx.AsyncClient")
     async def test_se_identifica_como_la_aplicacion_y_no_como_un_navegador(self, mock_client_class):
-        """R3: el User-Agent dice RCF, sin el nombre comercial, y no imita a un navegador."""
+        """R3: el User-Agent dice CB (Comeback Golf, sin el nombre entero) y no imita a un navegador."""
         cabeceras = await self._cabeceras_enviadas(mock_client_class)
         agente = cabeceras["User-Agent"]
-        assert agente.startswith("RCF/")
+        assert agente == "CB/1.0"
         assert "RyderCup" not in agente
         assert "Safari" not in agente
         assert "Mozilla" not in agente
