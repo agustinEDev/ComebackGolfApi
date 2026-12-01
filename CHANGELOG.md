@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Referer` de `rfegolf.es`: fallaban la actualización desde el perfil, el refresco al entrar y la
   búsqueda al registrarse. La consulta lleva ahora ese `Referer` y nada más de su web; el
   `User-Agent` sigue siendo el propio (`RCF/1.0`). Se pide a la federación un acceso oficial.
+- **Un rechazo de la RFEG avisa en Sentry.** Ese bloqueo no se vio: cada llamante apuntaba el fallo
+  como aviso y Sentry solo levanta incidencias con los errores. Ahora un 4xx de la federación queda
+  como error, con solo el código y quién respondió (`server`, `x-cache`), sin nombres ni URL; una
+  caída (5xx) o un tiempo agotado siguen como estaban.
 
 ## [2.84.0] - 2026-12-01
 
