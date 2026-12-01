@@ -5,6 +5,7 @@ Implementación del servicio de Google OAuth usando httpx.
 Intercambia authorization codes por información del usuario.
 """
 
+import ipaddress
 import logging
 from urllib.parse import urlsplit, urlunsplit
 
@@ -68,7 +69,12 @@ def vuelta_de_la_app(url_del_sitio: str | None) -> str | None:
     ):
         return url_del_sitio
     if ":" in host:
-        host = f"[{host}]"
+        # Una IPv6: el navegador la escribe comprimida ([0:0:0:0:0:0:0:1] es [::1]).
+        # Mal escrita no llega aquí (`urlsplit` ya la rechazó arriba). Con zona
+        # («%eth0») no es una dirección de retorno, y `IPv6Address` la admitiría
+        if "%" in host:
+            return url_del_sitio
+        host = f"[{ipaddress.IPv6Address(host).compressed}]"
     if puerto is not None and puerto != _PUERTO_POR_DEFECTO[partes.scheme]:
         host = f"{host}:{puerto}"
     return urlunsplit((partes.scheme, host, VUELTA_DE_LA_APP, "", ""))

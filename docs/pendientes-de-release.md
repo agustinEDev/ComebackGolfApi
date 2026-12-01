@@ -15,10 +15,12 @@ Lo que una release deja dicho para otra. Se borra la línea al hacerlo.
 - **Dar de alta en Google la dirección de vuelta de la app (ADR-058).** Antes de publicar
   el front y la app que mandan `from_app`: en la consola de Google Cloud, en el cliente
   OAuth, añadir a «Authorized redirect URIs» `https://www.comebackgolf.com/auth/google/app-callback`
-  (una por cada front que tenga la suya de `/auth/google/callback`). Sin ella, entrar con
-  Google desde la app acaba en la página de error `redirect_uri_mismatch` de Google, sin
-  nada en los logs; con ella puesta pero mal escrita, en el log sale «Google token
-  exchange failed (from_app=True)».
+  (una por cada front que tenga la suya de `/auth/google/callback`). Sin ella, o con ella
+  mal escrita, entrar con Google desde la app acaba en la página de error
+  `redirect_uri_mismatch` de Google antes de llegar a la API: no deja nada en los logs. El
+  aviso «Google token exchange failed (from_app=True)» es otro caso: Google ya dio el
+  código y rechaza el canje, porque la dirección que calcula la API no es la que usó el
+  front.
 - **Comprobar en PRO las cookies `__Host-` (V-08).** Tras la release, en el navegador (y en el
   iPhone): que la API pone `__Host-access_token` y `__Host-refresh_token` sin Domain, y que
   `access_token` y `refresh_token` del dominio padre desaparecen tras el primer refresco.

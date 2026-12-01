@@ -201,6 +201,15 @@ async def test_r3_con_dos_sitios_va_la_de_la_app_de_cada_uno(configura):
             "http://[::1]:5173/auth/google/callback",
             "http://[::1]:5173/auth/google/app-callback",
         ),
+        # Una IPv6 en forma larga, comprimida como la escribe el navegador (CodeRabbit)
+        (
+            "http://[0:0:0:0:0:0:0:1]:5173/auth/google/callback",
+            "http://[::1]:5173/auth/google/app-callback",
+        ),
+        (
+            "https://[2001:0DB8:0000:0000:0000:0000:0000:0001]/auth/google/callback",
+            "https://[2001:db8::1]/auth/google/app-callback",
+        ),
     ],
 )
 async def test_r4_se_conservan_esquema_host_y_puerto_y_la_ruta_es_fija(
@@ -244,6 +253,8 @@ async def test_r5_sin_direccion_configurada_no_revienta(configura):
         "https://:clave@www.comebackgolf.com/cb",
         "http://:5173/cb",
         "https://www.comebackgolf.com:abc/cb",
+        # Una IPv6 con zona no es una dirección de retorno
+        "http://[fe80::1%25eth0]:5173/cb",
     ],
 )
 async def test_r5_una_direccion_ilegible_en_desarrollo_no_revienta_el_canje(configura, ilegible):
