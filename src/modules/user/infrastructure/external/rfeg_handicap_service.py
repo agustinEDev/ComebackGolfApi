@@ -55,7 +55,7 @@ class RFEGHandicapService(HandicapService):
     # su cortafuegos (abajo). Antes imitaba un Safari llegando desde rfegolf.es
     # (Origin y Referer); su buscador respondía igual sin eso (medido el 20 oct
     # 2026), y hacerse pasar por su web empeora la posición legal ante la
-    # federación. Se identifica como «CB», de Comeback Golf, sin el nombre entero
+    # federación. Se identifica como «CG», de Comeback Golf, sin el nombre entero
     # (hasta el 1 dic 2026, «RCF», decidido el 20 oct mientras se elegía uno).
     #
     # Desde el 1 dic 2026 su cortafuegos (CloudFront) responde 403 «Request
@@ -63,7 +63,7 @@ class RFEGHandicapService(HandicapService):
     # basta. Se manda ese Referer y nada más de su web, con el User-Agent propio,
     # y se pide a la federación un acceso oficial (decisión de Agustín ese día).
     HEADERS: ClassVar[dict[str, str]] = {
-        "User-Agent": "CB/1.0",
+        "User-Agent": "CG/1.0",
         "Referer": "https://rfegolf.es/",
     }
 
