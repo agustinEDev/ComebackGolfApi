@@ -90,3 +90,29 @@ def test_the_admin_email_change_is_a_critical_event_without_emails(registros):
         IP,
     )
     assert not any("email" in clave for clave in evento)
+
+
+@pytest.mark.parametrize(
+    ("resultado", "severidad"), [("deleted", "CRITICAL"), ("deactivated", "HIGH")]
+)
+def test_log_the_account_closed_by_its_owner_carries_its_outcome(registros, resultado, severidad):
+    """
+    Given: El adaptador del log de seguridad
+    When: Se apunta que el dueño cerró su propia cuenta (1 dic 2026)
+    Then: Evento con la cuenta, el resultado, lo revocado y la IP; borrada es CRITICAL,
+          desactivada HIGH (como la desactivación del administrador)
+    """
+    SecurityAuditLogger().log_account_deleted_by_owner(
+        user_id=CUENTA,
+        outcome=resultado,
+        ip_address=IP,
+        user_agent="UA",
+        devices_revoked=2,
+        tokens_revoked=3,
+    )
+
+    evento = _evento(registros)
+    assert evento["event_type"] == "AccountDeletedByOwnerAuditEvent"
+    assert evento["severity"] == severidad
+    assert (evento["user_id"], evento["outcome"], evento["ip_address"]) == (CUENTA, resultado, IP)
+    assert (evento["devices_revoked"], evento["tokens_revoked"]) == (2, 3)

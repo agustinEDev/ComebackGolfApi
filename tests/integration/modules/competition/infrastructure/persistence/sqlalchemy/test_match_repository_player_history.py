@@ -316,3 +316,74 @@ async def test_m_the_player_scorecards_of_several_matches_in_one_read(
     ]
     assert {s.player_user_id for s in leidos} == {player_id}
     assert await repo.find_by_matches_and_player([], player_id) == []
+
+
+class TestExistsWithPlayer:
+    """
+    `exists_with_player_in_unfinished_competition` (1 dic 2026, ADR-059): si un jugador
+    sale en algún partido, en cualquiera de los dos bandos, de una competición que no ha
+    terminado ni se ha cancelado. Borrar su cuenta dejaría un emparejamiento con un
+    jugador que no existe, aunque aún no haya golpes.
+    """
+
+    async def test_exists_with_a_scheduled_match_without_scores_is_true_on_both_sides(
+        self, db_session, player_id, rival_id, golf_course_id
+    ):
+        """
+        Given: un partido aún sin jugar ni golpes, de una competición viva
+        When: se pregunta por cada uno de sus dos jugadores
+        Then: True para los dos bandos
+        """
+        competition = await _create_competition(db_session, player_id)
+        round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
+        await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
+        repo = SQLAlchemyMatchRepository(db_session)
+
+        assert await repo.exists_with_player_in_unfinished_competition(player_id) is True
+        assert await repo.exists_with_player_in_unfinished_competition(rival_id) is True
+
+    async def test_exists_with_a_player_in_no_match_is_false(
+        self, db_session, player_id, rival_id, golf_course_id
+    ):
+        """
+        Given: un partido entre otros dos jugadores
+        When: se pregunta por alguien que no juega
+        Then: False
+        """
+        outsider_id = UserId.generate()
+        await _insert_user(db_session, outsider_id)
+        competition = await _create_competition(db_session, player_id)
+        round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
+        await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
+
+        assert (
+            await SQLAlchemyMatchRepository(
+                db_session
+            ).exists_with_player_in_unfinished_competition(outsider_id)
+            is False
+        )
+
+    @pytest.mark.parametrize(
+        ("estado", "cuenta"),
+        [("ACTIVE", True), ("IN_PROGRESS", True), ("COMPLETED", False), ("CANCELLED", False)],
+    )
+    async def test_exists_with_a_match_by_competition_status_counts_only_unfinished(
+        self, db_session, player_id, rival_id, golf_course_id, estado, cuenta
+    ):
+        """
+        Given: un partido en una competición en cada estado
+        When: se pregunta por su jugador
+        Then: cuenta en las vivas; no en las terminadas ni canceladas (se puede borrar)
+        """
+        competition = await _create_competition(db_session, player_id)
+        round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
+        await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
+        await db_session.execute(
+            text("UPDATE competitions SET status = :s WHERE id = :id"),
+            {"s": estado, "id": str(competition.id.value)},
+        )
+        await db_session.commit()
+
+        repo = SQLAlchemyMatchRepository(db_session)
+
+        assert await repo.exists_with_player_in_unfinished_competition(rival_id) is cuenta

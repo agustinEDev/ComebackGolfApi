@@ -121,6 +121,27 @@ class ISecurityAuditLogger(ABC):
         """
 
     @abstractmethod
+    def log_account_deleted_by_owner(
+        self,
+        user_id: str,
+        outcome: str,
+        ip_address: str,
+        user_agent: str,
+        devices_revoked: int = 0,
+        tokens_revoked: int = 0,
+    ) -> None:
+        """Deja constancia de que el dueño cerró su propia cuenta (1 dic 2026).
+
+        Args:
+            user_id: ID de la cuenta (la suya)
+            outcome: "deleted" (borrada) o "deactivated" (tenía actividad de otros)
+            ip_address: IP del usuario ("unknown" si no se conoce)
+            user_agent: Navegador del usuario ("unknown" si no se conoce)
+            devices_revoked: Dispositivos revocados al desactivarla
+            tokens_revoked: Sesiones (tokens de refresco) revocadas al desactivarla
+        """
+
+    @abstractmethod
     def log_admin_email_change_requested(
         self,
         user_id: str,

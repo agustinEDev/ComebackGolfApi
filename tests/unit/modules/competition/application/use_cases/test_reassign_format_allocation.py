@@ -167,6 +167,8 @@ async def _reassign(
     gc_repo.find_by_id = AsyncMock(return_value=golf_course)
     user_repo = AsyncMock(spec=UserRepositoryInterface)
     user_repo.find_by_id = AsyncMock(return_value=None)
+    # Bloquear para emparejar (ADR-059): aquí todas las cuentas existen
+    user_repo.lock_for_pairing = AsyncMock(side_effect=set)
 
     round_entity = Round.create(
         competition_id=competition.id,

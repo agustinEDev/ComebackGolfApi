@@ -94,6 +94,16 @@ class MatchRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
+        """
+        Si el usuario sale en algún partido, en cualquier estado y bando, de una
+        competición que no ha terminado ni se ha cancelado (1 dic 2026, ADR-059): borrar
+        su cuenta dejaría un emparejamiento con un jugador que no existe, aunque todavía
+        no haya golpes. En una cancelada o terminada, no impide borrarla.
+        """
+        pass
+
+    @abstractmethod
     async def find_finished_for_players(self, user_ids: Collection[UserId]) -> list[Match]:
         """
         Todos los partidos acabados (terminados, concedidos o por

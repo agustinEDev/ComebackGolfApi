@@ -127,6 +127,9 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/validate-reset-token` | 30/hour | network |
 | `POST /auth/refresh-token` | 30/minute | refresh session |
 | `PATCH /users/security` | 10/hour (3/hour when asking for a new email) | user |
+| `POST /users/me/delete` | 5 per 15 minutes, and it counts in the 10/hour of `PATCH /users/security` | user |
+| `POST /users/me/deletion-code` | 3/hour | user |
+| `POST /users/{user_id}/report` | 20/hour, and 10 reports per 24 hours in the database (`REPORT_LIMIT_REACHED`) | user |
 | `GET /users/search?email=` | 20/hour | user |
 | Both invitation routes | 100/hour together | user |
 | `POST /support/contact` | 3/day | network |
@@ -187,6 +190,23 @@ session (public competitions or public data); — no session.
 | `GET` | `/api/v1/users/me/stats` | My statistics | ✅ |
 | `GET` | `/api/v1/users/me/stats/breakdown` | My strokes breakdown | ✅ |
 | `GET` | `/api/v1/users/me/stats/golf-courses/{golf_course_id}` | My statistics on one course | ✅ |
+| `POST` | `/api/v1/users/me/deletion-code` | Email a 6-digit code to confirm deleting an account without password (202) | ✅ |
+| `POST` | `/api/v1/users/me/delete` | Delete my account: `deleted` or, with activity others depend on, `deactivated` (ADR-059) | ✅ |
+
+`POST /users/me/delete` takes `{"password": "..."}` (accounts with a password) or
+`{"code": "123456"}` (accounts without one, the code from `/users/me/deletion-code`,
+valid 15 minutes, voided after 5 failures, single use); exactly one, or 422. It answers
+200 `{"result": "deleted" | "deactivated"}` and clears the session cookies. Errors:
+
+| Status | `error_code` | When |
+|--------|--------------|------|
+| 400 | `CONFIRMATION_METHOD_MISMATCH` | Password for an account without one, or code for an account with one |
+| 400 | `INVALID_DELETION_CODE` | Wrong, expired, used or voided code (each wrong one counts; the 5th voids it) |
+| 400 | `ACCOUNT_HAS_PASSWORD` | `/me/deletion-code` for an account with a password |
+| 401 | `CURRENT_PASSWORD_INCORRECT` | Wrong password; nothing changes |
+| 403 | `ADMIN_CANNOT_DELETE_OWN_ACCOUNT` | Administrators cannot delete their own account (both routes) |
+| 429 | `TOO_MANY_SECURITY_CHANGES` | The security counter shared with `PATCH /users/security` |
+| 502 | `DELETION_CODE_NOT_SENT` | The code email could not be sent |
 
 ### Devices
 
@@ -354,6 +374,12 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `POST` | `/api/v1/competitions/matches/{match_id}/walkover` | Declare a walkover | ✅ |
 | `PUT` | `/api/v1/competitions/matches/{match_id}/players` | Reassign a match's players | ✅ |
 
+Generating and reassigning lock the players' accounts before saving (ADR-059): if one of
+them deleted their account meanwhile, they answer 409 `PLAYER_NO_LONGER_AVAILABLE` with a
+fixed `detail` (the missing ids go to the server log) and nothing is saved; generate again.
+When envelopes are opened, the session records the block reason `PLAYER_NO_LONGER_AVAILABLE`. A deactivated
+player still pairs.
+
 ### Competitions: match play scoring
 
 | Method | Path | Description | Session |
@@ -470,6 +496,16 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `GET` | `/api/v1/users/me/feed` | My activity feed | ✅ |
 | `GET` | `/api/v1/users/me/feed/unseen-count` | How much is new in my feed | ✅ |
 | `PUT` | `/api/v1/users/me/feed/seen` | Mark the feed as seen | ✅ |
+| `POST` | `/api/v1/users/{user_id}/report` | Report a player to the app's mailbox (201) | ✅ |
+
+`POST /users/{user_id}/report` takes `{"reason": "INAPPROPRIATE_PHOTO" | "OFFENSIVE_NAME"
+| "IMPERSONATION" | "HARASSMENT" | "OTHER", "details": "..." | null}` (details up to 500
+characters, sent as plain text) and answers 201 `{"message": "..."}`. The reported player
+is not told anything. Reporting the same player again within 24 hours is stored without a
+second notice only if an earlier one was sent (no report is ever lost; rarely, two notices
+arrive). Control characters (NUL included) are removed from details. Errors: 400 `CANNOT_REPORT_YOURSELF`,
+404 `USER_NOT_FOUND` (missing, deactivated, or has blocked you), 422 invalid reason or
+details too long, 429 `REPORT_LIMIT_REACHED` (10 reports per 24 hours).
 
 ### Profile photos
 

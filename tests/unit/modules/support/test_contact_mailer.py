@@ -72,3 +72,17 @@ async def test_by_default_it_goes_to_the_configured_mailbox(monkeypatch):
     await ContactMailer(envio=envio).send(subject="S", text="T", reply_to="a@b.com")
 
     assert envio.correos[0].to == "otro@example.com"
+
+
+async def test_send_without_reply_to_goes_without_one():
+    """
+    Given: Un aviso sin «Responder a» (una cuenta borrada, 1 dic 2026: no se deja su correo)
+    When: Se manda
+    Then: Sale sin «Responder a»
+    """
+    envio = _Envio()
+
+    enviado = await _mailer(envio).send(subject="[Cuenta] Borrada", text="Cuenta: x", reply_to=None)
+
+    assert enviado is True
+    assert envio.correos[0].reply_to is None

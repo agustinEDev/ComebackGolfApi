@@ -55,6 +55,10 @@ TERMS_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # han robado una tiene que poder cerrarla ya (decisión de Agustín)
         ("GET", "/api/v1/users/me/devices"),
         ("DELETE", "/api/v1/users/me/devices/{device_id}"),
+        # Darse de baja: obligar a aceptar unas condiciones nuevas para poder irse
+        # choca con el derecho de supresión (decisión de Agustín, 1 dic 2026)
+        ("POST", "/api/v1/users/me/deletion-code"),
+        ("POST", "/api/v1/users/me/delete"),
     }
 )
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Sequence
 
-from sqlalchemy import cast, or_, select
+from sqlalchemy import cast, exists, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,10 +10,12 @@ from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.repositories.match_repository_interface import (
     MatchRepositoryInterface,
 )
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers import (
+    competitions_table,
     matches_table,
     rounds_table,
 )
@@ -165,6 +167,29 @@ class SQLAlchemyMatchRepository(MatchRepositoryInterface):
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
+
+    async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
+        # Por contención, como `find_completed_for_player`: los dos bandos son JSONB. La
+        # competición, por su ronda
+        jugador = cast([{"user_id": str(user_id.value)}], JSONB)
+        statement = select(
+            exists()
+            .select_from(
+                matches_table.join(
+                    rounds_table, rounds_table.c.id == matches_table.c.round_id
+                ).join(competitions_table, competitions_table.c.id == rounds_table.c.competition_id)
+            )
+            .where(
+                or_(
+                    matches_table.c.team_a_players.op("@>")(jugador),
+                    matches_table.c.team_b_players.op("@>")(jugador),
+                ),
+                competitions_table.c.status.not_in(
+                    [CompetitionStatus.COMPLETED.value, CompetitionStatus.CANCELLED.value]
+                ),
+            )
+        )
+        return bool((await self._session.execute(statement)).scalar_one())
 
     async def find_finished_for_players(self, user_ids: Collection[UserId]) -> list[Match]:
         if not user_ids:

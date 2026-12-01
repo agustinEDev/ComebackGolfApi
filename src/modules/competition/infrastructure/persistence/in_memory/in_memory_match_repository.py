@@ -1,11 +1,12 @@
 """In-Memory Match Repository para testing."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.repositories.match_repository_interface import (
     MatchRepositoryInterface,
 )
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
@@ -15,8 +16,14 @@ from src.modules.user.domain.value_objects.user_id import UserId
 class InMemoryMatchRepository(MatchRepositoryInterface):
     """Implementacion en memoria del repositorio de partidos para testing."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        estado_por_ronda: Callable[[RoundId], CompetitionStatus | None] | None = None,
+    ):
         self._matches: dict[MatchId, Match] = {}
+        # El estado de la competición de cada ronda, para el borrado de cuentas (ADR-059).
+        # Sin él (el repositorio suelto), todo partido cuenta
+        self._estado_por_ronda = estado_por_ronda
 
     async def add(self, match: Match) -> None:
         self._matches[match.id] = match
@@ -70,6 +77,16 @@ class InMemoryMatchRepository(MatchRepositoryInterface):
             for m in self._matches.values()
             if m.round_id in rondas and m.find_player(user_id) is not None
         ]
+
+    async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
+        acabadas = (CompetitionStatus.COMPLETED, CompetitionStatus.CANCELLED)
+        return any(
+            m.find_player(user_id) is not None
+            and (
+                self._estado_por_ronda is None or self._estado_por_ronda(m.round_id) not in acabadas
+            )
+            for m in self._matches.values()
+        )
 
     async def find_by_round_for_update(self, round_id: RoundId) -> list[Match]:
         # En memoria no hay nada que bloquear. Sin pasar por `find_by_round`:

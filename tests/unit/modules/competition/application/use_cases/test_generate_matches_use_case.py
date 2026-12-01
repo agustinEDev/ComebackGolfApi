@@ -11,7 +11,10 @@ from src.modules.competition.application.dto.round_match_dto import (
     GenerateMatchesRequestDTO,
     ManualPairingDTO,
 )
-from src.modules.competition.application.exceptions import PairingPlayerNotInTeamError
+from src.modules.competition.application.exceptions import (
+    PairingPlayerNotInTeamError,
+    PlayerNoLongerAvailableError,
+)
 from src.modules.competition.application.services.bloqueos_al_generar import (
     NoTeamAssignmentError,
     PairedPlayersNotEnrolledError,
@@ -102,6 +105,8 @@ class TestGenerateMatchesUseCase:
         """Fixture que proporciona un mock del repositorio de usuarios."""
         repo = AsyncMock()
         repo.find_by_id = AsyncMock(return_value=None)
+        # Bloquear para emparejar (ADR-059): aquí todas las cuentas existen
+        repo.lock_for_pairing = AsyncMock(side_effect=set)
         return repo
 
     async def _create_closed_competition(
@@ -235,6 +240,93 @@ class TestGenerateMatchesUseCase:
         assert response.matches_generated == 2
         assert response.round_status == "SCHEDULED"
         assert response.round_id == round_entity.id.value
+
+    @pytest.mark.parametrize("a_mano", [False, True])
+    async def test_generar_bloquea_a_los_jugadores_antes_de_guardar_cada_partido(
+        self,
+        uow: InMemoryUnitOfWork,
+        creator_id: UserId,
+        golf_course_id: GolfCourseId,
+        gc_repo: AsyncMock,
+        user_repo: AsyncMock,
+        a_mano: bool,
+    ):
+        """
+        Given: Una ronda lista para emparejar 2 contra 2 en individual, por ranking o a mano
+        When: Se generan los partidos
+        Then: Antes de guardar cada partido se bloquean (FOR KEY SHARE, en el repositorio de
+              usuarios, en la misma transacción) sus jugadores: un
+              borrado de cuenta a la vez espera, o el emparejamiento lo ve (ADR-059)
+        """
+        competition = await self._create_closed_competition(uow, creator_id)
+        round_entity = await self._create_round_pending_matches(
+            uow, competition, golf_course_id, MatchFormat.SINGLES
+        )
+        team_a, team_b = await self._create_teams_and_enrollments(uow, competition, 2, 2)
+        a_mano_pairings = [
+            ManualPairingDTO(team_a_player_ids=[a.value], team_b_player_ids=[b.value])
+            for a, b in zip(team_a, team_b, strict=True)
+        ]
+        orden: list[str] = []
+        guarda = uow.matches.add
+
+        async def bloquea(user_ids):
+            orden.append(f"bloqueo:{len(user_ids)}")
+            return set(user_ids)
+
+        async def anade(match):
+            orden.append("partido")
+            await guarda(match)
+
+        user_repo.lock_for_pairing = bloquea
+        uow.matches.add = anade
+
+        await GenerateMatchesUseCase(
+            uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
+        ).execute(
+            GenerateMatchesRequestDTO(
+                round_id=round_entity.id.value,
+                manual_pairings=a_mano_pairings if a_mano else None,
+            ),
+            creator_id,
+        )
+
+        assert orden == ["bloqueo:2", "partido", "bloqueo:2", "partido"]
+
+    async def test_generar_con_un_jugador_que_ya_no_esta_da_conflicto_sin_guardar(
+        self,
+        uow: InMemoryUnitOfWork,
+        creator_id: UserId,
+        golf_course_id: GolfCourseId,
+        gc_repo: AsyncMock,
+        user_repo: AsyncMock,
+    ):
+        """
+        Given: Un jugador del emparejamiento que se dio de baja mientras se generaba
+        When: Se generan los partidos
+        Then: PlayerNoLongerAvailableError (409, el organizador lo reintenta) y ningún
+              partido guardado
+        """
+        competition = await self._create_closed_competition(uow, creator_id)
+        round_entity = await self._create_round_pending_matches(
+            uow, competition, golf_course_id, MatchFormat.SINGLES
+        )
+        await self._create_teams_and_enrollments(uow, competition, 2, 2)
+
+        async def falta_uno(user_ids):
+            return set(list(user_ids)[1:])
+
+        user_repo.lock_for_pairing = falta_uno
+
+        with pytest.raises(PlayerNoLongerAvailableError) as error:
+            await GenerateMatchesUseCase(
+                uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
+            ).execute(GenerateMatchesRequestDTO(round_id=round_entity.id.value), creator_id)
+
+        assert await uow.matches.find_by_round(round_entity.id) == []
+        # Qué cuenta falta va aparte (al log); el mensaje del 409 es fijo
+        assert len(error.value.missing_user_ids) == 1
+        assert str(error.value.missing_user_ids[0]) not in str(error.value)
 
     @pytest.mark.parametrize(
         ("match_format", "partidos"),
@@ -2059,6 +2151,7 @@ class TestEmparejadosEnSuEquipo:
         gc_repo.find_by_id = AsyncMock(return_value=None)
         user_repo = AsyncMock()
         user_repo.find_by_id = AsyncMock(return_value=None)
+        user_repo.lock_for_pairing = AsyncMock(side_effect=set)
         use_case = GenerateMatchesUseCase(
             uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
         )

@@ -62,6 +62,15 @@ class UserRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def lock_for_pairing(self, user_ids: Collection[UserId]) -> set[UserId]:
+        """
+        Bloqueo compartido (FOR KEY SHARE) de las filas de esas cuentas, hasta el final de
+        la transacción, y cuáles existen (1 dic 2026, ADR-059). Lo toma quien guarda un
+        partido con ellas (generar, reasignar): choca con el FOR UPDATE del borrado de una
+        cuenta, así que uno espera al otro. Una desactivada existe: sigue emparejable.
+        """
+
+    @abstractmethod
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         """
         Busca un usuario por su ID con bloqueo de fila (SELECT ... FOR UPDATE).
@@ -185,6 +194,20 @@ class UserRepositoryInterface(ABC):
 
         Raises:
             UserNotFoundError: Si el usuario no existe
+        """
+        pass
+
+    @abstractmethod
+    async def delete_by_id_now(self, user_id: UserId) -> bool:
+        """
+        Elimina el usuario y envía el borrado ya, dentro de la transacción abierta (1 dic
+        2026, ADR-059): si otra fila aún lo referencia, lo dice aquí y no al confirmar.
+
+        Returns:
+            bool: True si se eliminó, False si no existía
+
+        Raises:
+            UserStillReferencedError: si el borrado choca con una clave ajena
         """
         pass
 

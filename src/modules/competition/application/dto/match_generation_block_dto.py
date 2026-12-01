@@ -41,7 +41,7 @@ class MatchGenerationBlockDTO(BaseModel):
         ...,
         description=(
             "PLAYERS_WITHOUT_TEE, NOT_ENOUGH_PLAYERS, NO_TEAMS, NO_GOLF_COURSE, "
-            "ENROLLMENT_OPEN o UNEXPECTED."
+            "PLAYER_NO_LONGER_AVAILABLE, ENROLLMENT_OPEN o UNEXPECTED."
         ),
     )
     players: list[BlockedPlayerDTO] = Field(

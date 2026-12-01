@@ -9,7 +9,10 @@ tiene que importar un caso de uso (ciclo B10, fase 5).
 
 from datetime import datetime
 
-from src.modules.competition.application.exceptions import InsufficientPlayersError
+from src.modules.competition.application.exceptions import (
+    InsufficientPlayersError,
+    PlayerNoLongerAvailableError,
+)
 from src.modules.competition.application.services.match_players_builder import (
     TeeColorNotFoundError,
 )
@@ -17,6 +20,7 @@ from src.modules.competition.domain.value_objects.match_generation_block import 
     NO_GOLF_COURSE,
     NO_TEAMS,
     NOT_ENOUGH_PLAYERS,
+    PLAYER_NO_LONGER_AVAILABLE,
     PLAYERS_WITHOUT_TEE,
     BlockedPlayer,
     MatchGenerationBlock,
@@ -82,6 +86,16 @@ class NoGolfCourseForHandicapError(ValueError):
     pass
 
 
+# Los que se apuntan sin decir quién, en orden (tras los que lo dicen). Un jugador que
+# borró su cuenta mientras se emparejaba (ADR-059): generar otra vez lo arregla
+_MOTIVOS_SIN_JUGADORES: tuple[tuple[type[Exception], str], ...] = (
+    (InsufficientPlayersError, NOT_ENOUGH_PLAYERS),
+    (NoTeamAssignmentError, NO_TEAMS),
+    (NoGolfCourseForHandicapError, NO_GOLF_COURSE),
+    (PlayerNoLongerAvailableError, PLAYER_NO_LONGER_AVAILABLE),
+)
+
+
 def bloqueo_por(error: Exception, at: datetime | None) -> MatchGenerationBlock | None:
     """El motivo que se apunta en la sesión por este fallo al generar (BE #360, #361).
 
@@ -94,10 +108,7 @@ def bloqueo_por(error: Exception, at: datetime | None) -> MatchGenerationBlock |
     # Antes que su clase madre: con él va quién
     if isinstance(error, PlayersNotEnrolledError):
         return MatchGenerationBlock(reason=NOT_ENOUGH_PLAYERS, players=tuple(error.players), at=at)
-    if isinstance(error, InsufficientPlayersError):
-        return MatchGenerationBlock(reason=NOT_ENOUGH_PLAYERS, at=at)
-    if isinstance(error, NoTeamAssignmentError):
-        return MatchGenerationBlock(reason=NO_TEAMS, at=at)
-    if isinstance(error, NoGolfCourseForHandicapError):
-        return MatchGenerationBlock(reason=NO_GOLF_COURSE, at=at)
+    for clase, motivo in _MOTIVOS_SIN_JUGADORES:
+        if isinstance(error, clase):
+            return MatchGenerationBlock(reason=motivo, at=at)
     return None

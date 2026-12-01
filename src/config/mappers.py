@@ -28,6 +28,9 @@ from src.modules.social.infrastructure.persistence.mappers.activity_event_mapper
 from src.modules.social.infrastructure.persistence.mappers.friendship_mapper import (
     start_social_mappers,
 )
+from src.modules.social.infrastructure.persistence.mappers.player_report_mapper import (
+    start_player_report_mappers,
+)
 from src.modules.social.infrastructure.persistence.mappers.profile_photo_mapper import (
     start_profile_photo_mappers,
 )
@@ -48,4 +51,5 @@ def start_all_mappers() -> None:
     start_social_mappers()
     start_profile_photo_mappers()
     start_activity_event_mappers()
+    start_player_report_mappers()
     start_quick_match_mappers()

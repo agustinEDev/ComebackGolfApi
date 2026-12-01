@@ -168,6 +168,10 @@ class _Usuarios:
     async def save(self, user):
         pass
 
+    async def lock_for_pairing(self, user_ids):
+        # Bloquear para emparejar (ADR-059): aquí todas las cuentas existen
+        return set(user_ids)
+
 
 def _campo(barras):
     """Un campo con esas barras —(color, sexo)— y 18 hoyos."""

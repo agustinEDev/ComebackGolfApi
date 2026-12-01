@@ -109,6 +109,15 @@ USER_SEARCH_BY_EMAIL_LIMIT = "20/hour"
 # filas se pierde si se borra la competición con sus invitaciones, y este no; también
 # cuenta los intentos que acaban en «ya hay una pendiente» (CodeRabbit en BE #845)
 INVITATIONS_PER_USER_LIMIT = "100/hour"
+# El borrado de la propia cuenta (1 dic 2026), por usuario: pedir el código manda un
+# correo (3 por hora), y cada confirmación prueba una contraseña o un código (5 cada 15
+# minutos, además del contador de seguridad, SECURITY_CHANGES_LIMIT, que comparte con
+# PATCH /users/security y /auth/reauthenticate)
+DELETION_CODE_LIMIT = "3/hour"
+ACCOUNT_DELETION_LIMIT = "5/15minutes"
+# Denunciar a un jugador, por usuario: la base de datos ya corta en 10 al día por quien
+# denuncia (REPORT_LIMIT_REACHED); esto frena las ráfagas antes de llegar a ella
+PLAYER_REPORT_LIMIT = "20/hour"
 
 
 def _clave_de_red(ip: str) -> str:

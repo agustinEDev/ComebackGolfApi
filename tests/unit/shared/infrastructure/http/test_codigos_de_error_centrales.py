@@ -45,6 +45,8 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.competition.application.exceptions.InviteeNotFoundError": 404,
     "src.modules.competition.application.exceptions.MatchNotFoundError": 404,
     "src.modules.competition.application.exceptions.MatchNotScoringError": 409,
+    # Un jugador del emparejamiento borró su cuenta a la vez (ADR-059, 1 dic 2026)
+    "src.modules.competition.application.exceptions.PlayerNoLongerAvailableError": 409,
     "src.modules.competition.application.exceptions.NotCompetitionCreatorError": 403,
     "src.modules.competition.application.exceptions.NotCompetitionParticipantError": 403,
     "src.modules.competition.application.exceptions.NotCreatorError": 403,
@@ -423,6 +425,8 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "src.modules.user.domain.errors.user_errors.ImageProcessingBusyError",
         # Un enlace en el mensaje de una invitación (SB-05): ídem
         "src.modules.competition.domain.entities.invitation.InvitationMessageWithLinkError",
+        # Un jugador del emparejamiento que ya no está (ADR-059): ídem
+        "src.modules.competition.application.exceptions.PlayerNoLongerAvailableError",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

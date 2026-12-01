@@ -218,6 +218,13 @@ users_table = Table(
     # Google), y entonces no puede usar la app hasta aceptar
     Column("terms_accepted_at", DateTime(timezone=True), nullable=True),
     Column("terms_version", String(TERMS_VERSION_MAX_LENGTH), nullable=True),
+    # El código por correo para borrar una cuenta sin contraseña (1 dic 2026): su
+    # bcrypt, nunca el código; vale 15 minutos y se anula al quinto fallo
+    Column("deletion_code_hash", String(255), nullable=True),
+    Column("deletion_code_expires_at", DateTime, nullable=True),
+    Column("deletion_code_attempts", Integer, nullable=False, default=0, server_default="0"),
+    # Cuándo pidió su dueño borrarla y quedó desactivada: la supresión del resto, pendiente
+    Column("deletion_requested_at", DateTime, nullable=True),
 )
 
 
@@ -292,6 +299,10 @@ def start_mappers():
                 "_active_avatar_upload_id": users_table.c.active_avatar_upload_id,
                 "_terms_accepted_at": users_table.c.terms_accepted_at,
                 "_terms_version": users_table.c.terms_version,
+                "_deletion_code_hash": users_table.c.deletion_code_hash,
+                "_deletion_code_expires_at": users_table.c.deletion_code_expires_at,
+                "_deletion_code_attempts": users_table.c.deletion_code_attempts,
+                "_deletion_requested_at": users_table.c.deletion_requested_at,
                 # Value Objects de una columna (Email, Password) → mapeamos la columna
                 # cruda a un atributo "_value" y componemos el VO real sobre el
                 # atributo privado "_email"/"_password" que respalda la @property

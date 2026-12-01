@@ -106,6 +106,25 @@ class SecurityAuditLogger(ISecurityAuditLogger):
             user_agent=user_agent,
         )
 
+    def log_account_deleted_by_owner(
+        self,
+        user_id: str,
+        outcome: str,
+        ip_address: str,
+        user_agent: str,
+        devices_revoked: int = 0,
+        tokens_revoked: int = 0,
+    ) -> None:
+        """El dueño cerró su propia cuenta: borrada o desactivada (1 dic 2026)."""
+        get_security_logger().log_account_deleted_by_owner(
+            user_id=user_id,
+            outcome=outcome,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            devices_revoked=devices_revoked,
+            tokens_revoked=tokens_revoked,
+        )
+
     def log_admin_email_change_requested(
         self,
         user_id: str,

@@ -32,6 +32,9 @@ from src.modules.competition.application.services.course_context import course_c
 from src.modules.competition.application.services.envelope_pairings import (
     EnvelopePairings,
 )
+from src.modules.competition.application.services.jugadores_apartados import (
+    aparta_a_los_jugadores,
+)
 from src.modules.competition.application.services.match_players_builder import (
     MatchPlayersBuilder,
 )
@@ -123,6 +126,11 @@ class GenerateMatchesUseCase:
     ):
         """
         Args:
+            user_repository: Las cuentas de los jugadores. Tiene que ir en la MISMA
+                sesión (y transacción) que `uow`: antes de guardar cada partido bloquea
+                sus cuentas (FOR KEY SHARE, ADR-059), y en otra sesión ese bloqueo no
+                serviría de nada frente al borrado de una cuenta. La composition root
+                los monta así, sobre la sesión de la petición
             actividad: Los avisos de partido en Actividad (G); sin el, no se avisa
         """
         self._uow = uow
@@ -718,6 +726,10 @@ class GenerateMatchesUseCase:
                 match.team_a_players, match.team_b_players, round_entity.match_format
             )
             match.set_marker_assignments(marker_assignments)
+            # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
+            await aparta_a_los_jugadores(
+                self._user_repo, team_a_match_players, team_b_match_players
+            )
             await self._uow.matches.add(match)
             creados.append(match)
 
@@ -779,6 +791,10 @@ class GenerateMatchesUseCase:
                 match.team_a_players, match.team_b_players, round_entity.match_format
             )
             match.set_marker_assignments(marker_assignments)
+            # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
+            await aparta_a_los_jugadores(
+                self._user_repo, team_a_match_players, team_b_match_players
+            )
             await self._uow.matches.add(match)
             creados.append(match)
 

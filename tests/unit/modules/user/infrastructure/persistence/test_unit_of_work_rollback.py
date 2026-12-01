@@ -125,3 +125,99 @@ async def test_an_alias_violation_from_autoflush_inside_the_block_is_translated(
             raise _violacion("ix_users_alias_lower")
 
     sesion.rollback.assert_awaited_once()
+
+
+class _AsyncpgError(Exception):
+    """Lo que trae asyncpg dentro del IntegrityError: el código de Postgres."""
+
+    def __init__(self, sqlstate: str, mensaje: str):
+        super().__init__(mensaje)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.asyncio
+async def test_flush_with_a_foreign_key_violation_is_not_translated():
+    """
+    Given: un flush que choca con una clave ajena (23503) al guardar, no al borrar (un
+           alta con un país que no existe)
+    When: se hace el flush de la unidad de trabajo
+    Then: sube el IntegrityError tal cual: «cuenta referenciada» solo tiene sentido al
+          borrarla (revisión del 1 dic 2026)
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    sesion = MagicMock()
+    sesion.flush = AsyncMock(
+        side_effect=IntegrityError(
+            "INSERT INTO users ...",
+            {},
+            _AsyncpgError("23503", 'insert or update on table "users" violates ...'),
+        )
+    )
+    uow = SQLAlchemyUnitOfWork(sesion)
+
+    with pytest.raises(IntegrityError):
+        await uow.flush()
+
+
+@pytest.mark.asyncio
+async def test_flush_with_a_unique_violation_is_not_translated():
+    """
+    Given: un flush que choca con otra restricción única (23505), que no es ni el alias
+           ni el correo
+    When: se hace el flush
+    Then: sube el IntegrityError tal cual, no «cuenta referenciada»
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    sesion = MagicMock()
+    sesion.flush = AsyncMock(
+        side_effect=IntegrityError(
+            "INSERT ...", {}, _AsyncpgError("23505", "duplicate key value violates ...")
+        )
+    )
+    uow = SQLAlchemyUnitOfWork(sesion)
+
+    with pytest.raises(IntegrityError):
+        await uow.flush()
+
+
+def _repo_que_choca(sqlstate: str):
+    from sqlalchemy.exc import IntegrityError
+
+    from src.modules.user.infrastructure.persistence.sqlalchemy.user_repository import (
+        SQLAlchemyUserRepository,
+    )
+
+    sesion = MagicMock()
+    sesion.get = AsyncMock(return_value=MagicMock())
+    sesion.delete = AsyncMock()
+    sesion.flush = AsyncMock(
+        side_effect=IntegrityError("DELETE FROM users ...", {}, _AsyncpgError(sqlstate, "x"))
+    )
+    return SQLAlchemyUserRepository(sesion)
+
+
+@pytest.mark.asyncio
+async def test_delete_now_with_a_still_referenced_account_raises_user_still_referenced():
+    """
+    Given: una cuenta que otra fila aún referencia (el borrado choca con 23503)
+    When: se borra con `delete_by_id_now` (borra y envía el borrado ya)
+    Then: sale UserStillReferencedError del dominio: quien borra la desactiva o da 409
+    """
+    from src.modules.user.domain.errors.user_errors import UserStillReferencedError
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    with pytest.raises(UserStillReferencedError):
+        await _repo_que_choca("23503").delete_by_id_now(UserId.generate())
+
+
+@pytest.mark.asyncio
+async def test_delete_now_with_another_integrity_error_is_not_translated():
+    """Given: otro choque (23505) al borrar / When: delete_by_id_now / Then: sube tal cual."""
+    from sqlalchemy.exc import IntegrityError
+
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    with pytest.raises(IntegrityError):
+        await _repo_que_choca("23505").delete_by_id_now(UserId.generate())

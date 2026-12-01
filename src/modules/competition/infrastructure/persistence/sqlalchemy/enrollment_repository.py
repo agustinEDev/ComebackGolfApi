@@ -4,7 +4,7 @@ Enrollment Repository - SQLAlchemy Implementation.
 Implementación concreta del repositorio de inscripciones usando SQLAlchemy async.
 """
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.competition.domain.entities.enrollment import Enrollment
@@ -12,11 +12,19 @@ from src.modules.competition.domain.repositories.enrollment_repository_interface
     EnrollmentRepositoryInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.domain.value_objects.enrollment_status import (
     EnrollmentStatus,
 )
+from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers import (
+    competitions_table,
+    enrollments_table,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
+
+# Las que ya no cambian: lo que tenga dentro no deja huecos en nada vivo
+_COMPETICIONES_ACABADAS = [CompetitionStatus.COMPLETED.value, CompetitionStatus.CANCELLED.value]
 
 
 class SQLAlchemyEnrollmentRepository(EnrollmentRepositoryInterface):
@@ -250,6 +258,23 @@ class SQLAlchemyEnrollmentRepository(EnrollmentRepositoryInterface):
             int: Número total de inscripciones aprobadas
         """
         return await self.count_approved(competition_id)
+
+    async def exists_approved_in_unfinished_competition(self, user_id: UserId) -> bool:
+        statement = select(
+            exists()
+            .select_from(
+                enrollments_table.join(
+                    competitions_table,
+                    competitions_table.c.id == enrollments_table.c.competition_id,
+                )
+            )
+            .where(
+                enrollments_table.c.user_id == user_id,
+                enrollments_table.c.status == EnrollmentStatus.APPROVED.value,
+                competitions_table.c.status.not_in(_COMPETICIONES_ACABADAS),
+            )
+        )
+        return bool((await self._session.execute(statement)).scalar_one())
 
     async def count_active_by_user(self, user_id: UserId) -> int:
         """
