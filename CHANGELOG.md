@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **A Google return address of its own for the store app (ADR-058).** `POST /auth/google`
-  and `POST /auth/google/link` accept `from_app`, a strict boolean (default `false`). With
-  it, the `redirect_uri` sent to Google is `/auth/google/app-callback` on the site of the
-  request, the address the Android app claims with an App Link; without it, nothing
-  changes. The address has to be added to the OAuth client in the Google Cloud console.
+- **Una dirección de vuelta de Google propia para la app de las tiendas (ADR-058).**
+  `POST /auth/google` y `POST /auth/google/link` aceptan `from_app`, un booleano estricto
+  (por defecto `false`). Con él, la `redirect_uri` que va a Google es
+  `/auth/google/app-callback` en el sitio de la petición (elegido de la lista configurada,
+  como hasta ahora), la dirección que la app de Android reclama con un App Link; sin él no
+  cambia nada. **Esta release va antes que la del front y la de la app**, y la dirección
+  hay que darla de alta en el cliente OAuth de Google Cloud (ver
+  `docs/pendientes-de-release.md`).
 
 ## [2.83.0] - 2026-11-30
 

@@ -33,12 +33,18 @@ with. So the exchange has to know which of the two it was:
 
 - `POST /auth/google` and `POST /auth/google/link` accept **`from_app`**, a strict boolean
   that defaults to `false`.
-- With `from_app: true`, the `redirect_uri` sent to Google is the site of the request
-  (chosen as in ADR-056, never from the `Host` header or the body) with the path
-  `/auth/google/app-callback`: scheme, host and port of the configured address, a fixed
-  path, no query.
-- Without it, nothing changes. The frontend in production does not send the field, so
-  this release can go out before the frontend's.
+- With `from_app: true`, the `redirect_uri` sent to Google is the site of the request with
+  the path `/auth/google/app-callback`. The site is chosen as in ADR-056: from the
+  configured list, by the request's `Host` (the first one when the `Host` matches none),
+  never built from the `Host` or the body. What is kept from the configured address is
+  its origin, written as a browser writes it (lower-case scheme and host, the port only
+  when it is not the scheme's own), because the frontend computes the same address and
+  Google compares the two character by character. Fixed path, no query.
+- Without it, nothing changes. The frontend in production does not send the field.
+
+**Release order: this goes out first.** A backend without this change ignores
+`from_app` (unknown fields are not rejected) and exchanges with the web's address, which
+Google refuses. The frontend and the app that send it come after.
 
 No new setting: the app's address is derived from `GOOGLE_REDIRECT_URI`. The address has
 to be added to the OAuth client in the Google Cloud console, next to the web's.
@@ -69,7 +75,10 @@ to be added to the OAuth client in the Google Cloud console, next to the web's.
 
 ## Consequences
 
-- Two authorized redirect URIs per front in the Google client.
+- Two authorized redirect URIs per front in the Google client. Adding a domain (ADR-056)
+  now means registering both; `docs/FRONTEND_INTEGRATION.md` lists them.
+- A failed exchange logs `from_app`, so an address missing in the console shows as «only
+  the app fails».
 - The exchange port takes `from_app`; every implementation and test double of
   `IGoogleOAuthService` has the new argument.
 - iOS will reuse the same address with Universal Links.

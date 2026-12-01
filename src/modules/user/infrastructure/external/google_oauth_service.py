@@ -32,29 +32,46 @@ HTTP_OK = 200
 VUELTA_DE_LA_APP = "/auth/google/app-callback"
 
 
+_PUERTO_POR_DEFECTO = {"http": 80, "https": 443}
+
+
 def vuelta_de_la_app(url_del_sitio: str | None) -> str | None:
     """
     La dirección de retorno de la app, en el mismo sitio que la de la web.
 
-    Del sitio quedan el esquema, el host y el puerto; la ruta es la de la app, sin
+    Del sitio queda su origen, escrito como lo escribe un navegador (el front la
+    calcula igual, y Google compara las dos letra a letra): esquema y host en
+    minúsculas, y el puerto solo si no es el del esquema. La ruta es la de la app, sin
     consulta ni fragmento.
 
     Args:
         url_del_sitio: La dirección de retorno configurada para ese front
 
     Returns:
-        La de la app; lo recibido tal cual si no es una URL con esquema y host (solo
-        pasa en desarrollo, donde no se valida al arrancar: Google rechazará el canje)
+        La de la app; lo recibido tal cual si no es una URL http(s) con host y sin
+        usuario ni contraseña (solo pasa en desarrollo, donde no se valida al
+        arrancar: no se inventa un sitio, y Google rechazará el canje)
     """
     if not url_del_sitio:
         return url_del_sitio
     try:
         partes = urlsplit(url_del_sitio)
+        puerto = partes.port
     except ValueError:
         return url_del_sitio
-    if not partes.scheme or not partes.netloc:
+    host = partes.hostname
+    if (
+        partes.scheme not in _PUERTO_POR_DEFECTO
+        or not host
+        # Con «@» hay usuario (aunque vacío): cubre también la contraseña
+        or partes.username is not None
+    ):
         return url_del_sitio
-    return urlunsplit((partes.scheme, partes.netloc, VUELTA_DE_LA_APP, "", ""))
+    if ":" in host:
+        host = f"[{host}]"
+    if puerto is not None and puerto != _PUERTO_POR_DEFECTO[partes.scheme]:
+        host = f"{host}:{puerto}"
+    return urlunsplit((partes.scheme, host, VUELTA_DE_LA_APP, "", ""))
 
 
 class GoogleOAuthService(IGoogleOAuthService):
@@ -107,9 +124,11 @@ class GoogleOAuthService(IGoogleOAuthService):
                 token_response = await client.post(GOOGLE_TOKEN_URL, data=datos)
 
                 if token_response.status_code != HTTP_OK:
+                    # Con `from_app`: si falta dar de alta en Google la dirección de la
+                    # app, falla solo la app, y aquí se ve cuál de las dos fue
                     logger.warning(
-                        f"Google token exchange failed: {token_response.status_code} - "
-                        f"{token_response.text[:200]}"
+                        f"Google token exchange failed (from_app={from_app}): "
+                        f"{token_response.status_code} - {token_response.text[:200]}"
                     )
                     raise ValueError("Invalid or expired Google authorization code")
 

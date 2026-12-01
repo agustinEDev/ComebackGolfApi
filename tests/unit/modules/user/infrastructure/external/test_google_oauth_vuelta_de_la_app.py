@@ -12,8 +12,8 @@ dirección con la que se pidió.
     R1  no / nada | la del sitio                       | esa, como hasta ahora
     R2  sí        | una                                | su origen + /auth/google/app-callback
     R3  sí        | dos, por cada host                 | la de la app de ese sitio
-    R4  sí        | con puerto, consulta o fragmento   | esquema, host y puerto; ruta fija
-    R5  sí        | vacía, o ilegible (desarrollo)     | no revienta
+    R4  sí        | con puerto, consulta o fragmento   | su origen, como lo escribe un navegador
+    R5  sí        | vacía, o no es http(s) con host    | no revienta ni se inventa un sitio
     R8  la ruta de la app es fija: nada de lo que mande el cliente entra en ella
 """
 
@@ -80,13 +80,32 @@ def configura(monkeypatch):
     return _configura
 
 
-def test_r8_la_ruta_de_la_app_es_esta_y_no_la_de_la_web():
+async def test_r8_nada_de_lo_que_manda_el_cliente_entra_en_la_direccion(configura):
     """
-    Given: La ruta de vuelta de la app
-    When: Se compara con la de la web
-    Then: Es otra, la que reclama la app en su manifiesto
+    Given: Un canje desde la app cuyo código y verifier llevan una URL de otro sitio
+    When: Se canjea
+    Then: La dirección sigue siendo la fija de la app en el sitio configurado, que no es
+          la de la web
     """
+    configura(NUEVA)
+    cliente = _cliente()
+
+    async def aplicacion(scope, receive, send):
+        with patch(CLIENTE, return_value=cliente):
+            await GoogleOAuthService().exchange_code_for_user_info(
+                "https://atacante.example/cb",
+                "https://atacante.example/auth/google/app-callback~" + "v" * 43,
+                from_app=True,
+            )
+
+    scope = {"type": "http", "headers": [(b"host", b"api.comebackgolf.com")]}
+    await DominioDeLasCookies(aplicacion)(scope, None, None)
+    enviada = cliente.post.call_args.kwargs["data"]["redirect_uri"]
+
+    assert enviada == "https://www.comebackgolf.com" + VUELTA_DE_LA_APP
     assert VUELTA_DE_LA_APP == "/auth/google/app-callback"
+    assert enviada != NUEVA
+    assert "atacante" not in enviada
 
 
 @pytest.mark.parametrize("canje", [{}, {"from_app": False}])
@@ -156,6 +175,32 @@ async def test_r3_con_dos_sitios_va_la_de_la_app_de_cada_uno(configura):
             "https://www.comebackgolf.com",
             "https://www.comebackgolf.com/auth/google/app-callback",
         ),
+        # Escrita como la escribe un navegador, que es como la calcula el front:
+        # Google compara las dos letra a letra
+        (
+            "https://www.comebackgolf.com:443/auth/google/callback",
+            "https://www.comebackgolf.com/auth/google/app-callback",
+        ),
+        (
+            "http://localhost:80/auth/google/callback",
+            "http://localhost/auth/google/app-callback",
+        ),
+        (
+            "https://www.comebackgolf.com:8443/auth/google/callback",
+            "https://www.comebackgolf.com:8443/auth/google/app-callback",
+        ),
+        (
+            "http://localhost:443/auth/google/callback",
+            "http://localhost:443/auth/google/app-callback",
+        ),
+        (
+            "HTTPS://WWW.ComebackGolf.COM/auth/google/callback",
+            "https://www.comebackgolf.com/auth/google/app-callback",
+        ),
+        (
+            "http://[::1]:5173/auth/google/callback",
+            "http://[::1]:5173/auth/google/app-callback",
+        ),
     ],
 )
 async def test_r4_se_conservan_esquema_host_y_puerto_y_la_ruta_es_fija(
@@ -192,6 +237,13 @@ async def test_r5_sin_direccion_configurada_no_revienta(configura):
         # Con esquema y sin host, y con host y sin esquema: hacen falta los dos
         "https:///auth/google/callback",
         "//www.comebackgolf.com/auth/google/callback",
+        # Ni otro esquema, ni usuario o contraseña, ni un puerto que no lo es
+        "ftp://www.comebackgolf.com/cb",
+        "https://usuario:clave@www.comebackgolf.com/cb",
+        "https://usuario@www.comebackgolf.com/cb",
+        "https://:clave@www.comebackgolf.com/cb",
+        "http://:5173/cb",
+        "https://www.comebackgolf.com:abc/cb",
     ],
 )
 async def test_r5_una_direccion_ilegible_en_desarrollo_no_revienta_el_canje(configura, ilegible):
@@ -203,3 +255,29 @@ async def test_r5_una_direccion_ilegible_en_desarrollo_no_revienta_el_canje(conf
     configura(ilegible, dominios=None)
 
     assert await _redirect_que_va_a_google("localhost:8000", from_app=True) == ilegible
+
+
+@pytest.mark.parametrize("from_app", [True, False])
+async def test_el_aviso_de_un_canje_rechazado_dice_si_venia_de_la_app(configura, caplog, from_app):
+    """
+    Given: Google rechaza el canje (la dirección de la app sin dar de alta, por ejemplo)
+    When: Se registra el aviso
+    Then: Dice si el canje venía de la app, y no lleva ni el código ni el verifier
+    """
+    configura(NUEVA)
+    cliente = _cliente()
+    cliente.post.return_value = MagicMock(status_code=400, text='{"error":"redirect_uri_mismatch"}')
+
+    with (
+        patch(CLIENTE, return_value=cliente),
+        caplog.at_level("WARNING"),
+        pytest.raises(ValueError, match="Invalid or expired"),
+    ):
+        await GoogleOAuthService().exchange_code_for_user_info(
+            "codigo-secreto", "x" * 43, from_app=from_app
+        )
+
+    assert f"from_app={from_app}" in caplog.text
+    assert "redirect_uri_mismatch" in caplog.text
+    assert "codigo-secreto" not in caplog.text
+    assert "x" * 43 not in caplog.text

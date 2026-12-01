@@ -9,9 +9,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from .user_dto import UserResponseDTO
 
-# PKCE (FE-02, fase 3 del plan a 9, 10 nov 2026): el verifier es OPCIONAL en esta
-# release porque el front de hoy no lo manda; sin él, el canje es el de siempre. En
-# la release 3 pasa a OBLIGATORIO (quitar el default y exigirlo en el canje)
+# PKCE (FE-02, fase 3 del plan a 9): el verifier es obligatorio desde la 2.58.0
 
 
 class GoogleLoginRequestDTO(BaseModel):
