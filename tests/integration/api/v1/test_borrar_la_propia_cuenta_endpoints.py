@@ -68,7 +68,8 @@ async def _solo_google(client: AsyncClient, email: str) -> dict:
 
 async def _fila(email: str):
     resultado = await _sql(
-        "select is_active, deletion_code_hash, deletion_code_attempts from users where email = :e",
+        "select is_active, deletion_code_hash, deletion_code_attempts, deletion_requested_at "
+        "from users where email = :e",
         e=email,
     )
     return resultado.first()
@@ -311,7 +312,9 @@ async def test_borrar_inscrito_en_un_torneo_vivo_ajeno_la_desactiva(client: Asyn
         client, "borra_ins_luis@example.com", CLAVE, "Luis", "Org"
     )
     competicion = await create_competition(client, luis["cookies"])
-    ana = await create_authenticated_user(client, "borra_ins_ana@example.com", CLAVE, "Ana", "J")
+    ana = await create_authenticated_user(
+        client, "borra_ins_ana@example.com", CLAVE, "Ana", "Jugadora"
+    )
     await inscrito_por_invitacion(client, luis["cookies"], competicion["id"], ana)
     set_auth_cookies(client, ana["cookies"])
 
@@ -333,7 +336,9 @@ async def test_borrar_inscrito_en_un_torneo_terminado_la_borra(client: AsyncClie
         client, "borra_fin_luis@example.com", CLAVE, "Luis", "Org"
     )
     competicion = await create_competition(client, luis["cookies"])
-    ana = await create_authenticated_user(client, "borra_fin_ana@example.com", CLAVE, "Ana", "J")
+    ana = await create_authenticated_user(
+        client, "borra_fin_ana@example.com", CLAVE, "Ana", "Jugadora"
+    )
     await inscrito_por_invitacion(client, luis["cookies"], competicion["id"], ana)
     await _sql("update competitions set status = 'COMPLETED' where id = :id", id=competicion["id"])
     set_auth_cookies(client, ana["cookies"])

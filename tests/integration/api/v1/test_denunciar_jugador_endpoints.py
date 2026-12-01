@@ -253,29 +253,62 @@ async def test_denunciar_a_quien_te_bloqueo_da_404(client: AsyncClient, buzon):
     assert buzon.enviados == []
 
 
-async def test_denunciar_otra_vez_tras_un_aviso_fallido_avisa(client: AsyncClient):
+class _BuzonQueFallaUnaVez(_Buzon):
+    async def send(self, subject, text, reply_to):
+        await super().send(subject, text, reply_to)
+        return len(self.enviados) > 1
+
+
+@pytest.fixture
+def buzon_que_falla_una_vez():
+    buzon = _BuzonQueFallaUnaVez()
+    app.dependency_overrides[get_buzon_de_la_app] = lambda: buzon
+    yield buzon
+    app.dependency_overrides.pop(get_buzon_de_la_app, None)
+
+
+async def test_denunciar_otra_vez_tras_un_aviso_fallido_ya_pasado_avisa(
+    client: AsyncClient, buzon_que_falla_una_vez
+):
     """
-    Given: Una denuncia de Ana a Luis cuyo aviso no salió
+    Given: Una denuncia de Ana a Luis cuyo aviso no salió, de hace más de 5 minutos (ya no
+           puede estar saliendo: NOTICE_IN_PROGRESS_WINDOW)
     When: Ana vuelve a denunciarle
     Then: 201 y esta sí avisa
     """
+    luis = await _jugador(client, "rep_n2_luis@example.com")
+    ana = await _jugador(client, "rep_n2_ana@example.com", "Ana")
+    set_auth_cookies(client, ana["cookies"])
+    await _denuncia(client, luis["user"]["id"])
+    await _sql(
+        "update player_reports set created_at = created_at - interval '10 minutes' "
+        "where reporter_id = :id",
+        id=ana["user"]["id"],
+    )
 
-    class _BuzonQueFallaUnaVez(_Buzon):
-        async def send(self, subject, text, reply_to):
-            await super().send(subject, text, reply_to)
-            return len(self.enviados) > 1
+    r = await _denuncia(client, luis["user"]["id"])
 
-    buzon = _BuzonQueFallaUnaVez()
-    app.dependency_overrides[get_buzon_de_la_app] = lambda: buzon
-    try:
-        luis = await _jugador(client, "rep_n2_luis@example.com")
-        ana = await _jugador(client, "rep_n2_ana@example.com", "Ana")
-        set_auth_cookies(client, ana["cookies"])
-        await _denuncia(client, luis["user"]["id"])
+    assert r.status_code == 201, r.text
+    assert [f.notified for f in await _guardadas(ana["user"]["id"])] == [False, True]
+    assert len(buzon_que_falla_una_vez.enviados) == 2
 
-        r = await _denuncia(client, luis["user"]["id"])
 
-        assert r.status_code == 201, r.text
-        assert [f.notified for f in await _guardadas(ana["user"]["id"])] == [False, True]
-    finally:
-        app.dependency_overrides.pop(get_buzon_de_la_app, None)
+async def test_denunciar_otra_vez_mientras_el_aviso_puede_estar_saliendo_no_avisa(
+    client: AsyncClient, buzon_que_falla_una_vez
+):
+    """
+    Given: Una denuncia de Ana a Luis de hace un momento, sin marcar como avisada (su aviso
+           falló, pero podría estar saliendo todavía: dentro de los 5 minutos)
+    When: Ana vuelve a denunciarle enseguida
+    Then: 201, guardada, y sin intentar otro aviso: dos a la vez no mandan dos
+    """
+    luis = await _jugador(client, "rep_n3_luis@example.com")
+    ana = await _jugador(client, "rep_n3_ana@example.com", "Ana")
+    set_auth_cookies(client, ana["cookies"])
+    await _denuncia(client, luis["user"]["id"])
+
+    r = await _denuncia(client, luis["user"]["id"])
+
+    assert r.status_code == 201, r.text
+    assert [f.notified for f in await _guardadas(ana["user"]["id"])] == [False, False]
+    assert len(buzon_que_falla_una_vez.enviados) == 1
