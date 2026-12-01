@@ -29,7 +29,7 @@ class IGoogleOAuthService(ABC):
 
     @abstractmethod
     async def exchange_code_for_user_info(
-        self, authorization_code: str, code_verifier: str
+        self, authorization_code: str, code_verifier: str, from_app: bool = False
     ) -> GoogleUserInfo:
         """
         Intercambia un authorization code de Google por información del usuario.
@@ -37,6 +37,8 @@ class IGoogleOAuthService(ABC):
         Args:
             authorization_code: Código de autorización de Google (del frontend)
             code_verifier: El verifier PKCE del code_challenge (obligatorio desde la 2.58.0)
+            from_app: El código se pidió desde la app de las tiendas, con su propia
+                dirección de retorno (ADR-058); Google exige la misma en el canje
 
         Returns:
             GoogleUserInfo con datos del usuario de Google

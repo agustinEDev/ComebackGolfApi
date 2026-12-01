@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Una dirección de vuelta de Google propia para la app de las tiendas (ADR-058).**
+  `POST /auth/google` y `POST /auth/google/link` aceptan `from_app`, un booleano estricto
+  (por defecto `false`). Con él, la `redirect_uri` que va a Google es
+  `/auth/google/app-callback` en el sitio de la petición (elegido de la lista configurada,
+  como hasta ahora), la dirección que la app de Android reclama con un App Link; sin él no
+  cambia nada. **Esta release va antes que la del front y la de la app**, y la dirección
+  hay que darla de alta en el cliente OAuth de Google Cloud (ver
+  `docs/pendientes-de-release.md`).
+
 ## [2.83.0] - 2026-11-30
 
 Arreglos de la auditoría v2 (línea base del 29 nov) y de la batería del Kind. Sin migraciones.
