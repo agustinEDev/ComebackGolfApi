@@ -278,11 +278,12 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 anonymized account (`is_anonymized` in the list) cannot be reactivated or edited: 409
 `ACCOUNT_ANONYMIZED`.
 
-Creating a tournament or a quick match, requesting or accepting a place, inviting by id and
-adding a friend to a quick match lock the accounts involved first (ADR-059). If the caller's
-own account was deactivated or deleted mid-request they answer 401 (`detail` «Usuario no
-encontrado»), like a session without an account; another player's inactive account is that
-endpoint's usual 404 (`InviteeNotFound`, friend not found).
+Creating a tournament or a quick match, requesting or accepting a place, inviting by id or
+by email, adding a friend to a quick match, sending a friend request and blocking lock the
+accounts involved first (ADR-059). If the caller's own account was deactivated or deleted
+mid-request they answer 401 (`detail` «Usuario no encontrado»), like a session without an
+account; another player's inactive account is that endpoint's usual 404 (invitee, friend or
+addressee not found), also when inviting by email the address of a deactivated account.
 
 ### Competitions
 

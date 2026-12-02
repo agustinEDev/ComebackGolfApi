@@ -48,11 +48,11 @@ CASCADE` and would wipe other players' history, and hole scores and tee groups b
   anonymizes. An anonymized account is 404 for a second delete and 409 `ACCOUNT_ANONYMIZED`
   for reactivation or admin edits; search, profiles, password reset and verification
   resend treat it as unknown, and inviting it by id is 404.
-- Inserts that point at an account (create a competition or quick match, request or
-  accept a place, invite by id, add a friend to a quick match) take `FOR KEY SHARE` on it
-  in their transaction (`lock_active`: active and not anonymized), so nothing lands after
-  the anonymization commits. The acting user's gone account is 401, like a session
-  without one; another player's is that use case's own 404.
+- Writes that point at an account (create a competition or quick match, request or accept
+  a place, invite by id or email, add a friend, friend request, block) take `FOR KEY
+  SHARE` on it (`lock_active`: active, not anonymized): the acting user's gone account is
+  401, another's that use case's 404. **Lock order: the account before any row the
+  anonymization deletes or updates** (invitations, friendships, activity), or 40P01.
 - Response 200 `{"result": "deleted"}`; session cookies cleared. The user gets «Hemos
   eliminado tu cuenta» (results kept as «Jugador eliminado»); the mailbox gets the id and
   «anonimizada», with no reply-to. Emails go after the commit; if they fail, it stands.

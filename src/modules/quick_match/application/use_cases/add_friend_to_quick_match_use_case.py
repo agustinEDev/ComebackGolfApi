@@ -73,11 +73,6 @@ class AddFriendToQuickMatchUseCase:
         )
 
         async with self._uow:
-            # Las dos cuentas, activas y bloqueadas hasta guardar (ADR-059)
-            await bloquea_la_cuenta_activa(self._user_uow.users, requester_id)
-            await bloquea_la_cuenta_activa(
-                self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
-            )
             quick_match = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)
             )
@@ -88,6 +83,14 @@ class AddFriendToQuickMatchUseCase:
                 raise NotQuickMatchCreatorError(
                     "Only the quick match creator can add participants."
                 )
+
+            # Después de ver que es suya: a quien no la creó no se le dice nada de las
+            # cuentas. La partida no la toca el borrado de una cuenta, así que bloquearla
+            # antes que las cuentas no cruza esperas con él (ADR-059)
+            await bloquea_la_cuenta_activa(self._user_uow.users, requester_id)
+            await bloquea_la_cuenta_activa(
+                self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
+            )
 
             participant = QuickMatchParticipant.for_user(
                 friend_id,

@@ -21,6 +21,7 @@ from src.modules.competition.application.dto.competition_dto import CreateCompet
 from src.modules.competition.application.dto.enrollment_dto import RequestEnrollmentRequestDTO
 from src.modules.competition.application.dto.invitation_dto import (
     RespondInvitationRequestDTO,
+    SendInvitationByEmailRequestDTO,
     SendInvitationByUserIdRequestDTO,
 )
 from src.modules.competition.application.exceptions import InviteeNotFoundError
@@ -32,6 +33,9 @@ from src.modules.competition.application.use_cases.request_enrollment_use_case i
 )
 from src.modules.competition.application.use_cases.respond_to_invitation_use_case import (
     RespondToInvitationUseCase,
+)
+from src.modules.competition.application.use_cases.send_invitation_by_email_use_case import (
+    SendInvitationByEmailUseCase,
 )
 from src.modules.competition.application.use_cases.send_invitation_by_user_id_use_case import (
     SendInvitationByUserIdUseCase,
@@ -291,3 +295,141 @@ async def test_invitar_por_id_con_todo_activo_bloquea_las_dos_cuentas():
     assert resultado.status == "PENDING"
     espia.assert_any_await(ana.id)
     espia.assert_any_await(luis.id)
+
+
+# --- Orden de los bloqueos (revisión del 2 dic 2026) ------------------------------------
+# El borrado bloquea la cuenta (FOR UPDATE) y luego borra sus invitaciones: aceptar tiene
+# que bloquear la cuenta antes que la competición y la invitación, o se esperan en cruz
+
+
+async def test_aceptar_bloquea_la_cuenta_antes_que_la_competicion_y_la_invitacion():
+    """
+    Given: Una invitación pendiente a una cuenta activa
+    When: La acepta
+    Then: En la transacción que guarda la plaza, su cuenta se bloquea antes que la
+          competición y que la invitación, y entra. (La primera fase, que solo cierra una
+          caducada, bloquea esas dos filas en su propia transacción, ya confirmada, y no
+          espera nunca a una cuenta: no puede cruzarse con el borrado)
+    """
+    e = _Escenario()
+    ana, luis = await e.cuenta("Ana"), await e.cuenta("Luis")
+    creada = await e.competicion(ana)
+    invitacion = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=CompetitionId(creada.id),
+        inviter_id=ana.id,
+        invitee_email="luis@test.com",
+        invitee_user_id=luis.id,
+    )
+    async with e.comp:
+        await e.comp.invitations.add(invitacion)
+    orden: list[str] = []
+    for repo, metodo, nombre in (
+        (e.users.users, "lock_active", "cuenta"),
+        (e.comp.competitions, "find_by_id_for_update", "competicion"),
+        (e.comp.invitations, "find_by_id_for_update", "invitacion"),
+    ):
+        original = getattr(repo, metodo)
+
+        async def espia(*args, _original=original, _nombre=nombre, **kwargs):
+            orden.append(_nombre)
+            return await _original(*args, **kwargs)
+
+        setattr(repo, metodo, AsyncMock(side_effect=espia))
+
+    respuesta = await RespondToInvitationUseCase(e.comp, e.users).execute(
+        RespondInvitationRequestDTO(
+            invitation_id=invitacion.id.value, user_id=luis.id.value, action="ACCEPT"
+        )
+    )
+
+    assert respuesta.status == "ACCEPTED"
+    tras_la_cuenta = orden[orden.index("cuenta") + 1 :]
+    assert {"competicion", "invitacion"} <= set(tras_la_cuenta)
+
+
+# --- Invitar por correo -----------------------------------------------------------------
+
+
+async def _por_correo(e: _Escenario, creada, quien: User, correo: str):
+    return await SendInvitationByEmailUseCase(e.comp, e.users).execute(
+        SendInvitationByEmailRequestDTO(
+            competition_id=creada.id, inviter_id=quien.id.value, invitee_email=correo
+        )
+    )
+
+
+@pytest.mark.parametrize("como", ["desactivada", "anonimizada"])
+async def test_invitar_por_correo_a_una_cuenta_inactiva_da_no_encontrada(como):
+    """
+    Given: El correo de una cuenta desactivada, o el que ocupa el sitio del suyo en una
+           borrada (anonimizada)
+    When: El organizador invita a ese correo
+    Then: InviteeNotFoundError (404) y ninguna invitación: nunca se guarda una invitación
+          atada al id o al correo de una cuenta que ya no se puede usar
+    """
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    luis = await e.cuenta("Luis", como)
+    creada = await e.competicion(ana)
+
+    with pytest.raises(InviteeNotFoundError):
+        await _por_correo(e, creada, ana, str(luis.email))
+
+    async with e.comp:
+        assert await e.comp.invitations.find_by_competition(CompetitionId(creada.id)) == []
+
+
+async def test_invitar_por_correo_con_la_cuenta_propia_inactiva_da_401():
+    """Given: quien invita, desactivada a mitad / When: invita por correo / Then: 401."""
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    creada = await e.competicion(ana)
+    async with e.users:
+        (await e.users.users.find_by_id(ana.id)).deactivate()
+
+    with pytest.raises(AccountNoLongerActiveError):
+        await _por_correo(e, creada, ana, "nadie@test.com")
+
+
+async def test_invitar_por_correo_bloquea_las_dos_cuentas_sin_cerrar_la_transaccion():
+    """
+    Given: Organizador activo y una cuenta activa con ese correo
+    When: Invita a ese correo
+    Then: Se bloquean las dos cuentas, sin entrar en la unidad de trabajo de usuarios
+          (comparte la sesión: salir de ella confirmaría a mitad y soltaría los bloqueos),
+          y la invitación queda pendiente
+    """
+    e = _Escenario()
+    ana, luis = await e.cuenta("Ana"), await e.cuenta("Luis")
+    creada = await e.competicion(ana)
+    espia = e.espia_el_bloqueo()
+    confirmaciones: list[bool] = []
+    original = e.users.commit
+
+    async def confirma():
+        # Si se confirma con la invitación aún sin guardar, es la de en medio
+        async with e.comp:
+            hay = await e.comp.invitations.find_by_competition(CompetitionId(creada.id))
+        confirmaciones.append(bool(hay))
+        await original()
+
+    e.users.commit = confirma
+
+    resultado = await _por_correo(e, creada, ana, "luis@test.com")
+
+    assert resultado.status == "PENDING"
+    espia.assert_any_await(ana.id)
+    espia.assert_any_await(luis.id)
+    assert False not in confirmaciones
+
+
+async def test_invitar_por_correo_a_uno_sin_cuenta_sigue_valiendo():
+    """Given: un correo sin cuenta / When: se invita / Then: pendiente, como siempre."""
+    e = _Escenario()
+    ana = await e.cuenta("Ana")
+    creada = await e.competicion(ana)
+
+    resultado = await _por_correo(e, creada, ana, "nadie@test.com")
+
+    assert resultado.status == "PENDING"

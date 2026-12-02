@@ -74,9 +74,12 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   jugadores de un partido no tienen clave ajena: sin esto podía quedar uno que ya no existe.
 - **Lo que se guarda con una cuenta dentro la bloquea primero** (`FOR KEY SHARE`, solo si
   está activa y sin anonimizar): crear un torneo o una partida rápida, pedir o aceptar una
-  plaza, invitar por id y añadir a un amigo a una partida. Así nada se cuela justo después de
-  borrarla. Si la cuenta de quien lo pide ya no está, 401 como una sesión sin cuenta; si es
-  la de otro jugador, el 404 de siempre de cada caso.
+  plaza, invitar por id o por correo, añadir a un amigo a una partida, pedir amistad y
+  bloquear. Así nada se cuela justo después de borrarla, y la cuenta se bloquea antes que
+  las filas que el borrado borra (invitaciones, amistades), para que no se esperen en cruz.
+  Si la cuenta de quien lo pide ya no está, 401 como una sesión sin cuenta; si es la de otro
+  jugador, el 404 de siempre de cada caso: invitar por correo a la dirección de una cuenta
+  desactivada y bloquear a una desactivada o borrada también dan 404.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**
   (`texto_plano`, en el dominio compartido), sin cambiar lo que llega al buzón.
 

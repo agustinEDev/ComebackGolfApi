@@ -9,6 +9,7 @@ anonimizar, y la bloquea en su transacción (2 dic 2026, ADR-059).
 | Q3   | añadir a un amigo desactivado                       | FriendUserNotFoundError, sin añadirlo  |
 | Q4   | añadir con la cuenta de quien crea ya inactiva      | AccountNoLongerActiveError             |
 | Q5   | con todo activo                                     | se bloquean las cuentas y se guarda    |
+| Q6   | añadir sin ser quien la creó, amigo desactivado     | NotQuickMatchCreatorError (antes)      |
 """
 
 from unittest.mock import AsyncMock
@@ -21,7 +22,10 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     CreateAndStartQuickMatchRequestDTO,
     CreateQuickMatchRequestDTO,
 )
-from src.modules.quick_match.application.exceptions import FriendUserNotFoundError
+from src.modules.quick_match.application.exceptions import (
+    FriendUserNotFoundError,
+    NotQuickMatchCreatorError,
+)
 from src.modules.quick_match.application.use_cases.add_friend_to_quick_match_use_case import (
     AddFriendToQuickMatchUseCase,
 )
@@ -250,3 +254,29 @@ async def test_anadir_con_todo_activo_bloquea_las_dos_cuentas(
     assert len(respuesta.participants) == 2
     espia.assert_any_await(creator.id)
     espia.assert_any_await(friend.id)
+
+
+async def test_anadir_sin_ser_quien_la_creo_no_dice_nada_de_las_cuentas(
+    qm_uow, golf_course_uow, social_uow, user_uow
+):
+    """
+    Given: Una partida de Ana, y Luis (que no la creó) con un amigo desactivado
+    When: Luis intenta añadir a ese amigo
+    Then: NotQuickMatchCreatorError, no FriendUserNotFoundError: primero se mira que la
+          partida sea suya, y solo entonces el estado de las cuentas (revisión del 2 dic)
+    """
+    ana = await create_user(user_uow, unique_email("a"))
+    luis = await create_user(user_uow, unique_email("l"))
+    amigo = await create_user(user_uow, unique_email("f"))
+    await create_accepted_friendship(social_uow, luis.id, amigo.id)
+    partida = await _pendiente(qm_uow, golf_course_uow, ana)
+    await _deja(user_uow, amigo, "desactivada")
+
+    with pytest.raises(NotQuickMatchCreatorError):
+        await AddFriendToQuickMatchUseCase(qm_uow, social_uow, user_uow, golf_course_uow).execute(
+            AddParticipantRequestDTO(
+                quick_match_id=partida.id.value,
+                requester_id=luis.id.value,
+                friend_user_id=amigo.id.value,
+            )
+        )
