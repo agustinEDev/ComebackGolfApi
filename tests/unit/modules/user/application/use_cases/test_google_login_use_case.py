@@ -18,6 +18,7 @@ from src.modules.user.application.ports.google_oauth_service_interface import (
     GoogleUserInfo,
 )
 from src.modules.user.application.use_cases.google_login_use_case import (
+    GoogleAccountLinkedToAnotherGoogleError,
     GoogleEmailNotVerifiedError,
     GoogleLoginUseCase,
 )
@@ -1356,3 +1357,103 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
                 )
                 is None
             )
+
+
+@pytest.mark.asyncio
+class TestGoogleConOtroGoogleYaVinculado:
+    """
+    Un vínculo de Google por cuenta (`uq_user_provider`); nunca se cambia en silencio:
+
+      Cuenta con ese correo         | Google vinculado | Entra con | Resultado
+      ------------------------------|------------------|-----------|-----------------------
+      verificada                    | A                | B         | rechazo, nada escrito,
+                                    |                  |           | sin sesión (era un 500)
+      verificada                    | A                | A         | login, como siempre
+      SIN verificar                 | A                | B         | la toma: A fuera, B dentro
+    """
+
+    async def _cuenta_con_google(self, uow, verificada: bool) -> User:
+        cuenta = User.create(
+            first_name="Ana",
+            last_name="Dueña",
+            email_str="oauth@example.com",
+            plain_password="SecureP@ssw0rd123!",
+        )
+        if verificada:
+            cuenta.confirm_email_ownership()
+        async with uow:
+            await uow.users.save(cuenta)
+            await uow.oauth_accounts.save(
+                UserOAuthAccount.create(
+                    user_id=cuenta.id,
+                    provider=OAuthProvider.GOOGLE,
+                    provider_user_id="google-id-de-antes",
+                    provider_email="oauth@example.com",
+                )
+            )
+        return cuenta
+
+    async def test_another_google_with_the_same_verified_email_is_refused(
+        self,
+        use_case,
+        uow,
+        google_oauth_service,
+        google_user_info,
+        login_request,
+        register_device_use_case,
+    ):
+        """
+        Given: Una cuenta verificada con su Google de antes vinculado
+        When: Entra con OTRO Google (otro sub) con el mismo correo verificado
+        Then: GoogleAccountLinkedToAnotherGoogleError; el Google de antes sigue, el nuevo
+              sin vincular y sin sesión ni dispositivo
+        """
+        cuenta = await self._cuenta_con_google(uow, verificada=True)
+        google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
+
+        with pytest.raises(GoogleAccountLinkedToAnotherGoogleError):
+            await use_case.execute(login_request)
+
+        async with uow:
+            vinculos = await uow.oauth_accounts.find_by_user_id(cuenta.id)
+            assert [v.provider_user_id for v in vinculos] == ["google-id-de-antes"]
+        register_device_use_case.execute.assert_not_called()
+
+    async def test_the_linked_google_still_signs_in(
+        self, use_case, uow, google_oauth_service, google_user_info, login_request
+    ):
+        """
+        Given: Una cuenta verificada con su Google vinculado
+        When: Entra con ESE Google
+        Then: Login normal
+        """
+        cuenta = await self._cuenta_con_google(uow, verificada=True)
+        google_oauth_service.exchange_code_for_user_info.return_value = GoogleUserInfo(
+            google_user_id="google-id-de-antes",
+            email="oauth@example.com",
+            first_name="Ana",
+            last_name="Dueña",
+            email_verified=True,
+        )
+
+        response = await use_case.execute(login_request)
+
+        assert str(response.user.id) == str(cuenta.id.value)
+        assert response.is_new_user is False
+
+    async def test_an_unverified_account_is_still_claimed(
+        self, use_case, uow, google_oauth_service, google_user_info, login_request
+    ):
+        """
+        Given: Una cuenta SIN verificar con un Google que dejó quien la creó
+        When: Entra con otro Google con ese correo verificado
+        Then: La toma, como hasta ahora: el Google de antes fuera, el nuevo dentro
+        """
+        cuenta = await self._cuenta_con_google(uow, verificada=False)
+        google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
+
+        await use_case.execute(login_request)
+
+        async with uow:
+            vinculos = await uow.oauth_accounts.find_by_user_id(cuenta.id)
+            assert [v.provider_user_id for v in vinculos] == ["google-id-12345"]

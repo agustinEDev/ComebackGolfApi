@@ -174,6 +174,14 @@ session (public competitions or public data); — no session.
 | `POST` | `/api/v1/auth/google/link` | Link a Google account | ✅ |
 | `DELETE` | `/api/v1/auth/google/unlink` | Unlink the Google account | ✅ |
 
+`POST /auth/google` errors with an `error_code`:
+
+| Status | `error_code` | When |
+|--------|--------------|------|
+| 400 | `GOOGLE_EMAIL_NOT_VERIFIED` | No linked account and Google did not verify the email: no sign-up, no link |
+| 403 | `ACCOUNT_DEACTIVATED` | The account is deactivated |
+| 409 | `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE` | The verified account with that email already has another Google account linked (another `sub`). Nothing changes and no session: sign in with email and password, unlink the old Google account from the profile, then link the new one |
+
 ### Users
 
 | Method | Path | Description | Session |
