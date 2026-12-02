@@ -69,10 +69,21 @@ class AccountBlockerDTO(BaseModel):
     )
     id: str = Field(description="El id del torneo o de la partida.")
     name: str = Field(
-        description="El nombre del torneo, o la fecha (AAAA-MM-DD) de la partida rápida."
+        description=(
+            "El nombre del torneo o, en una partida rápida, cuándo se juega: fecha y hora "
+            "ISO 8601 con zona (UTC), para pintarla en la hora de quien mira."
+        )
     )
     role: Literal[
-        "enrolled", "organizer", "captain", "vice_captain", "paired", "creator", "player"
+        "enrolled",
+        "requested",
+        "invited",
+        "organizer",
+        "captain",
+        "vice_captain",
+        "paired",
+        "creator",
+        "player",
     ] = Field(description="Su papel en ello.")
 
     @classmethod

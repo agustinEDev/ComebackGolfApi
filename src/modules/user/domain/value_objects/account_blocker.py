@@ -21,7 +21,9 @@ class BlockerRole(StrEnum):
     """Su papel en ello (con varios en un torneo, se dice el más alto)."""
 
     # En un torneo sin terminar ni cancelar
-    ENROLLED = "enrolled"  # inscrito, o con la inscripción pedida o la invitación sin responder
+    ENROLLED = "enrolled"  # inscrito (aprobado)
+    REQUESTED = "requested"  # pidió plaza y aún no se la han dado
+    INVITED = "invited"  # invitado, sin responder
     ORGANIZER = "organizer"  # lo creó
     CAPTAIN = "captain"
     VICE_CAPTAIN = "vice_captain"
@@ -36,8 +38,9 @@ class AccountBlocker:
     """
     Una cosa que impide borrar la cuenta.
 
-    `name` es el nombre del torneo o, en una partida rápida, su fecha (AAAA-MM-DD): nunca
-    los nombres de los demás jugadores.
+    `name` es el nombre del torneo o, en una partida rápida, cuándo se juega (fecha y hora
+    ISO 8601 con su zona, UTC: la app la pinta en la de quien mira): nunca los nombres de
+    los demás jugadores.
     """
 
     type: BlockerType

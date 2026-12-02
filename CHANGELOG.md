@@ -30,8 +30,10 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   id (404). Solo se rechaza mientras esté en algo que
   sigue en juego: inscrito (aprobado, pedido o invitado), organizador, capitán o subcapitán de
   un torneo sin terminar ni cancelar, o en una partida rápida sin terminar (409
-  `ACCOUNT_IN_ACTIVE_COMPETITION`, con `blocking`: el id, el nombre o la fecha y el papel de
-  cada cosa; un torneo sale una vez, con su papel más alto). Responde `{"result": "deleted"}`, borra las cookies de sesión, avisa al usuario
+  `ACCOUNT_IN_ACTIVE_COMPETITION`, con `blocking`: el id, el nombre del torneo o cuándo se
+  juega la partida (fecha y hora ISO con zona, para pintarla en la hora de quien mira) y el
+  papel: `organizer`, `captain`, `vice_captain`, `paired`, `enrolled`, `requested`,
+  `invited`, `creator` o `player`; un torneo sale una vez, con su papel más alto). Responde `{"result": "deleted"}`, borra las cookies de sesión, avisa al usuario
   por correo («Hemos eliminado tu cuenta») y al buzón de la app (el id y «anonimizada», sin su
   correo), y queda en el log de seguridad. Lo que la retiene se lee con la fila de la cuenta
   bloqueada. Un administrador no puede borrarse (403 `ADMIN_CANNOT_DELETE_OWN_ACCOUNT`).

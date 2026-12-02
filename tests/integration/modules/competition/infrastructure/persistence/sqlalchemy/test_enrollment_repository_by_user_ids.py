@@ -217,9 +217,10 @@ class TestNoHiddenLimit:
 
 class TestFindCompetitionsWithOpenEnrollment:
     """
-    `find_competitions_with_open_enrollment` (1 y 2 dic 2026, ADR-059): las competiciones
-    sin terminar ni cancelar en las que el jugador tiene una inscripción no final
-    (aprobada, pedida o invitada). Mientras haya alguna, su cuenta no se puede borrar.
+    `find_open_enrollments_in_unfinished_competitions` (1 y 2 dic 2026, ADR-059): las
+    competiciones sin terminar ni cancelar en las que el jugador tiene una inscripción no
+    final (aprobada, pedida o invitada), con su estado. Mientras haya alguna, su cuenta no
+    se puede borrar.
     """
 
     @pytest.mark.parametrize(
@@ -252,8 +253,8 @@ class TestFindCompetitionsWithOpenEnrollment:
 
         repo = SQLAlchemyEnrollmentRepository(db_session)
 
-        esperado = [competition_id] if cuenta else []
-        assert await repo.find_competitions_with_open_enrollment(jugador) == esperado
+        esperado = [(competition_id, EnrollmentStatus.APPROVED)] if cuenta else []
+        assert await repo.find_open_enrollments_in_unfinished_competitions(jugador) == esperado
 
     @pytest.mark.parametrize(
         ("estado", "cuenta"),
@@ -285,5 +286,5 @@ class TestFindCompetitionsWithOpenEnrollment:
 
         repo = SQLAlchemyEnrollmentRepository(db_session)
 
-        esperado = [competition_id] if cuenta else []
-        assert await repo.find_competitions_with_open_enrollment(jugador) == esperado
+        esperado = [(competition_id, EnrollmentStatus(estado))] if cuenta else []
+        assert await repo.find_open_enrollments_in_unfinished_competitions(jugador) == esperado

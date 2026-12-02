@@ -42,8 +42,8 @@ CASCADE` and would wipe other players' history, and hole scores and tee groups b
   role in a competition not `COMPLETED`/`CANCELLED`; a match of such a competition; a quick
   match not `COMPLETED`/`CANCELLED` it created or plays. 409
   `ACCOUNT_IN_ACTIVE_COMPETITION` with `blocking: [{type, id, name, role}]`, one per
-  tournament with its highest role (organizer > captain > vice_captain > paired >
-  enrolled), never other players' names. No email on refusal.
+  tournament with its highest role (organizer > captain > vice_captain > paired > enrolled
+  > requested > invited); a quick match's `name` is its ISO 8601 UTC time. No email.
 - The rule is read **with the user's row locked** (`FOR UPDATE`), in the transaction that
   anonymizes. An anonymized account is 404 for a second delete and 409 `ACCOUNT_ANONYMIZED`
   for reactivation or admin edits; search, profiles, password reset and verification

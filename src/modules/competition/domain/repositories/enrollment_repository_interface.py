@@ -230,12 +230,13 @@ class EnrollmentRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def find_competitions_with_open_enrollment(self, user_id: UserId) -> list[CompetitionId]:
+    async def find_open_enrollments_in_unfinished_competitions(
+        self, user_id: UserId
+    ) -> list[tuple[CompetitionId, EnrollmentStatus]]:
         """
-        Las competiciones sin terminar ni cancelar en las que el usuario tiene una
-        inscripción que no es final: aprobada, pedida o con la invitación sin responder
-        (2 dic 2026, ADR-059). Mientras haya alguna, su cuenta no se puede borrar. Sin
-        repetir, en cualquier orden.
+        Las inscripciones no finales del usuario (aprobada, pedida o invitada sin
+        responder) en competiciones sin terminar ni cancelar, con su estado (1 y 2 dic
+        2026, ADR-059). Mientras haya alguna, su cuenta no se puede borrar.
         """
         pass
 

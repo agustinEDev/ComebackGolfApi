@@ -17,6 +17,7 @@ from src.modules.competition.domain.value_objects.competition_id import Competit
 from src.modules.competition.domain.value_objects.competition_name import CompetitionName
 from src.modules.competition.domain.value_objects.date_range import DateRange
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.location import Location
 from src.modules.competition.domain.value_objects.match_player import MatchPlayer
 from src.modules.competition.domain.value_objects.session_type import SessionType
@@ -92,8 +93,10 @@ async def test_preguntar_por_la_inscripcion_segun_el_estado_cuenta_solo_las_viva
             )
         )
 
-    esperado = [competicion.id] if cuenta else []
-    assert await uow.enrollments.find_competitions_with_open_enrollment(jugador) == esperado
+    esperado = [(competicion.id, EnrollmentStatus.APPROVED)] if cuenta else []
+    assert await uow.enrollments.find_open_enrollments_in_unfinished_competitions(jugador) == (
+        esperado
+    )
 
 
 @pytest.mark.parametrize(
@@ -157,4 +160,6 @@ async def test_preguntar_tras_deshacer_un_savepoint_mira_la_competicion_viva():
         async with uow.savepoint():
             raise RuntimeError("deshacer")
 
-    assert await uow.enrollments.find_competitions_with_open_enrollment(jugador) == [competicion.id]
+    assert await uow.enrollments.find_open_enrollments_in_unfinished_competitions(jugador) == [
+        (competicion.id, EnrollmentStatus.APPROVED)
+    ]

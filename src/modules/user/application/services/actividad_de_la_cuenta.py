@@ -9,6 +9,7 @@ impide: se queda a nombre de «Jugador eliminado».
 """
 
 import logging
+from datetime import UTC
 from typing import Protocol
 
 from src.modules.competition.domain.entities.competition import Competition
@@ -16,6 +17,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -42,7 +44,16 @@ PRIORIDAD_DE_LOS_PAPELES = (
     BlockerRole.VICE_CAPTAIN,
     BlockerRole.PAIRED,
     BlockerRole.ENROLLED,
+    BlockerRole.REQUESTED,
+    BlockerRole.INVITED,
 )
+
+# El papel de cada inscripción que no es final (revisión del 2 dic 2026)
+_PAPEL_DE_LA_INSCRIPCION = {
+    EnrollmentStatus.APPROVED: BlockerRole.ENROLLED,
+    EnrollmentStatus.REQUESTED: BlockerRole.REQUESTED,
+    EnrollmentStatus.INVITED: BlockerRole.INVITED,
+}
 
 
 class ActividadDeLaCuenta:
@@ -50,7 +61,8 @@ class ActividadDeLaCuenta:
     Lo que impide borrar una cuenta: lo que sigue en juego con ella dentro.
 
     En un torneo sin terminar ni cancelar (COMPLETED/CANCELLED):
-    - Una inscripción que no es final: aprobada, pedida o con la invitación sin responder.
+    - Una inscripción que no es final: aprobada (enrolled), pedida (requested) o con la
+      invitación sin responder (invited).
     - Lo creó, o es capitán o subcapitán de un equipo.
     - Sale en un partido (cubierto por la inscripción en la práctica; por si acaso).
 
@@ -90,8 +102,9 @@ class ActividadDeLaCuenta:
         for competicion in await uow.competitions.find_unfinished_run_by(user_id):
             competiciones[competicion.id] = competicion
             papeles.setdefault(competicion.id, []).extend(_papeles_al_mando(competicion, user_id))
-        for competition_id in await uow.enrollments.find_competitions_with_open_enrollment(user_id):
-            papeles.setdefault(competition_id, []).append(BlockerRole.ENROLLED)
+        abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
+        for competition_id, estado in abiertas:
+            papeles.setdefault(competition_id, []).append(_PAPEL_DE_LA_INSCRIPCION[estado])
         for competition_id in await uow.matches.find_unfinished_competitions_with_player(user_id):
             papeles.setdefault(competition_id, []).append(BlockerRole.PAIRED)
 
@@ -117,8 +130,9 @@ class ActividadDeLaCuenta:
             AccountBlocker(
                 type=BlockerType.QUICK_MATCH,
                 id=str(partida.id.value),
-                # Su fecha, nunca los nombres de los demás jugadores
-                name=partida.played_at.date().isoformat(),
+                # Cuándo se juega, con su zona (se guarda en UTC sin zona): la app lo
+                # pinta en la de quien mira. Nunca los nombres de los demás jugadores
+                name=partida.played_at.replace(tzinfo=UTC).isoformat(),
                 role=BlockerRole.CREATOR if partida.creator_id == user_id else BlockerRole.PLAYER,
             )
             for partida in partidas

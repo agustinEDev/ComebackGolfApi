@@ -212,10 +212,13 @@ still in play (see the 409 below; nothing changes and no email is sent). Errors:
 | 429 | `TOO_MANY_SECURITY_CHANGES` | The security counter shared with `PATCH /users/security` |
 | 502 | `DELETION_CODE_NOT_SENT` | The code email could not be sent |
 
-The 409 body (same in `DELETE /admin/users/{user_id}`); `name` is the tournament's name or
-the quick match's date, `role` one of `enrolled`, `organizer`, `captain`, `vice_captain`,
-`paired` (tournaments) or `creator`, `player` (quick matches). Each tournament appears once,
-with its highest role (organizer > captain > vice_captain > paired > enrolled):
+The 409 body (same in `DELETE /admin/users/{user_id}`). `name` is the tournament's name or,
+for a quick match, when it is played: an ISO 8601 date-time with its offset (UTC), for the
+app to show in the viewer's time zone. `role` is one of `organizer`, `captain`,
+`vice_captain`, `paired`, `enrolled` (approved), `requested` (asked for a place),
+`invited` (invitation not answered) for tournaments, or `creator`, `player` for quick
+matches. Each tournament appears once, with its highest role (organizer > captain >
+vice_captain > paired > enrolled > requested > invited):
 
 ```json
 {
@@ -223,7 +226,7 @@ with its highest role (organizer > captain > vice_captain > paired > enrolled):
   "error_code": "ACCOUNT_IN_ACTIVE_COMPETITION",
   "blocking": [
     {"type": "competition", "id": "8f0c...", "name": "Copa de Otoño", "role": "organizer"},
-    {"type": "quick_match", "id": "41aa...", "name": "2026-12-01", "role": "player"}
+    {"type": "quick_match", "id": "41aa...", "name": "2026-12-01T23:30:00+00:00", "role": "player"}
   ]
 }
 ```

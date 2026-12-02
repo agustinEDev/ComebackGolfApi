@@ -8,17 +8,17 @@ como las consultas de SQL.
 |------|-------------------------------------------------------------------|-------------------------|
 | A1   | sin nada                                                          | nada la retiene         |
 | A2   | torneos y partidas acabados o cancelados (inscrito, creador, ...) | nada la retiene         |
-| B1   | inscripción no final (pedida, invitada, aprobada) en uno vivo     | competition / enrolled  |
+| B1   | inscripción aprobada / pedida / invitada en uno vivo              | enrolled/requested/invited |
 | B1   | inscripción final (rechazada, cancelada, retirada) en uno vivo    | nada                    |
 | B2   | organizador, capitán o subcapitán de uno vivo                     | su papel                |
-| B3   | creador o jugador de una partida rápida sin terminar              | quick_match / su papel  |
+| B3   | creador o jugador de una partida rápida sin terminar              | quick_match, su papel y cuándo se juega (ISO con zona) |
 | B4   | emparejado en un partido de uno vivo                              | competition / paired    |
 | B5   | varios papeles en el mismo torneo                                 | uno, el más alto        |
 | T1   | leída en la transacción abierta                                   | no abre ni cierra UoW   |
 """
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -48,7 +48,10 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 from src.modules.quick_match.infrastructure.persistence.in_memory.in_memory_quick_match_unit_of_work import (
     InMemoryQuickMatchUnitOfWork,
 )
-from src.modules.user.application.services.actividad_de_la_cuenta import ActividadDeLaCuenta
+from src.modules.user.application.services.actividad_de_la_cuenta import (
+    PRIORIDAD_DE_LOS_PAPELES,
+    ActividadDeLaCuenta,
+)
 from src.modules.user.domain.value_objects.account_blocker import (
     AccountBlocker,
     BlockerRole,
@@ -218,14 +221,22 @@ async def test_leer_lo_que_retiene_con_todo_acabado_no_da_nada(estado):
 
 
 @pytest.mark.parametrize("competicion_en", VIVOS)
-@pytest.mark.parametrize("inscripcion", ["REQUESTED", "INVITED", "APPROVED"])
+@pytest.mark.parametrize(
+    ("inscripcion", "papel"),
+    [
+        ("APPROVED", BlockerRole.ENROLLED),
+        ("REQUESTED", BlockerRole.REQUESTED),
+        ("INVITED", BlockerRole.INVITED),
+    ],
+)
 async def test_leer_lo_que_retiene_con_una_inscripcion_viva_da_el_torneo(
-    competicion_en, inscripcion
+    competicion_en, inscripcion, papel
 ):
     """
-    Given: Una inscripción pedida, invitada o aprobada en un torneo sin terminar
+    Given: Una inscripción aprobada, pedida o invitada sin responder en un torneo vivo
     When: Se mira lo que la retiene
-    Then: Ese torneo, con su id, su nombre y el papel «enrolled»
+    Then: Ese torneo, con su id, su nombre y su papel: «enrolled», «requested» o
+          «invited» (revisión del 2 dic 2026)
     """
     e = _Escenario()
     competicion = await e.competicion(competicion_en)
@@ -236,7 +247,7 @@ async def test_leer_lo_que_retiene_con_una_inscripcion_viva_da_el_torneo(
             BlockerType.COMPETITION,
             str(competicion.id.value),
             competicion.name.value,
-            BlockerRole.ENROLLED,
+            papel,
         )
     ]
 
@@ -337,7 +348,8 @@ async def test_leer_lo_que_retiene_con_una_partida_rapida_sin_terminar_la_da(
     """
     Given: Una partida rápida pendiente o en juego que creó o en la que juega
     When: Se mira lo que la retiene
-    Then: Esa partida, con su id, su fecha (sin nombres de nadie) y su papel
+    Then: Esa partida, con su id, cuándo se juega (ISO con su zona, UTC: la app lo pinta
+          en la hora de quien mira; sin nombres de nadie) y su papel
     """
     e = _Escenario()
     partida = await e.partida_rapida(estado, creador=creador)
@@ -346,7 +358,7 @@ async def test_leer_lo_que_retiene_con_una_partida_rapida_sin_terminar_la_da(
         AccountBlocker(
             BlockerType.QUICK_MATCH,
             str(partida.id.value),
-            partida.played_at.date().isoformat(),
+            partida.played_at.replace(tzinfo=UTC).isoformat(),
             BlockerRole(papel),
         )
     ]
@@ -384,6 +396,9 @@ async def test_leer_lo_que_retiene_emparejado_sin_inscripcion_da_paired(competic
         (("subcapitan", "inscrito"), BlockerRole.VICE_CAPTAIN),
         (("capitan", "subcapitan"), BlockerRole.CAPTAIN),
         (("inscrito", "emparejado"), BlockerRole.PAIRED),
+        (("pedida", "emparejado"), BlockerRole.PAIRED),
+        (("organizador", "invitada"), BlockerRole.ORGANIZER),
+        (("capitan", "pedida"), BlockerRole.CAPTAIN),
     ],
 )
 async def test_leer_lo_que_retiene_con_varios_papeles_da_uno_por_torneo_el_mas_alto(papeles, queda):
@@ -392,7 +407,7 @@ async def test_leer_lo_que_retiene_con_varios_papeles_da_uno_por_torneo_el_mas_a
            además inscrito, como al crearlo; un capitán, inscrito y emparejado...)
     When: Se mira lo que la retiene
     Then: Una sola entrada para ese torneo, con el papel más alto: organizer > captain >
-          vice_captain > paired > enrolled (CI del 2 dic 2026)
+          vice_captain > paired > enrolled > requested > invited (2 dic 2026)
     """
     e = _Escenario()
     competicion = await e.competicion("ACTIVE", creador=e.yo if "organizador" in papeles else None)
@@ -404,14 +419,36 @@ async def test_leer_lo_que_retiene_con_varios_papeles_da_uno_por_torneo_el_mas_a
         competicion._ryder_cup = replace(
             competicion.require_ryder_cup(), team_b_vice_captain_id=e.yo
         )
-    if "inscrito" in papeles:
-        await e.inscripcion(competicion, "APPROVED")
+    for papel, estado in (
+        ("inscrito", "APPROVED"),
+        ("pedida", "REQUESTED"),
+        ("invitada", "INVITED"),
+    ):
+        if papel in papeles:
+            await e.inscripcion(competicion, estado)
     if "emparejado" in papeles:
         await e.partido(competicion)
 
     retiene = await e.retiene()
 
     assert [(b.id, b.role) for b in retiene] == [(str(competicion.id.value), queda)]
+
+
+def test_el_orden_de_los_papeles_de_un_torneo_es_el_decidido():
+    """
+    Given: La prioridad con la que se elige el papel de un torneo
+    When: Se mira
+    Then: organizer > captain > vice_captain > paired > enrolled > requested > invited
+    """
+    assert PRIORIDAD_DE_LOS_PAPELES == (
+        BlockerRole.ORGANIZER,
+        BlockerRole.CAPTAIN,
+        BlockerRole.VICE_CAPTAIN,
+        BlockerRole.PAIRED,
+        BlockerRole.ENROLLED,
+        BlockerRole.REQUESTED,
+        BlockerRole.INVITED,
+    )
 
 
 # --- T1 ---------------------------------------------------------------------------------
@@ -438,7 +475,7 @@ async def test_leer_en_la_transaccion_abierta_no_abre_ni_cierra_ninguna():
 
     competition = _uow(
         competitions=["find_unfinished_run_by", "find_by_ids"],
-        enrollments=["find_competitions_with_open_enrollment"],
+        enrollments=["find_open_enrollments_in_unfinished_competitions"],
         matches=["find_unfinished_competitions_with_player"],
     )
     quick = _uow(quick_matches=["find_unfinished_with_user"])
