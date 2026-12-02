@@ -138,9 +138,15 @@ async def test_borrar_lo_social_de_una_cuenta_quita_lo_suyo_y_deja_lo_de_otros(
     await db_session.commit()
 
     assert borradas["friendships"] == 2 and borradas["player_reports"] == 2
-    for tabla in ("friendships", "player_reports"):
-        quedan = await db_session.execute(text(f"SELECT count(*) FROM {tabla}"))
-        assert quedan.scalar_one() == 1, tabla
+    # Lo que queda de cada tabla, por sus dos extremos: solo la pareja (uno, dos)
+    for tabla, de, a in (
+        ("friendships", "requester_id", "addressee_id"),
+        ("player_reports", "reporter_id", "reported_id"),
+    ):
+        quedan = await db_session.execute(text(f"SELECT {de}, {a} FROM {tabla}"))
+        assert [tuple(str(v).strip() for v in fila) for fila in quedan.all()] == [
+            (str(uno.value), str(dos.value))
+        ], tabla
 
 
 async def test_borrar_lo_de_competicion_quita_sus_invitaciones_por_id_o_por_correo(
@@ -150,10 +156,12 @@ async def test_borrar_lo_de_competicion_quita_sus_invitaciones_por_id_o_por_corr
     jugadores,  # noqa: F811
 ):
     """
-    Given: Una invitación a su id, otra a su correo (en mayúsculas, de antes de tener
+    Given: Una invitación a su id con una dirección que ya no es la suya (la de antes de
+           cambiarla), otra sin id a su correo de ahora (en mayúsculas, de antes de tener
            cuenta) y otra a otra persona
     When: Se borran sus datos de competición
-    Then: Fuera las dos suyas; la de la otra persona se queda
+    Then: Fuera las dos suyas (una solo por el id, otra solo por el correo); la de la otra
+          persona se queda
     """
     competicion = await _competicion_con_campo(db_session, creator_id, golf_course_id)
     yo = jugadores[0]
@@ -163,7 +171,7 @@ async def test_borrar_lo_de_competicion_quita_sus_invitaciones_por_id_o_por_corr
         )
     ).scalar_one()
     for invitado_id, invitado_correo in (
-        (str(yo.value), correo),
+        (str(yo.value), "su-correo-de-antes@example.com"),
         (None, correo.upper()),
         (str(jugadores[1].value), "otra@example.com"),
     ):

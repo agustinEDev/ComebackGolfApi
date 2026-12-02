@@ -336,6 +336,16 @@ async def test_aceptar_bloquea_la_cuenta_antes_que_la_competicion_y_la_invitacio
             return await _original(*args, **kwargs)
 
         setattr(repo, metodo, AsyncMock(side_effect=espia))
+    # El final de cada transacción de competición (confirmada o deshecha), para separar
+    # los bloqueos de la primera fase de los de la que guarda la plaza
+    for fin in ("commit", "rollback"):
+        original_fin = getattr(e.comp, fin)
+
+        async def termina(_original=original_fin):
+            orden.append("|")
+            await _original()
+
+        setattr(e.comp, fin, termina)
 
     respuesta = await RespondToInvitationUseCase(e.comp, e.users).execute(
         RespondInvitationRequestDTO(
@@ -344,8 +354,12 @@ async def test_aceptar_bloquea_la_cuenta_antes_que_la_competicion_y_la_invitacio
     )
 
     assert respuesta.status == "ACCEPTED"
-    tras_la_cuenta = orden[orden.index("cuenta") + 1 :]
-    assert {"competicion", "invitacion"} <= set(tras_la_cuenta)
+    transacciones = [t.split(",") for t in ",".join(orden).split("|")]
+    [la_de_la_plaza] = [t for t in transacciones if "cuenta" in t]
+    cuenta = la_de_la_plaza.index("cuenta")
+    assert "competicion" in la_de_la_plaza and "invitacion" in la_de_la_plaza
+    assert cuenta < la_de_la_plaza.index("competicion")
+    assert cuenta < la_de_la_plaza.index("invitacion")
 
 
 # --- Invitar por correo -----------------------------------------------------------------
