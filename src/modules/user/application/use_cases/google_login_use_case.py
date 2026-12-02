@@ -28,6 +28,7 @@ from src.modules.user.application.services.emite_la_sesion import (
 )
 from src.modules.user.application.services.resuelve_la_cuenta_externa import (
     CorreoExternoSinVerificarError,
+    CuentaYaVinculadaConOtraIdentidadError,
     ResuelveLaCuentaExterna,
 )
 from src.modules.user.application.use_cases.register_device_use_case import (
@@ -44,6 +45,15 @@ class GoogleEmailNotVerifiedError(ValueError):
     Sin esta regla, cualquiera con una cuenta de Google con tu dirección, sin
     verificar, entraba en la tuya (el vínculo automático por correo) o te la dejaba
     ocupada (el alta). La ruta responde 400 con GOOGLE_EMAIL_NOT_VERIFIED.
+    """
+
+
+class GoogleAccountLinkedToAnotherGoogleError(ValueError):
+    """La cuenta de ese correo ya tiene vinculado OTRO Google (otro `sub`).
+
+    Un Google por cuenta, y nunca se cambia en silencio (decidido el 2 dic 2026): el dueño
+    entra con su correo y contraseña, quita el de antes desde el perfil y vincula el nuevo.
+    La ruta responde 409 con GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE.
     """
 
 
@@ -93,6 +103,7 @@ class GoogleLoginUseCase:
 
         Raises:
             GoogleEmailNotVerifiedError: Sin vínculo y sin el correo verificado por Google
+            GoogleAccountLinkedToAnotherGoogleError: La cuenta ya tiene otro Google
             AccountDeactivatedException: La cuenta está desactivada
             ValueError: Si el authorization code es inválido
         """
@@ -111,6 +122,10 @@ class GoogleLoginUseCase:
             )
         except CorreoExternoSinVerificarError as error:
             raise GoogleEmailNotVerifiedError("Google email is not verified") from error
+        except CuentaYaVinculadaConOtraIdentidadError as error:
+            raise GoogleAccountLinkedToAnotherGoogleError(
+                "Account already linked to another Google account"
+            ) from error
 
         sesion = await self._emite.emite(
             cuenta.user,

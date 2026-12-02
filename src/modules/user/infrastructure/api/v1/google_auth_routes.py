@@ -33,6 +33,7 @@ from src.modules.user.application.dto.oauth_dto import (
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.use_cases.google_login_use_case import (
+    GoogleAccountLinkedToAnotherGoogleError,
     GoogleEmailNotVerifiedError,
     GoogleLoginUseCase,
 )
@@ -85,12 +86,18 @@ from src.shared.infrastructure.security.cookie_handler import (
 logger = logging.getLogger(__name__)
 GOOGLE_EMAIL_NOT_VERIFIED = "GOOGLE_EMAIL_NOT_VERIFIED"
 GOOGLE_LINK_NEEDS_VERIFIED_EMAIL = "GOOGLE_LINK_NEEDS_VERIFIED_EMAIL"
+GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE = "GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE"
 _TEXTOS_DE_GOOGLE = {
     GOOGLE_LINK_NEEDS_VERIFIED_EMAIL: "Verify your email before linking a Google account.",
     ACCOUNT_DEACTIVATED: TEXTO_DE_CUENTA_DESACTIVADA,
     GOOGLE_EMAIL_NOT_VERIFIED: (
         "Your Google account email is not verified. Verify it with Google, or sign up "
         "with your email and a password."
+    ),
+    GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE: (
+        "This account is already linked to another Google account. Sign in with your "
+        "email and password, unlink the old Google account from your profile, then link "
+        'this one. If you have no password, create one with "Forgot password".'
     ),
 }
 
@@ -108,6 +115,12 @@ router = APIRouter()
     responses={
         400: {"description": "error_code GOOGLE_EMAIL_NOT_VERIFIED: Google no verificó el correo"},
         403: {"description": "error_code ACCOUNT_DEACTIVATED: cuenta desactivada"},
+        409: {
+            "description": (
+                "error_code GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE: la cuenta de ese correo "
+                "ya tiene otro Google vinculado"
+            )
+        },
     },
 )
 @limiter.limit(GOOGLE_LOGIN_LIMIT, key_func=get_client_identifier)
@@ -141,6 +154,14 @@ async def google_login(
             status.HTTP_400_BAD_REQUEST,
             _TEXTOS_DE_GOOGLE,
             GOOGLE_EMAIL_NOT_VERIFIED,
+        )
+    except GoogleAccountLinkedToAnotherGoogleError:
+        # Ya tiene otro Google: nunca se cambia en silencio. Con su código, para que la
+        # app explique cómo cambiarlo (contraseña, quitar el de antes, vincular el nuevo)
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT,
+            _TEXTOS_DE_GOOGLE,
+            GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE,
         )
     except AccountDeactivatedException:
         # El mismo texto que el login con contraseña (BE #744), con su código: la app

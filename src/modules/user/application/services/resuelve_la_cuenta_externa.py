@@ -6,6 +6,8 @@ Las mismas reglas para cualquier proveedor, en este orden:
 2. Sin vínculo, solo con el correo verificado por el proveedor:
    - una cuenta con ese correo → se vincula sola; si no estaba verificada, el proveedor
      se la queda sin lo que no se probó (contraseña, sesiones, otros vínculos; #749)
+   - una cuenta verificada con ese correo ya vinculada a OTRO id de ese proveedor → un
+     rechazo: un vínculo por proveedor, y nunca se cambia sin que lo pida su dueño
    - ninguna → una cuenta nueva
 Tras la transacción, los avisos y el log de la toma y del vínculo automático.
 """
@@ -28,6 +30,8 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.email import Email
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+from src.modules.user.domain.value_objects.user_id import UserId
 
 
 class CorreoExternoSinVerificarError(ValueError):
@@ -37,6 +41,40 @@ class CorreoExternoSinVerificarError(ValueError):
     verificar, entraba en la tuya (el vínculo automático por correo) o te la dejaba
     ocupada (el alta). Cada caso de uso lo traduce a su error (p. ej. el de Google).
     """
+
+
+class CuentaYaVinculadaConOtraIdentidadError(ValueError):
+    """La cuenta de ese correo ya tiene vinculado OTRO id de ese proveedor.
+
+    Un vínculo por proveedor (`uq_user_provider`): sin esta regla, el vínculo automático
+    chocaba con la restricción y daba un 500 (p. ej. un administrador de Google Workspace
+    que vuelve a crear al usuario: un `sub` nuevo con el mismo correo verificado). Nunca
+    se sustituye en silencio: el dueño entra con su contraseña, quita el de antes desde el
+    perfil y vincula el nuevo. Cada caso de uso lo traduce a su error (p. ej. el de Google).
+
+    Attributes:
+        provider: El proveedor
+        user_id: La cuenta, para el log (nunca para la respuesta)
+    """
+
+    def __init__(self, provider: OAuthProvider, user_id: UserId):
+        super().__init__(f"Account already linked to another {provider.value} identity")
+        self.provider = provider
+        self.user_id = user_id
+
+
+class IdentidadVinculadaAOtraCuentaError(ValueError):
+    """Ese id del proveedor se vinculó a OTRA cuenta a la vez (otra petición).
+
+    Un ValueError, como antes: la ruta lo sigue tratando como un fallo del acceso.
+
+    Attributes:
+        user_id: La cuenta de ese correo, para el log (nunca para la respuesta)
+    """
+
+    def __init__(self, mensaje: str, user_id: UserId):
+        super().__init__(mensaje)
+        self.user_id = user_id
 
 
 @dataclass(frozen=True)
@@ -78,9 +116,28 @@ class ResuelveLaCuentaExterna:
 
         Raises:
             CorreoExternoSinVerificarError: Sin vínculo y sin el correo verificado
-            ValueError: La cuenta cambió o ese id está vinculado a otra a la vez
+            CuentaYaVinculadaConOtraIdentidadError: La cuenta verificada de ese correo ya
+                tiene otro id de ese proveedor
+            IdentidadVinculadaAOtraCuentaError: Ese id se vinculó a otra cuenta a la vez
+            ValueError: La cuenta cambió durante el acceso
+        Los tres rechazos (correo sin verificar, otro id, vinculado a otra) van al log.
         """
-        cuenta = await self._en_la_transaccion(identidad)
+        proveedor = identidad.provider.value
+        try:
+            cuenta = await self._en_la_transaccion(identidad)
+        except CuentaYaVinculadaConOtraIdentidadError as error:
+            motivo = f"{proveedor} account linked to another {proveedor} identity"
+            self._apunta_el_rechazo(identidad, error.user_id, motivo, ip_address, user_agent)
+            raise
+        except IdentidadVinculadaAOtraCuentaError as error:
+            motivo = f"{proveedor} identity linked to another account"
+            self._apunta_el_rechazo(identidad, error.user_id, motivo, ip_address, user_agent)
+            raise
+        except CorreoExternoSinVerificarError:
+            # Sin cuenta: no se llegó a buscar ninguna
+            motivo = f"{proveedor} email not verified"
+            self._apunta_el_rechazo(identidad, None, motivo, ip_address, user_agent)
+            raise
         await self._tras_la_transaccion(identidad, cuenta, ip_address, user_agent)
         return cuenta
 
@@ -127,11 +184,22 @@ class ResuelveLaCuentaExterna:
                     return CuentaResuelta(user, False, False, None)
                 if ya is not None:
                     # Vinculada a otra cuenta a la vez: un rechazo, no un duplicado
-                    raise ValueError(f"{nombre} account already linked to another user")
+                    raise IdentidadVinculadaAOtraCuentaError(
+                        f"{nombre} account already linked to another user", user.id
+                    )
                 # Desactivada: sin vincular ni verificar el correo. Un login rechazado no
                 # cambia la cuenta (/code-review); quien emite la sesión da el 403
                 if not user.is_active:
                     return CuentaResuelta(user, False, False, None)
+                # Verificada y con otro id de este proveedor: un rechazo, antes de escribir
+                # nada. Sin verificar no hace falta: la toma quita todos sus vínculos
+                if (
+                    user.email_verified
+                    and await self._uow.oauth_accounts.find_by_user_id_and_provider(
+                        user.id, identidad.provider
+                    )
+                ):
+                    raise CuentaYaVinculadaConOtraIdentidadError(identidad.provider, user.id)
                 cerrado = await self._vincula(user, identidad)
                 return CuentaResuelta(user, False, True, cerrado)
 
@@ -175,6 +243,28 @@ class ResuelveLaCuentaExterna:
             provider=identidad.provider,
             provider_user_id=identidad.subject,
             provider_email=identidad.email,
+        )
+
+    def _apunta_el_rechazo(
+        self,
+        identidad: IdentidadExterna,
+        user_id: UserId | None,
+        motivo: str,
+        ip_address: str,
+        user_agent: str,
+    ) -> None:
+        """Un acceso rechazado al log de seguridad, con su motivo (el correo, enmascarado
+        por el log). El log nunca cambia la respuesta."""
+        registra_sin_romper(
+            f"{identidad.nombre_del_proveedor} login",
+            lambda: self._security_audit.log_login_attempt(
+                user_id=str(user_id.value) if user_id is not None else None,
+                email=identidad.email,
+                success=False,
+                failure_reason=motivo,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            ),
         )
 
     async def _tras_la_transaccion(
