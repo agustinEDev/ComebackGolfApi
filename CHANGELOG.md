@@ -51,6 +51,20 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   vínculos de todos los proveedores, y el log de vínculos lleva el proveedor como parámetro.
   Preparación para «Iniciar sesión con Apple».
 
+### Fixed
+
+- **Entrar con otro Google con el correo de una cuenta que ya tiene uno ya no da un 500.** Si
+  una cuenta verificada tiene un Google vinculado y alguien entra con OTRO Google (otro `sub`)
+  con el mismo correo verificado (p. ej. un administrador de Google Workspace que vuelve a crear
+  al usuario), el vínculo automático chocaba con `uq_user_provider` (un Google por cuenta).
+  Ahora `POST /api/v1/auth/google` responde 409 `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE`, sin vincular,
+  avisar ni abrir sesión, y queda en el log de seguridad como acceso rechazado; el vínculo nunca
+  se cambia en silencio: el dueño entra con su contraseña (si no tiene, la crea con «¿Olvidaste
+  tu contraseña?»), quita el Google de antes desde el perfil y vincula el nuevo. Una cuenta sin
+  verificar sigue como hasta ahora (la toma quita los vínculos de antes); una desactivada, el 403
+  de siempre. Los otros dos rechazos del acceso con Google (correo sin verificar por Google, y
+  ese Google vinculado a la vez a otra cuenta) también quedan ahora en el log de seguridad.
+
 ## [2.85.0] - 2026-12-02
 
 Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4d8e2f6a1b3`,
