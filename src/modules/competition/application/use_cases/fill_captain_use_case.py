@@ -79,19 +79,20 @@ class FillCaptainUseCase:
             jugadores, hay_reparto = await TeamRoster.de_un_equipo(
                 self._uow, competition_id, request.team
             )
-            # Su cuenta, activa y bloqueada hasta guardar (ADR-059): una desactivada
-            # no se elige, como una que no es de ese equipo
-            await bloquea_la_cuenta_activa(
-                self._usuarios,
-                UserId(request.player_id),
-                si_no=CaptainOnWrongTeamError,
-                mensaje=f"Tiene que ser un jugador del equipo {request.team}",
-            )
             competition.fill_captain(
                 request.team,
                 UserId(request.player_id),
                 team_player_ids=jugadores,
                 has_teams=hay_reparto,
+            )
+            # Su cuenta, activa y bloqueada hasta guardar (ADR-059), tras todas las
+            # validaciones y justo antes de guardar: una desactivada no se elige, como una
+            # que no es de ese equipo, y lo cambiado se deshace con la transacción
+            await bloquea_la_cuenta_activa(
+                self._usuarios,
+                UserId(request.player_id),
+                si_no=CaptainOnWrongTeamError,
+                mensaje=f"Tiene que ser un jugador del equipo {request.team}",
             )
             await self._uow.competitions.update(competition)
 

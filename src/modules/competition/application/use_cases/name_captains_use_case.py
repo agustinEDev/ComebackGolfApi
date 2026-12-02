@@ -115,12 +115,6 @@ class NameCaptainsUseCase:
 
             team_a = UserId(request.team_a_captain_id)
             team_b = UserId(request.team_b_captain_id)
-            # Sus cuentas, activas y bloqueadas hasta guardar (ADR-059): una desactivada
-            # no se nombra, con el mismo texto que un no inscrito
-            for capitan in (team_a, team_b):
-                await bloquea_la_cuenta_activa(
-                    self._usuarios, capitan, si_no=CaptainNotEnrolledError, mensaje=_NO_INSCRITO
-                )
             aprobados = {
                 e.user_id
                 for e in await self._uow.enrollments.find_by_competition_and_status(
@@ -132,6 +126,14 @@ class NameCaptainsUseCase:
             competition.name_captains(
                 team_a, team_b, approved_player_ids=aprobados, has_teams=reparto is not None
             )
+            # Sus cuentas, activas y bloqueadas hasta guardar (ADR-059), tras todas las
+            # validaciones (el tipo, el estado, los inscritos) y justo antes de guardar: una
+            # desactivada no se nombra, con el texto de un no inscrito, y lo cambiado en la
+            # entidad se deshace con la transacción
+            for capitan in (team_a, team_b):
+                await bloquea_la_cuenta_activa(
+                    self._usuarios, capitan, si_no=CaptainNotEnrolledError, mensaje=_NO_INSCRITO
+                )
             await self._uow.competitions.update(competition)
             # Nombrarlos cierra la inscripción: las pendientes esperan a que se
             # reabra (P1, 15 nov 2026), y la actualización de hándicaps con la RFEG (#251)

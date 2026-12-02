@@ -7,6 +7,7 @@ nombrarse a si mismo. Con un numero impar se avisa y se deja seguir: quedarse
 atascado la vispera es peor que un torneo desigual.
 """
 
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -302,19 +303,38 @@ async def test_nombrar_a_una_cuenta_desactivada_no_la_nombra():
     Given: una abierta con cuatro inscritos, y la cuenta de Bea desactivada por el
            administrador (sigue inscrita)
     When: el creador nombra a Ana y Bea
-    Then: CaptainNotEnrolledError, con el texto de siempre; sigue abierta y sin capitanes
+    Then: CaptainNotEnrolledError, con el texto de siempre, y no se guarda nada (el bloqueo
+          va justo antes de guardar: la transacción se deshace)
     """
     uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=4)
     usuarios = UsuariosConGenero(inactivos={bea})
+    uow.competitions.update = AsyncMock(side_effect=uow.competitions.update)
 
     with pytest.raises(CaptainNotEnrolledError, match="inscritos y aprobados"):
         await NameCaptainsUseCase(uow, usuarios=usuarios).execute(
             _peticion(comp_id, ana, bea), creator_id
         )
 
-    competicion = await _competicion(uow, comp_id)
-    assert competicion.status == CompetitionStatus.ACTIVE
-    assert competicion.ryder_cup.team_a_captain_id is None
+    uow.competitions.update.assert_not_awaited()
+
+
+async def test_nombrar_en_juego_a_una_cuenta_desactivada_dice_lo_del_estado():
+    """
+    Given: una competición ya en juego, y la cuenta de Bea desactivada
+    When: el creador nombra a Ana y Bea
+    Then: CompetitionStateError, el de siempre: las validaciones del caso van antes que el
+          bloqueo de las cuentas (CI de BE #115), y ni se bloquea ninguna
+    """
+    uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=4)
+    await set_competition_status(uow, comp_id, "IN_PROGRESS")
+    usuarios = UsuariosConGenero(inactivos={bea})
+
+    with pytest.raises(CompetitionStateError):
+        await NameCaptainsUseCase(uow, usuarios=usuarios).execute(
+            _peticion(comp_id, ana, bea), creator_id
+        )
+
+    assert usuarios.bloqueadas == []
 
 
 async def test_nombrar_bloquea_las_cuentas_de_los_dos_capitanes():
