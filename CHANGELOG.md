@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.85.0] - 2026-12-02
+
 Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4d8e2f6a1b3`,
 `d9f3b7a5c2e1`), aditivas: la release anterior no lee ni escribe lo nuevo.
 
