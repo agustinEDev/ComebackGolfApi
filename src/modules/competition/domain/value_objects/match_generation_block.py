@@ -22,6 +22,9 @@ NOT_ENOUGH_PLAYERS = "NOT_ENOUGH_PLAYERS"
 NO_TEAMS = "NO_TEAMS"
 NO_GOLF_COURSE = "NO_GOLF_COURSE"
 UNEXPECTED = "UNEXPECTED"
+# Un jugador del emparejamiento borró su cuenta mientras se generaba (ADR-059): que se
+# genere otra vez. Sin jugadores: de una cuenta borrada no queda nombre
+PLAYER_NO_LONGER_AVAILABLE = "PLAYER_NO_LONGER_AVAILABLE"
 # Se abrieron con las inscripciones reabiertas: al cerrarlas, «Generar» los
 # crea con esos sobres (revisión de la FE #711)
 ENROLLMENT_OPEN = "ENROLLMENT_OPEN"

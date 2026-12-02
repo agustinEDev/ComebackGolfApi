@@ -671,6 +671,9 @@ def mock_external_services():
     mock_email.send_register_attempt_notice = AsyncMock(return_value=True)
     # Y el de la sesión cerrada por seguridad (F-02, robo de un refresh token)
     mock_email.send_session_closed_for_security_notice = AsyncMock(return_value=True)
+    # Y los del borrado de la propia cuenta (1 dic 2026)
+    mock_email.send_account_deletion_code = AsyncMock(return_value=True)
+    mock_email.send_account_deleted_notice = AsyncMock(return_value=True)
 
     # Patchear la clase donde la crean los proveedores de correo (src.config.dependencies.comun)
     _CORREO_DEL_TEST["mock"] = mock_email

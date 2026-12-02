@@ -9,6 +9,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchResponseDTO,
 )
 from src.modules.quick_match.application.exceptions import (
+    FriendUserNotFoundError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
 )
@@ -27,6 +28,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -81,6 +83,14 @@ class AddFriendToQuickMatchUseCase:
                 raise NotQuickMatchCreatorError(
                     "Only the quick match creator can add participants."
                 )
+
+            # Después de ver que es suya: a quien no la creó no se le dice nada de las
+            # cuentas. La partida no la toca el borrado de una cuenta, así que bloquearla
+            # antes que las cuentas no cruza esperas con él (ADR-059)
+            await bloquea_la_cuenta_activa(self._user_uow.users, requester_id)
+            await bloquea_la_cuenta_activa(
+                self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
+            )
 
             participant = QuickMatchParticipant.for_user(
                 friend_id,

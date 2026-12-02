@@ -661,6 +661,47 @@ class AccountDeletedByAdminAuditEvent(SecurityAuditEvent):
 
 
 @dataclass(frozen=True)
+class AccountDeletedByOwnerAuditEvent(SecurityAuditEvent):
+    """
+    El dueño borró su propia cuenta (1 dic 2026; anonimizada desde el 2 dic 2026):
+    `outcome` es `deleted`. Cualquier otro valor se registra con severidad HIGH.
+
+    `user_id` es la cuenta, la suya. Sin correo ni nombre.
+    """
+
+    outcome: str = ""
+    devices_revoked: int = 0
+    tokens_revoked: int = 0
+
+    def __post_init__(self) -> None:
+        """Validación y severidad: borrada, CRITICAL; desactivada, HIGH (como la del admin)."""
+        super().__post_init__()
+        severidad = (
+            SecuritySeverity.CRITICAL if self.outcome == "deleted" else SecuritySeverity.HIGH
+        )
+        object.__setattr__(self, "severity", severidad)
+
+    def resumen(self, user_info: str) -> str:
+        """La línea del log."""
+        return (
+            f"ACCOUNT CLOSED BY OWNER | {user_info} | Outcome: {self.outcome}"
+            f" | Devices revoked: {self.devices_revoked} | Sessions revoked: {self.tokens_revoked}"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializa con el resultado y lo revocado."""
+        base = super().to_dict()
+        base.update(
+            {
+                "outcome": self.outcome,
+                "devices_revoked": self.devices_revoked,
+                "tokens_revoked": self.tokens_revoked,
+            }
+        )
+        return base
+
+
+@dataclass(frozen=True)
 class AdminEmailChangeRequestedAuditEvent(SecurityAuditEvent):
     """
     Un administrador pidió otro correo para una cuenta (F-20). Queda pendiente hasta

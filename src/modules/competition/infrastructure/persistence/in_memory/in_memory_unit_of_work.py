@@ -52,6 +52,8 @@ from src.modules.competition.domain.repositories.round_repository_interface impo
 from src.modules.competition.domain.repositories.team_assignment_repository_interface import (
     TeamAssignmentRepositoryInterface,
 )
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
+from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.shared.domain.repositories.country_repository_interface import (
     CountryRepositoryInterface,
 )
@@ -81,10 +83,18 @@ class InMemoryUnitOfWork(CompetitionUnitOfWorkInterface):
 
     def __init__(self):
         self._competitions = InMemoryCompetitionRepository()
-        self._enrollments = InMemoryEnrollmentRepository()
+        # Con el estado de cada competición, como las consultas de SQL (ADR-059). Por una
+        # lambda sobre la UoW y no por el repositorio: el savepoint copia los repositorios
+        # y una lambda no se copia, así que siempre mira los vivos
+        self._enrollments = InMemoryEnrollmentRepository(
+            lambda cid: self._competitions.estado_de(cid)  # noqa: PLW0108 - no se copia
+        )
         self._countries = InMemoryCountryRepository()
         self._rounds = InMemoryRoundRepository()
-        self._matches = InMemoryMatchRepository()
+        self._matches = InMemoryMatchRepository(
+            lambda rid: self._estado_por_ronda(rid),  # noqa: PLW0108 - no se copia
+            lambda rid: self._rounds.competicion_de(rid),  # noqa: PLW0108 - no se copia
+        )
         self._team_assignments = InMemoryTeamAssignmentRepository()
         self._drafts = InMemoryDraftRepository()
         self._envelopes = InMemoryEnvelopeRepository()
@@ -97,6 +107,10 @@ class InMemoryUnitOfWork(CompetitionUnitOfWorkInterface):
         self._esperas = InMemoryEsperaEnFranjaRepository()
         self._barras_por_campo = InMemoryBarrasPorCampoRepository(self._enrollments)
         self.committed = False
+
+    def _estado_por_ronda(self, round_id: RoundId) -> CompetitionStatus | None:
+        competition_id = self._rounds.competicion_de(round_id)
+        return self._competitions.estado_de(competition_id) if competition_id else None
 
     @property
     def competitions(self) -> CompetitionRepositoryInterface:

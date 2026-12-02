@@ -82,6 +82,7 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -197,6 +198,8 @@ class RequestEnrollmentUseCase:
         async with self._uow:
             competition_id = CompetitionId(request.competition_id)
             user_id = UserId(request.user_id)
+            # Su cuenta, activa y bloqueada hasta guardar la plaza (ADR-059)
+            await bloquea_la_cuenta_activa(self._user_repo, user_id)
 
             # Con la fila bloqueada, como al empezarla: si no, una inscripción que
             # valida «abierta» mientras otra transacción la cierra entraba tarde

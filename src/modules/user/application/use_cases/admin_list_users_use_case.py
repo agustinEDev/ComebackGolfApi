@@ -48,6 +48,7 @@ class AdminListUsersUseCase:
                     handicap=float(user.handicap) if user.handicap is not None else None,
                     is_admin=user.is_admin,
                     is_active=user.is_active,
+                    is_anonymized=user.is_anonymized,
                     email_verified=user.email_verified,
                     pending_email=user.pending_email,
                     created_at=user.created_at,

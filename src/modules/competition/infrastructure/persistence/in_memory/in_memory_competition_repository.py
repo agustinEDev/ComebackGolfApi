@@ -36,6 +36,11 @@ class InMemoryCompetitionRepository(CompetitionRepositoryInterface):
         # En memoria no hay campos de verdad: los tests los ponen con su nombre
         self._campos: dict[CompetitionId, list[CampoDeLaCompeticion]] = {}
 
+    def estado_de(self, competition_id: CompetitionId) -> CompetitionStatus | None:
+        """El estado de una competición guardada, o None (lo leen otros repos en memoria)."""
+        competition = self._competitions.get(competition_id)
+        return competition.status if competition is not None else None
+
     def con_campos(self, competition_id: CompetitionId, campos: list[CampoDeLaCompeticion]) -> None:
         """Para los tests: los campos que tiene una competición, en su orden."""
         self._campos[competition_id] = list(campos)
@@ -178,6 +183,24 @@ class InMemoryCompetitionRepository(CompetitionRepositoryInterface):
         return {
             i: self._competitions[i].visibility for i in competition_ids if i in self._competitions
         }
+
+    async def find_unfinished_run_by(self, user_id: UserId) -> list[Competition]:
+        def la_lleva(comp: Competition) -> bool:
+            if comp.creator_id == user_id:
+                return True
+            ryder_cup = comp.ryder_cup
+            return ryder_cup is not None and user_id in (
+                ryder_cup.team_a_captain_id,
+                ryder_cup.team_b_captain_id,
+                ryder_cup.team_a_vice_captain_id,
+                ryder_cup.team_b_vice_captain_id,
+            )
+
+        return [
+            comp
+            for comp in self._competitions.values()
+            if not comp.status.is_final() and la_lleva(comp)
+        ]
 
     async def find_by_ids(self, competition_ids: list[CompetitionId]) -> list[Competition]:
         return [

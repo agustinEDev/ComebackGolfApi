@@ -158,6 +158,7 @@ from tests.unit.modules.competition.application.use_cases import (
 )
 from tests.unit.modules.competition.application.use_cases.helpers import (
     USUARIOS_CON_GENERO,
+    con_cuenta,
     create_approved_enrollment,
     create_competition,
 )
@@ -302,7 +303,7 @@ class TestP1AlCerrarEsperan:
         """
         uow, comp_id, organizador, otro, _, _, invitacion = await _abierta_con_invitado()
 
-        await NameCaptainsUseCase(uow).execute(
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
             NameCaptainsRequestDTO(
                 competition_id=comp_id.value,
                 team_a_captain_id=organizador.value,
@@ -662,8 +663,9 @@ async def _con_la_sala_abierta(uow, comp_id) -> None:
         await uow.commit()
 
 
-def _por_id(uow, usuarios, comp_id, organizador, invitado):
-    return SendInvitationByUserIdUseCase(uow, usuarios).execute(
+async def _por_id(uow, usuarios, comp_id, organizador, invitado):
+    await con_cuenta(usuarios, organizador)
+    return await SendInvitationByUserIdUseCase(uow, usuarios).execute(
         SendInvitationByUserIdRequestDTO(
             competition_id=comp_id.value,
             inviter_id=organizador.value,
@@ -672,8 +674,9 @@ def _por_id(uow, usuarios, comp_id, organizador, invitado):
     )
 
 
-def _por_correo(uow, usuarios, comp_id, organizador):
-    return SendInvitationByEmailUseCase(uow, usuarios).execute(
+async def _por_correo(uow, usuarios, comp_id, organizador):
+    await con_cuenta(usuarios, organizador)
+    return await SendInvitationByEmailUseCase(uow, usuarios).execute(
         SendInvitationByEmailRequestDTO(
             competition_id=comp_id.value,
             inviter_id=organizador.value,
@@ -1449,6 +1452,7 @@ class TestD1Carreras:
             (await uow.invitations.find_by_id(invitacion.id)).put_on_hold()
             await uow.commit()
 
+        await con_cuenta(usuarios, organizador)
         with pytest.raises(InvitationOnHoldExistsViolation) as error:
             await SendInvitationByEmailUseCase(uow, usuarios).execute(
                 SendInvitationByEmailRequestDTO(
@@ -1468,6 +1472,7 @@ class TestD1Carreras:
             (await uow.invitations.find_by_id(invitacion.id)).put_on_hold()
             await uow.commit()
 
+        await con_cuenta(usuarios, organizador)
         with pytest.raises(InvitationOnHoldExistsViolation):
             await SendInvitationByUserIdUseCase(uow, usuarios).execute(
                 SendInvitationByUserIdRequestDTO(
@@ -1500,6 +1505,7 @@ class TestD1Carreras:
             (await uow.invitations.find_by_id(invitacion.id)).put_on_hold()
             await uow.commit()
 
+        await con_cuenta(usuarios, organizador)
         enviada = await SendInvitationByEmailUseCase(uow, usuarios).execute(
             SendInvitationByEmailRequestDTO(
                 competition_id=comp_id.value,

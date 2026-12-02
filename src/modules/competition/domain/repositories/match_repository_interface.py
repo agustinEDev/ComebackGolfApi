@@ -6,6 +6,7 @@ from collections.abc import Collection, Sequence
 from src.modules.user.domain.value_objects.user_id import UserId
 
 from ..entities.match import Match
+from ..value_objects.competition_id import CompetitionId
 from ..value_objects.match_id import MatchId
 from ..value_objects.match_status import MatchStatus
 from ..value_objects.round_id import RoundId
@@ -91,6 +92,17 @@ class MatchRepositoryInterface(ABC):
         self, user_id: UserId, other_id: UserId, statuses: Collection[MatchStatus]
     ) -> list[Match]:
         """Los partidos en esos estados donde juegan los dos, en cualquier bando."""
+        pass
+
+    @abstractmethod
+    async def find_unfinished_competitions_with_player(
+        self, user_id: UserId
+    ) -> list[CompetitionId]:
+        """
+        Las competiciones sin terminar ni cancelar en las que el usuario sale en algún
+        partido, en cualquier estado y bando (1 y 2 dic 2026, ADR-059): mientras haya
+        alguna, su cuenta no se puede borrar. Sin repetir, en cualquier orden.
+        """
         pass
 
     @abstractmethod

@@ -61,6 +61,10 @@ pytestmark = pytest.mark.asyncio
 class _Usuarios:
     """Perfiles con género y, a veces, hándicap."""
 
+    async def lock_active(self, user_id):
+        """Activas: apuntarse bloquea la cuenta (ADR-059)."""
+        return True
+
     def __init__(self):
         self.handicaps: dict[UserId, float | None] = {}
 

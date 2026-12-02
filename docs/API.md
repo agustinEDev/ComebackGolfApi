@@ -127,6 +127,9 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/validate-reset-token` | 30/hour | network |
 | `POST /auth/refresh-token` | 30/minute | refresh session |
 | `PATCH /users/security` | 10/hour (3/hour when asking for a new email) | user |
+| `POST /users/me/delete` | 5 per 15 minutes, and it counts in the 10/hour of `PATCH /users/security` | user |
+| `POST /users/me/deletion-code` | 3/hour | user |
+| `POST /users/{user_id}/report` | 20/hour, and 10 reports per 24 hours in the database (`REPORT_LIMIT_REACHED`) | user |
 | `GET /users/search?email=` | 20/hour | user |
 | Both invitation routes | 100/hour together | user |
 | `POST /support/contact` | 3/day | network |
@@ -187,6 +190,46 @@ session (public competitions or public data); — no session.
 | `GET` | `/api/v1/users/me/stats` | My statistics | ✅ |
 | `GET` | `/api/v1/users/me/stats/breakdown` | My strokes breakdown | ✅ |
 | `GET` | `/api/v1/users/me/stats/golf-courses/{golf_course_id}` | My statistics on one course | ✅ |
+| `POST` | `/api/v1/users/me/deletion-code` | Email a 6-digit code to confirm deleting an account without password (202) | ✅ |
+| `POST` | `/api/v1/users/me/delete` | Delete my account: it is anonymized as «Jugador eliminado» (ADR-059) | ✅ |
+
+`POST /users/me/delete` takes `{"password": "..."}` (accounts with a password) or
+`{"code": "123456"}` (accounts without one, the code from `/users/me/deletion-code`,
+valid 15 minutes, voided after 5 failures, single use); exactly one, or 422. It answers
+200 `{"result": "deleted"}` and clears the session cookies. The account is anonymized: shown
+as «Jugador eliminado», no email, password or personal data, inactive for good; what was
+played with others stays under it. It is refused only while the account is in something
+still in play (see the 409 below; nothing changes and no email is sent). Errors:
+
+| Status | `error_code` | When |
+|--------|--------------|------|
+| 400 | `CONFIRMATION_METHOD_MISMATCH` | Password for an account without one, or code for an account with one |
+| 400 | `INVALID_DELETION_CODE` | Wrong, expired, used or voided code (each wrong one counts; the 5th voids it) |
+| 400 | `ACCOUNT_HAS_PASSWORD` | `/me/deletion-code` for an account with a password |
+| 401 | `CURRENT_PASSWORD_INCORRECT` | Wrong password; nothing changes |
+| 403 | `ADMIN_CANNOT_DELETE_OWN_ACCOUNT` | Administrators cannot delete their own account (both routes) |
+| 409 | `ACCOUNT_IN_ACTIVE_COMPETITION` | In a tournament not `COMPLETED`/`CANCELLED` (enrolled, requested or invited; organizer; captain or vice-captain) or in a quick match not finished; `blocking` lists them |
+| 429 | `TOO_MANY_SECURITY_CHANGES` | The security counter shared with `PATCH /users/security` |
+| 502 | `DELETION_CODE_NOT_SENT` | The code email could not be sent |
+
+The 409 body (same in `DELETE /admin/users/{user_id}`). `name` is the tournament's name or,
+for a quick match, when it is played: an ISO 8601 date-time with its offset (UTC), for the
+app to show in the viewer's time zone. `role` is one of `organizer`, `captain`,
+`vice_captain`, `paired`, `enrolled` (approved), `requested` (asked for a place),
+`invited` (invitation not answered) for tournaments, or `creator`, `player` for quick
+matches. Each tournament appears once, with its highest role (organizer > captain >
+vice_captain > paired > enrolled > requested > invited):
+
+```json
+{
+  "detail": "The account is still in a tournament or quick match in play. Finish it or leave it, then try again.",
+  "error_code": "ACCOUNT_IN_ACTIVE_COMPETITION",
+  "blocking": [
+    {"type": "competition", "id": "8f0c...", "name": "Copa de Otoño", "role": "organizer"},
+    {"type": "quick_match", "id": "41aa...", "name": "2026-12-01T23:30:00+00:00", "role": "player"}
+  ]
+}
+```
 
 ### Devices
 
@@ -228,7 +271,22 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `GET` | `/api/v1/admin/users` | List users | ✅ |
 | `PUT` | `/api/v1/admin/users/{user_id}` | Edit a user | ✅ |
 | `PUT` | `/api/v1/admin/users/{user_id}/active` | Activate or deactivate an account | ✅ |
-| `DELETE` | `/api/v1/admin/users/{user_id}` | Permanently delete an account | ✅ |
+| `DELETE` | `/api/v1/admin/users/{user_id}` | Delete (anonymize) an account, same rule as `/users/me/delete` | ✅ |
+
+`DELETE /admin/users/{user_id}` answers 204, 409 `ACCOUNT_IN_ACTIVE_COMPETITION` with
+`blocking` (body above), or 404 if the account does not exist or is already anonymized. An
+anonymized account (`is_anonymized` in the list) cannot be reactivated or edited: 409
+`ACCOUNT_ANONYMIZED`.
+
+Creating a tournament or a quick match, requesting or accepting a place, inviting by id or
+by email, adding a friend to a quick match, sending a friend request, blocking and naming
+captains, vice-captains or a substitute captain lock the accounts involved first (ADR-059). If the caller's own account was deactivated or deleted
+mid-request they answer 401 (`detail` «Usuario no encontrado»), like a session without an
+account; another player's inactive account is that endpoint's usual 404 (invitee, friend or
+addressee not found), also when inviting by email the address of a deactivated account. Naming a
+deactivated player captain gives the same 400 as one who is not eligible. Addresses in the
+domain reserved for deleted accounts (`deleted.example` and its subdomains) are refused with
+400 (invalid email) in registration, Google sign-in and email changes.
 
 ### Competitions
 
@@ -354,6 +412,13 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `POST` | `/api/v1/competitions/matches/{match_id}/walkover` | Declare a walkover | ✅ |
 | `PUT` | `/api/v1/competitions/matches/{match_id}/players` | Reassign a match's players | ✅ |
 
+Generating and reassigning lock the players' accounts before saving (ADR-059): if one of
+them is missing, deactivated or anonymized, they answer 409 `PLAYER_NO_LONGER_AVAILABLE` with a
+fixed `detail` (the missing ids go to the server log) and nothing is saved; generate again.
+When envelopes are opened, the session records the block reason `PLAYER_NO_LONGER_AVAILABLE`. Only
+active accounts pair: one deactivated by an administrator or anonymized gets the same 409 on
+every path (manual, automatic, envelopes, after the draft).
+
 ### Competitions: match play scoring
 
 | Method | Path | Description | Session |
@@ -470,6 +535,16 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `GET` | `/api/v1/users/me/feed` | My activity feed | ✅ |
 | `GET` | `/api/v1/users/me/feed/unseen-count` | How much is new in my feed | ✅ |
 | `PUT` | `/api/v1/users/me/feed/seen` | Mark the feed as seen | ✅ |
+| `POST` | `/api/v1/users/{user_id}/report` | Report a player to the app's mailbox (201) | ✅ |
+
+`POST /users/{user_id}/report` takes `{"reason": "INAPPROPRIATE_PHOTO" | "OFFENSIVE_NAME"
+| "IMPERSONATION" | "HARASSMENT" | "OTHER", "details": "..." | null}` (details up to 500
+characters, sent as plain text) and answers 201 `{"message": "..."}`. The reported player
+is not told anything. Reporting the same player again within 24 hours is stored without a
+second notice only if an earlier one was sent (no report is ever lost; rarely, two notices
+arrive). Control characters (NUL included) are removed from details. Errors: 400 `CANNOT_REPORT_YOURSELF`,
+404 `USER_NOT_FOUND` (missing, deactivated, or has blocked you), 422 invalid reason or
+details too long, 429 `REPORT_LIMIT_REACHED` (10 reports per 24 hours).
 
 ### Profile photos
 

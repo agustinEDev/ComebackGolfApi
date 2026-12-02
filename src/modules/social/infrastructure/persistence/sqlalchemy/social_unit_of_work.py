@@ -15,6 +15,9 @@ from src.modules.social.domain.repositories.activity_event_repository_interface 
 from src.modules.social.domain.repositories.friendship_repository_interface import (
     FriendshipRepositoryInterface,
 )
+from src.modules.social.domain.repositories.player_report_repository_interface import (
+    PlayerReportRepositoryInterface,
+)
 from src.modules.social.domain.repositories.profile_photo_repository_interface import (
     ProfilePhotoRepositoryInterface,
 )
@@ -26,6 +29,9 @@ from src.modules.social.infrastructure.persistence.sqlalchemy.activity_event_rep
 )
 from src.modules.social.infrastructure.persistence.sqlalchemy.friendship_repository import (
     SQLAlchemyFriendshipRepository,
+)
+from src.modules.social.infrastructure.persistence.sqlalchemy.player_report_repository import (
+    SQLAlchemyPlayerReportRepository,
 )
 from src.modules.social.infrastructure.persistence.sqlalchemy.profile_photo_repository import (
     SQLAlchemyProfilePhotoRepository,
@@ -42,6 +48,7 @@ class SQLAlchemySocialUnitOfWork(SocialUnitOfWorkInterface):
         self._friendships = SQLAlchemyFriendshipRepository(session)
         self._activity_events = SQLAlchemyActivityEventRepository(session)
         self._profile_photos = SQLAlchemyProfilePhotoRepository(session)
+        self._player_reports = SQLAlchemyPlayerReportRepository(session)
 
     @property
     def friendships(self) -> FriendshipRepositoryInterface:
@@ -54,6 +61,10 @@ class SQLAlchemySocialUnitOfWork(SocialUnitOfWorkInterface):
     @property
     def profile_photos(self) -> ProfilePhotoRepositoryInterface:
         return self._profile_photos
+
+    @property
+    def player_reports(self) -> PlayerReportRepositoryInterface:
+        return self._player_reports
 
     async def __aenter__(self):
         return self

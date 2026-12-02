@@ -33,6 +33,7 @@ from src.modules.competition.application.exceptions import (
     NotInviteeError,
     NotMatchPlayerError,
     PartidaNotFoundError,
+    PlayerNoLongerAvailableError,
     PlazaEnFranjaError,
     RoundNotFoundError,
     RoundNotModifiableError,
@@ -235,6 +236,8 @@ CODIGOS: dict[type[Exception], int] = {
     # con su texto propio en inglés
     DraftInProgressError: status.HTTP_409_CONFLICT,
     MatchNotScoringError: status.HTTP_409_CONFLICT,
+    # Un jugador del emparejamiento borró su cuenta a la vez (ADR-059): que lo reintente
+    PlayerNoLongerAvailableError: status.HTTP_409_CONFLICT,
     NotYourTurnError: status.HTTP_409_CONFLICT,
     RequestEnrollmentAlreadyEnrolledError: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
@@ -247,6 +250,7 @@ CODIGOS: dict[type[Exception], int] = {
 # el texto aprobado de la lista de espera (P1), y DRAFT_IN_PROGRESS (B3)
 CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
     {
+        PlayerNoLongerAvailableError,
         InvitationMessageWithLinkError,
         EnrollmentDeadlinePassedError,
         InvitationOnHoldViolation,

@@ -1,10 +1,13 @@
 """In-Memory Enrollment Repository para testing."""
 
+from collections.abc import Callable
+
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.enrollment_repository_interface import (
     EnrollmentRepositoryInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.domain.value_objects.enrollment_status import (
     EnrollmentStatus,
@@ -22,8 +25,14 @@ class InMemoryEnrollmentRepository(EnrollmentRepositoryInterface):
     Implementación en memoria del repositorio de inscripciones para testing.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        estado_de_la_competicion: Callable[[CompetitionId], CompetitionStatus | None] | None = None,
+    ):
         self._enrollments: dict[EnrollmentId, Enrollment] = {}
+        # El estado de cada competición, para el borrado de cuentas (ADR-059). Sin él (el
+        # repositorio suelto), toda competición cuenta como viva
+        self._estado_de_la_competicion = estado_de_la_competicion
 
     async def add(self, enrollment: Enrollment) -> None:
         """Agrega una nueva inscripción."""
@@ -89,6 +98,17 @@ class InMemoryEnrollmentRepository(EnrollmentRepositoryInterface):
         """Alias para count_approved."""
         return await self.count_approved(competition_id)
 
+    async def find_open_enrollments_in_unfinished_competitions(
+        self, user_id: UserId
+    ) -> list[tuple[CompetitionId, EnrollmentStatus]]:
+        return [
+            (e.competition_id, e.status)
+            for e in self._enrollments.values()
+            if e.user_id == user_id
+            and not e.status.is_final()
+            and not _acabada(self._estado_de_la_competicion, e.competition_id)
+        ]
+
     async def count_active_by_user(self, user_id: UserId) -> int:
         """Cuenta el número de inscripciones activas (APPROVED/REQUESTED) de un usuario."""
         return sum(
@@ -134,3 +154,12 @@ class InMemoryEnrollmentRepository(EnrollmentRepositoryInterface):
     async def find_all(self) -> list[Enrollment]:
         """Retorna todas las inscripciones."""
         return list(self._enrollments.values())
+
+
+def _acabada(
+    estado_de: Callable[[CompetitionId], CompetitionStatus | None] | None,
+    competition_id: CompetitionId,
+) -> bool:
+    """Si la competición terminó o se canceló. Sin saberlo, no: cuenta como viva."""
+    estado = estado_de(competition_id) if estado_de is not None else None
+    return estado in (CompetitionStatus.COMPLETED, CompetitionStatus.CANCELLED)

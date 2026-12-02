@@ -80,3 +80,33 @@ class TestPlayerSearchExcludesInactiveAccounts:
         results = await search_players(client, searcher, "Reactivable")
 
         assert any(user["full_name"] == "Regreso Reactivable" for user in results)
+
+
+class TestPlayerSearchExcludesDeletedAccounts:
+    """Una cuenta borrada (anonimizada, 2 dic 2026) no sale en el autocompletado."""
+
+    @pytest.mark.asyncio
+    async def test_deleted_account_disappears_from_search(self, client: AsyncClient):
+        """
+        Given: Una cuenta que el administrador borra (queda «Jugador eliminado»)
+        When: Otro busca por su nombre de antes o por «Jugador eliminado»
+        Then: No sale en ninguna de las dos búsquedas
+        """
+        searcher = await create_authenticated_user(
+            client, "searcher-del@test.com", "P@ssw0rd123!", "Search", "Er"
+        )
+        target = await create_authenticated_user(
+            client, "target-del@test.com", "P@ssw0rd123!", "Objetivo", "Borrable"
+        )
+        admin = await create_admin_user(
+            client, "search-admin-del@test.com", "P@ssw0rd123!", "Admin", "Test"
+        )
+        client.cookies.clear()
+        client.cookies.update(admin["cookies"])
+        borrado = await client.delete(f"/api/v1/admin/users/{target['user']['id']}")
+        assert borrado.status_code == status.HTTP_204_NO_CONTENT, borrado.text
+        client.cookies.clear()
+
+        for busqueda in ("Borrable", "Jugador eliminado"):
+            encontrados = await search_players(client, searcher, busqueda)
+            assert all(user["user_id"] != target["user"]["id"] for user in encontrados), busqueda

@@ -176,6 +176,9 @@ class TestUserRepositoryInterface:
             async def lock_for_sessions(self, user_id: UserId):
                 pass
 
+            async def lock_for_pairing(self, user_ids):
+                return set()
+
             async def find_by_id_for_update(self, user_id: UserId):
                 # Mock implementation - returns None for test
                 pass
@@ -206,6 +209,9 @@ class TestUserRepositoryInterface:
                 pass
 
             async def delete_by_id(self, user_id: UserId) -> bool:
+                return False
+
+            async def lock_active(self, user_id: UserId) -> bool:
                 return False
 
             async def find_all(self, limit: int = 100, offset: int = 0):

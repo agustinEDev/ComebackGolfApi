@@ -183,13 +183,14 @@ class SQLAlchemyQuickMatchRepository(QuickMatchRepositoryInterface):
         result = await self._session.execute(stmt)
         return result.scalar() or 0
 
-    async def exists_created_by(self, creator_id: UserId) -> bool:
-        """True si el usuario ha creado alguna partida rapida."""
-        stmt = (
-            select(func.count()).select_from(QuickMatch).where(QuickMatch._creator_id == creator_id)
+    async def find_unfinished_with_user(self, user_id: UserId) -> list[QuickMatch]:
+        acabadas = [s for s in QuickMatchStatus if s.is_final()]
+        stmt = select(QuickMatch).where(
+            QuickMatch._status.not_in(acabadas),
+            or_(QuickMatch._creator_id == user_id, self._participant_filter(user_id)),
         )
         result = await self._session.execute(stmt)
-        return (result.scalar() or 0) > 0
+        return list(result.scalars().all())
 
     async def list_shared_by(
         self, user_id: UserId, other_id: UserId, status: QuickMatchStatus

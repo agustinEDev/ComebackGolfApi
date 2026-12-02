@@ -230,6 +230,17 @@ class EnrollmentRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def find_open_enrollments_in_unfinished_competitions(
+        self, user_id: UserId
+    ) -> list[tuple[CompetitionId, EnrollmentStatus]]:
+        """
+        Las inscripciones no finales del usuario (aprobada, pedida o invitada sin
+        responder) en competiciones sin terminar ni cancelar, con su estado (1 y 2 dic
+        2026, ADR-059). Mientras haya alguna, su cuenta no se puede borrar.
+        """
+        pass
+
+    @abstractmethod
     async def count_pending(self, competition_id: CompetitionId) -> int:
         """
         Cuenta el total de inscripciones pendientes (REQUESTED) en una competición.

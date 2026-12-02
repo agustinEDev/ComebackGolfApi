@@ -42,6 +42,9 @@ EXENTAS = {
     ("POST", "/api/v1/users/me/accept-terms"),
     ("GET", "/api/v1/users/me/devices"),
     ("DELETE", "/api/v1/users/me/devices/{device_id}"),
+    # Darse de baja sin aceptar antes unos Términos nuevos (decisión de Agustín, 1 dic 2026)
+    ("POST", "/api/v1/users/me/deletion-code"),
+    ("POST", "/api/v1/users/me/delete"),
 }
 
 # Cada exenta con una petición concreta que le corresponde
@@ -51,6 +54,8 @@ CONCRETAS = [
     ("POST", "/api/v1/users/me/accept-terms"),
     ("GET", "/api/v1/users/me/devices"),
     ("DELETE", f"/api/v1/users/me/devices/{DISPOSITIVO}"),
+    ("POST", "/api/v1/users/me/deletion-code"),
+    ("POST", "/api/v1/users/me/delete"),
 ]
 
 

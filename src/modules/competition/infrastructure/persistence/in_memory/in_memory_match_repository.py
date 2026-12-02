@@ -1,11 +1,13 @@
 """In-Memory Match Repository para testing."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.repositories.match_repository_interface import (
     MatchRepositoryInterface,
 )
+from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
@@ -15,8 +17,16 @@ from src.modules.user.domain.value_objects.user_id import UserId
 class InMemoryMatchRepository(MatchRepositoryInterface):
     """Implementacion en memoria del repositorio de partidos para testing."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        estado_por_ronda: Callable[[RoundId], CompetitionStatus | None] | None = None,
+        competicion_por_ronda: Callable[[RoundId], CompetitionId | None] | None = None,
+    ):
         self._matches: dict[MatchId, Match] = {}
+        # La competición de cada ronda y su estado, para el borrado de cuentas (ADR-059).
+        # Sin ellos (el repositorio suelto), ningún partido sabe de qué competición es
+        self._estado_por_ronda = estado_por_ronda
+        self._competicion_por_ronda = competicion_por_ronda
 
     async def add(self, match: Match) -> None:
         self._matches[match.id] = match
@@ -70,6 +80,23 @@ class InMemoryMatchRepository(MatchRepositoryInterface):
             for m in self._matches.values()
             if m.round_id in rondas and m.find_player(user_id) is not None
         ]
+
+    async def find_unfinished_competitions_with_player(
+        self, user_id: UserId
+    ) -> list[CompetitionId]:
+        if self._competicion_por_ronda is None or self._estado_por_ronda is None:
+            return []
+        acabadas = (CompetitionStatus.COMPLETED, CompetitionStatus.CANCELLED)
+        competiciones: dict[CompetitionId, None] = {}
+        for m in self._matches.values():
+            competicion = self._competicion_por_ronda(m.round_id)
+            if (
+                competicion is not None
+                and m.find_player(user_id) is not None
+                and self._estado_por_ronda(m.round_id) not in acabadas
+            ):
+                competiciones[competicion] = None
+        return list(competiciones)
 
     async def find_by_round_for_update(self, round_id: RoundId) -> list[Match]:
         # En memoria no hay nada que bloquear. Sin pasar por `find_by_round`:

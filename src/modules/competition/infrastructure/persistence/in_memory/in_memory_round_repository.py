@@ -16,6 +16,11 @@ class InMemoryRoundRepository(RoundRepositoryInterface):
     def __init__(self):
         self._rounds: dict[RoundId, Round] = {}
 
+    def competicion_de(self, round_id: RoundId) -> CompetitionId | None:
+        """La competición de una ronda guardada, o None (la lee el repo de partidos)."""
+        ronda = self._rounds.get(round_id)
+        return ronda.competition_id if ronda is not None else None
+
     async def add(self, round: Round) -> None:
         self._rounds[round.id] = round
 

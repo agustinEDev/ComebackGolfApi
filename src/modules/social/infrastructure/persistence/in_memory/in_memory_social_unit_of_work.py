@@ -6,6 +6,9 @@ from src.modules.social.domain.repositories.activity_event_repository_interface 
 from src.modules.social.domain.repositories.friendship_repository_interface import (
     FriendshipRepositoryInterface,
 )
+from src.modules.social.domain.repositories.player_report_repository_interface import (
+    PlayerReportRepositoryInterface,
+)
 from src.modules.social.domain.repositories.profile_photo_repository_interface import (
     ProfilePhotoRepositoryInterface,
 )
@@ -17,6 +20,9 @@ from src.modules.social.infrastructure.persistence.in_memory.in_memory_activity_
 )
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_friendship_repository import (
     InMemoryFriendshipRepository,
+)
+from src.modules.social.infrastructure.persistence.in_memory.in_memory_player_report_repository import (
+    InMemoryPlayerReportRepository,
 )
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_profile_photo_repository import (
     InMemoryProfilePhotoRepository,
@@ -30,6 +36,7 @@ class InMemorySocialUnitOfWork(SocialUnitOfWorkInterface):
         self._friendships = InMemoryFriendshipRepository()
         self._activity_events = InMemoryActivityEventRepository()
         self._profile_photos = InMemoryProfilePhotoRepository()
+        self._player_reports = InMemoryPlayerReportRepository()
         self.committed = False
 
     @property
@@ -43,6 +50,10 @@ class InMemorySocialUnitOfWork(SocialUnitOfWorkInterface):
     @property
     def profile_photos(self) -> ProfilePhotoRepositoryInterface:
         return self._profile_photos
+
+    @property
+    def player_reports(self) -> PlayerReportRepositoryInterface:
+        return self._player_reports
 
     async def __aenter__(self):
         self.committed = False

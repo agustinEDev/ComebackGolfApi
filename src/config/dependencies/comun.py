@@ -49,6 +49,9 @@ from src.modules.competition.domain.services.scoring_service import ScoringServi
 from src.modules.competition.infrastructure.persistence.sqlalchemy.competition_unit_of_work import (
     SQLAlchemyCompetitionUnitOfWork,
 )
+from src.modules.competition.infrastructure.persistence.sqlalchemy.datos_personales_de_competicion import (
+    SQLAlchemyDatosPersonalesDeCompeticion,
+)
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
@@ -113,15 +116,24 @@ from src.modules.social.infrastructure.adapters.player_differentials_adapter imp
 from src.modules.social.infrastructure.adapters.quick_match_activity_adapter import (
     QuickMatchActivityAdapter,
 )
+from src.modules.social.infrastructure.persistence.sqlalchemy.datos_personales_sociales import (
+    SQLAlchemyDatosPersonalesSociales,
+)
 from src.modules.social.infrastructure.persistence.sqlalchemy.social_unit_of_work import (
     SQLAlchemySocialUnitOfWork,
 )
+from src.modules.support.infrastructure.services.contact_mailer import ContactMailer
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.ports.datos_personales_port import (
+    IBorradorDeDatosPersonales,
+)
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.ports.image_processor_interface import IImageProcessor
+from src.modules.user.application.services.actividad_de_la_cuenta import ActividadDeLaCuenta
+from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.services.datos_del_acceso import CLAIM_DEL_DISPOSITIVO
 from src.modules.user.application.use_cases.get_current_user_use_case import (
     GetCurrentUserUseCase,
@@ -140,6 +152,9 @@ from src.modules.user.infrastructure.external.pillow_image_processor import (
 )
 from src.modules.user.infrastructure.external.rfeg_handicap_service import (
     RFEGHandicapService,
+)
+from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
+    SQLAlchemyDatosPersonalesDeUsuario,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
     SQLAlchemyUnitOfWork,
@@ -477,6 +492,15 @@ def get_eventos_de_amigos(
     return EventosDeAmigosAdapter(social_uow, user_uow)
 
 
+def get_buzon_de_la_app() -> ContactMailer:
+    """
+    El buzón de la app (CONTACT_EMAIL), en texto plano: el mismo adaptador que el
+    formulario de contacto. Lo usan los avisos del borrado de la propia cuenta y las
+    denuncias de jugadores (1 dic 2026); cada módulo lo recibe por su propio puerto.
+    """
+    return ContactMailer()
+
+
 def get_social_email_service() -> ISocialEmailService:
     """Proveedor del servicio de email para el modulo Social (amistades)."""
     return EmailService()
@@ -494,6 +518,31 @@ def get_quick_match_uow(
     3. Devuelve la instancia, cumpliendo con la interfaz `QuickMatchUnitOfWorkInterface`.
     """
     return SQLAlchemyQuickMatchUnitOfWork(session)
+
+
+def get_actividad_de_la_cuenta(
+    competition_uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+) -> ActividadDeLaCuenta:
+    """Lo que impide borrar una cuenta todavía: la regla de los dos borrados (ADR-059)."""
+    return ActividadDeLaCuenta(competition_uow, quick_match_uow)
+
+
+def get_anonimiza_la_cuenta(
+    actividad: ActividadDeLaCuenta = Depends(get_actividad_de_la_cuenta),
+    session: AsyncSession = Depends(get_db_session),
+) -> AnonimizaLaCuenta:
+    """
+    La regla común de los dos borrados (2 dic 2026): lo que retiene la cuenta y quienes
+    borran sus datos personales, uno por módulo, todos sobre la sesión de la petición y en
+    la transacción del borrado.
+    """
+    borradores: list[IBorradorDeDatosPersonales] = [
+        SQLAlchemyDatosPersonalesDeUsuario(session),
+        SQLAlchemyDatosPersonalesSociales(session),
+        SQLAlchemyDatosPersonalesDeCompeticion(session),
+    ]
+    return AnonimizaLaCuenta(actividad, borradores)
 
 
 def get_get_player_stats_use_case(

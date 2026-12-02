@@ -21,12 +21,14 @@ nada, y un fallo del log no cambia la respuesta.
   A12 sin IP ni navegador               -> «unknown»
 """
 
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 
 from src.modules.user.application.dto.admin_dto import AdminUpdateUserRequestDTO
+from src.modules.user.application.exceptions import AccountInActiveCompetitionError
+from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.use_cases.admin_delete_user_use_case import (
     AdminDeleteUserUseCase,
 )
@@ -35,7 +37,11 @@ from src.modules.user.application.use_cases.admin_update_user_use_case import (
 )
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import DuplicateEmailError, UserNotFoundError
-from src.modules.user.domain.exceptions import UserHasActivityException
+from src.modules.user.domain.value_objects.account_blocker import (
+    AccountBlocker,
+    BlockerRole,
+    BlockerType,
+)
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -195,39 +201,16 @@ async def test_a7_editing_an_account_that_does_not_exist_writes_nothing(uow):
     _sin_auditoria(auditoria)
 
 
-def _uow_falso(**repos):
-    """Un UoW de otro módulo, con sus repositorios simulados."""
-    falso = MagicMock()
-    falso.__aenter__ = AsyncMock(return_value=falso)
-    falso.__aexit__ = AsyncMock(return_value=False)
-    for nombre, repo in repos.items():
-        setattr(falso, nombre, repo)
-    return falso
-
-
-def _borrar(uow, auditoria, *, competiciones: int = 0):
-    """El caso de uso de borrar, con el log espiado y la actividad que se diga."""
-    competitions = AsyncMock()
-    competitions.count_by_creator = AsyncMock(return_value=competiciones)
-    hole_scores = AsyncMock()
-    hole_scores.exists_by_player = AsyncMock(return_value=False)
-    drafts = AsyncMock()
-    drafts.exists_by_captain = AsyncMock(return_value=False)
-    partidas = AsyncMock()
-    partidas.existe_con_jugador = AsyncMock(return_value=False)
-    quick_matches = AsyncMock()
-    quick_matches.exists_created_by = AsyncMock(return_value=False)
-    golf_courses = AsyncMock()
-    golf_courses.count_by_creator = AsyncMock(return_value=0)
-    return AdminDeleteUserUseCase(
-        uow,
-        _uow_falso(
-            competitions=competitions, hole_scores=hole_scores, drafts=drafts, partidas=partidas
-        ),
-        _uow_falso(quick_matches=quick_matches),
-        _uow_falso(golf_courses=golf_courses),
-        security_audit=auditoria,
+def _borrar(uow, auditoria, *, retenida: bool = False):
+    """El caso de uso de borrar, con el log espiado y lo que la retiene, si se dice."""
+    actividad = Mock()
+    bloqueos = (
+        [AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa", BlockerRole.ORGANIZER)]
+        if retenida
+        else []
     )
+    actividad.lo_que_la_retiene = AsyncMock(return_value=bloqueos)
+    return AdminDeleteUserUseCase(uow, AnonimizaLaCuenta(actividad, []), security_audit=auditoria)
 
 
 async def test_a8_deleting_an_account_is_audited(uow, cuenta):
@@ -252,14 +235,14 @@ async def test_a8_deleting_an_account_is_audited(uow, cuenta):
 
 async def test_a9_a_rejected_delete_writes_nothing(uow, cuenta):
     """
-    Given: Una cuenta que ha creado una competición
+    Given: Una cuenta que organiza una competición sin terminar
     When: El administrador intenta borrarla
     Then: Se rechaza y no queda nada en el log
     """
     auditoria = Mock()
 
-    with pytest.raises(UserHasActivityException):
-        await _borrar(uow, auditoria, competiciones=1).execute(
+    with pytest.raises(AccountInActiveCompetitionError):
+        await _borrar(uow, auditoria, retenida=True).execute(
             str(cuenta.id.value), actor_user_id=ADMIN, ip_address=IP, user_agent=NAVEGADOR
         )
 
@@ -295,7 +278,8 @@ async def test_a11_a_failing_log_does_not_undo_the_change(uow, cuenta):
 
     assert resultado.is_admin is True
     async with uow:
-        assert await uow.users.find_by_id(cuenta.id) is None
+        borrada = await uow.users.find_by_id(cuenta.id)
+    assert borrada is not None and borrada.is_anonymized
 
 
 async def test_a12_without_ip_or_browser_it_says_unknown(uow, cuenta):
@@ -314,23 +298,17 @@ async def test_a12_without_ip_or_browser_it_says_unknown(uow, cuenta):
     assert (datos["ip_address"], datos["user_agent"]) == ("unknown", "unknown")
 
 
-async def test_a13_a_double_delete_is_not_found_and_writes_nothing(uow, cuenta):
+async def test_a13_deleting_an_account_already_deleted_is_not_found_and_writes_nothing(uow, cuenta):
     """
-    Given: Una cuenta que otro administrador borra entre la comprobación y el borrado
-           (delete_by_id devuelve False)
-    When: El administrador la borra
+    Given: Una cuenta ya borrada (anonimizada), por otro administrador o por su dueño
+    When: El administrador la borra otra vez
     Then: UserNotFoundError (la ruta da 404) y nada en el log: no se borró nada
     """
     auditoria = Mock()
-
-    async def _ya_no_esta(_user_id):
-        return False
-
-    caso = _borrar(uow, auditoria)
-    uow.users.delete_by_id = _ya_no_esta
+    await _borrar(uow, Mock()).execute(str(cuenta.id.value), actor_user_id=ADMIN)
 
     with pytest.raises(UserNotFoundError):
-        await caso.execute(str(cuenta.id.value), actor_user_id=ADMIN, ip_address=IP)
+        await _borrar(uow, auditoria).execute(str(cuenta.id.value), actor_user_id=ADMIN)
 
     _sin_auditoria(auditoria)
 

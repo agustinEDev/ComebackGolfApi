@@ -62,6 +62,27 @@ class UserRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def lock_for_pairing(self, user_ids: Collection[UserId]) -> set[UserId]:
+        """
+        Bloqueo compartido (FOR KEY SHARE) de las filas de esas cuentas, hasta el final de
+        la transacción, y cuáles se pueden emparejar: las que existen, ACTIVAS y sin
+        anonimizar (1 y 2 dic 2026, ADR-059). Lo toma quien guarda un partido con ellas
+        (generar, reasignar): choca con el FOR UPDATE del borrado de una cuenta o de su
+        desactivación, así que uno espera al otro. Una desactivada por el administrador o
+        anonimizada no vuelve a emparejarse.
+        """
+
+    @abstractmethod
+    async def lock_active(self, user_id: UserId) -> bool:
+        """
+        Bloqueo compartido (FOR KEY SHARE) de la fila de la cuenta, hasta el final de la
+        transacción, y si se puede usar: existe, está activa y sin anonimizar (2 dic 2026,
+        ADR-059). Lo toma quien guarda una fila que la referencia (una inscripción, una
+        competición o una partida suya, una invitación a ella), en la misma sesión: choca
+        con el FOR UPDATE del borrado, así que nada se cuela tras anonimizarla.
+        """
+
+    @abstractmethod
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         """
         Busca un usuario por su ID con bloqueo de fila (SELECT ... FOR UPDATE).

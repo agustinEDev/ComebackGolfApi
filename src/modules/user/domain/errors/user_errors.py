@@ -158,3 +158,14 @@ class ImageProcessingBusyError(UserDomainError):
     """
 
     error_code = "IMAGES_BUSY"
+
+
+class AccountNoLongerActiveError(UserDomainError):
+    """
+    La cuenta de quien hace la petición ya no se puede usar: se desactivó o se borró
+    (anonimizada) a mitad de la petición (2 dic 2026, ADR-059). La API responde lo mismo
+    que a una sesión sin cuenta: 401 «Usuario no encontrado».
+    """
+
+    def __init__(self, message: str = "Usuario no encontrado"):
+        super().__init__(message)

@@ -39,6 +39,7 @@ from ...domain.events.security_events import (
     AccessDeniedEvent,
     AccountDeactivatedAuditEvent,
     AccountDeletedByAdminAuditEvent,
+    AccountDeletedByOwnerAuditEvent,
     AccountReactivatedAuditEvent,
     AccountUnlockedAuditEvent,
     AdminEmailChangeRequestedAuditEvent,
@@ -851,6 +852,27 @@ class SecurityLogger:
                 ip_address=ip_address,
                 user_agent=user_agent,
                 deleted_user_id=deleted_user_id,
+            )
+        )
+
+    def log_account_deleted_by_owner(
+        self,
+        user_id: str,
+        outcome: str,
+        ip_address: str = "unknown",
+        user_agent: str = "unknown",
+        devices_revoked: int = 0,
+        tokens_revoked: int = 0,
+    ) -> None:
+        """Helper rápido: el dueño borró (o dejó desactivada) su propia cuenta (1 dic 2026)."""
+        self.log_security_event(
+            AccountDeletedByOwnerAuditEvent(
+                user_id=user_id,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                outcome=outcome,
+                devices_revoked=devices_revoked,
+                tokens_revoked=tokens_revoked,
             )
         )
 

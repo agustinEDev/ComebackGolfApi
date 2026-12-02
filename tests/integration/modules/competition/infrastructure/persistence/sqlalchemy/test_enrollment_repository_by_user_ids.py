@@ -213,3 +213,78 @@ class TestNoHiddenLimit:
 
         assert len(await repo.find_by_user(jugador)) == 120
         assert len(await repo.find_by_user(jugador, limit=50, offset=100)) == 20
+
+
+class TestFindCompetitionsWithOpenEnrollment:
+    """
+    `find_open_enrollments_in_unfinished_competitions` (1 y 2 dic 2026, ADR-059): las
+    competiciones sin terminar ni cancelar en las que el jugador tiene una inscripción no
+    final (aprobada, pedida o invitada), con su estado. Mientras haya alguna, su cuenta no
+    se puede borrar.
+    """
+
+    @pytest.mark.parametrize(
+        ("estado_de_la_competicion", "cuenta"),
+        [
+            ("DRAFT", True),
+            ("ACTIVE", True),
+            ("CLOSED", True),
+            ("IN_PROGRESS", True),
+            ("COMPLETED", False),
+            ("CANCELLED", False),
+        ],
+    )
+    async def test_find_open_by_competition_status_counts_only_unfinished(
+        self, db_session, competition_id, estado_de_la_competicion, cuenta
+    ):
+        """
+        Given: una inscripción aprobada en una competición en cada estado
+        When: se pregunta por su jugador
+        Then: cuenta en las vivas; no en las terminadas ni canceladas
+        """
+        jugador = UserId.generate()
+        await _insert_user(db_session, jugador)
+        await _enroll(db_session, competition_id, jugador, use_real_name=True)
+        await db_session.execute(
+            text("UPDATE competitions SET status = :s WHERE id = :id"),
+            {"s": estado_de_la_competicion, "id": str(competition_id.value)},
+        )
+        await db_session.commit()
+
+        repo = SQLAlchemyEnrollmentRepository(db_session)
+
+        esperado = [(competition_id, EnrollmentStatus.APPROVED)] if cuenta else []
+        assert await repo.find_open_enrollments_in_unfinished_competitions(jugador) == esperado
+
+    @pytest.mark.parametrize(
+        ("estado", "cuenta"),
+        [
+            ("REQUESTED", True),
+            ("INVITED", True),
+            ("APPROVED", True),
+            ("WITHDRAWN", False),
+            ("REJECTED", False),
+            ("CANCELLED", False),
+        ],
+    )
+    async def test_find_open_by_enrollment_status_counts_only_non_final(
+        self, db_session, competition_id, estado, cuenta
+    ):
+        """
+        Given: una inscripción en cada estado, en una competición viva
+        When: se pregunta por su jugador
+        Then: la competición sale con una pedida, invitada o aprobada; no con una final
+        """
+        jugador = UserId.generate()
+        await _insert_user(db_session, jugador)
+        enrollment = await _enroll(db_session, competition_id, jugador, use_real_name=True)
+        await db_session.execute(
+            text("UPDATE enrollments SET status = :s WHERE id = :id"),
+            {"s": estado, "id": str(enrollment.id.value)},
+        )
+        await db_session.commit()
+
+        repo = SQLAlchemyEnrollmentRepository(db_session)
+
+        esperado = [(competition_id, EnrollmentStatus(estado))] if cuenta else []
+        assert await repo.find_open_enrollments_in_unfinished_competitions(jugador) == esperado

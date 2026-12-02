@@ -40,6 +40,8 @@ class AdminUserSummaryDTO(BaseModel):
     handicap: float | None = None
     is_admin: bool
     is_active: bool
+    # Borrada por su dueño o por un admin (2 dic 2026): «Jugador eliminado», sin vuelta atrás
+    is_anonymized: bool = False
     email_verified: bool
     # El correo que el admin (o el usuario) pidió, hasta que se confirme (BE #753)
     pending_email: str | None = None

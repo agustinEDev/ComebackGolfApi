@@ -225,6 +225,15 @@ class CompetitionRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def find_unfinished_run_by(self, user_id: UserId) -> list[Competition]:
+        """
+        Las competiciones sin terminar ni cancelar que el usuario creó, capitanea o
+        subcapitanea (2 dic 2026, ADR-059): mientras haya alguna, su cuenta no se puede
+        borrar. En cualquier orden.
+        """
+        pass
+
+    @abstractmethod
     async def count_by_creator(self, creator_id: UserId) -> int:
         """
         Cuenta el total de competiciones creadas por un usuario.

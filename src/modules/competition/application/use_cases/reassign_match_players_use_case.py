@@ -12,6 +12,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.jugadores_apartados import (
+    aparta_a_los_jugadores,
+)
 from src.modules.competition.application.services.jugadores_del_partido import (
     JugadoresDelPartido,
 )
@@ -77,10 +80,17 @@ class ReassignMatchPlayersUseCase:
         actividad: CompetitionActivityPublisherInterface | None = None,
     ):
         """
+        `user_repository` tiene que ir en la MISMA sesión (y transacción) que `uow`:
+        antes de guardar el partido nuevo bloquea las cuentas de sus jugadores (FOR KEY
+        SHARE, ADR-059), y en otra sesión ese bloqueo no serviría de nada frente al
+        borrado de una cuenta. La composition root los monta así.
+
         Recibe el reparto de golpes del partido y el sorteo de marcadores (BE #520),
         y los avisos de partido en Actividad (G); sin ellos, no se avisa.
         """
         self._uow = uow
+        # Las cuentas de los jugadores, para bloquearlas antes de guardar (ADR-059)
+        self._user_repo = user_repository
         self._actividad = AvisosDeActividad(actividad)
         self._scoring_service = scoring_service or ScoringService()
         self._jugadores = JugadoresDelPartido(
@@ -154,6 +164,8 @@ class ReassignMatchPlayersUseCase:
                     round_entity.match_format,
                 )
             )
+            # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
+            await aparta_a_los_jugadores(self._user_repo, team_a_players, team_b_players)
             await self._uow.matches.add(new_match)
             despues = de_los_partidos(
                 round_entity, await self._uow.matches.find_by_round(round_entity.id)

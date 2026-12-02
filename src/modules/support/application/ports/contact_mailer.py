@@ -12,7 +12,7 @@ class IContactMailer(ABC):
     """Manda un mensaje de contacto al buzón de la app."""
 
     @abstractmethod
-    async def send(self, subject: str, text: str, reply_to: str) -> bool:
+    async def send(self, subject: str, text: str, reply_to: str | None) -> bool:
         """
         Manda el mensaje, en texto plano.
 
