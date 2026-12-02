@@ -101,5 +101,34 @@ class Settings:
         "GOOGLE_REDIRECT_URI", "http://localhost:5173/auth/google/callback"
     )
 
+    # Iniciar sesión con Apple (ADR-060). Activado solo con todas; fuera de desarrollo,
+    # a medias o mal escritas no arranca (configuracion_de_apple.py)
+    APPLE_TEAM_ID: str = os.getenv("APPLE_TEAM_ID", "").strip()
+    APPLE_KEY_ID: str = os.getenv("APPLE_KEY_ID", "").strip()
+    # La .p8 (PEM); en Render llega con \n literales: se normaliza al usarla
+    APPLE_PRIVATE_KEY: str = os.getenv("APPLE_PRIVATE_KEY", "")
+    APPLE_SERVICES_ID: str = os.getenv("APPLE_SERVICES_ID", "").strip()
+    APPLE_BUNDLE_ID: str = os.getenv("APPLE_BUNDLE_ID", "").strip()
+    # Una por host de la API, separadas por comas: https://api.<sitio>/api/v1/auth/apple/callback
+    APPLE_REDIRECT_URI: str = os.getenv("APPLE_REDIRECT_URI", "")
+    # Base64 de 32 bytes (AES-256-GCM); varias separadas por comas para rotar, la nueva primero
+    APPLE_TOKEN_KEY: str = os.getenv("APPLE_TOKEN_KEY", "")
+
+    @property
+    def apple_habilitado(self) -> bool:
+        """Si «Iniciar sesión con Apple» está activado: solo con todas sus variables."""
+        return all(
+            (valor or "").strip()
+            for valor in (
+                self.APPLE_TEAM_ID,
+                self.APPLE_KEY_ID,
+                self.APPLE_PRIVATE_KEY,
+                self.APPLE_SERVICES_ID,
+                self.APPLE_BUNDLE_ID,
+                self.APPLE_REDIRECT_URI,
+                self.APPLE_TOKEN_KEY,
+            )
+        )
+
 
 settings = Settings()

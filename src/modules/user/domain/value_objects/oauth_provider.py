@@ -11,7 +11,9 @@ class OAuthProvider(StrEnum):
     """
     Proveedores OAuth soportados por el sistema.
 
-    Extensible para futuros proveedores (Apple, etc.).
+    Cada miembro necesita su evento de auditoría (security_audit_logger) y su aviso por
+    correo al vincularlo (cierra_lo_que_no_se_probo): los tests lo comprueban.
     """
 
     GOOGLE = "google"
+    APPLE = "apple"

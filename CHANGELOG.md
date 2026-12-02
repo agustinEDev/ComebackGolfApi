@@ -7,7 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Una migración (`e3a9c7b5d1f2`), aditiva: la release anterior no lee ni escribe lo nuevo.
+
+### Added
+
+- **La base de «Iniciar sesión con Apple» (ADR-060)**, aún sin rutas: `OAuthProvider.APPLE`;
+  el canje del código con appleid.apple.com (client secret ES256 firmado con la `.p8`, de una
+  hora como mucho) y la comprobación del `id_token` (claves de Apple guardadas 24 horas y
+  pedidas otra vez ante un `kid` desconocido, solo RS256, emisor, audiencia del client id,
+  caducidad con 60 s de margen y el nonce como SHA-256 del que guardó el front); la revocación
+  del refresh token; el cifrado AES-256-GCM (`APPLE_TOKEN_KEY`, con id de clave para rotarla)
+  y el ticket de vuelta de 5 minutos. En `user_oauth_accounts`, el refresh token cifrado, el
+  client id y si el correo es de reenvío; y la tabla `apple_revocations_pending` para reintentar
+  las revocaciones que fallen. Variables `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`,
+  `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` y `APPLE_TOKEN_KEY`: Apple se
+  activa solo con todas, y fuera de desarrollo la API no arranca con ellas a medias o mal
+  escritas.
+- **El aviso por correo de Apple vinculado o desvinculado**, como el de Google, y sus líneas
+  `APPLE LINKED` / `APPLE UNLINKED` en el log de seguridad. Un test exige ambas cosas a cada
+  proveedor.
+
 ### Changed
+
+- **El log de una cuenta sin verificar que se queda quien demuestra el correo** dice
+  `links_removed` en vez de `google_unlinked` (cuenta los vínculos de cualquier proveedor) y
+  `via` ya no vale «google» por defecto.
+- **El correo de contraseña cambiada** dice qué proveedores (Google, Apple) se le quitaron al
+  restablecerla, en vez de solo Google.
 
 - **Por dentro, el acceso con Google ya no depende de Google**, sin cambiar nada de lo que se
   ve: resolver la cuenta (vínculo, vínculo automático por el correo verificado, la toma de una

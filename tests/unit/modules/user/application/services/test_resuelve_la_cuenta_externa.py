@@ -181,8 +181,8 @@ async def test_resolve_with_unverified_account_email_claims_it(resolutor, uow, a
         user_id=str(existente.id.value),
         devices_revoked=0,
         tokens_revoked=0,
-        google_unlinked=1,
         via="otro",
+        links_removed=1,
         ip_address="203.0.113.7",
         user_agent="Safari",
     )

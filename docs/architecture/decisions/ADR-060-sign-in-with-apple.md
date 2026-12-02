@@ -1,0 +1,91 @@
+# ADR-060: Sign in with Apple
+
+**Status:** Accepted
+**Date:** December 2, 2026
+**Version:** Unreleased (API core; routes in the next PR)
+**Context:** Security - OWASP A02, A07 (ASVS 5.0 V10, V11)
+**Related:** ADR-055/056 (one address per site), ADR-058 (store app return address),
+ADR-059 (account deletion)
+
+---
+
+## Context
+
+The iOS app must offer «Sign in with Apple» next to Google (App Store guideline 4.8), and
+Apple requires the app to revoke the user's Apple token when the account is deleted. The
+OAuth sign-in was made provider-agnostic first (`IdentidadExterna`,
+`ResuelveLaCuentaExterna`, `EmiteLaSesion`).
+
+## Decision
+
+**Same rules as Google, Apple as a second `OAuthProvider`.** Link by provider and `sub`;
+without a link, only a *verified* email auto-links (claiming an unverified account like
+Google) or creates one. Owner decisions (2 Dec 2026): native sheet on iOS, auto-link by
+verified email, the Apple button above Google and the same size.
+
+**Flows.** Web, PWA and the Android app use the Services ID with `response_mode=form_post`:
+Apple POSTs to the API (`/api/v1/auth/apple/callback`, or `/apple/app-callback` for the
+Android app), which seals the code in a **return ticket** and answers 303 to the front of
+that site. The front posts the ticket and its raw nonce back. The iOS app uses the native
+sheet and posts the authorization code with the bundle id as client.
+
+**Exchange and checks** (`AppleSignInService`):
+
+- Client secret: a JWT ES256 signed with the `.p8` key (`kid` = key id, `iss` = team id,
+  `aud` = `https://appleid.apple.com`, `sub` = client id), valid one hour at most and
+  reused until 5 minutes before it expires.
+- `id_token`: Apple's JWKS, cached 24 hours, refetched once for an unknown `kid` (PyJWT,
+  30 s apart); **RS256 only**; issuer Apple; audience the client id of the exchange
+  (Services ID or bundle id); `exp`/`iat` with 60 s leeway; `nonce` == SHA-256 hex of the
+  raw nonce the front kept (constant-time compare). `email_verified` and
+  `is_private_email` count only as `true` or `"true"`. No email → `APPLE_EMAIL_MISSING`.
+- No body, code, token, email, name or `sub` goes to the log or to error messages.
+
+**What is stored.** `user_oauth_accounts` gains `refresh_token_cifrado`, `client_id` and
+`is_private_email` (nullable; Google rows keep NULL). The refresh token is the latest
+one, needed to revoke it on unlink and on account deletion (`POST /auth/revoke`, with the
+client id it was issued to). A failed revoke goes to `apple_revocations_pending` (encrypted
+token, client id, attempts, last error), retried later (owner decision); the table has no
+foreign key to `users`, so it outlives the deleted account. It is part of the user unit of
+work, so it can be enqueued in the same transaction that unlinks or deletes.
+
+**Encryption.** AES-256-GCM (`cryptography`) with `APPLE_TOKEN_KEY` (base64 of 32 bytes).
+Output `<key id>.<base64url(nonce‖ciphertext‖tag)>`; the key id is 8 hex of the key's
+SHA-256. Several comma-separated keys rotate: the first encrypts, all decrypt. The
+associated data is a per-use context plus the key id: a stored refresh token cannot be
+opened as a ticket, nor a ticket as a token. The **return ticket** is
+`{code, from_app, iat, name?}` under that cipher, valid 5 minutes (60 s for clock skew).
+
+**Configuration.** `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (PEM; literal `\n`
+normalised), `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` (one per API
+host, fixed path) and `APPLE_TOKEN_KEY`. Apple is on only with all seven. Outside
+development a partial or malformed set does not start (`configuracion_de_apple.py`, run
+by `arranque_seguro`), and the message names the variable, never its value.
+
+**Shared with Google.** Every `OAuthProvider` member must have its audit events
+(`APPLE LINKED` / `APPLE UNLINKED`) and its link-notice email; tests enforce both. The
+claim audit field `google_unlinked` is now `links_removed` and `via` has no Google
+default. The password-changed email lists the providers removed by a reset.
+
+## Security
+
+- The code never travels in clear through the front: only inside the ticket.
+- The nonce binds the `id_token` to the browser or app that started the sign-in.
+- The refresh token is never stored in clear; losing `APPLE_TOKEN_KEY` only loses the
+  ability to revoke, not access to accounts.
+
+## Alternatives Considered
+
+- **Front-only flow (`response_mode=fragment`)**: Apple requires `form_post` when name or
+  email are requested.
+- **Not storing the refresh token**: then deleting the account could not revoke it.
+- **Signing the ticket instead of encrypting it**: the code would be readable in the URL.
+- **A key id setting next to the key**: derived from the key, one variable less.
+
+## Consequences
+
+- One migration (`e3a9c7b5d1f2`), additive.
+- Apple portal set-up (App ID, Services ID with both API domains and both return paths,
+  key) and the email relay for `comebackgolf.com` senders must be done before release.
+- Routes, use cases, revoke on unlink/deletion and server-to-server notifications come in
+  the following PRs.

@@ -33,7 +33,7 @@ class LoCerrado(NamedTuple):
 
     @property
     def vinculos_quitados(self) -> int:
-        """Cuántos vínculos se quitaron (el `google_unlinked` del log, con solo Google)."""
+        """Cuántos vínculos se quitaron (el `links_removed` del log)."""
         return len(self.proveedores_quitados)
 
 
@@ -99,12 +99,27 @@ async def avisa_de_google(email_service: IEmailService, user: User, linked: bool
     )
 
 
+async def avisa_de_apple(email_service: IEmailService, user: User, linked: bool) -> None:
+    """
+    El aviso de Apple vinculado o desvinculado (BE #753, ADR-060), como el de Google:
+    tras la transacción y solo a un correo verificado. Si falla, la operación ya está hecha.
+    """
+    if not user.email_verified:
+        return
+    await manda_sin_romper(
+        "Apple account notice",
+        email_service.send_apple_account_notice(
+            to_email=str(user.email.value), user_name=user.first_name, linked=linked
+        ),
+    )
+
+
 async def avisa_del_vinculo(
     email_service: IEmailService, user: User, provider: OAuthProvider, linked: bool
 ) -> None:
     """
-    El aviso de un proveedor vinculado o desvinculado. Hoy solo Google tiene su correo:
-    el de cada proveedor nuevo llega con él (hasta entonces, solo queda en el log).
+    El aviso de un proveedor vinculado o desvinculado. Cada proveedor del enum tiene el
+    suyo (un test lo comprueba); uno sin aviso solo quedaría en el log.
     """
     aviso = _AVISOS_DEL_VINCULO.get(provider)
     if aviso is None:
@@ -115,5 +130,6 @@ async def avisa_del_vinculo(
 
 # El correo de cada proveedor al vincularlo o desvincularlo
 _AVISOS_DEL_VINCULO: dict[OAuthProvider, Callable[[IEmailService, User, bool], Awaitable[None]]] = {
-    OAuthProvider.GOOGLE: avisa_de_google
+    OAuthProvider.GOOGLE: avisa_de_google,
+    OAuthProvider.APPLE: avisa_de_apple,
 }

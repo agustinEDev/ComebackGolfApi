@@ -44,6 +44,8 @@ from ...domain.events.security_events import (
     AccountUnlockedAuditEvent,
     AdminEmailChangeRequestedAuditEvent,
     AdminRoleChangedAuditEvent,
+    AppleAccountLinkedAuditEvent,
+    AppleAccountUnlinkedAuditEvent,
     EmailChangedEvent,
     GoogleAccountLinkedAuditEvent,
     GoogleAccountUnlinkedAuditEvent,
@@ -745,8 +747,8 @@ class SecurityLogger:
         user_id: str,
         devices_revoked: int,
         tokens_revoked: int,
-        google_unlinked: int = 0,
-        via: str = "google",
+        via: str,
+        links_removed: int = 0,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
@@ -759,7 +761,7 @@ class SecurityLogger:
                 user_agent=user_agent,
                 devices_revoked=devices_revoked,
                 tokens_revoked=tokens_revoked,
-                google_unlinked=google_unlinked,
+                links_removed=links_removed,
             )
         )
 
@@ -787,6 +789,34 @@ class SecurityLogger:
         """Helper rápido: un Google desvinculado, desde el perfil o al restablecer."""
         self.log_security_event(
             GoogleAccountUnlinkedAuditEvent(
+                user_id=user_id, ip_address=ip_address, user_agent=user_agent, via=via
+            )
+        )
+
+    def log_apple_account_linked(
+        self,
+        user_id: str,
+        automatic: bool,
+        ip_address: str = "unknown",
+        user_agent: str = "unknown",
+    ) -> None:
+        """Helper rápido: un Apple vinculado a una cuenta (ADR-060)."""
+        self.log_security_event(
+            AppleAccountLinkedAuditEvent(
+                user_id=user_id, ip_address=ip_address, user_agent=user_agent, automatic=automatic
+            )
+        )
+
+    def log_apple_account_unlinked(
+        self,
+        user_id: str,
+        ip_address: str = "unknown",
+        user_agent: str = "unknown",
+        via: str = "profile",
+    ) -> None:
+        """Helper rápido: un Apple desvinculado, desde el perfil o al restablecer (ADR-060)."""
+        self.log_security_event(
+            AppleAccountUnlinkedAuditEvent(
                 user_id=user_id, ip_address=ip_address, user_agent=user_agent, via=via
             )
         )

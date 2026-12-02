@@ -205,7 +205,7 @@ class ResetPasswordUseCase:
                 user_id=str(user.id.value),
                 devices_revoked=cerrado.dispositivos,
                 tokens_revoked=cerrado.tokens,
-                google_unlinked=cerrado.vinculos_quitados,
+                links_removed=cerrado.vinculos_quitados,
                 via="password_reset",
                 ip_address=ip_address,
                 user_agent=user_agent,
@@ -251,9 +251,9 @@ class ResetPasswordUseCase:
     ) -> None:
         """
         El correo, ya guardado. Si se la quedó, el de cuenta asegurada, que ya dice cuál
-        es la contraseña (BE #753); si no, el de contraseña cambiada, que dice además si
-        se le quitó el Google: sin eso, el dueño descubría que su Google ya no entra al
-        intentarlo (Agustín, 8 nov 2026). Si el correo falla, el restablecimiento ya está
+        es la contraseña (BE #753); si no, el de contraseña cambiada, que dice además qué
+        proveedores (Google, Apple) se le quitaron: sin eso, el dueño descubría que ya no
+        entra con ellos al intentarlo (Agustín, 8 nov 2026). Si el correo falla, el restablecimiento ya está
         hecho: ni cambia la respuesta ni se pierde su línea en el log.
         """
         if cerrado is not None:
@@ -264,7 +264,7 @@ class ResetPasswordUseCase:
             self._email_service.send_password_changed_notification(
                 to_email=str(user.email.value),
                 user_name=user.get_full_name(),
-                google_unlinked=OAuthProvider.GOOGLE in quitados,
+                providers_unlinked=tuple(p.value.capitalize() for p in quitados),
             ),
         )
 

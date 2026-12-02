@@ -166,8 +166,8 @@ async def test_r3_the_claim_goes_to_the_security_log(monkeypatch):
             "user_id": str(cuenta.id.value),
             "devices_revoked": 1,
             "tokens_revoked": 1,
-            "google_unlinked": 1,
             "via": "password_reset",
+            "links_removed": 1,
             "ip_address": "203.0.113.7",
             "user_agent": "Navegador",
         }
@@ -292,7 +292,7 @@ async def test_r6c_a_failing_notice_keeps_the_reset():
 
 # Restablecer la contraseña de una cuenta VERIFICADA quita su Google y no quedaba en el
 # log de seguridad (Agustín, 8 nov 2026: corrige el G4 de la tabla). Sin verificar ya
-# queda en la toma, con su `google_unlinked`: ahí no se apunta otra vez
+# queda en la toma, con su `links_removed`: ahí no se apunta otra vez
 def _mira_desvinculos(monkeypatch) -> list:
     """Sustituye el log de Google desvinculado por una lista que lo apunta."""
     from src.shared.infrastructure.logging import security_logger as modulo
@@ -395,7 +395,9 @@ async def test_reset_verified_with_google_says_it_in_the_password_changed_email(
     await _restablece(caso, token)
 
     caso._email_service.send_password_changed_notification.assert_awaited_once_with(
-        to_email=str(cuenta.email.value), user_name=cuenta.get_full_name(), google_unlinked=True
+        to_email=str(cuenta.email.value),
+        user_name=cuenta.get_full_name(),
+        providers_unlinked=("Google",),
     )
     caso._email_service.send_google_account_notice.assert_not_awaited()
 
@@ -411,7 +413,7 @@ async def test_reset_verified_without_google_does_not_mention_google():
     await _restablece(caso, token)
 
     caso._email_service.send_password_changed_notification.assert_awaited_once_with(
-        to_email=str(cuenta.email.value), user_name=cuenta.get_full_name(), google_unlinked=False
+        to_email=str(cuenta.email.value), user_name=cuenta.get_full_name(), providers_unlinked=()
     )
     caso._email_service.send_google_account_notice.assert_not_awaited()
 

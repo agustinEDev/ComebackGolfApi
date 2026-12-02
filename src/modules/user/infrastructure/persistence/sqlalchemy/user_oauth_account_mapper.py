@@ -4,7 +4,18 @@ User OAuth Account Mapper - Infrastructure Layer
 Mapeo imperativo entre la entidad UserOAuthAccount y la tabla user_oauth_accounts.
 """
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Table, UniqueConstraint, inspect
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    inspect,
+)
 from sqlalchemy.exc import NoInspectionAvailable
 from sqlalchemy.types import TypeDecorator
 
@@ -61,6 +72,11 @@ user_oauth_accounts_table = Table(
     Column("provider_user_id", String(255), nullable=False),
     Column("provider_email", String(255), nullable=False),
     Column("created_at", DateTime, nullable=False),
+    # Apple (ADR-060): el refresh token cifrado, para revocarlo; con qué client id se
+    # canjeó; y si el correo es de reenvío. NULL en las de Google
+    Column("refresh_token_cifrado", Text, nullable=True),
+    Column("client_id", String(255), nullable=True),
+    Column("is_private_email", Boolean, nullable=True),
     # Unique constraint: una cuenta de proveedor solo puede vincularse una vez
     UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
     # Unique constraint: un usuario solo puede tener una cuenta por proveedor
@@ -88,5 +104,8 @@ def start_oauth_account_mappers():
                 "_provider_user_id": user_oauth_accounts_table.c.provider_user_id,
                 "_provider_email": user_oauth_accounts_table.c.provider_email,
                 "_created_at": user_oauth_accounts_table.c.created_at,
+                "_refresh_token_cifrado": user_oauth_accounts_table.c.refresh_token_cifrado,
+                "_client_id": user_oauth_accounts_table.c.client_id,
+                "_is_private_email": user_oauth_accounts_table.c.is_private_email,
             },
         )

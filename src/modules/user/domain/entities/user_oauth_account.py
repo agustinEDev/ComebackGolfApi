@@ -27,6 +27,11 @@ class UserOAuthAccount:
         provider_user_id: ID del usuario en el proveedor
         provider_email: Email del usuario en el proveedor
         created_at: Timestamp de vinculación
+        refresh_token_cifrado: El refresh token del proveedor, cifrado (Apple: para
+            revocarlo al desvincular o borrar la cuenta; ADR-060). Nunca en claro
+        client_id: El client id con el que se canjeó (Apple: el Services ID de la web o
+            el bundle id de la app); la revocación tiene que ir con el mismo
+        is_private_email: El correo es uno de reenvío del proveedor (Apple)
     """
 
     def __init__(
@@ -37,6 +42,9 @@ class UserOAuthAccount:
         provider_user_id: str,
         provider_email: str,
         created_at: datetime | None = None,
+        refresh_token_cifrado: str | None = None,
+        client_id: str | None = None,
+        is_private_email: bool = False,
     ):
         self._id = id or OAuthAccountId.generate()
         self._user_id = user_id
@@ -44,6 +52,9 @@ class UserOAuthAccount:
         self._provider_user_id = provider_user_id
         self._provider_email = provider_email
         self._created_at = created_at or ahora_utc_sin_zona()
+        self._refresh_token_cifrado = refresh_token_cifrado
+        self._client_id = client_id
+        self._is_private_email: bool | None = is_private_email
 
     # === Read-only Properties ===
 
@@ -71,6 +82,35 @@ class UserOAuthAccount:
     def created_at(self) -> datetime:
         return self._created_at
 
+    @property
+    def refresh_token_cifrado(self) -> str | None:
+        return self._refresh_token_cifrado
+
+    @property
+    def client_id(self) -> str | None:
+        return self._client_id
+
+    @property
+    def is_private_email(self) -> bool:
+        # NULL en las filas de antes de la columna (las de Google): no es de reenvío
+        return self._is_private_email is True
+
+    def actualiza_el_token(self, refresh_token_cifrado: str, client_id: str) -> None:
+        """
+        Sustituye el refresh token guardado (cifrado) por el de un canje nuevo.
+
+        Cada inicio de sesión con Apple da uno nuevo; el que se guarda es el último, el
+        que hay que revocar al desvincular o al borrar la cuenta. Va con su client id:
+        Apple solo revoca un token con el mismo con el que se emitió.
+
+        Raises:
+            ValueError: Si falta el token o el client id
+        """
+        if not refresh_token_cifrado or not client_id:
+            raise ValueError("Refresh token and client id are both required")
+        self._refresh_token_cifrado = refresh_token_cifrado
+        self._client_id = client_id
+
     @classmethod
     def create(
         cls,
@@ -78,6 +118,10 @@ class UserOAuthAccount:
         provider: OAuthProvider,
         provider_user_id: str,
         provider_email: str,
+        *,
+        refresh_token_cifrado: str | None = None,
+        client_id: str | None = None,
+        is_private_email: bool = False,
     ) -> "UserOAuthAccount":
         """
         Factory method para vincular una nueva cuenta OAuth.
@@ -87,6 +131,9 @@ class UserOAuthAccount:
             provider: Proveedor OAuth
             provider_user_id: ID del usuario en el proveedor
             provider_email: Email del usuario en el proveedor
+            refresh_token_cifrado: El refresh token del proveedor, ya cifrado (Apple)
+            client_id: El client id del canje (Apple)
+            is_private_email: Correo de reenvío del proveedor (Apple)
 
         Returns:
             UserOAuthAccount nueva
@@ -98,11 +145,15 @@ class UserOAuthAccount:
             provider_user_id=provider_user_id,
             provider_email=provider_email,
             created_at=ahora_utc_sin_zona(),
+            refresh_token_cifrado=refresh_token_cifrado,
+            client_id=client_id,
+            is_private_email=is_private_email,
         )
 
         return account
 
     def __str__(self) -> str:
+        # Sin el token cifrado: no va a un log ni a una traza
         return (
             f"UserOAuthAccount(id={self.id}, user_id={self.user_id}, "
             f"provider={self.provider}, provider_email={self.provider_email})"

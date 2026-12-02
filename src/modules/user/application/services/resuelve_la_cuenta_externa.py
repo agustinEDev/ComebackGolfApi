@@ -195,7 +195,7 @@ class ResuelveLaCuentaExterna:
                     user_id=str(user.id.value),
                     devices_revoked=cerrado.dispositivos,
                     tokens_revoked=cerrado.tokens,
-                    google_unlinked=cerrado.vinculos_quitados,
+                    links_removed=cerrado.vinculos_quitados,
                     via=identidad.provider.value,
                     ip_address=ip_address,
                     user_agent=user_agent,

@@ -114,6 +114,10 @@ class TestUserUnitOfWorkInterface:
             def terms_acceptances(self):
                 return AsyncMock(spec=TermsAcceptanceRepositoryInterface)
 
+            @property
+            def apple_revocations(self):
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -239,6 +243,10 @@ class TestUserUnitOfWorkContractCompliance:
             def terms_acceptances(self):
                 return AsyncMock(spec=TermsAcceptanceRepositoryInterface)
 
+            @property
+            def apple_revocations(self):
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -326,6 +334,10 @@ class TestUserUnitOfWorkContractCompliance:
             def terms_acceptances(self):
                 return AsyncMock(spec=TermsAcceptanceRepositoryInterface)
 
+            @property
+            def apple_revocations(self):
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -404,6 +416,10 @@ class TestUserUnitOfWorkIntegration:
             @property
             def terms_acceptances(self):
                 return AsyncMock(spec=TermsAcceptanceRepositoryInterface)
+
+            @property
+            def apple_revocations(self):
+                return MagicMock()
 
             async def __aenter__(self):
                 return self

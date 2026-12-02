@@ -294,12 +294,18 @@ class ISecurityAuditLogger(ABC):
         user_id: str,
         devices_revoked: int,
         tokens_revoked: int,
-        google_unlinked: int = 0,
-        via: str = "google",
+        via: str,
+        links_removed: int = 0,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
-        """Una cuenta sin verificar que se queda quien demuestra el correo."""
+        """Una cuenta sin verificar que se queda quien demuestra el correo.
+
+        Args:
+            via: El proveedor que verificó el correo («google», «apple») o
+                «password_reset»; sin valor por defecto, para no atribuírsela a Google
+            links_removed: Los vínculos con proveedores que se le quitaron
+        """
 
     @abstractmethod
     def log_oauth_account_linked(
@@ -310,7 +316,7 @@ class ISecurityAuditLogger(ABC):
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
-        """Un proveedor (Google...) vinculado: automático por el correo o desde el perfil."""
+        """Un proveedor (Google, Apple) vinculado: automático por el correo o desde el perfil."""
 
     @abstractmethod
     def log_oauth_account_unlinked(
