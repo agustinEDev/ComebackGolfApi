@@ -10,7 +10,7 @@ una release ha llegado realmente a produccion.
 
 import os
 
-APP_VERSION = "2.84.1"
+APP_VERSION = "2.85.0"
 
 
 def get_deployed_commit() -> str:
