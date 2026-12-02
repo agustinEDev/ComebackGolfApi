@@ -214,7 +214,8 @@ still in play (see the 409 below; nothing changes and no email is sent). Errors:
 
 The 409 body (same in `DELETE /admin/users/{user_id}`); `name` is the tournament's name or
 the quick match's date, `role` one of `enrolled`, `organizer`, `captain`, `vice_captain`,
-`paired` (tournaments) or `creator`, `player` (quick matches):
+`paired` (tournaments) or `creator`, `player` (quick matches). Each tournament appears once,
+with its highest role (organizer > captain > vice_captain > paired > enrolled):
 
 ```json
 {
@@ -273,6 +274,12 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 `blocking` (body above), or 404 if the account does not exist or is already anonymized. An
 anonymized account (`is_anonymized` in the list) cannot be reactivated or edited: 409
 `ACCOUNT_ANONYMIZED`.
+
+Creating a tournament or a quick match, requesting or accepting a place, inviting by id and
+adding a friend to a quick match lock the accounts involved first (ADR-059). If the caller's
+own account was deactivated or deleted mid-request they answer 401 (`detail` «Usuario no
+encontrado»), like a session without an account; another player's inactive account is that
+endpoint's usual 404 (`InviteeNotFound`, friend not found).
 
 ### Competitions
 

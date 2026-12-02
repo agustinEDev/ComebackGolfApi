@@ -23,11 +23,15 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   y bloqueos, su actividad publicada, las denuncias que hizo o recibió y las invitaciones que
   recibió. Lo jugado con los demás (golpes, partidos, inscripciones, torneos y partidas que
   creó, campos que pidió) se queda a su nombre anonimizado; las aceptaciones de los Términos
-  también, fechadas para la purga de los 3 años. Solo se rechaza mientras esté en algo que
+  también, fechadas para la purga de los 3 años. En los avisos del organizador («X se ha
+  apuntado», «X ha entrado y se han deshecho los equipos») su nombre pasa a «Jugador
+  eliminado». Una cuenta borrada no recibe correos de restablecer la contraseña ni de
+  verificación (la misma respuesta que un correo desconocido) ni se la puede invitar por su
+  id (404). Solo se rechaza mientras esté en algo que
   sigue en juego: inscrito (aprobado, pedido o invitado), organizador, capitán o subcapitán de
   un torneo sin terminar ni cancelar, o en una partida rápida sin terminar (409
   `ACCOUNT_IN_ACTIVE_COMPETITION`, con `blocking`: el id, el nombre o la fecha y el papel de
-  cada cosa). Responde `{"result": "deleted"}`, borra las cookies de sesión, avisa al usuario
+  cada cosa; un torneo sale una vez, con su papel más alto). Responde `{"result": "deleted"}`, borra las cookies de sesión, avisa al usuario
   por correo («Hemos eliminado tu cuenta») y al buzón de la app (el id y «anonimizada», sin su
   correo), y queda en el log de seguridad. Lo que la retiene se lee con la fila de la cuenta
   bloqueada. Un administrador no puede borrarse (403 `ADMIN_CANNOT_DELETE_OWN_ACCOUNT`).
@@ -66,6 +70,11 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   administrador desactivó ni la anonimizada, por ningún camino (a mano, al generar, al abrir
   los sobres o tras el draft). Los
   jugadores de un partido no tienen clave ajena: sin esto podía quedar uno que ya no existe.
+- **Lo que se guarda con una cuenta dentro la bloquea primero** (`FOR KEY SHARE`, solo si
+  está activa y sin anonimizar): crear un torneo o una partida rápida, pedir o aceptar una
+  plaza, invitar por id y añadir a un amigo a una partida. Así nada se cuela justo después de
+  borrarla. Si la cuenta de quien lo pide ya no está, 401 como una sesión sin cuenta; si es
+  la de otro jugador, el 404 de siempre de cada caso.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**
   (`texto_plano`, en el dominio compartido), sin cambiar lo que llega al buzón.
 

@@ -12,7 +12,8 @@ como las consultas de SQL.
 | B1   | inscripción final (rechazada, cancelada, retirada) en uno vivo    | nada                    |
 | B2   | organizador, capitán o subcapitán de uno vivo                     | su papel                |
 | B3   | creador o jugador de una partida rápida sin terminar              | quick_match / su papel  |
-| B4   | emparejado en un partido de uno vivo, sin inscripción viva        | competition / paired    |
+| B4   | emparejado en un partido de uno vivo                              | competition / paired    |
+| B5   | varios papeles en el mismo torneo                                 | uno, el más alto        |
 | T1   | leída en la transacción abierta                                   | no abre ni cierra UoW   |
 """
 
@@ -374,18 +375,43 @@ async def test_leer_lo_que_retiene_emparejado_sin_inscripcion_da_paired(competic
     assert roles == ([BlockerRole.PAIRED] if retiene else [])
 
 
-async def test_leer_lo_que_retiene_inscrito_y_emparejado_da_solo_enrolled():
+@pytest.mark.parametrize(
+    ("papeles", "queda"),
+    [
+        (("organizador", "inscrito"), BlockerRole.ORGANIZER),
+        (("organizador", "capitan", "inscrito", "emparejado"), BlockerRole.ORGANIZER),
+        (("capitan", "inscrito", "emparejado"), BlockerRole.CAPTAIN),
+        (("subcapitan", "inscrito"), BlockerRole.VICE_CAPTAIN),
+        (("capitan", "subcapitan"), BlockerRole.CAPTAIN),
+        (("inscrito", "emparejado"), BlockerRole.PAIRED),
+    ],
+)
+async def test_leer_lo_que_retiene_con_varios_papeles_da_uno_por_torneo_el_mas_alto(papeles, queda):
     """
-    Given: Inscrito (aprobado) y emparejado en el mismo torneo en curso
+    Given: Una cuenta con varios papeles en el mismo torneo vivo (el organizador está
+           además inscrito, como al crearlo; un capitán, inscrito y emparejado...)
     When: Se mira lo que la retiene
-    Then: Una sola entrada, «enrolled»: el emparejamiento no se repite
+    Then: Una sola entrada para ese torneo, con el papel más alto: organizer > captain >
+          vice_captain > paired > enrolled (CI del 2 dic 2026)
     """
     e = _Escenario()
-    competicion = await e.competicion("IN_PROGRESS")
-    await e.inscripcion(competicion, "APPROVED")
-    await e.partido(competicion)
+    competicion = await e.competicion("ACTIVE", creador=e.yo if "organizador" in papeles else None)
+    otro = UserId.generate()
+    if "capitan" in papeles:
+        competicion.name_captains(e.yo, otro, {e.yo, otro}, has_teams=False)
+    if "subcapitan" in papeles:
+        # Sin equipos repartidos no se nombra subcapitán: se pone en su Value Object
+        competicion._ryder_cup = replace(
+            competicion.require_ryder_cup(), team_b_vice_captain_id=e.yo
+        )
+    if "inscrito" in papeles:
+        await e.inscripcion(competicion, "APPROVED")
+    if "emparejado" in papeles:
+        await e.partido(competicion)
 
-    assert [b.role for b in await e.retiene()] == [BlockerRole.ENROLLED]
+    retiene = await e.retiene()
+
+    assert [(b.id, b.role) for b in retiene] == [(str(competicion.id.value), queda)]
 
 
 # --- T1 ---------------------------------------------------------------------------------

@@ -12,6 +12,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickStartGuestDTO,
 )
 from src.modules.quick_match.application.exceptions import (
+    FriendUserNotFoundError,
     InvalidParticipantError,
     QuickMatchIdTakenError,
 )
@@ -34,6 +35,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -140,6 +142,13 @@ class CreateAndStartQuickMatchUseCase:
 
         try:
             async with self._uow:
+                # Las cuentas, activas y bloqueadas hasta guardar (ADR-059): un amigo
+                # desactivado o borrado es como uno que no existe
+                await bloquea_la_cuenta_activa(self._user_uow.users, creator_id)
+                for friend_id in friend_ids:
+                    await bloquea_la_cuenta_activa(
+                        self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
+                    )
                 await self._uow.quick_matches.add(quick_match)
         except Exception:
             # Dos reintentos que se cruzan: los dos vieron que no existía y la

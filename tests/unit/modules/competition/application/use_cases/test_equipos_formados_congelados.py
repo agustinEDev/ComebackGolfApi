@@ -98,6 +98,7 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_wor
 )
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.gender import Gender
+from tests.unit.modules.competition.application.use_cases.helpers import con_cuenta
 from tests.unit.modules.competition.application.use_cases.test_deshacer_equipos import (
     _jugador,
     _montar,
@@ -107,6 +108,10 @@ pytestmark = pytest.mark.asyncio
 
 
 class _Usuarios:
+    async def lock_active(self, user_id):
+        """Activas: apuntarse bloquea la cuenta (ADR-059)."""
+        return True
+
     async def find_by_id(self, user_id):
         return SimpleNamespace(id=user_id, gender=Gender.MALE, handicap=None, email=None)
 
@@ -436,6 +441,7 @@ class TestIInvitar:
         uow, comp_id, *_ = await _reabierta()
         usuarios, invitado = await self._usuarios()
 
+        await con_cuenta(usuarios, await _organizador(uow, comp_id))
         invitacion = await SendInvitationByUserIdUseCase(uow, usuarios).execute(
             SendInvitationByUserIdRequestDTO(
                 competition_id=comp_id.value,
@@ -453,6 +459,7 @@ class TestIInvitar:
         usuarios, invitado = await self._usuarios()
         antes = await self._pendientes(uow, comp_id)
 
+        await con_cuenta(usuarios, await _organizador(uow, comp_id))
         with pytest.raises(TeamsFormedError):
             await SendInvitationByUserIdUseCase(uow, usuarios).execute(
                 SendInvitationByUserIdRequestDTO(
@@ -489,6 +496,7 @@ class TestIInvitar:
             await TeamAssignmentWriter.deshacer(uow, competicion)
             await uow.commit()
 
+        await con_cuenta(usuarios, await _organizador(uow, comp_id))
         invitacion = await SendInvitationByUserIdUseCase(uow, usuarios).execute(
             SendInvitationByUserIdRequestDTO(
                 competition_id=comp_id.value,

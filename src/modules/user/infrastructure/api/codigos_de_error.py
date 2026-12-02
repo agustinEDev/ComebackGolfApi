@@ -11,6 +11,7 @@ from fastapi import status
 
 from src.modules.user.domain.errors.handicap_errors import HandicapNotFoundError
 from src.modules.user.domain.errors.user_errors import (
+    AccountNoLongerActiveError,
     AliasAlreadyTakenError,
     AvatarUploadNotFoundError,
     AvatarUploadTooLargeError,
@@ -23,6 +24,8 @@ from src.modules.user.domain.errors.user_errors import (
 CODIGOS: dict[type[Exception], int] = {
     # 400: la petición no tiene sentido para el estado o las reglas del juego
     InvalidAvatarImageError: status.HTTP_400_BAD_REQUEST,
+    # 401: la cuenta de la sesión se desactivó o se borró a mitad (como sin cuenta)
+    AccountNoLongerActiveError: status.HTTP_401_UNAUTHORIZED,
     # 404: no existe (o no se le deja ver)
     AvatarUploadNotFoundError: status.HTTP_404_NOT_FOUND,
     HandicapNotFoundError: status.HTTP_404_NOT_FOUND,

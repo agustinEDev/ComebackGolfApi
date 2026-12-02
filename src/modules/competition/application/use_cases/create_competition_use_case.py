@@ -32,6 +32,7 @@ from src.modules.competition.domain.value_objects.competition_name import (
 from src.modules.competition.domain.value_objects.date_range import DateRange
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.domain.value_objects.team_assignment import TeamAssignment
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -94,6 +95,10 @@ class CreateCompetitionUseCase:
             ValueError: Si los Value Objects no son válidos
         """
         async with self._uow:
+            # 0. Su cuenta, activa y bloqueada hasta guardar: un borrado a la vez espera,
+            #    o ya ganó y aquí no se crea nada a su nombre (ADR-059)
+            await bloquea_la_cuenta_activa(self._user_repo, creator_id)
+
             # 1. Business logic guard: Validar límite de competiciones por creador
             existing_count = await self._uow.competitions.count_by_creator(creator_id)
             CompetitionPolicy.can_create_competition(creator_id, existing_count)

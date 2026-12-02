@@ -88,6 +88,10 @@ DENTRO_DE_UN_MES = ahora_utc_sin_zona().date() + timedelta(days=30)
 class _Usuarios:
     """Todos con género, hándicap y su correo, verificado salvo los que se digan (F-07)."""
 
+    async def lock_active(self, user_id):
+        """Activas: apuntarse bloquea la cuenta (ADR-059)."""
+        return True
+
     sin_verificar: ClassVar[set] = set()
 
     async def find_by_id(self, user_id):

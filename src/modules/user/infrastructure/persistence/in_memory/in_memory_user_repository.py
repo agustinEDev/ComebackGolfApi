@@ -39,6 +39,9 @@ class InMemoryUserRepository(UserRepositoryInterface):
             and not user.is_anonymized
         }
 
+    async def lock_active(self, user_id: UserId) -> bool:
+        return user_id in await self.lock_for_pairing([user_id])
+
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         # En memoria no hay concurrencia real de transacciones que bloquear.
         return self._users.get(user_id)

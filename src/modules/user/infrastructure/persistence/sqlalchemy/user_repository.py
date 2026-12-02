@@ -70,6 +70,10 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         )
         return {UserId(str(fila)) for fila in resultado.scalars()}
 
+    async def lock_active(self, user_id: UserId) -> bool:
+        """SELECT … FOR KEY SHARE de su fila, si está activa y sin anonimizar (ver la interfaz)."""
+        return user_id in await self.lock_for_pairing([user_id])
+
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         """
         Busca un usuario por su ID con bloqueo de fila (SELECT ... FOR UPDATE).

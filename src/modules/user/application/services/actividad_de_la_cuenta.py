@@ -35,6 +35,16 @@ class QuickMatchPurge(Protocol):
     async def execute(self, gone_player_id: str) -> int: ...
 
 
+# El papel que se dice cuando tiene varios en el mismo torneo: el primero de la lista
+PRIORIDAD_DE_LOS_PAPELES = (
+    BlockerRole.ORGANIZER,
+    BlockerRole.CAPTAIN,
+    BlockerRole.VICE_CAPTAIN,
+    BlockerRole.PAIRED,
+    BlockerRole.ENROLLED,
+)
+
+
 class ActividadDeLaCuenta:
     """
     Lo que impide borrar una cuenta: lo que sigue en juego con ella dentro.
@@ -43,6 +53,8 @@ class ActividadDeLaCuenta:
     - Una inscripción que no es final: aprobada, pedida o con la invitación sin responder.
     - Lo creó, o es capitán o subcapitán de un equipo.
     - Sale en un partido (cubierto por la inscripción en la práctica; por si acaso).
+
+    Un torneo sale una vez, con el papel más alto que tenga en él.
 
     En una partida rápida sin terminar ni cancelar: la creó o juega en ella con su cuenta.
     """
@@ -81,9 +93,7 @@ class ActividadDeLaCuenta:
         for competition_id in await uow.enrollments.find_competitions_with_open_enrollment(user_id):
             papeles.setdefault(competition_id, []).append(BlockerRole.ENROLLED)
         for competition_id in await uow.matches.find_unfinished_competitions_with_player(user_id):
-            de_esta = papeles.setdefault(competition_id, [])
-            if BlockerRole.ENROLLED not in de_esta:
-                de_esta.append(BlockerRole.PAIRED)
+            papeles.setdefault(competition_id, []).append(BlockerRole.PAIRED)
 
         faltan = [cid for cid in papeles if cid not in competiciones]
         for competicion in await uow.competitions.find_by_ids(faltan):
@@ -94,10 +104,11 @@ class ActividadDeLaCuenta:
                 type=BlockerType.COMPETITION,
                 id=str(competition_id.value),
                 name=_nombre(competiciones.get(competition_id)),
-                role=papel,
+                # Una entrada por torneo, con su papel más alto (el organizador también
+                # está inscrito al crearlo: CI del 2 dic 2026)
+                role=min(de_esta, key=PRIORIDAD_DE_LOS_PAPELES.index),
             )
             for competition_id, de_esta in papeles.items()
-            for papel in de_esta
         ]
 
     async def _de_partidas_rapidas(self, user_id: UserId) -> list[AccountBlocker]:

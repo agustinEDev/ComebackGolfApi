@@ -115,8 +115,9 @@ class RequestPasswordResetUseCase:
         email_vo = Email(request.email)
         user = await self._uow.users.find_by_email(email_vo)
 
-        # CASO 1: Email NO existe en el sistema
-        if not user:
+        # CASO 1: Email NO existe en el sistema, o es el de una cuenta borrada
+        # (anonimizada): su correo de ahora se deduce de su id (2 dic 2026)
+        if not user or user.is_anonymized:
             # Security Logging: Solicitud fallida (email no existe)
             registra_sin_romper(
                 "Request password reset",

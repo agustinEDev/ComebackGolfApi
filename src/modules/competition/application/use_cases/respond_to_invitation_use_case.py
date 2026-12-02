@@ -63,6 +63,7 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -312,6 +313,8 @@ class RespondToInvitationUseCase:
         # Pasado el plazo, aunque siga abierta, no se entra (C2). Rechazar, sí
         await exigir_el_plazo(self._plazo, competition)
 
+        # Su cuenta, activa y bloqueada hasta guardar la plaza (ADR-059)
+        await bloquea_la_cuenta_activa(self._user_uow.users, current_user_id)
         # Sin género no se sabe desde qué barras juega (#710). Antes de aceptar:
         # la invitación se queda pendiente para cuando lo rellene
         await exigir_genero(self._user_uow.users, current_user_id, es_quien_se_apunta=True)

@@ -111,7 +111,9 @@ async def test_borrar_sin_nada_en_juego_la_anonimiza_y_quita_las_cookies(
     """
     datos = await _con_sesion(client, "borra_a1@example.com")
     user_id = datos["user"]["id"]
-    otro = await create_authenticated_user(client, "borra_a1_otro@example.com", CLAVE, "Luis", "X")
+    otro = await create_authenticated_user(
+        client, "borra_a1_otro@example.com", CLAVE, "Luis", "Otro"
+    )
     set_auth_cookies(client, datos["cookies"])
     await _sql(
         "insert into friendships (id, requester_id, addressee_id, status, created_at, updated_at)"

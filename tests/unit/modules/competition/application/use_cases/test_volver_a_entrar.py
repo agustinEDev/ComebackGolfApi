@@ -69,6 +69,10 @@ CERRADAS = [EnrollmentStatus.REJECTED, EnrollmentStatus.CANCELLED, EnrollmentSta
 
 
 class _Usuarios:
+    async def lock_active(self, user_id):
+        """Activas: apuntarse bloquea la cuenta (ADR-059)."""
+        return True
+
     async def find_by_id(self, user_id):
         return SimpleNamespace(id=user_id, gender=Gender.MALE, email=None)
 

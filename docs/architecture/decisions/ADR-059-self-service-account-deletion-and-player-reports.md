@@ -33,18 +33,26 @@ CASCADE` and would wipe other players' history, and hole scores and tee groups b
   notices, player reports made or received, profile photos (social); invitations received,
   by id or by email (competition). They run before the row is anonymized (the email is
   still there). Terms acceptances stay, stamped `user_deleted_at` for the 3-year purge.
+  Other users' notices that store the name (`player_name` next to `player_id`) are kept
+  with «Jugador eliminado»; every other payload holds ids, resolved when read.
 - Everything played stays under the anonymous account: hole scores, enrollments, matches,
   drafts, tee groups, envelopes, competitions and quick matches created, courses requested.
 - It is refused only while the account is in something still in play: an enrollment that
   is not final (approved, requested, invited) or the organizer, captain or vice-captain
   role in a competition not `COMPLETED`/`CANCELLED`; a match of such a competition; a quick
   match not `COMPLETED`/`CANCELLED` it created or plays. 409
-  `ACCOUNT_IN_ACTIVE_COMPETITION` with `blocking: [{type, id, name, role}]` (tournament
-  name or quick match date, never other players' names). No email on refusal.
+  `ACCOUNT_IN_ACTIVE_COMPETITION` with `blocking: [{type, id, name, role}]`, one per
+  tournament with its highest role (organizer > captain > vice_captain > paired >
+  enrolled), never other players' names. No email on refusal.
 - The rule is read **with the user's row locked** (`FOR UPDATE`), in the transaction that
   anonymizes. An anonymized account is 404 for a second delete and 409 `ACCOUNT_ANONYMIZED`
-  for reactivation or admin edits; search, autocomplete and profiles already hide inactive
-  accounts.
+  for reactivation or admin edits; search, profiles, password reset and verification
+  resend treat it as unknown, and inviting it by id is 404.
+- Inserts that point at an account (create a competition or quick match, request or
+  accept a place, invite by id, add a friend to a quick match) take `FOR KEY SHARE` on it
+  in their transaction (`lock_active`: active and not anonymized), so nothing lands after
+  the anonymization commits. The acting user's gone account is 401, like a session
+  without one; another player's is that use case's own 404.
 - Response 200 `{"result": "deleted"}`; session cookies cleared. The user gets «Hemos
   eliminado tu cuenta» (results kept as «Jugador eliminado»); the mailbox gets the id and
   «anonimizada», with no reply-to. Emails go after the commit; if they fail, it stands.
@@ -52,12 +60,10 @@ CASCADE` and would wipe other players' history, and hole scores and tee groups b
 ### Pairing only active accounts
 
 Match players are JSONB without a foreign key. Generating or reassigning matches takes `FOR
-KEY SHARE` on the players' rows through the user repository on the same session
-(`lock_for_pairing`) and accepts only accounts that exist, are active and not anonymized;
-any other id is 409 `PLAYER_NO_LONGER_AVAILABLE` (fixed text, ids logged), on every path
-(manual, automatic, envelopes, after the draft: the session records that block reason).
-Deleting waits for a pairing in progress and vice versa. An admin-deactivated player in a
-frozen team therefore blocks regenerating that round until the organizer replaces them.
+KEY SHARE` on the players' rows on the same session (`lock_for_pairing`): only active, not
+anonymized accounts; any other is 409 `PLAYER_NO_LONGER_AVAILABLE` (fixed text, ids logged)
+on every path (manual, automatic, envelopes, after the draft). An admin-deactivated player
+in a frozen team blocks regenerating that round until the organizer replaces them.
 
 ### Confirmation
 
@@ -84,11 +90,10 @@ frozen team therefore blocks regenerating that round until the organizer replace
 - **Deactivate and suppress by hand** (first version of this ADR): leaves personal data for
   a month and a manual task; anonymizing does it at once.
 - **Always delete, cascading everything**: would erase other players' competitions.
-- **The code as SHA-256 like email links**: links carry 256 bits; 6 digits do not.
+- **The code as SHA-256 like email links**: 6 digits, unlike links, are reversed at once.
 
 ## Consequences
 
-- Two migrations: `c4d8e2f6a1b3` (four columns on `users`: the deletion code and
-  `anonymized_at`) and `d9f3b7a5c2e1` (`player_reports`).
-- Anonymized accounts keep a row forever; they are told apart by `anonymized_at`.
-- Reports have no admin screen yet: mailbox and table only.
+- Migrations `c4d8e2f6a1b3` (the deletion code and `anonymized_at` on `users`) and
+  `d9f3b7a5c2e1` (`player_reports`). Anonymized rows stay forever, told apart by
+  `anonymized_at`. Reports have no admin screen yet: mailbox and table only.

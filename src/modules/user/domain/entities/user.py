@@ -63,6 +63,7 @@ MAX_DELETION_CODE_ATTEMPTS = 5
 # (`.example` es un dominio reservado, RFC 2606; `.invalid` no pasa la validación)
 NOMBRE_ANONIMO = "Jugador"
 APELLIDO_ANONIMO = "eliminado"
+NOMBRE_VISIBLE_ANONIMO = f"{NOMBRE_ANONIMO} {APELLIDO_ANONIMO}"
 DOMINIO_ANONIMO = "deleted.example"
 
 

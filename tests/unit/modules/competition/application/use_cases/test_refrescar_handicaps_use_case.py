@@ -176,6 +176,10 @@ AHORA = datetime(2030, 10, 10, 18, 0, tzinfo=UTC)
 class _Usuarios:
     """Los jugadores, con lo que mira el refresco: país, nombre, correo y hándicap."""
 
+    async def lock_active(self, user_id):
+        """Activas: apuntarse bloquea la cuenta (ADR-059)."""
+        return True
+
     def __init__(self):
         self.por_id: dict[UserId, MagicMock] = {}
         self.save = AsyncMock()

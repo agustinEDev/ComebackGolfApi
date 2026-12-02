@@ -9,6 +9,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchResponseDTO,
 )
 from src.modules.quick_match.application.exceptions import (
+    FriendUserNotFoundError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
 )
@@ -27,6 +28,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -71,6 +73,11 @@ class AddFriendToQuickMatchUseCase:
         )
 
         async with self._uow:
+            # Las dos cuentas, activas y bloqueadas hasta guardar (ADR-059)
+            await bloquea_la_cuenta_activa(self._user_uow.users, requester_id)
+            await bloquea_la_cuenta_activa(
+                self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
+            )
             quick_match = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)
             )

@@ -18,14 +18,14 @@ class BlockerType(StrEnum):
 
 
 class BlockerRole(StrEnum):
-    """Su papel en ello."""
+    """Su papel en ello (con varios en un torneo, se dice el más alto)."""
 
     # En un torneo sin terminar ni cancelar
     ENROLLED = "enrolled"  # inscrito, o con la inscripción pedida o la invitación sin responder
     ORGANIZER = "organizer"  # lo creó
     CAPTAIN = "captain"
     VICE_CAPTAIN = "vice_captain"
-    PAIRED = "paired"  # en un partido, sin inscripción viva (no debería pasar)
+    PAIRED = "paired"  # en un partido
     # En una partida rápida sin terminar ni cancelar
     CREATOR = "creator"
     PLAYER = "player"

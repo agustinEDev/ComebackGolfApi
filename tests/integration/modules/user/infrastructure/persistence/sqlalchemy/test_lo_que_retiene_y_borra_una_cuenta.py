@@ -7,6 +7,7 @@ Las consultas y los borrados del borrado de una cuenta, en Postgres (2 dic 2026,
   la prueba de la ruta).
 """
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -189,3 +190,50 @@ async def test_borrar_lo_de_competicion_quita_sus_invitaciones_por_id_o_por_corr
     assert borradas == {"invitations": 2}
     quedan = await db_session.execute(text("SELECT invitee_email FROM invitations"))
     assert quedan.scalars().all() == ["otra@example.com"]
+
+
+async def test_borrar_lo_social_renombra_al_jugador_en_los_avisos_del_organizador(
+    db_session,
+    jugadores,  # noqa: F811
+):
+    """
+    Given: El aviso «Ana se ha apuntado» del organizador, con el id y el nombre de Ana en
+           el payload, y otro aviso suyo de otra jugadora
+    When: Se borran los datos sociales de Ana
+    Then: El aviso del organizador se queda, con «Jugador eliminado» y el resto del payload
+          igual; el de la otra jugadora no cambia
+    """
+    organizador, ana, eva = jugadores[0], jugadores[1], jugadores[2]
+    for jugadora, nombre in ((ana, "Ana Ruiz"), (eva, "Eva Gil")):
+        await db_session.execute(
+            text(
+                "INSERT INTO activity_events (id, user_id, type, occurred_at, payload, "
+                "source_match_id) VALUES (:i, :u, 'PLAYER_JOINED', now(), "
+                "CAST(:p AS JSONB), :s)"
+            ),
+            {
+                "i": str(uuid4()),
+                "u": str(organizador.value),
+                "p": json.dumps(
+                    {"player_id": str(jugadora.value), "player_name": nombre, "waiting": False}
+                ),
+                "s": str(uuid4()),
+            },
+        )
+    await db_session.commit()
+
+    borradas = await SQLAlchemyDatosPersonalesSociales(db_session).borra_los_de(ana)
+    await db_session.commit()
+
+    assert borradas["activity_events_renamed"] == 1
+    filas = await db_session.execute(
+        text("SELECT payload FROM activity_events WHERE user_id = :u"),
+        {"u": str(organizador.value)},
+    )
+    payloads = {p["player_id"]: p for p in filas.scalars().all()}
+    assert payloads[str(ana.value)] == {
+        "player_id": str(ana.value),
+        "player_name": "Jugador eliminado",
+        "waiting": False,
+    }
+    assert payloads[str(eva.value)]["player_name"] == "Eva Gil"
