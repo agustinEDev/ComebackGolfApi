@@ -19,6 +19,11 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.ryder_cup_setup import CaptainOnWrongTeamError
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -37,7 +42,7 @@ class NameViceCaptainUseCase:
     equipo, no el propio capitán— son de la entidad.
     """
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
+    def __init__(self, uow: CompetitionUnitOfWorkInterface, usuarios: UserRepositoryInterface):
         """
         Constructor.
 
@@ -45,6 +50,8 @@ class NameViceCaptainUseCase:
             uow: Unit of Work para gestionar transacciones
         """
         self._uow = uow
+        # Para bloquear la cuenta del elegido (activa) hasta guardar (ADR-059)
+        self._usuarios = usuarios
 
     async def execute(
         self, request: NameViceCaptainRequestDTO, user_id: UserId, is_admin: bool = False
@@ -83,6 +90,14 @@ class NameViceCaptainUseCase:
 
             jugadores, hay_reparto = await TeamRoster.de_un_equipo(
                 self._uow, competition_id, request.team
+            )
+            # Su cuenta, activa y bloqueada hasta guardar (ADR-059): una desactivada
+            # no se elige, como una que no es de ese equipo
+            await bloquea_la_cuenta_activa(
+                self._usuarios,
+                UserId(request.player_id),
+                si_no=CaptainOnWrongTeamError,
+                mensaje=f"Tiene que ser un jugador del equipo {request.team}",
             )
             competition.name_vice_captain(
                 request.team,

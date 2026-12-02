@@ -157,7 +157,7 @@ async def test_nombrar_capitanes_no_rechaza_las_solicitudes_pendientes():
         await create_approved_enrollment(uow, comp_id.value, jugador)
     solicitud = await _solicitud(uow, comp_id)
 
-    await NameCaptainsUseCase(uow).execute(
+    await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
         NameCaptainsRequestDTO(
             competition_id=comp_id.value, team_a_captain_id=ana.value, team_b_captain_id=bea.value
         ),

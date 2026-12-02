@@ -20,7 +20,7 @@ from src.shared.domain.value_objects.gender import Gender
 from ..errors.user_errors import InvalidAvatarPresetError
 from ..value_objects import terms_of_service
 from ..value_objects.avatar_source import AvatarSource
-from ..value_objects.email import Email
+from ..value_objects.email import Email, InvalidEmailError
 from ..value_objects.handicap import Handicap
 from ..value_objects.password import Password
 from ..value_objects.token_hash import hash_del_enlace
@@ -70,6 +70,22 @@ DOMINIO_ANONIMO = "deleted.example"
 def correo_anonimo(user_id: UserId) -> Email:
     """El correo que ocupa el sitio del suyo en una cuenta anonimizada: único por cuenta."""
     return Email(f"deleted-{user_id.value}@{DOMINIO_ANONIMO}")
+
+
+def correo_de_usuario(texto: str) -> Email:
+    """
+    Un correo que pone una persona (al darse de alta, con Google o al cambiarlo): el de
+    siempre, salvo que sea del dominio reservado a las cuentas borradas o de un subdominio
+    suyo, sin mirar mayúsculas (2 dic 2026). La única regla de ese dominio.
+
+    Raises:
+        InvalidEmailError: si no es un correo válido, o es del dominio reservado
+    """
+    correo = Email(texto)
+    dominio = correo.value.rsplit("@", 1)[1].lower()
+    if dominio == DOMINIO_ANONIMO or dominio.endswith(f".{DOMINIO_ANONIMO}"):
+        raise InvalidEmailError("El correo no es válido.")
+    return correo
 
 
 # Avatar Configuration
@@ -670,7 +686,7 @@ class User:
             User: Nueva instancia con ID generado y Value Objects
         """
         user_id = UserId.generate()
-        email = Email(email_str)
+        email = correo_de_usuario(email_str)
         password = Password.from_plain_text(plain_password)
 
         # Convertir country_code si existe
@@ -721,7 +737,7 @@ class User:
             User: Nueva instancia sin password
         """
         user_id = UserId.generate()
-        email = Email(email_str)
+        email = correo_de_usuario(email_str)
         country_code = CountryCode(country_code_str) if country_code_str else None
 
         user = cls(
@@ -845,7 +861,7 @@ class User:
         Raises:
             ValueError: si es el mismo correo que ya tiene
         """
-        nuevo = Email(new_email)
+        nuevo = correo_de_usuario(new_email)
         if self.email is not None and nuevo == self.email:
             raise ValueError("El correo nuevo es el mismo que el actual")
         token = secrets.token_urlsafe(32)

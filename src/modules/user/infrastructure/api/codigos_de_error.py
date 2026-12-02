@@ -20,10 +20,13 @@ from src.modules.user.domain.errors.user_errors import (
     TermsAcceptanceRequiredError,
     UserNotFoundError,
 )
+from src.modules.user.domain.value_objects.email import InvalidEmailError
 
 CODIGOS: dict[type[Exception], int] = {
     # 400: la petición no tiene sentido para el estado o las reglas del juego
     InvalidAvatarImageError: status.HTTP_400_BAD_REQUEST,
+    # Un correo no válido, también uno del dominio de las cuentas borradas (2 dic 2026)
+    InvalidEmailError: status.HTTP_400_BAD_REQUEST,
     # 401: la cuenta de la sesión se desactivó o se borró a mitad (como sin cuenta)
     AccountNoLongerActiveError: status.HTTP_401_UNAUTHORIZED,
     # 404: no existe (o no se le deja ver)

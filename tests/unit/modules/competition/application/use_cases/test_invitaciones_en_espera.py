@@ -303,7 +303,7 @@ class TestP1AlCerrarEsperan:
         """
         uow, comp_id, organizador, otro, _, _, invitacion = await _abierta_con_invitado()
 
-        await NameCaptainsUseCase(uow).execute(
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
             NameCaptainsRequestDTO(
                 competition_id=comp_id.value,
                 team_a_captain_id=organizador.value,

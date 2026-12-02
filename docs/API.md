@@ -279,11 +279,14 @@ anonymized account (`is_anonymized` in the list) cannot be reactivated or edited
 `ACCOUNT_ANONYMIZED`.
 
 Creating a tournament or a quick match, requesting or accepting a place, inviting by id or
-by email, adding a friend to a quick match, sending a friend request and blocking lock the
-accounts involved first (ADR-059). If the caller's own account was deactivated or deleted
+by email, adding a friend to a quick match, sending a friend request, blocking and naming
+captains, vice-captains or a substitute captain lock the accounts involved first (ADR-059). If the caller's own account was deactivated or deleted
 mid-request they answer 401 (`detail` «Usuario no encontrado»), like a session without an
 account; another player's inactive account is that endpoint's usual 404 (invitee, friend or
-addressee not found), also when inviting by email the address of a deactivated account.
+addressee not found), also when inviting by email the address of a deactivated account. Naming a
+deactivated player captain gives the same 400 as one who is not eligible. Addresses in the
+domain reserved for deleted accounts (`deleted.example` and its subdomains) are refused with
+400 (invalid email) in registration, Google sign-in and email changes.
 
 ### Competitions
 

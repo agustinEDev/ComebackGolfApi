@@ -18,15 +18,16 @@ async def bloquea_la_cuenta_activa(
     users: UserRepositoryInterface,
     user_id: UserId,
     si_no: type[Exception] | None = None,
+    mensaje: str | None = None,
 ) -> None:
     """
     Bloquea la cuenta hasta el final de la transacción abierta, o lanza `si_no`: por
-    defecto el 401 de una sesión sin cuenta; para otro jugador, el «no encontrado» de
-    quien llama.
+    defecto el 401 de una sesión sin cuenta; para otro jugador, el «no encontrado» (o
+    «no vale») de quien llama, con `mensaje` si su ruta enseña el texto.
     """
     if await users.lock_active(user_id):
         return
     if si_no is None:
         # El texto fijo del 401, sin el id
         raise AccountNoLongerActiveError()
-    raise si_no(f"User not found: {user_id}")
+    raise si_no(mensaje or f"User not found: {user_id}")
