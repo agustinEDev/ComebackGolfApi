@@ -6,19 +6,24 @@ proveedor (aquí uno de prueba, que no es Google), en este orden:
   ---|----------------------------------------------------|---------------------------
   1  vínculo con ese proveedor e id                     | su cuenta (aunque el correo
                                                          | sea de otra o no verificado)
-  2  sin vínculo, correo sin verificar                  | rechazo, nada escrito
+  2  sin vínculo, correo sin verificar                  | rechazo, nada escrito, al log
+                                                         | como acceso rechazado
   3  sin vínculo, cuenta verificada con ese correo      | vínculo automático + aviso
                                                          | + log con el proveedor
   4  sin vínculo, cuenta SIN verificar con ese correo   | la toma: fuera los vínculos
                                                          | de antes (Google incluido)
   5  sin vínculo ni cuenta                              | alta con el vínculo
-  6  cuenta desactivada con ese correo                  | ni vínculo ni toma
+  6  cuenta desactivada con ese correo                  | ni vínculo ni toma (aunque
+                                                         | tenga otro id vinculado)
   7  cuenta verificada con ese correo, ya vinculada a   | rechazo con el proveedor:
      OTRO id de ese proveedor (A), entra con B          | nada guardado, sin aviso,
                                                          | al log como acceso rechazado
   8  la misma cuenta, entra con su id de siempre (A)    | su cuenta, como el caso 1
   9  cuenta SIN verificar con ese correo, vinculada a   | la toma, como hoy: fuera A,
      otro id de ese proveedor (A), entra con B          | dentro B (la toma quita todos)
+  10 el id, vinculado a la vez a OTRA cuenta            | rechazo, al log como acceso
+                                                         | rechazado
+  Todo rechazo al log, aunque el log esté roto: el log nunca cambia la respuesta
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -350,4 +355,118 @@ async def test_resolve_with_unverified_account_linked_to_other_subject_claims_it
     assert cuenta.cerrado is not None
     assert cuenta.cerrado.proveedores_quitados == (OTRO,)
     assert await _vinculos(uow, existente) == {(OTRO, "b-de-ana")}
+    auditoria.log_login_attempt.assert_not_called()
+
+
+async def test_resolve_with_unverified_email_logs_the_refused_sign_in(resolutor, uow, auditoria):
+    """
+    Given: Una cuenta con ese correo, sin vínculo
+    When: Entra una identidad cuyo correo el proveedor no verificó
+    Then: El acceso rechazado al log, sin cuenta (no se resolvió ninguna) y con su motivo
+    """
+    await _cuenta(uow)
+
+    with pytest.raises(CorreoExternoSinVerificarError):
+        await _resuelve(resolutor, _identidad(verificado=False))
+
+    auditoria.log_login_attempt.assert_called_once_with(
+        user_id=None,
+        email=CORREO,
+        success=False,
+        failure_reason="otro email not verified",
+        ip_address="203.0.113.7",
+        user_agent="Safari",
+    )
+
+
+async def test_resolve_with_unverified_email_and_broken_log_still_raises(resolutor, uow, auditoria):
+    """
+    Given: El log de seguridad roto
+    When: Entra una identidad cuyo correo el proveedor no verificó
+    Then: El mismo rechazo
+    """
+    auditoria.log_login_attempt.side_effect = RuntimeError("log caído")
+
+    with pytest.raises(CorreoExternoSinVerificarError):
+        await _resuelve(resolutor, _identidad(verificado=False))
+
+
+def _vinculada_a_la_vez(uow, otra):
+    """La primera búsqueda no ve el vínculo; justo después, ya es de OTRA cuenta."""
+    buscar = uow.oauth_accounts.find_by_provider_and_provider_user_id
+    llamadas = []
+
+    async def a_la_vez(proveedor, sub):
+        llamadas.append(proveedor)
+        if len(llamadas) == 1:
+            await uow.oauth_accounts.save(
+                UserOAuthAccount.create(
+                    user_id=otra.id,
+                    provider=proveedor,
+                    provider_user_id=sub,
+                    provider_email="otra@example.com",
+                )
+            )
+            return None
+        return await buscar(proveedor, sub)
+
+    return a_la_vez
+
+
+async def test_resolve_with_concurrent_link_to_other_account_logs_the_refused_sign_in(
+    resolutor, uow, auditoria
+):
+    """
+    Given: Una cuenta con ese correo; la identidad, vinculada a la vez a OTRA cuenta
+    When: Resuelve
+    Then: El acceso rechazado al log, con la cuenta de ese correo y su motivo
+    """
+    cuenta = await _cuenta(uow)
+    otra = await _cuenta(uow, correo="otra@example.com")
+    uow.oauth_accounts.find_by_provider_and_provider_user_id = _vinculada_a_la_vez(uow, otra)
+
+    with pytest.raises(ValueError, match="Otro account already linked to another user"):
+        await _resuelve(resolutor, _identidad())
+
+    auditoria.log_login_attempt.assert_called_once_with(
+        user_id=str(cuenta.id.value),
+        email=CORREO,
+        success=False,
+        failure_reason="otro identity linked to another account",
+        ip_address="203.0.113.7",
+        user_agent="Safari",
+    )
+
+
+async def test_resolve_with_concurrent_link_and_broken_log_still_raises(resolutor, uow, auditoria):
+    """
+    Given: La identidad, vinculada a la vez a OTRA cuenta, y el log de seguridad roto
+    When: Resuelve
+    Then: El mismo rechazo
+    """
+    await _cuenta(uow)
+    otra = await _cuenta(uow, correo="otra@example.com")
+    uow.oauth_accounts.find_by_provider_and_provider_user_id = _vinculada_a_la_vez(uow, otra)
+    auditoria.log_login_attempt.side_effect = RuntimeError("log caído")
+
+    with pytest.raises(ValueError, match="Otro account already linked to another user"):
+        await _resuelve(resolutor, _identidad())
+
+
+async def test_resolve_with_deactivated_account_linked_to_other_subject_returns_it(
+    resolutor, uow, auditoria
+):
+    """
+    Given: Una cuenta verificada y DESACTIVADA con ese correo, vinculada a A
+    When: Entra con B
+    Then: Se devuelve tal cual, sin rechazo de vínculo (quien emite la sesión da el 403):
+        la desactivación va antes
+    """
+    existente = await _cuenta(uow, activa=False, vinculos=[(OTRO, "a-de-ana")])
+
+    cuenta = await _resuelve(resolutor, _identidad(sub="b-de-ana"))
+
+    assert cuenta.user.id == existente.id
+    assert (cuenta.vinculada, cuenta.cerrado) == (False, None)
+    assert await _vinculos(uow, existente) == {(OTRO, "a-de-ana")}
     auditoria.log_login_attempt.assert_not_called()

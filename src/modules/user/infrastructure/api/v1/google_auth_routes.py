@@ -97,7 +97,7 @@ _TEXTOS_DE_GOOGLE = {
     GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE: (
         "This account is already linked to another Google account. Sign in with your "
         "email and password, unlink the old Google account from your profile, then link "
-        "this one."
+        'this one. If you have no password, create one with "Forgot password".'
     ),
 }
 

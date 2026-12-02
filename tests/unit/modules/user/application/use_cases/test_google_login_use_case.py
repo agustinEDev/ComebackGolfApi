@@ -24,6 +24,7 @@ from src.modules.user.application.use_cases.google_login_use_case import (
 )
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+from src.modules.user.domain.exceptions import AccountDeactivatedException
 from src.modules.user.domain.value_objects.email import Email
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -1370,6 +1371,8 @@ class TestGoogleConOtroGoogleYaVinculado:
                                     |                  |           | sin sesión (era un 500)
       verificada                    | A                | A         | login, como siempre
       SIN verificar                 | A                | B         | la toma: A fuera, B dentro
+      verificada y DESACTIVADA      | A                | B         | desactivada (403), antes
+                                    |                  |           | que el rechazo del vínculo
     """
 
     async def _cuenta_con_google(self, uow, verificada: bool) -> User:
@@ -1393,7 +1396,7 @@ class TestGoogleConOtroGoogleYaVinculado:
             )
         return cuenta
 
-    async def test_another_google_with_the_same_verified_email_is_refused(
+    async def test_google_login_with_another_sub_on_linked_verified_account_raises_linked_error(
         self,
         use_case,
         uow,
@@ -1419,7 +1422,7 @@ class TestGoogleConOtroGoogleYaVinculado:
             assert [v.provider_user_id for v in vinculos] == ["google-id-de-antes"]
         register_device_use_case.execute.assert_not_called()
 
-    async def test_the_linked_google_still_signs_in(
+    async def test_google_login_with_the_linked_sub_signs_in(
         self, use_case, uow, google_oauth_service, google_user_info, login_request
     ):
         """
@@ -1441,7 +1444,7 @@ class TestGoogleConOtroGoogleYaVinculado:
         assert str(response.user.id) == str(cuenta.id.value)
         assert response.is_new_user is False
 
-    async def test_an_unverified_account_is_still_claimed(
+    async def test_google_login_with_another_sub_on_unverified_account_claims_it(
         self, use_case, uow, google_oauth_service, google_user_info, login_request
     ):
         """
@@ -1457,3 +1460,25 @@ class TestGoogleConOtroGoogleYaVinculado:
         async with uow:
             vinculos = await uow.oauth_accounts.find_by_user_id(cuenta.id)
             assert [v.provider_user_id for v in vinculos] == ["google-id-12345"]
+
+    async def test_google_login_with_another_sub_on_deactivated_account_raises_deactivated(
+        self, use_case, uow, google_oauth_service, google_user_info, login_request
+    ):
+        """
+        Given: Una cuenta verificada y DESACTIVADA con su Google de antes vinculado
+        When: Entra con OTRO Google con el mismo correo verificado
+        Then: AccountDeactivatedException (la ruta da 403 ACCOUNT_DEACTIVATED), no el
+              rechazo del vínculo: el orden de las reglas, fijado; y nada vinculado
+        """
+        cuenta = await self._cuenta_con_google(uow, verificada=True)
+        cuenta.deactivate()
+        async with uow:
+            await uow.users.save(cuenta)
+        google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
+
+        with pytest.raises(AccountDeactivatedException):
+            await use_case.execute(login_request)
+
+        async with uow:
+            vinculos = await uow.oauth_accounts.find_by_user_id(cuenta.id)
+            assert [v.provider_user_id for v in vinculos] == ["google-id-de-antes"]

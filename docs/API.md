@@ -180,7 +180,9 @@ session (public competitions or public data); — no session.
 |--------|--------------|------|
 | 400 | `GOOGLE_EMAIL_NOT_VERIFIED` | No linked account and Google did not verify the email: no sign-up, no link |
 | 403 | `ACCOUNT_DEACTIVATED` | The account is deactivated |
-| 409 | `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE` | The verified account with that email already has another Google account linked (another `sub`). Nothing changes and no session: sign in with email and password, unlink the old Google account from the profile, then link the new one |
+| 409 | `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE` | The verified account with that email already has another Google account linked (another `sub`). Nothing changes and no session: sign in with email and password (without one, create it with "Forgot password"), unlink the old Google account from the profile, then link the new one |
+
+The 409 tells that the email has an account with a Google account linked only to someone who controls a Google identity with that email verified by Google; accepted, like the password reset flow.
 
 ### Users
 

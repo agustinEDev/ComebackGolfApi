@@ -63,6 +63,20 @@ class CuentaYaVinculadaConOtraIdentidadError(ValueError):
         self.user_id = user_id
 
 
+class IdentidadVinculadaAOtraCuentaError(ValueError):
+    """Ese id del proveedor se vinculó a OTRA cuenta a la vez (otra petición).
+
+    Un ValueError, como antes: la ruta lo sigue tratando como un fallo del acceso.
+
+    Attributes:
+        user_id: La cuenta de ese correo, para el log (nunca para la respuesta)
+    """
+
+    def __init__(self, mensaje: str, user_id: UserId):
+        super().__init__(mensaje)
+        self.user_id = user_id
+
+
 @dataclass(frozen=True)
 class CuentaResuelta:
     """La cuenta, y qué pasó al resolverla.
@@ -104,12 +118,25 @@ class ResuelveLaCuentaExterna:
             CorreoExternoSinVerificarError: Sin vínculo y sin el correo verificado
             CuentaYaVinculadaConOtraIdentidadError: La cuenta verificada de ese correo ya
                 tiene otro id de ese proveedor
-            ValueError: La cuenta cambió o ese id está vinculado a otra a la vez
+            IdentidadVinculadaAOtraCuentaError: Ese id se vinculó a otra cuenta a la vez
+            ValueError: La cuenta cambió durante el acceso
+        Los tres rechazos (correo sin verificar, otro id, vinculado a otra) van al log.
         """
+        proveedor = identidad.provider.value
         try:
             cuenta = await self._en_la_transaccion(identidad)
         except CuentaYaVinculadaConOtraIdentidadError as error:
-            self._apunta_el_rechazo(identidad, error, ip_address, user_agent)
+            motivo = f"{proveedor} account linked to another {proveedor} identity"
+            self._apunta_el_rechazo(identidad, error.user_id, motivo, ip_address, user_agent)
+            raise
+        except IdentidadVinculadaAOtraCuentaError as error:
+            motivo = f"{proveedor} identity linked to another account"
+            self._apunta_el_rechazo(identidad, error.user_id, motivo, ip_address, user_agent)
+            raise
+        except CorreoExternoSinVerificarError:
+            # Sin cuenta: no se llegó a buscar ninguna
+            motivo = f"{proveedor} email not verified"
+            self._apunta_el_rechazo(identidad, None, motivo, ip_address, user_agent)
             raise
         await self._tras_la_transaccion(identidad, cuenta, ip_address, user_agent)
         return cuenta
@@ -157,7 +184,9 @@ class ResuelveLaCuentaExterna:
                     return CuentaResuelta(user, False, False, None)
                 if ya is not None:
                     # Vinculada a otra cuenta a la vez: un rechazo, no un duplicado
-                    raise ValueError(f"{nombre} account already linked to another user")
+                    raise IdentidadVinculadaAOtraCuentaError(
+                        f"{nombre} account already linked to another user", user.id
+                    )
                 # Desactivada: sin vincular ni verificar el correo. Un login rechazado no
                 # cambia la cuenta (/code-review); quien emite la sesión da el 403
                 if not user.is_active:
@@ -219,19 +248,20 @@ class ResuelveLaCuentaExterna:
     def _apunta_el_rechazo(
         self,
         identidad: IdentidadExterna,
-        error: CuentaYaVinculadaConOtraIdentidadError,
+        user_id: UserId | None,
+        motivo: str,
         ip_address: str,
         user_agent: str,
     ) -> None:
-        """El acceso rechazado al log de seguridad (el correo, enmascarado por el log)."""
-        proveedor = identidad.provider.value
+        """Un acceso rechazado al log de seguridad, con su motivo (el correo, enmascarado
+        por el log). El log nunca cambia la respuesta."""
         registra_sin_romper(
             f"{identidad.nombre_del_proveedor} login",
             lambda: self._security_audit.log_login_attempt(
-                user_id=str(error.user_id.value),
+                user_id=str(user_id.value) if user_id is not None else None,
                 email=identidad.email,
                 success=False,
-                failure_reason=f"{proveedor} account linked to another {proveedor} identity",
+                failure_reason=motivo,
                 ip_address=ip_address,
                 user_agent=user_agent,
             ),
