@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   una cuenta verificada tiene un Google vinculado y alguien entra con OTRO Google (otro `sub`)
   con el mismo correo verificado (p. ej. un administrador de Google Workspace que vuelve a crear
   al usuario), el vínculo automático chocaba con `uq_user_provider` (un Google por cuenta).
-  Ahora `POST /auth/google` responde 409 `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE`, sin vincular,
+  Ahora `POST /api/v1/auth/google` responde 409 `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE`, sin vincular,
   avisar ni abrir sesión, y queda en el log de seguridad como acceso rechazado; el vínculo nunca
   se cambia en silencio: el dueño entra con su contraseña (si no tiene, la crea con «¿Olvidaste
   tu contraseña?»), quita el Google de antes desde el perfil y vincula el nuevo. Una cuenta sin
