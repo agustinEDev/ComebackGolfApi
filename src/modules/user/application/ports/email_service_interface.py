@@ -209,17 +209,8 @@ class IEmailService(Protocol):
 
     async def send_account_deleted_notice(self, to_email: str, user_name: str) -> bool:
         """
-        Confirma al dueño que su cuenta se ha borrado (1 dic 2026).
-
-        Returns:
-            True si se envió correctamente
-        """
-
-    async def send_account_deactivated_notice(self, to_email: str, user_name: str) -> bool:
-        """
-        Avisa al dueño de que su cuenta queda desactivada, porque tenía actividad de la
-        que dependen otros, y de que el resto de sus datos se suprimen en el plazo de la
-        política de privacidad (1 dic 2026).
+        Confirma al dueño que su cuenta se ha eliminado (anonimizada, 2 dic 2026): lo
+        jugado con los demás se queda como «Jugador eliminado».
 
         Returns:
             True si se envió correctamente

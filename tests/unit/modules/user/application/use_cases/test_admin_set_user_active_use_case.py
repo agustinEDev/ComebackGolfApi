@@ -91,12 +91,14 @@ class TestAdminSetUserActiveUseCase:
 
 
 @pytest.mark.asyncio
-async def test_reactivar_desde_el_panel_quita_la_baja_pedida():
+async def test_reactivar_una_cuenta_anonimizada_se_rechaza_sin_cambiar_nada():
     """
-    Given: Una cuenta que su dueño pidió borrar y quedó desactivada (baja pedida apuntada)
+    Given: Una cuenta borrada por su dueño (anonimizada: «Jugador eliminado», inactiva)
     When: Un administrador la reactiva
-    Then: Queda activa y sin la baja pedida (ya no está pendiente de suprimir)
+    Then: AccountAnonymizedError (la ruta da 409 ACCOUNT_ANONYMIZED); sigue inactiva y
+          nada queda en el log
     """
+    from src.modules.user.domain.exceptions import AccountAnonymizedError
     from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
     uow = InMemoryUnitOfWork()
@@ -106,16 +108,17 @@ async def test_reactivar_desde_el_panel_quita_la_baja_pedida():
         email_str="carlos.baja@test.com",
         plain_password="SecureP@ssw0rd123",
     )
-    user.deactivate()
-    user.apunta_la_baja_pedida(ahora_utc_sin_zona())
+    user.anonimiza(ahora_utc_sin_zona())
     async with uow:
         await uow.users.save(user)
+    auditoria = Mock()
 
-    await AdminSetUserActiveUseCase(uow, Mock()).execute(
-        str(user.id.value), True, actor_user_id="admin-id"
-    )
+    with pytest.raises(AccountAnonymizedError):
+        await AdminSetUserActiveUseCase(uow, auditoria).execute(
+            str(user.id.value), True, actor_user_id="admin-id"
+        )
 
     async with uow:
         guardada = await uow.users.find_by_id(user.id)
-    assert guardada.is_active is True
-    assert guardada.deletion_requested_at is None
+    assert guardada.is_active is False and guardada.is_anonymized
+    auditoria.log_account_reactivated.assert_not_called()

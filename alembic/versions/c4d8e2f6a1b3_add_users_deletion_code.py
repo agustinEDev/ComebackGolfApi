@@ -1,20 +1,22 @@
-"""users: el código para borrar una cuenta sin contraseña
+"""users: el código para borrar una cuenta sin contraseña, y la marca de anonimizada
 
 Una cuenta solo de Google no tiene contraseña con la que confirmar que quiere borrarse
 (1 dic 2026): se le manda un código de 6 cifras por correo. Se guarda su bcrypt, nunca
 el código; vale 15 minutos y se anula al quinto fallo.
 
-Y `deletion_requested_at`: cuándo pidió su dueño borrarla y quedó desactivada en vez de
-borrada (tenía actividad de otros). Marca la supresión pendiente en la propia cuenta, sin
-depender de que llegue el aviso al buzón.
+Y `anonymized_at`: cuándo se anonimizó la cuenta al borrarla (2 dic 2026). Una cuenta
+borrada no se borra de la tabla: se queda como «Jugador eliminado», sin datos personales, para
+que lo jugado con los demás siga en pie. La marca la distingue de una desactivada por el
+administrador, y la que la lleva no se puede reactivar.
 
 Compatibilidad: cuatro columnas nuevas, tres a NULL y el contador a 0 por defecto. En
 Postgres, añadir una columna con un valor por defecto constante es un cambio de
 metadatos, sin reescribir la tabla. La release anterior no las lee ni las escribe.
 
 Downgrade: quita las cuatro. Un código pedido y sin usar se pierde: habrá que pedir otro.
-Y la marca de baja pedida también: antes de bajar, apuntar a mano las cuentas que la
-tengan (`SELECT id FROM users WHERE deletion_requested_at IS NOT NULL`).
+Las cuentas anonimizadas siguen anonimizadas (sus datos ya no están) e inactivas, pero sin la
+marca la release anterior las dejaría reactivar: antes de bajar, apuntar cuáles son
+(`SELECT id FROM users WHERE anonymized_at IS NOT NULL`).
 
 Revision ID: c4d8e2f6a1b3
 Revises: b2f6d8a4c1e7
@@ -42,11 +44,11 @@ def upgrade() -> None:
         "users",
         sa.Column("deletion_code_attempts", sa.Integer(), nullable=False, server_default="0"),
     )
-    op.add_column("users", sa.Column("deletion_requested_at", sa.DateTime(), nullable=True))
+    op.add_column("users", sa.Column("anonymized_at", sa.DateTime(), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("users", "deletion_requested_at")
+    op.drop_column("users", "anonymized_at")
     op.drop_column("users", "deletion_code_attempts")
     op.drop_column("users", "deletion_code_expires_at")
     op.drop_column("users", "deletion_code_hash")

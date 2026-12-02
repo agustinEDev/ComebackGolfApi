@@ -2,6 +2,7 @@
 
 from .account_deactivated_exception import AccountDeactivatedException
 from .account_deletion_exceptions import (
+    AccountAnonymizedError,
     AccountHasPasswordError,
     AdminCannotDeleteOwnAccountError,
     ConfirmationMethodMismatchError,
@@ -15,9 +16,9 @@ from .email_change_exceptions import (
     EmailChangeInvalidError,
 )
 from .login_attempts_exceeded_exception import LoginAttemptsExceededException
-from .user_has_activity_exception import UserHasActivityException
 
 __all__ = [
+    "AccountAnonymizedError",
     "AccountDeactivatedException",
     "AccountHasPasswordError",
     "AccountLockedException",
@@ -29,5 +30,4 @@ __all__ = [
     "EmailChangeInvalidError",
     "InvalidDeletionCodeError",
     "LoginAttemptsExceededException",
-    "UserHasActivityException",
 ]

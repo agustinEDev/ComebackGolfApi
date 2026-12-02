@@ -1,0 +1,46 @@
+"""
+Lo que impide borrar una cuenta todavía (2 dic 2026, ADR-059).
+
+Una cuenta se borra (se anonimiza) salvo que esté en algo que sigue en juego. Cada cosa
+que lo impide va en la respuesta 409, para que la app le diga al usuario qué es: el
+torneo o la partida, su id y su papel en ello. Sin datos de otros jugadores.
+"""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class BlockerType(StrEnum):
+    """En qué está: un torneo o una partida rápida."""
+
+    COMPETITION = "competition"
+    QUICK_MATCH = "quick_match"
+
+
+class BlockerRole(StrEnum):
+    """Su papel en ello."""
+
+    # En un torneo sin terminar ni cancelar
+    ENROLLED = "enrolled"  # inscrito, o con la inscripción pedida o la invitación sin responder
+    ORGANIZER = "organizer"  # lo creó
+    CAPTAIN = "captain"
+    VICE_CAPTAIN = "vice_captain"
+    PAIRED = "paired"  # en un partido, sin inscripción viva (no debería pasar)
+    # En una partida rápida sin terminar ni cancelar
+    CREATOR = "creator"
+    PLAYER = "player"
+
+
+@dataclass(frozen=True)
+class AccountBlocker:
+    """
+    Una cosa que impide borrar la cuenta.
+
+    `name` es el nombre del torneo o, en una partida rápida, su fecha (AAAA-MM-DD): nunca
+    los nombres de los demás jugadores.
+    """
+
+    type: BlockerType
+    id: str
+    name: str
+    role: BlockerRole

@@ -184,6 +184,24 @@ class InMemoryCompetitionRepository(CompetitionRepositoryInterface):
             i: self._competitions[i].visibility for i in competition_ids if i in self._competitions
         }
 
+    async def find_unfinished_run_by(self, user_id: UserId) -> list[Competition]:
+        def la_lleva(comp: Competition) -> bool:
+            if comp.creator_id == user_id:
+                return True
+            ryder_cup = comp.ryder_cup
+            return ryder_cup is not None and user_id in (
+                ryder_cup.team_a_captain_id,
+                ryder_cup.team_b_captain_id,
+                ryder_cup.team_a_vice_captain_id,
+                ryder_cup.team_b_vice_captain_id,
+            )
+
+        return [
+            comp
+            for comp in self._competitions.values()
+            if not comp.status.is_final() and la_lleva(comp)
+        ]
+
     async def find_by_ids(self, competition_ids: list[CompetitionId]) -> list[Competition]:
         return [
             self._competitions[i] for i in dict.fromkeys(competition_ids) if i in self._competitions

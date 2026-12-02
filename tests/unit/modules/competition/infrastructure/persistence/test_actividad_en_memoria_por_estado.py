@@ -1,7 +1,7 @@
 """
-Las dos preguntas del borrado de una cuenta, en memoria, como en SQL (1 dic 2026, ADR-059):
-una inscripción aprobada o un emparejamiento cuentan solo en competiciones que no han
-terminado ni se han cancelado.
+Las preguntas del borrado de una cuenta, en memoria, como en SQL (1 y 2 dic 2026, ADR-059):
+una inscripción no final o un emparejamiento cuentan solo en competiciones que no han
+terminado ni se han cancelado, y dicen cuáles.
 """
 
 from datetime import date
@@ -92,7 +92,8 @@ async def test_preguntar_por_la_inscripcion_segun_el_estado_cuenta_solo_las_viva
             )
         )
 
-    assert await uow.enrollments.exists_approved_in_unfinished_competition(jugador) is cuenta
+    esperado = [competicion.id] if cuenta else []
+    assert await uow.enrollments.find_competitions_with_open_enrollment(jugador) == esperado
 
 
 @pytest.mark.parametrize(
@@ -130,7 +131,8 @@ async def test_preguntar_por_el_emparejamiento_segun_el_estado_cuenta_solo_los_v
             )
         )
 
-    assert await uow.matches.exists_with_player_in_unfinished_competition(jugador) is cuenta
+    esperado = [competicion.id] if cuenta else []
+    assert await uow.matches.find_unfinished_competitions_with_player(jugador) == esperado
 
 
 async def test_preguntar_tras_deshacer_un_savepoint_mira_la_competicion_viva():
@@ -155,4 +157,4 @@ async def test_preguntar_tras_deshacer_un_savepoint_mira_la_competicion_viva():
         async with uow.savepoint():
             raise RuntimeError("deshacer")
 
-    assert await uow.enrollments.exists_approved_in_unfinished_competition(jugador) is True
+    assert await uow.enrollments.find_competitions_with_open_enrollment(jugador) == [competicion.id]

@@ -2,11 +2,9 @@ from collections.abc import Collection
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.user.domain.entities.user import User
-from src.modules.user.domain.errors.user_errors import UserStillReferencedError
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -55,13 +53,18 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         """
         SELECT … FOR KEY SHARE de esas filas (ver la interfaz, ADR-059), ordenadas por id:
         dos emparejamientos a la vez bloquean en el mismo orden y no se esperan en cruz.
-        Solo por existencia: una cuenta desactivada sigue en los equipos ya formados.
+        Solo las activas y sin anonimizar (2 dic 2026): una que se desactive mientras se
+        espera su bloqueo se vuelve a mirar al soltarse (READ COMMITTED) y ya no sale.
         """
         if not user_ids:
             return set()
         resultado = await self._session.execute(
             select(users_table.c.id)
-            .where(users_table.c.id.in_(sorted({str(uid.value) for uid in user_ids})))
+            .where(
+                users_table.c.id.in_(sorted({str(uid.value) for uid in user_ids})),
+                users_table.c.is_active.is_(True),
+                users_table.c.anonymized_at.is_(None),
+            )
             .order_by(users_table.c.id)
             .with_for_update(read=True, key_share=True)
         )
@@ -158,23 +161,6 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
             return False
         await self._session.delete(user)
         return True
-
-    async def delete_by_id_now(self, user_id: UserId) -> bool:
-        """
-        Elimina el usuario y hace el flush: una clave ajena (23503) salta aquí y sale como
-        UserStillReferencedError. Solo en este camino: un 23503 al guardar (un alta con un
-        país que no existe) no es «cuenta referenciada» y sube tal cual.
-        """
-        borrado = await self.delete_by_id(user_id)
-        try:
-            await self._session.flush()
-        except IntegrityError as error:
-            if _es_una_clave_ajena(error):
-                raise UserStillReferencedError(
-                    "Other data still refers to this account."
-                ) from error
-            raise
-        return borrado
 
     async def update(self, user: User) -> None:
         """
@@ -333,16 +319,3 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         statement = select(User).filter_by(_password_reset_token=token_hash)
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
-
-
-# La clase de error de Postgres de una clave ajena que no se cumple (foreign_key_violation)
-CLAVE_AJENA_VIOLADA = "23503"
-
-
-def _es_una_clave_ajena(error: IntegrityError) -> bool:
-    """True si lo que saltó es una clave ajena: borrar una fila que otra aún referencia."""
-    causa = getattr(error.orig, "__cause__", None)
-    codigo = getattr(causa, "sqlstate", None) or getattr(error.orig, "sqlstate", None)
-    if codigo:
-        return codigo == CLAVE_AJENA_VIOLADA
-    return "foreign key" in str(error.orig).lower()

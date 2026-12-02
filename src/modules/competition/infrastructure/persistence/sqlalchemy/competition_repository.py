@@ -525,6 +525,28 @@ class SQLAlchemyCompetitionRepository(CompetitionRepositoryInterface):
         result = await self._session.execute(stmt)
         return {fila[0]: fila[1] for fila in result.all()}
 
+    async def find_unfinished_run_by(self, user_id: UserId) -> list[Competition]:
+        """Las vivas que creó, capitanea o subcapitanea (ver la interfaz, ADR-059)."""
+        tabla = competitions_table.c
+        stmt = (
+            select(Competition)
+            .where(
+                Competition._status_value.not_in(
+                    [CompetitionStatus.COMPLETED.value, CompetitionStatus.CANCELLED.value]
+                ),
+                or_(
+                    tabla.creator_id == user_id,
+                    tabla.team_a_captain_id == user_id,
+                    tabla.team_b_captain_id == user_id,
+                    tabla.team_a_vice_captain_id == user_id,
+                    tabla.team_b_vice_captain_id == user_id,
+                ),
+            )
+            .options(*self._agregado_completo())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def find_by_ids(self, competition_ids: list[CompetitionId]) -> list[Competition]:
         """Esas competiciones enteras, como `find_by_id`, en una sola consulta."""
         if not competition_ids:

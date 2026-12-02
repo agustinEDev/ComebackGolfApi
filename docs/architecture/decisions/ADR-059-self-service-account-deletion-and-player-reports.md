@@ -1,7 +1,7 @@
 # ADR-059: Self-Service Account Deletion and Player Reports
 
 **Status:** Accepted
-**Date:** December 1, 2026
+**Date:** December 1, 2026 (deletion rule revised December 2, 2026)
 **Version:** Unreleased
 **Context:** Privacy (GDPR art. 17) and app-store requirements for in-app account deletion
 and for reporting other users
@@ -11,89 +11,84 @@ and for reporting other users
 
 ## Context
 
-Until now an account was closed by writing to the app's mailbox: the owner deactivated it
-from the admin panel and removed the rest by hand within a month, as the privacy policy
-says. The stores require deleting the account from inside the app and a way to report
-other users. The admin panel already had both halves of the rule: `AdminDeleteUserUseCase`
-refuses to delete an account with activity others depend on (competitions or quick
-matches created, hole scores, tee groups, live drafts, requested courses) and
-`AdminSetUserActiveUseCase` deactivates and revokes every session.
+Accounts were closed by writing to the app's mailbox. The stores require deleting the
+account from inside the app and a way to report other users. A plain `DELETE FROM users`
+cannot work: `competitions.creator_id` and `quick_matches.creator_id` are `ON DELETE
+CASCADE` and would wipe other players' history, and hole scores and tee groups block it.
 
 ## Decision
 
-### Deleting your own account
+### Deleting an account is anonymizing it
 
-- `POST /users/me/delete` decides by itself, with **the admin's rule, not a copy of it**:
-  the activity check moved to `application/services/actividad_de_la_cuenta.py`, used by
-  both paths, together with the purge of quick matches trashed by everyone.
-  The rule now also counts an approved enrollment, or a match pairing
-  (`team_a_players`/`team_b_players`), in a competition that is not
-  `COMPLETED`/`CANCELLED`, even before any hole score: deleting would leave a gap in
-  teams or a pairing with a player who does not exist. The admin delete blocks on them too.
-  - No such activity: the account is deleted now (`deleted`). If the delete still hits a
-    foreign key the rule did not know, the transaction is undone and the account is
-    deactivated instead (no 500).
-  - With it: deactivated now, sessions revoked and `users.deletion_requested_at` set
-    (cleared on reactivation) in one transaction (`deactivated`). The mailbox gets the id
-    and the reasons; a failed notice is logged as an ERROR with the id only.
-  - The activity is read **with the user's row locked** (`FOR UPDATE`), in the
-    transaction that deletes or deactivates; the admin delete too (409 on a late foreign
-    key). Pairings are JSONB without a foreign key, so generating or reassigning matches
-    takes `FOR KEY SHARE` on its players' accounts first, through the user repository on
-    the same session (`lock_for_pairing`; no `users` SQL in competition), and refuses one
-    that no longer exists (409 `PLAYER_NO_LONGER_AVAILABLE`, fixed text, ids logged; at
-    envelope opening, the session's block reason). A deactivated
-    account still pairs: it stays in frozen teams. One waits for the other.
-- **Confirmation**: the current password; accounts without one (Google only) ask
-  `POST /users/me/deletion-code` for a 6-digit code by email. Only its **bcrypt** is stored
-  (a SHA-256 of a million values is reversed at once, and CodeQL flags it), valid 15 minutes,
-  voided after 5 failures, single use. bcrypt runs outside the transaction (BE #283) and
-  the hash is checked again with the row locked; a password set in between rejects it.
+- `POST /users/me/delete` and `DELETE /admin/users/{id}` share one rule
+  (`AnonimizaLaCuenta`): the row stays, as «Jugador eliminado» (`first_name` "Jugador",
+  `last_name` "eliminado"), with a per-account placeholder email
+  (`deleted-<id>@deleted.example`, a reserved domain that passes validation and never
+  delivers), no password, alias, handicap, country, gender, avatar, pending email, codes or
+  links, `share_activity` and `email_verified` off, `is_active` false and
+  `users.anonymized_at` set. Nothing is deleted from `users`, so no cascade reaches others.
+- In the same transaction, per-module adapters of one port (`IBorradorDeDatosPersonales`)
+  delete the personal tables: refresh tokens, devices, Google accounts, password history,
+  avatar uploads (user); friendships both ways, activity events and their withdrawn
+  notices, player reports made or received, profile photos (social); invitations received,
+  by id or by email (competition). They run before the row is anonymized (the email is
+  still there). Terms acceptances stay, stamped `user_deleted_at` for the 3-year purge.
+- Everything played stays under the anonymous account: hole scores, enrollments, matches,
+  drafts, tee groups, envelopes, competitions and quick matches created, courses requested.
+- It is refused only while the account is in something still in play: an enrollment that
+  is not final (approved, requested, invited) or the organizer, captain or vice-captain
+  role in a competition not `COMPLETED`/`CANCELLED`; a match of such a competition; a quick
+  match not `COMPLETED`/`CANCELLED` it created or plays. 409
+  `ACCOUNT_IN_ACTIVE_COMPETITION` with `blocking: [{type, id, name, role}]` (tournament
+  name or quick match date, never other players' names). No email on refusal.
+- The rule is read **with the user's row locked** (`FOR UPDATE`), in the transaction that
+  anonymizes. An anonymized account is 404 for a second delete and 409 `ACCOUNT_ANONYMIZED`
+  for reactivation or admin edits; search, autocomplete and profiles already hide inactive
+  accounts.
+- Response 200 `{"result": "deleted"}`; session cookies cleared. The user gets «Hemos
+  eliminado tu cuenta» (results kept as «Jugador eliminado»); the mailbox gets the id and
+  «anonimizada», with no reply-to. Emails go after the commit; if they fail, it stands.
+
+### Pairing only active accounts
+
+Match players are JSONB without a foreign key. Generating or reassigning matches takes `FOR
+KEY SHARE` on the players' rows through the user repository on the same session
+(`lock_for_pairing`) and accepts only accounts that exist, are active and not anonymized;
+any other id is 409 `PLAYER_NO_LONGER_AVAILABLE` (fixed text, ids logged), on every path
+(manual, automatic, envelopes, after the draft: the session records that block reason).
+Deleting waits for a pairing in progress and vice versa. An admin-deactivated player in a
+frozen team therefore blocks regenerating that round until the organizer replaces them.
+
+### Confirmation
+
+- The current password; accounts without one (Google only) ask `POST /users/me/deletion-code`
+  for a 6-digit code by email. Only its **bcrypt** is stored, valid 15 minutes, voided after
+  5 failures, single use. bcrypt runs outside the transaction (BE #283) and the hash is
+  checked again with the row locked. A wrong password answers `CURRENT_PASSWORD_INCORRECT`
+  and counts in the security counter shared with `PATCH /users/security`.
 - **Administrators cannot delete themselves** (403): the app would be left without an owner.
-- A wrong password answers the usual `CURRENT_PASSWORD_INCORRECT` and counts in the
-  per-user security counter shared with `PATCH /users/security`; it goes to the security
-  log as a failed security change.
-- Session cookies are cleared in the response. Emails (to the user and to the app's
-  mailbox) are sent after the database work; if they fail, the deletion stands. The
-  mailbox notice of a `deleted` account carries no reply-to: its email is not kept.
-- Every closure goes to the security log (`AccountDeletedByOwnerAuditEvent`: CRITICAL if
-  deleted, HIGH if deactivated), without email or name.
+- Every deletion goes to the security log, without email or name.
 
 ### Reporting a player
 
 - `POST /users/{user_id}/report` stores the report in `player_reports` and emails the
-  app's mailbox in **plain text** (reporter id and email, reported id and public name,
-  reason, details without control characters). The reported player is not told anything.
-- It lives in the **social** module, not in support: it is a relation between two players,
-  like friendship and blocking, and needs the social unit of work (the daily cap is
-  counted with the reporter's reports locked) and both players' records. Support had no
-  persistence. The mailbox is the only thing shared, and both modules reach it through
-  their own port, fulfilled by the contact form's `ContactMailer` in the composition root.
-- At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). A report
-  of the same pair within 24 hours is stored without a second notice (`notice_skipped`)
-  only if an earlier one was **sent**: no report is lost, at the price of a rare double
-  notice. A failed notice is recorded (`notice_failed_at`). Recording the outcome cannot
-  turn a stored report into a 500. Details lose
-  control characters (NUL included) before the insert. If either account is deleted just
-  before the insert, the named foreign key tells which: 404 or 401, never 500.
-- A missing or deactivated reported player, or one who has blocked the reporter, answers
-  the same 404 `USER_NOT_FOUND` (it reveals neither). A reporter whose account is gone
-  mid-request answers 401, like a session without an account.
-- The notice shows the reason in Spanish and flags the reporter's (unverified) address.
+  app's mailbox in **plain text** (ids, reported public name, reason, cleaned details). It
+  lives in the **social** module, reaching the mailbox through its own port.
+- At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). A repeat of
+  the same pair within 24 hours is stored without a second notice only if an earlier one
+  was sent. A failed notice is recorded (`notice_failed_at`). A missing or deactivated
+  reported player, or one who blocked the reporter, answers the same 404 `USER_NOT_FOUND`.
 
 ## Alternatives Considered
 
-- **Always deactivate and delete by hand**: what we had; the stores want deletion now.
+- **Deactivate and suppress by hand** (first version of this ADR): leaves personal data for
+  a month and a manual task; anonymizing does it at once.
 - **Always delete, cascading everything**: would erase other players' competitions.
 - **The code as SHA-256 like email links**: links carry 256 bits; 6 digits do not.
 
 ## Consequences
 
-- Two migrations: `c4d8e2f6a1b3` (four columns on `users`, `deletion_requested_at`
-  included) and `d9f3b7a5c2e1` (`player_reports`, both foreign keys `ON DELETE CASCADE`,
-  indexes on `(reporter_id, created_at)` and `reported_id`).
-- `AdminDeleteUserUseCase` shares the rule, so it now also refuses accounts enrolled in a
-  live competition or paired in a match (409, deactivate instead).
-- The manual suppression after a `deactivated` closure is still a task for the owner:
-  `SELECT id FROM users WHERE deletion_requested_at IS NOT NULL` lists what is pending.
+- Two migrations: `c4d8e2f6a1b3` (four columns on `users`: the deletion code and
+  `anonymized_at`) and `d9f3b7a5c2e1` (`player_reports`).
+- Anonymized accounts keep a row forever; they are told apart by `anonymized_at`.
 - Reports have no admin screen yet: mailbox and table only.

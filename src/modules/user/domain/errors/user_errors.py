@@ -66,18 +66,6 @@ class EmailTakenConcurrentlyError(UserAlreadyExistsError):
     pass
 
 
-class UserStillReferencedError(UserDomainError):
-    """
-    Borrar la cuenta choca con una clave ajena: algo de la base de datos aún la
-    referencia y la regla de actividad no lo sabía (1 dic 2026, ADR-059).
-
-    Lo lanza la unidad de trabajo al enviar el borrado (`flush`). El borrado de la propia
-    cuenta la desactiva entonces en vez de responder un 500.
-    """
-
-    pass
-
-
 class DuplicateEmailError(UserDomainError):
     """
     Excepción lanzada cuando se intenta usar un email que ya está en uso.

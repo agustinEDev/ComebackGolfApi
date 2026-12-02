@@ -224,6 +224,24 @@ class TestAdminDeleteUser:
         )
         assert login_response.status_code == 401
 
+        # Anonimizada, no borrada (2 dic 2026): sale en el panel como «Jugador eliminado»,
+        # y ni se reactiva ni se vuelve a borrar
+        set_auth_cookies(client, admin["cookies"])
+        listado = await client.get("/api/v1/admin/users", params={"search": "Jugador eliminado"})
+        [fila] = [u for u in listado.json()["users"] if u["id"] == target["user"]["id"]]
+        assert fila["is_anonymized"] is True and fila["is_active"] is False
+        reactivar = await client.put(
+            f"/api/v1/admin/users/{target['user']['id']}/active", json={"is_active": True}
+        )
+        assert reactivar.status_code == 409, reactivar.text
+        assert reactivar.json()["error_code"] == "ACCOUNT_ANONYMIZED"
+        editar = await client.put(
+            f"/api/v1/admin/users/{target['user']['id']}", json={"first_name": "Otra"}
+        )
+        assert editar.status_code == 409, editar.text
+        otra_vez = await client.delete(f"/api/v1/admin/users/{target['user']['id']}")
+        assert otra_vez.status_code == 404
+
     @pytest.mark.asyncio
     async def test_non_admin_cannot_delete_user_returns_403(self, client: AsyncClient):
         user = await create_authenticated_user(
@@ -238,11 +256,9 @@ class TestAdminDeleteUser:
         assert response.status_code == 403
 
     @pytest.mark.asyncio
-    async def test_admin_delete_blocked_when_user_has_activity(self, client: AsyncClient):
-        """Bloquea (409) el borrado definitivo si el usuario tiene actividad,
-        para no romper la restricción de BD (golf_courses.creator_id sin
-        ON DELETE) ni el dato de otros (competitions/quick_matches CASCADE).
-        La cuenta debe seguir existiendo tras el intento fallido."""
+    async def test_admin_delete_with_a_requested_course_anonymizes_it(self, client: AsyncClient):
+        """Un campo pedido ya no bloquea (2 dic 2026): la cuenta se anonimiza y el campo
+        sigue a su nombre (golf_courses.creator_id sin ON DELETE: nada se borra de users)."""
         admin = await create_authenticated_user(
             client, "admin_delete_blocked@test.com", "AdminPass123!", "Admin", "Blocked"
         )
@@ -251,28 +267,54 @@ class TestAdminDeleteUser:
             client, "target_delete_blocked@test.com", "P@ssw0rd123!", "Target", "User"
         )
 
-        await create_golf_course(client, target["cookies"])
+        campo = await create_golf_course(client, target["cookies"])
 
         set_auth_cookies(client, admin["cookies"])
         response = await client.delete(f"/api/v1/admin/users/{target['user']['id']}")
-        assert response.status_code == 409
-        assert "golf course" in response.json()["detail"]
+        assert response.status_code == 204, response.text
 
         list_response = await client.get(
             "/api/v1/admin/users", params={"search": "target_delete_blocked"}
         )
-        assert list_response.status_code == 200
+        assert list_response.json()["total_count"] == 0
+        assert campo["id"]
+
+    @pytest.mark.asyncio
+    async def test_admin_delete_organizing_a_live_competition_is_409(self, client: AsyncClient):
+        """Organiza un torneo sin terminar: 409 ACCOUNT_IN_ACTIVE_COMPETITION con el torneo,
+        y la cuenta sigue igual (2 dic 2026)."""
+        admin = await create_authenticated_user(
+            client, "admin_delete_live@test.com", "AdminPass123!", "Admin", "Live"
+        )
+        await _make_admin("admin_delete_live@test.com")
+        target = await create_authenticated_user(
+            client, "target_delete_live@test.com", "P@ssw0rd123!", "Target", "User"
+        )
+        competicion = await create_competition(client, target["cookies"])
+
+        set_auth_cookies(client, admin["cookies"])
+        response = await client.delete(f"/api/v1/admin/users/{target['user']['id']}")
+
+        assert response.status_code == 409, response.text
+        assert response.json()["error_code"] == "ACCOUNT_IN_ACTIVE_COMPETITION"
+        assert response.json()["blocking"] == [
+            {
+                "type": "competition",
+                "id": competicion["id"],
+                "name": competicion["name"],
+                "role": "organizer",
+            }
+        ]
+        list_response = await client.get(
+            "/api/v1/admin/users", params={"search": "target_delete_live"}
+        )
         assert list_response.json()["total_count"] == 1
 
     @pytest.mark.asyncio
     async def test_admin_deletes_user_with_received_invitation(self, client: AsyncClient):
-        """Una invitación recibida NO debe bloquear el borrado (regresión #154).
-
-        Ambas FKs de `invitations` hacia `users` son ON DELETE CASCADE, así que
-        la invitación desaparece con la cuenta. Antes de la migración
-        c7d1e4f8a2b6 no declaraban ON DELETE y el commit reventaba con
-        ForeignKeyViolationError, devolviendo un 500 al panel de administración.
-        """
+        """Una invitación recibida (sin responder) NO bloquea el borrado (regresión #154):
+        no es una inscripción. La invitación, que lleva su correo, se borra con sus datos
+        personales (2 dic 2026)."""
         admin = await create_authenticated_user(
             client, "admin_del_inv@test.com", "AdminPass123!", "Admin", "Inv"
         )

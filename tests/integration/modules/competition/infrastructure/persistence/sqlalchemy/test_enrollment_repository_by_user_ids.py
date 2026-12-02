@@ -215,11 +215,11 @@ class TestNoHiddenLimit:
         assert len(await repo.find_by_user(jugador, limit=50, offset=100)) == 20
 
 
-class TestExistsApprovedInUnfinishedCompetition:
+class TestFindCompetitionsWithOpenEnrollment:
     """
-    `exists_approved_in_unfinished_competition` (1 dic 2026, ADR-059): una inscripción
-    aprobada en una competición que no ha terminado ni se ha cancelado impide borrar la
-    cuenta del todo (quedaría un hueco en sus equipos y emparejamientos).
+    `find_competitions_with_open_enrollment` (1 y 2 dic 2026, ADR-059): las competiciones
+    sin terminar ni cancelar en las que el jugador tiene una inscripción no final
+    (aprobada, pedida o invitada). Mientras haya alguna, su cuenta no se puede borrar.
     """
 
     @pytest.mark.parametrize(
@@ -233,7 +233,7 @@ class TestExistsApprovedInUnfinishedCompetition:
             ("CANCELLED", False),
         ],
     )
-    async def test_exists_approved_by_competition_status_counts_only_unfinished(
+    async def test_find_open_by_competition_status_counts_only_unfinished(
         self, db_session, competition_id, estado_de_la_competicion, cuenta
     ):
         """
@@ -252,16 +252,27 @@ class TestExistsApprovedInUnfinishedCompetition:
 
         repo = SQLAlchemyEnrollmentRepository(db_session)
 
-        assert await repo.exists_approved_in_unfinished_competition(jugador) is cuenta
+        esperado = [competition_id] if cuenta else []
+        assert await repo.find_competitions_with_open_enrollment(jugador) == esperado
 
-    @pytest.mark.parametrize("estado", ["REQUESTED", "INVITED", "WITHDRAWN", "REJECTED"])
-    async def test_exists_approved_with_an_enrollment_not_approved_is_false(
-        self, db_session, competition_id, estado
+    @pytest.mark.parametrize(
+        ("estado", "cuenta"),
+        [
+            ("REQUESTED", True),
+            ("INVITED", True),
+            ("APPROVED", True),
+            ("WITHDRAWN", False),
+            ("REJECTED", False),
+            ("CANCELLED", False),
+        ],
+    )
+    async def test_find_open_by_enrollment_status_counts_only_non_final(
+        self, db_session, competition_id, estado, cuenta
     ):
         """
-        Given: una inscripción pedida, invitada, retirada o rechazada
+        Given: una inscripción en cada estado, en una competición viva
         When: se pregunta por su jugador
-        Then: False: solo una aprobada deja hueco en los equipos
+        Then: la competición sale con una pedida, invitada o aprobada; no con una final
         """
         jugador = UserId.generate()
         await _insert_user(db_session, jugador)
@@ -274,4 +285,5 @@ class TestExistsApprovedInUnfinishedCompetition:
 
         repo = SQLAlchemyEnrollmentRepository(db_session)
 
-        assert await repo.exists_approved_in_unfinished_competition(jugador) is False
+        esperado = [competition_id] if cuenta else []
+        assert await repo.find_competitions_with_open_enrollment(jugador) == esperado

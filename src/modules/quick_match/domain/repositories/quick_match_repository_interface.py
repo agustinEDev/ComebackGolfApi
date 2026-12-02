@@ -98,13 +98,11 @@ class QuickMatchRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def exists_created_by(self, creator_id: UserId) -> bool:
+    async def find_unfinished_with_user(self, user_id: UserId) -> list[QuickMatch]:
         """
-        True si el usuario ha creado alguna partida rapida.
-
-        Util para bloquear el borrado definitivo de una cuenta: quick_matches.creator_id
-        tiene ON DELETE CASCADE, asi que borrar al creador borraria la partida entera
-        (incluyendo a otros participantes) si no se bloquea antes.
+        Las partidas rapidas sin terminar ni cancelar que el usuario creo o en las que
+        juega con su cuenta (2 dic 2026, ADR-059): mientras haya alguna, su cuenta no se
+        puede borrar. En cualquier orden.
         """
         pass
 

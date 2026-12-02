@@ -1,12 +1,14 @@
 """
 Apartar a los jugadores de un partido antes de guardarlo (ADR-059): se bloquean sus
-cuentas por existencia, en el repositorio de usuarios y en la misma transacción.
+cuentas en el repositorio de usuarios y en la misma transacción. Solo se emparejan las
+activas y sin anonimizar (2 dic 2026).
 
-| Caso | Situación                         | Resultado                                     |
-|------|-----------------------------------|-----------------------------------------------|
-| J1   | todos existen                     | nada que decir                                |
-| J2   | uno está desactivado              | se empareja igual (sigue en equipos fijados)  |
-| J3   | uno se ha borrado                 | PlayerNoLongerAvailableError con su id         |
+| Caso | Situación                              | Resultado                                |
+|------|----------------------------------------|------------------------------------------|
+| J1   | todos existen y están activos          | nada que decir                           |
+| J2   | uno está desactivado por el admin      | PlayerNoLongerAvailableError con su id   |
+| J3   | uno no existe                          | PlayerNoLongerAvailableError con su id   |
+| J4   | uno está borrado (anonimizado)         | PlayerNoLongerAvailableError con su id   |
 """
 
 from unittest.mock import AsyncMock
@@ -24,6 +26,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_user_repository import (
     InMemoryUserRepository,
 )
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.gender import Gender
 
 pytestmark = pytest.mark.asyncio
@@ -62,18 +65,25 @@ async def test_apartar_con_todos_existiendo_no_dice_nada():
     espia.assert_awaited_once_with({ana.id, luis.id})
 
 
-async def test_apartar_a_un_jugador_desactivado_lo_deja_emparejar():
+@pytest.mark.parametrize("como", ["desactivado", "anonimizado"])
+async def test_apartar_a_un_jugador_inactivo_da_conflicto_con_su_id(como):
     """
-    Given: un jugador desactivado (pidió borrar su cuenta y tenía actividad: sigue en los
-           equipos ya formados)
+    Given: un jugador desactivado por el administrador, o con la cuenta borrada
+           (anonimizada), y otro activo
     When: se aparta para un partido
-    Then: se empareja igual, como antes de este cambio: solo falta quien ya no existe
+    Then: PlayerNoLongerAvailableError con el id del inactivo: no vuelve a emparejarse
     """
     repo = InMemoryUserRepository()
     ana, luis = await _cuenta(repo, "Ana"), await _cuenta(repo, "Luis")
-    luis.deactivate()
+    if como == "desactivado":
+        luis.deactivate()
+    else:
+        luis.anonimiza(ahora_utc_sin_zona())
 
-    await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(luis.id)])
+    with pytest.raises(PlayerNoLongerAvailableError) as rechazo:
+        await aparta_a_los_jugadores(repo, [_jugador(ana.id)], [_jugador(luis.id)])
+
+    assert rechazo.value.missing_user_ids == [luis.id]
 
 
 async def test_apartar_a_un_jugador_borrado_da_conflicto_y_apunta_su_id(caplog):

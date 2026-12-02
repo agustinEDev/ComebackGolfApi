@@ -19,7 +19,6 @@ from src.modules.user.domain.errors.user_errors import (
     TermsAcceptanceRequiredError,
     UserNotFoundError,
 )
-from src.modules.user.domain.exceptions.user_has_activity_exception import UserHasActivityException
 
 CODIGOS: dict[type[Exception], int] = {
     # 400: la petición no tiene sentido para el estado o las reglas del juego
@@ -30,7 +29,6 @@ CODIGOS: dict[type[Exception], int] = {
     UserNotFoundError: status.HTTP_404_NOT_FOUND,
     # 409: choca con lo que ya hay
     AliasAlreadyTakenError: status.HTTP_409_CONFLICT,
-    UserHasActivityException: status.HTTP_409_CONFLICT,
     # 413: la subida pasa del tamaño máximo
     AvatarUploadTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
     # 422: datos que no se pueden procesar

@@ -6,6 +6,7 @@ from collections.abc import Collection, Sequence
 from src.modules.user.domain.value_objects.user_id import UserId
 
 from ..entities.match import Match
+from ..value_objects.competition_id import CompetitionId
 from ..value_objects.match_id import MatchId
 from ..value_objects.match_status import MatchStatus
 from ..value_objects.round_id import RoundId
@@ -94,12 +95,13 @@ class MatchRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
+    async def find_unfinished_competitions_with_player(
+        self, user_id: UserId
+    ) -> list[CompetitionId]:
         """
-        Si el usuario sale en algún partido, en cualquier estado y bando, de una
-        competición que no ha terminado ni se ha cancelado (1 dic 2026, ADR-059): borrar
-        su cuenta dejaría un emparejamiento con un jugador que no existe, aunque todavía
-        no haya golpes. En una cancelada o terminada, no impide borrarla.
+        Las competiciones sin terminar ni cancelar en las que el usuario sale en algún
+        partido, en cualquier estado y bando (1 y 2 dic 2026, ADR-059): mientras haya
+        alguna, su cuenta no se puede borrar. Sin repetir, en cualquier orden.
         """
         pass
 

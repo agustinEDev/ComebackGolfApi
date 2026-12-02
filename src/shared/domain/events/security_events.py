@@ -663,8 +663,8 @@ class AccountDeletedByAdminAuditEvent(SecurityAuditEvent):
 @dataclass(frozen=True)
 class AccountDeletedByOwnerAuditEvent(SecurityAuditEvent):
     """
-    El dueño cerró su propia cuenta (1 dic 2026): `outcome` dice si se borró
-    (`deleted`) o quedó desactivada por tener actividad de otros (`deactivated`).
+    El dueño borró su propia cuenta (1 dic 2026; anonimizada desde el 2 dic 2026):
+    `outcome` es `deleted`. Cualquier otro valor se registra con severidad HIGH.
 
     `user_id` es la cuenta, la suya. Sin correo ni nombre.
     """

@@ -736,22 +736,35 @@ It is valid for 15 minutes.
         return await self._send_email(to_email, subject, text_body, html_body)
 
     async def send_account_deleted_notice(self, to_email: str, user_name: str) -> bool:
-        """La confirmación de que el dueño ha borrado su cuenta (1 dic 2026)."""
+        """
+        La confirmación de que el dueño ha eliminado su cuenta (1 dic 2026). Desde el 2 dic
+        2026 se anonimiza: los resultados con los demás se quedan como «Jugador eliminado».
+        """
         safe_user_name = self._sanitize_name(user_name)
         web = _web()
-        subject = "Hemos borrado tu cuenta - Comeback Golf | Your account has been deleted"
+        subject = "Hemos eliminado tu cuenta - Comeback Golf | Your account has been deleted"
         hecho = (
-            "Hemos borrado tu cuenta de Comeback Golf, como pediste, con tus datos. "
-            "Esta dirección no volverá a recibir correos nuestros por esa cuenta."
+            "Hemos eliminado tu cuenta de Comeback Golf, como pediste, con tus datos "
+            "personales. Esta dirección no volverá a recibir correos nuestros por esa cuenta."
+        )
+        resultados = (
+            "Los resultados de los partidos y torneos que jugaste con otros se conservan para "
+            "ellos, a nombre de «Jugador eliminado», sin nada que te identifique."
         )
         hecho_en = (
-            "We have deleted your Comeback Golf account, as you asked, with your data. "
-            "This address will not get any more emails from us about that account."
+            "We have deleted your Comeback Golf account, as you asked, with your personal "
+            "data. This address will not get any more emails from us about that account."
+        )
+        resultados_en = (
+            "The results of the matches and tournaments you played with others are kept for "
+            "them, under «Deleted player», with nothing that identifies you."
         )
         text_body = f"""
 Hola {safe_user_name},
 
 {hecho}
+
+{resultados}
 
 Si quieres volver, puedes crear una cuenta nueva cuando quieras: {web}
 
@@ -761,92 +774,27 @@ Hello {safe_user_name},
 
 {hecho_en}
 
+{resultados_en}
+
 If you want to come back, you can create a new account at any time: {web}
         """
         html_body = correo(
             web=web,
-            resumen="Hemos borrado tu cuenta · Your account has been deleted",
+            resumen="Hemos eliminado tu cuenta · Your account has been deleted",
             etiqueta="Tu cuenta",
             dibujo=Dibujo.GORRA,
-            titulo="Hemos borrado tu cuenta",
+            titulo="Hemos eliminado tu cuenta",
             cuerpo=[
                 parrafo("Hola ", negrita(safe_user_name), f". {hecho}"),
+                parrafo(resultados),
                 parrafo("Si quieres volver, puedes crear una cuenta nueva cuando quieras."),
             ],
             boton=Boton("Ir a Comeback Golf", web),
             ingles=Ingles(
-                frase(negrita("We have deleted your account."), f" {hecho_en}"),
+                frase(negrita("We have deleted your account."), f" {hecho_en} {resultados_en}"),
                 Boton("Go to Comeback Golf", web),
             ),
-            pie="Este aviso se envía al borrar una cuenta. We send this when an account is deleted.",
-        )
-        return await self._send_email(to_email, subject, text_body, html_body)
-
-    async def send_account_deactivated_notice(self, to_email: str, user_name: str) -> bool:
-        """
-        El aviso de que la cuenta queda desactivada al pedir borrarla, porque tiene
-        actividad de otros jugadores, y de lo que pasa con el resto de sus datos (1 dic
-        2026). Dice lo mismo que la política de privacidad, apartado 9.
-        """
-        safe_user_name = self._sanitize_name(user_name)
-        privacidad = f"{_web()}/privacy"
-        subject = "Hemos desactivado tu cuenta - Comeback Golf | Your account has been deactivated"
-        hecho = (
-            "Hemos desactivado tu cuenta de Comeback Golf, como pediste: ya no se puede usar "
-            "ni iniciar sesión con ella, y hemos cerrado todas sus sesiones."
-        )
-        por_que = (
-            "No la hemos borrado del todo porque tiene resultados o competiciones de los que "
-            "dependen otros jugadores. Como dice la política de privacidad, en el plazo de un "
-            "mes suprimimos los datos personales que no estén ligados a ellos; esos "
-            "resultados y competiciones se conservan mientras sean necesarios."
-        )
-        hecho_en = (
-            "We have deactivated your Comeback Golf account, as you asked: it can no longer "
-            "be used or signed in to, and we have closed all its sessions."
-        )
-        por_que_en = (
-            "We have not deleted it completely because it has results or competitions that "
-            "other players depend on. As the privacy policy says, within one month we remove "
-            "the personal data not linked to them; those results and competitions are kept "
-            "while they are needed."
-        )
-        text_body = f"""
-Hola {safe_user_name},
-
-{hecho}
-
-{por_que}
-
-Política de privacidad: {privacidad}
-
----
-
-Hello {safe_user_name},
-
-{hecho_en}
-
-{por_que_en}
-
-Privacy policy: {privacidad}
-        """
-        html_body = correo(
-            web=_web(),
-            resumen="Hemos desactivado tu cuenta · Your account has been deactivated",
-            etiqueta="Tu cuenta",
-            dibujo=Dibujo.GORRA,
-            titulo="Hemos desactivado tu cuenta",
-            cuerpo=[
-                parrafo("Hola ", negrita(safe_user_name), f". {hecho}"),
-                parrafo(por_que),
-            ],
-            boton=Boton("Política de privacidad", privacidad),
-            ingles=Ingles(
-                frase(negrita("We have deactivated your account."), f" {hecho_en} {por_que_en}"),
-                Boton("Read the privacy policy", privacidad),
-            ),
-            pie="Este aviso se envía al desactivar una cuenta a petición de su dueño. "
-            "We send this when an account is deactivated at its owner's request.",
+            pie="Este aviso se envía al eliminar una cuenta. We send this when an account is deleted.",
         )
         return await self._send_email(to_email, subject, text_body, html_body)
 

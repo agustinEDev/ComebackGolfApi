@@ -1,5 +1,5 @@
 """
-`lock_for_pairing` del repositorio de usuarios (1 dic 2026, ADR-059).
+`lock_for_pairing` del repositorio de usuarios (1 y 2 dic 2026, ADR-059).
 
 Generar o reasignar un partido bloquea (FOR KEY SHARE) las cuentas de sus jugadores en
 su transacción, y el borrado de una cuenta bloquea la suya con FOR UPDATE: uno espera al
@@ -15,6 +15,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.sqlalchemy.user_repository import (
     SQLAlchemyUserRepository,
 )
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 pytestmark = pytest.mark.integration
 
@@ -28,27 +29,28 @@ async def _cuenta(db_session, email: str) -> User:
     return user
 
 
-async def test_bloquear_para_emparejar_con_un_desactivado_y_un_borrado_devuelve_los_que_existen(
-    db_session,
-):
+async def test_bloquear_para_emparejar_devuelve_solo_las_activas_sin_anonimizar(db_session):
     """
-    Given: una cuenta activa, una desactivada y un id que ya no existe
+    Given: una cuenta activa, una desactivada por el administrador, una anonimizada (al
+           borrarla) y un id que no existe
     When: se bloquean para emparejar
-    Then: vuelven las dos que existen (la desactivada también: sigue en los equipos ya
-          formados); el borrado no
+    Then: solo vuelve la activa: una inactiva no vuelve a emparejarse (2 dic 2026)
     """
     activa = await _cuenta(db_session, "par-1@example.com")
     desactivada = await _cuenta(db_session, "par-2@example.com")
+    anonimizada = await _cuenta(db_session, "par-4@example.com")
     await db_session.execute(
         text("UPDATE users SET is_active = false WHERE id = :id"), {"id": str(desactivada.id)}
     )
+    anonimizada.anonimiza(ahora_utc_sin_zona())
+    await SQLAlchemyUserRepository(db_session).save(anonimizada)
     await db_session.commit()
-    borrada = UserId.generate()
+    no_existe = UserId.generate()
 
     repo = SQLAlchemyUserRepository(db_session)
-    existen = await repo.lock_for_pairing([activa.id, desactivada.id, borrada])
+    se_pueden = await repo.lock_for_pairing([activa.id, desactivada.id, anonimizada.id, no_existe])
 
-    assert existen == {activa.id, desactivada.id}
+    assert se_pueden == {activa.id}
     await db_session.rollback()
 
 

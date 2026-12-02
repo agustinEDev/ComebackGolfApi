@@ -123,9 +123,16 @@ class InMemoryQuickMatchRepository(QuickMatchRepositoryInterface):
         """Cuenta el total de partidas rapidas en el sistema."""
         return len(self._quick_matches)
 
-    async def exists_created_by(self, creator_id: UserId) -> bool:
-        """True si el usuario ha creado alguna partida rapida."""
-        return any(qm.creator_id == creator_id for qm in self._quick_matches.values())
+    async def find_unfinished_with_user(self, user_id: UserId) -> list[QuickMatch]:
+        return [
+            qm
+            for qm in self._quick_matches.values()
+            if not qm.status.is_final()
+            and (
+                qm.creator_id == user_id
+                or any(p.user_id == user_id for p in qm.registered_participants())
+            )
+        ]
 
     async def list_shared_by(
         self, user_id: UserId, other_id: UserId, status: QuickMatchStatus

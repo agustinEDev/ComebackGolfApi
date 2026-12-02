@@ -38,6 +38,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.user.application.dto.account_deletion_dto import (
+    AccountInActiveCompetitionResponseDTO,
     DeleteOwnAccountBodyDTO,
     DeleteOwnAccountRequestDTO,
     DeleteOwnAccountResponseDTO,
@@ -62,6 +63,7 @@ from src.modules.user.application.dto.user_dto import (
     UserResponseDTO,
     UserRolesResponseDTO,
 )
+from src.modules.user.application.exceptions import AccountInActiveCompetitionError
 from src.modules.user.application.use_cases.accept_terms_use_case import AcceptTermsUseCase
 from src.modules.user.application.use_cases.cancel_email_change_use_case import (
     CancelEmailChangeUseCase,
@@ -110,6 +112,7 @@ from src.modules.user.infrastructure.api.authorization import (
     is_creator_of,
     is_player_in,
 )
+from src.modules.user.infrastructure.api.cuenta_retenida import cuenta_retenida
 from src.modules.user.infrastructure.api.v1.codigos_de_cuenta import (
     CURRENT_PASSWORD_INCORRECT,
     EMAIL_ALREADY_IN_USE,
@@ -771,12 +774,12 @@ async def request_account_deletion_code(
     summary="Borrar la propia cuenta",
     description=(
         "Confirma con `password` (cuentas con contraseña) o con `code` (sin contraseña, "
-        "el de POST /users/me/deletion-code), exactamente uno (422 si no). Sin actividad "
-        "de la que dependan otros, la cuenta se borra (`deleted`); con ella, queda "
-        "desactivada y sin sesiones (`deactivated`) y el resto de sus datos se suprime en "
-        "el plazo de la política de privacidad. En los dos casos se borran las cookies de "
-        "sesión. Límite: 5 cada 15 minutos y usuario, y cuenta en el de seguridad (10 por "
-        "hora, compartido con PATCH /users/security)."
+        "el de POST /users/me/deletion-code), exactamente uno (422 si no). La cuenta se "
+        "borra (`deleted`): se anonimiza como «Jugador eliminado», sin datos personales, y "
+        "lo jugado con los demás se queda. Se borran las cookies de sesión. Mientras esté "
+        "en un torneo o una partida rápida sin terminar, 409 con lo que la retiene. "
+        "Límite: 5 cada 15 minutos y usuario, y cuenta en el de seguridad (10 por hora, "
+        "compartido con PATCH /users/security)."
     ),
     responses={
         400: {"description": "`error_code` INVALID_DELETION_CODE o CONFIRMATION_METHOD_MISMATCH."},
@@ -785,6 +788,11 @@ async def request_account_deletion_code(
             "es válida."
         },
         403: {"description": "`error_code` ADMIN_CANNOT_DELETE_OWN_ACCOUNT (o falla el CSRF)."},
+        409: {
+            "model": AccountInActiveCompetitionResponseDTO,
+            "description": "`error_code` ACCOUNT_IN_ACTIVE_COMPETITION, con `blocking`: los "
+            "torneos y partidas rápidas en juego que la retienen. Nada cambia.",
+        },
         429: {"description": "Demasiadas peticiones; `error_code` TOO_MANY_SECURITY_CHANGES."},
     },
     tags=["Users"],
@@ -797,7 +805,7 @@ async def delete_own_account(
     use_case: DeleteOwnAccountUseCase = Depends(get_delete_own_account_use_case),
     current_user: UserResponseDTO = Depends(get_current_user),
 ):
-    """Borra (o desactiva) la cuenta con sesión y la deja sin cookies."""
+    """Borra (anonimiza) la cuenta con sesión y la deja sin cookies."""
     # Antes de mirar nada: cada intento prueba una contraseña o un código (BE #753)
     if not cabe_otro_cambio(str(current_user.id)):
         return demasiados(DEMASIADOS_CAMBIOS)
@@ -823,9 +831,11 @@ async def delete_own_account(
         InvalidDeletionCodeError,
     ) as error:
         return _rechazo_del_borrado(error)
+    except AccountInActiveCompetitionError as error:
+        return cuenta_retenida(error)
 
-    # Sin cuenta (o desactivada) no hay sesión que guardar: fuera las tres cookies. La
-    # del dispositivo se queda, como al cerrar sesión (BE #737)
+    # Sin cuenta no hay sesión que guardar: fuera las tres cookies. La del dispositivo se
+    # queda, como al cerrar sesión (BE #737)
     delete_auth_cookie(response)
     delete_refresh_token_cookie(response)
     delete_csrf_cookie(response)

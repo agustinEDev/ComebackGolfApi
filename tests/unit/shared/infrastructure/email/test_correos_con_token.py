@@ -73,19 +73,14 @@ CORREOS = [
         False,
         lambda s: s.send_failed_logins_notification("a@b.com", "Ana", "red", "hoy", "ES", 10, 30),
     ),
-    # El borrado de la propia cuenta (1 dic 2026): el código es un secreto, y los otros
-    # dos, avisos de seguridad de la cuenta
+    # El borrado de la propia cuenta (1 dic 2026): el código es un secreto, y el otro,
+    # un aviso de seguridad de la cuenta
     (
         "codigo_de_borrado",
         False,
         lambda s: s.send_account_deletion_code("a@b.com", "Ana", "042137"),
     ),
     ("cuenta_borrada", False, lambda s: s.send_account_deleted_notice("a@b.com", "Ana")),
-    (
-        "cuenta_desactivada",
-        False,
-        lambda s: s.send_account_deactivated_notice("a@b.com", "Ana"),
-    ),
     (
         "invitacion",
         True,
@@ -153,7 +148,6 @@ def test_e13b_every_email_of_the_app_is_in_the_list():
         "send_register_attempt_notice",
         "send_account_deletion_code",
         "send_account_deleted_notice",
-        "send_account_deactivated_notice",
         "send_new_login_notification",
         "send_failed_logins_notification",
         "send_session_closed_for_security_notice",

@@ -13,6 +13,7 @@ from src.modules.user.application.dto.user_dto import (
     IP_ADDRESS_DESCRIPTION,
     USER_AGENT_DESCRIPTION,
 )
+from src.modules.user.domain.value_objects.account_blocker import AccountBlocker
 from src.modules.user.domain.value_objects.codigo_de_borrado import CIFRAS_DEL_CODIGO
 from src.shared.application.validation import FieldLimits
 
@@ -54,12 +55,45 @@ class DeleteOwnAccountRequestDTO(BaseModel):
 
 class DeleteOwnAccountResponseDTO(BaseModel):
     """
-    Qué ha pasado: `deleted` (borrada ya) o `deactivated` (tenía actividad de la que
-    dependen otros: queda desactivada y el resto se suprime en el plazo de la política
-    de privacidad).
+    Qué ha pasado: `deleted` (borrada ya: anonimizada como «Jugador eliminado», 2 dic 2026).
     """
 
-    result: Literal["deleted", "deactivated"]
+    result: Literal["deleted"]
+
+
+class AccountBlockerDTO(BaseModel):
+    """Una cosa que impide borrar la cuenta todavía, en la respuesta 409 (2 dic 2026)."""
+
+    type: Literal["competition", "quick_match"] = Field(
+        description="En qué está: un torneo o una partida rápida."
+    )
+    id: str = Field(description="El id del torneo o de la partida.")
+    name: str = Field(
+        description="El nombre del torneo, o la fecha (AAAA-MM-DD) de la partida rápida."
+    )
+    role: Literal[
+        "enrolled", "organizer", "captain", "vice_captain", "paired", "creator", "player"
+    ] = Field(description="Su papel en ello.")
+
+    @classmethod
+    def de(cls, blocker: AccountBlocker) -> "AccountBlockerDTO":
+        """Del Value Object del dominio."""
+        return cls.model_validate(
+            {
+                "type": blocker.type.value,
+                "id": blocker.id,
+                "name": blocker.name,
+                "role": blocker.role.value,
+            }
+        )
+
+
+class AccountInActiveCompetitionResponseDTO(BaseModel):
+    """El cuerpo del 409 ACCOUNT_IN_ACTIVE_COMPETITION: qué la retiene."""
+
+    detail: str
+    error_code: Literal["ACCOUNT_IN_ACTIVE_COMPETITION"]
+    blocking: list[AccountBlockerDTO]
 
 
 class RequestDeletionCodeRequestDTO(BaseModel):

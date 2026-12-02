@@ -230,11 +230,12 @@ class EnrollmentRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def exists_approved_in_unfinished_competition(self, user_id: UserId) -> bool:
+    async def find_competitions_with_open_enrollment(self, user_id: UserId) -> list[CompetitionId]:
         """
-        Si el usuario tiene una inscripción aprobada en una competición que no ha
-        terminado ni se ha cancelado (1 dic 2026, ADR-059). Borrar su cuenta dejaría un
-        hueco en sus equipos y emparejamientos: se desactiva en vez de borrarla.
+        Las competiciones sin terminar ni cancelar en las que el usuario tiene una
+        inscripción que no es final: aprobada, pedida o con la invitación sin responder
+        (2 dic 2026, ADR-059). Mientras haya alguna, su cuenta no se puede borrar. Sin
+        repetir, en cualquier orden.
         """
         pass
 

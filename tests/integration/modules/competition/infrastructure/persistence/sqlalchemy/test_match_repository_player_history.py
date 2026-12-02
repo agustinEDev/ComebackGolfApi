@@ -320,10 +320,9 @@ async def test_m_the_player_scorecards_of_several_matches_in_one_read(
 
 class TestExistsWithPlayer:
     """
-    `exists_with_player_in_unfinished_competition` (1 dic 2026, ADR-059): si un jugador
-    sale en algún partido, en cualquiera de los dos bandos, de una competición que no ha
-    terminado ni se ha cancelado. Borrar su cuenta dejaría un emparejamiento con un
-    jugador que no existe, aunque aún no haya golpes.
+    `find_unfinished_competitions_with_player` (1 y 2 dic 2026, ADR-059): las
+    competiciones sin terminar ni cancelar en las que un jugador sale en algún partido, en
+    cualquiera de los dos bandos. Mientras haya alguna, su cuenta no se puede borrar.
     """
 
     async def test_exists_with_a_scheduled_match_without_scores_is_true_on_both_sides(
@@ -332,15 +331,18 @@ class TestExistsWithPlayer:
         """
         Given: un partido aún sin jugar ni golpes, de una competición viva
         When: se pregunta por cada uno de sus dos jugadores
-        Then: True para los dos bandos
+        Then: Esa competición, una sola vez, para los dos bandos
         """
         competition = await _create_competition(db_session, player_id)
         round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
         await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
+        await _create_match(
+            db_session, round_, [player_id], [rival_id], completed=False, match_number=2
+        )
         repo = SQLAlchemyMatchRepository(db_session)
 
-        assert await repo.exists_with_player_in_unfinished_competition(player_id) is True
-        assert await repo.exists_with_player_in_unfinished_competition(rival_id) is True
+        for jugador in (player_id, rival_id):
+            assert await repo.find_unfinished_competitions_with_player(jugador) == [competition.id]
 
     async def test_exists_with_a_player_in_no_match_is_false(
         self, db_session, player_id, rival_id, golf_course_id
@@ -348,7 +350,7 @@ class TestExistsWithPlayer:
         """
         Given: un partido entre otros dos jugadores
         When: se pregunta por alguien que no juega
-        Then: False
+        Then: Ninguna
         """
         outsider_id = UserId.generate()
         await _insert_user(db_session, outsider_id)
@@ -356,12 +358,8 @@ class TestExistsWithPlayer:
         round_ = await _create_round(db_session, competition, golf_course_id, BASE_DATE)
         await _create_match(db_session, round_, [player_id], [rival_id], completed=False)
 
-        assert (
-            await SQLAlchemyMatchRepository(
-                db_session
-            ).exists_with_player_in_unfinished_competition(outsider_id)
-            is False
-        )
+        repo = SQLAlchemyMatchRepository(db_session)
+        assert await repo.find_unfinished_competitions_with_player(outsider_id) == []
 
     @pytest.mark.parametrize(
         ("estado", "cuenta"),
@@ -386,4 +384,5 @@ class TestExistsWithPlayer:
 
         repo = SQLAlchemyMatchRepository(db_session)
 
-        assert await repo.exists_with_player_in_unfinished_competition(rival_id) is cuenta
+        esperado = [competition.id] if cuenta else []
+        assert await repo.find_unfinished_competitions_with_player(rival_id) == esperado

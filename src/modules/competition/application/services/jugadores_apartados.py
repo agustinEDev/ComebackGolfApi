@@ -7,8 +7,9 @@ las cuentas de sus jugadores con el repositorio de usuarios, que va en la misma 
 transacción que la de competiciones (las monta la composition root sobre la sesión de la
 petición). El borrado de una cuenta bloquea la suya con FOR UPDATE: uno espera al otro.
 
-Solo cuenta que la cuenta exista: una desactivada (pidió borrarse y tenía actividad)
-sigue en los equipos ya formados y se sigue emparejando, como antes.
+Solo se empareja una cuenta activa y sin anonimizar (2 dic 2026): una desactivada por el
+administrador o borrada (anonimizada) no vuelve a entrar en ningún partido, por ningún
+camino (a mano, al generar, al abrir los sobres o tras el draft).
 """
 
 import logging
@@ -30,7 +31,8 @@ async def aparta_a_los_jugadores(
     Bloquea las cuentas de los jugadores de los bandos hasta el final de la transacción.
 
     Raises:
-        PlayerNoLongerAvailableError: si alguna ya no existe (con sus ids)
+        PlayerNoLongerAvailableError: si alguna ya no existe, está desactivada o se
+            anonimizó (con sus ids)
     """
     jugadores = {jugador.user_id for bando in bandos for jugador in bando}
     existen = await users.lock_for_pairing(jugadores)
@@ -38,6 +40,7 @@ async def aparta_a_los_jugadores(
     if faltan:
         # Solo los ids, en el servidor: la respuesta lleva un texto fijo
         logger.warning(
-            "Pairing refused: accounts no longer exist: %s", ", ".join(str(u) for u in faltan)
+            "Pairing refused: accounts missing, deactivated or anonymized: %s",
+            ", ".join(str(u) for u in faltan),
         )
         raise PlayerNoLongerAvailableError(faltan)

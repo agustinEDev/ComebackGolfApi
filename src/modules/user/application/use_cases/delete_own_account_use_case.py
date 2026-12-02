@@ -1,14 +1,11 @@
 """
-Caso de Uso: borrar la propia cuenta (1 dic 2026).
+Caso de Uso: borrar la propia cuenta (1 dic 2026; anonimizada desde el 2 dic 2026).
 
 Decidido por Agustín: el usuario confirma con su contraseña (o, sin ella, con el código
-del correo) y la app decide sola, con la misma regla que el administrador:
-
-- Sin actividad de la que dependan otros: se borra ya, como AdminDeleteUserUseCase.
-- Con ella (torneos creados, golpes, partidas rápidas creadas, campos pedidos...): se
-  desactiva ya, como AdminSetUserActiveUseCase (sus sesiones, revocadas en la misma
-  transacción), y el resto de sus datos se suprime a mano en el plazo de la política de
-  privacidad. El buzón de la app recibe el id y los motivos.
+del correo) y la cuenta se borra, que es anonimizarla (`AnonimizaLaCuenta`, la misma
+regla que el administrador): «Jugador eliminado», sin datos personales, con lo jugado con
+los demás intacto. Solo se rechaza mientras esté en algo que sigue en juego (409 con la
+lista de qué).
 
 Un administrador no puede borrarse: la app se quedaría sin dueño.
 
@@ -16,10 +13,9 @@ Los correos salen después de la base de datos; si fallan, el borrado vale igual
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
 
 from src.modules.user.application.dto.account_deletion_dto import (
     DeleteOwnAccountRequestDTO,
@@ -32,13 +28,12 @@ from src.modules.user.application.services.actividad_de_la_cuenta import (
     QuickMatchPurge,
     purga_sus_partidas_rapidas,
 )
+from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.application.services.revoca_sus_sesiones import revoca_sus_sesiones
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import (
     InvalidCredentialsError,
     UserNotFoundError,
-    UserStillReferencedError,
 )
 from src.modules.user.domain.exceptions import (
     AdminCannotDeleteOwnAccountError,
@@ -55,18 +50,6 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
-Resultado = Literal["deleted", "deactivated"]
-
-
-# El motivo cuando el borrado choca con una clave ajena que la regla no conocía
-MOTIVO_DEL_CHOQUE = "could not be deleted: other data still refers to the account"
-
-
-class MotivosDeActividad(Protocol):
-    """Lo que impide borrar del todo una cuenta (ActividadDeLaCuenta)."""
-
-    async def motivos_en_la_transaccion_abierta(self, user_id: UserId) -> list[str]: ...
-
 
 @dataclass(frozen=True)
 class _Comprobado:
@@ -77,24 +60,21 @@ class _Comprobado:
 
 
 @dataclass(frozen=True)
-class _Cerrada:
-    """Cómo quedó la cuenta y lo que hace falta para los avisos."""
+class _Borrada:
+    """Lo que hace falta para los avisos, leído antes de anonimizarla."""
 
-    resultado: Resultado
     destino: str
     nombre: str
-    dispositivos: int = 0
-    sesiones: int = 0
-    motivos: tuple[str, ...] = ()
+    borradas: Mapping[str, int]
 
 
 class DeleteOwnAccountUseCase:
-    """Borra o desactiva la cuenta de quien lo pide, según su actividad."""
+    """Borra (anonimiza) la cuenta de quien lo pide, si nada en juego la retiene."""
 
     def __init__(
         self,
         uow: UserUnitOfWorkInterface,
-        actividad: MotivosDeActividad,
+        anonimiza: AnonimizaLaCuenta,
         *,
         email_service: IEmailService,
         buzon: IBuzonDeLaApp,
@@ -104,8 +84,8 @@ class DeleteOwnAccountUseCase:
     ):
         """
         Args:
-            uow: Unit of Work de usuarios (users, user_devices y refresh_tokens)
-            actividad: La regla de qué impide borrar (la misma del administrador)
+            uow: Unit of Work de usuarios
+            anonimiza: La regla común de los dos borrados (lo que la retiene y el borrado)
             email_service: Los correos al usuario
             buzon: El buzón de la app, para el aviso al dueño de la app
             security_audit: El log de seguridad
@@ -113,7 +93,7 @@ class DeleteOwnAccountUseCase:
             reloj: La hora de ahora, sin zona (los tests la fijan)
         """
         self._uow = uow
-        self._actividad = actividad
+        self._anonimiza = anonimiza
         self._email_service = email_service
         self._buzon = buzon
         self._security_audit = security_audit
@@ -123,35 +103,30 @@ class DeleteOwnAccountUseCase:
     async def execute(self, request: DeleteOwnAccountRequestDTO) -> DeleteOwnAccountResponseDTO:
         """
         Raises:
-            UserNotFoundError: si la cuenta ya no existe
+            UserNotFoundError: si la cuenta ya no existe (o ya está anonimizada)
             AdminCannotDeleteOwnAccountError: si es administrador (nada cambia)
             ConfirmationMethodMismatchError: si la confirmación no es la de su cuenta
             InvalidCredentialsError: si la contraseña no es la suya (nada cambia)
             InvalidDeletionCodeError: si el código no vale (cuenta un fallo)
+            AccountInActiveCompetitionError: si está en algo que sigue en juego (nada
+                cambia, ni sale ningún correo)
         """
         user_id = UserId(request.user_id)
         async with self._uow:
             user = await self._uow.users.find_by_id(user_id)
-        if user is None:
+        if user is None or user.is_anonymized:
             raise UserNotFoundError(f"User not found: {request.user_id}")
         if user.is_admin:
             raise AdminCannotDeleteOwnAccountError("Admins cannot delete their own account")
 
         comprobado = await self._comprueba(user, request)
-        try:
-            cerrada = await self._cierra(user_id, comprobado)
-        except UserStillReferencedError:
-            # Algo la referencia y la regla no lo sabía: se deshizo todo, y se desactiva
-            # en vez de responder un 500 (revisión del 1 dic 2026)
-            logger.warning("Account deletion hit a foreign key; deactivating instead")
-            cerrada = await self._cierra(user_id, comprobado, motivos=[MOTIVO_DEL_CHOQUE])
+        borrada = await self._borra(user_id, comprobado)
 
-        self._apunta(user_id, cerrada, request)
-        if cerrada.resultado == "deleted":
-            await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
-        await self._avisa_al_usuario(cerrada)
-        await self._avisa_al_buzon(user_id, cerrada)
-        return DeleteOwnAccountResponseDTO(result=cerrada.resultado)
+        self._apunta(user_id, borrada, request)
+        await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
+        await self._avisa_al_usuario(borrada)
+        await self._avisa_al_buzon(user_id)
+        return DeleteOwnAccountResponseDTO(result="deleted")
 
     async def _comprueba(self, user: User, request: DeleteOwnAccountRequestDTO) -> _Comprobado:
         """La contraseña o el código, fuera de la transacción (bcrypt tarda, BE #283)."""
@@ -190,20 +165,15 @@ class DeleteOwnAccountUseCase:
                 bloqueada.apunta_un_fallo_del_codigo(comprobado)
                 await self._uow.users.save(bloqueada)
 
-    async def _cierra(
-        self, user_id: UserId, comprobado: _Comprobado, motivos: list[str] | None = None
-    ) -> _Cerrada:
+    async def _borra(self, user_id: UserId, comprobado: _Comprobado) -> _Borrada:
         """
         Con la fila bloqueada: vuelve a mirar lo comprobado (la contraseña no cambió, el
-        código sigue siendo ese y se gasta), lee la actividad en la misma transacción y
-        borra o desactiva. Con `motivos`, desactiva sin mirar (el borrado ya chocó).
-
-        Raises:
-            UserStillReferencedError: si el borrado choca con una clave ajena (se deshace)
+        código sigue siendo ese, y se gasta), lee lo que la retiene en la misma transacción
+        y la anonimiza. Un 409 deshace la transacción entera: el código no se gasta.
         """
         async with self._uow:
             user = await self._uow.users.find_by_id_for_update(user_id)
-            if user is None:
+            if user is None or user.is_anonymized:
                 raise UserNotFoundError(f"User not found: {user_id}")
             if user.is_admin:
                 raise AdminCannotDeleteOwnAccountError("Admins cannot delete their own account")
@@ -219,89 +189,63 @@ class DeleteOwnAccountUseCase:
             elif not user.gasta_el_codigo_de_borrado(comprobado.codigo_leido, self._reloj()):
                 raise InvalidDeletionCodeError("Deletion code already used or replaced")
 
-            # Lo que hace falta para los correos, antes de borrarla
+            # Lo que hace falta para el correo, antes de que deje de estar
             destino, nombre = str(user.email.value), user.first_name
-            # Con la fila bloqueada: lo que se apuntara mientras se comprobaba, cuenta
-            if motivos is None:
-                motivos = await self._actividad.motivos_en_la_transaccion_abierta(user_id)
-            if motivos:
-                user.deactivate()
-                # La supresión pendiente, en la cuenta: no depende de que llegue el aviso
-                user.apunta_la_baja_pedida(self._reloj())
-                dispositivos, sesiones = await revoca_sus_sesiones(self._uow, user_id)
-                await self._uow.users.save(user)
-                return _Cerrada(
-                    "deactivated", destino, nombre, dispositivos, sesiones, tuple(motivos)
-                )
-
-            # El borrado, ya enviado: una clave ajena salta aquí, dentro del bloque
-            await self._uow.users.delete_by_id_now(user_id)
-            return _Cerrada("deleted", destino, nombre)
+            borradas = await self._anonimiza.en_la_transaccion_abierta(
+                self._uow, user, self._reloj()
+            )
+            return _Borrada(destino, nombre, borradas)
 
     def _apunta(
-        self, user_id: UserId, cerrada: _Cerrada, request: DeleteOwnAccountRequestDTO
+        self, user_id: UserId, borrada: _Borrada, request: DeleteOwnAccountRequestDTO
     ) -> None:
-        """Al log de seguridad, ya hecho: si el log falla, el cierre vale igual."""
+        """Al log de seguridad, ya hecho: si el log falla, el borrado vale igual."""
+        logger.info(
+            "Account %s anonymized by its owner; rows removed: %s",
+            user_id,
+            dict(borrada.borradas),
+        )
         registra_sin_romper(
             "Account deletion by owner",
             lambda: self._security_audit.log_account_deleted_by_owner(
                 user_id=str(user_id),
-                outcome=cerrada.resultado,
+                outcome="deleted",
                 ip_address=request.ip_address or "unknown",
                 user_agent=request.user_agent or "unknown",
-                devices_revoked=cerrada.dispositivos,
-                tokens_revoked=cerrada.sesiones,
+                devices_revoked=borrada.borradas.get("user_devices", 0),
+                tokens_revoked=borrada.borradas.get("refresh_tokens", 0),
             ),
         )
 
-    async def _avisa_al_usuario(self, cerrada: _Cerrada) -> None:
-        """El correo de cuenta borrada o desactivada; si no sale, solo un aviso sin datos."""
-        envia = (
-            self._email_service.send_account_deleted_notice
-            if cerrada.resultado == "deleted"
-            else self._email_service.send_account_deactivated_notice
+    async def _avisa_al_usuario(self, borrada: _Borrada) -> None:
+        """El correo de cuenta eliminada; si no sale, solo un aviso sin datos."""
+        try:
+            enviado = await self._email_service.send_account_deleted_notice(
+                borrada.destino, borrada.nombre
+            )
+        except Exception as error:
+            logger.warning("Account deletion email failed: %s", type(error).__name__)
+            return
+        if not enviado:
+            logger.warning("Account deletion email could not be sent")
+
+    async def _avisa_al_buzon(self, user_id: UserId) -> None:
+        """
+        El aviso al buzón de la app: el id y «anonimizada», sin «Responder a» (su correo
+        ya no está). Si no sale, ERROR (Sentry) con el id, que no es un dato personal a la
+        vista, y nunca su correo ni su nombre.
+        """
+        texto = (
+            f"Cuenta: {user_id}\nResultado: anonimizada por su dueño. No queda nada que hacer.\n"
         )
         try:
-            enviado = await envia(cerrada.destino, cerrada.nombre)
-        except Exception as error:
-            logger.warning("Account closure email failed: %s", type(error).__name__)
-            return
-        if not enviado:
-            logger.warning("Account closure email could not be sent")
-
-    async def _avisa_al_buzon(self, user_id: UserId, cerrada: _Cerrada) -> None:
-        """
-        El aviso al buzón de la app: el id y, si quedó desactivada, los motivos. Borrada,
-        sin «Responder a»: no queda su correo en el buzón. Si no sale, ERROR (Sentry) con
-        el id, que no es un dato personal a la vista, y nunca su correo ni su nombre.
-        """
-        if cerrada.resultado == "deleted":
-            asunto = "[Cuenta] Account deleted by its owner"
-            texto = (
-                f"Cuenta: {user_id}\n"
-                "Resultado: borrada por su dueño (sin actividad de la que dependan otros).\n"
-                "No queda nada que hacer.\n"
+            enviado = await self._buzon.send(
+                subject="[Cuenta] Account deleted by its owner", text=texto, reply_to=None
             )
-            responder_a = None
-        else:
-            asunto = "[Cuenta] Account deactivated by its owner: finish the suppression"
-            lineas = "\n".join(f"- {motivo}" for motivo in cerrada.motivos)
-            texto = (
-                f"Cuenta: {user_id}\n"
-                "Resultado: desactivada por su dueño, con sus sesiones cerradas.\n"
-                "Tiene actividad de la que dependen otros:\n"
-                f"{lineas}\n\n"
-                "Falta suprimir a mano el resto de sus datos personales en el plazo de la "
-                "política de privacidad (un mes). La cuenta lo tiene apuntado en "
-                "deletion_requested_at.\n"
-            )
-            responder_a = cerrada.destino
-        try:
-            enviado = await self._buzon.send(subject=asunto, text=texto, reply_to=responder_a)
         except Exception as error:
             logger.error(
-                "Account closure notice for account %s failed: %s", user_id, type(error).__name__
+                "Account deletion notice for account %s failed: %s", user_id, type(error).__name__
             )
             return
         if not enviado:
-            logger.error("Account closure notice for account %s could not be sent", user_id)
+            logger.error("Account deletion notice for account %s could not be sent", user_id)
