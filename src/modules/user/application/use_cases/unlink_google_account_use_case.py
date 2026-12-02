@@ -100,7 +100,8 @@ class UnlinkGoogleAccountUseCase:
         # robada no dejaba rastro. Un fallo del log no cambia la respuesta
         registra_sin_romper(
             "Google unlink",
-            lambda: self._security_audit.log_google_account_unlinked(
+            lambda: self._security_audit.log_oauth_account_unlinked(
+                provider=OAuthProvider.GOOGLE,
                 user_id=user_id,
                 # Los helpers de la ruta dan None sin cabecera válida, y un None tumbaría
                 # el evento (revisión): sin red conocida, «unknown», como al vincular

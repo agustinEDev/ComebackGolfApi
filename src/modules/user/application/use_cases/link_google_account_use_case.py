@@ -133,7 +133,8 @@ class LinkGoogleAccountUseCase:
         # cualquier uso del caso de uso quede auditado, como el vínculo automático
         registra_sin_romper(
             "Google link",
-            lambda: self._security_audit.log_google_account_linked(
+            lambda: self._security_audit.log_oauth_account_linked(
+                provider=OAuthProvider.GOOGLE,
                 user_id=user_id,
                 automatic=False,
                 ip_address=request.ip_address or "unknown",

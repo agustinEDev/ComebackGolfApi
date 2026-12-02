@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Por dentro, el acceso con Google ya no depende de Google**, sin cambiar nada de lo que se
+  ve: resolver la cuenta (vínculo, vínculo automático por el correo verificado, la toma de una
+  cuenta sin verificar o el alta) y emitir la sesión son servicios comunes
+  (`ResuelveLaCuentaExterna`, `EmiteLaSesion`) sobre una `IdentidadExterna`; la toma quita los
+  vínculos de todos los proveedores, y el log de vínculos lleva el proveedor como parámetro.
+  Preparación para «Iniciar sesión con Apple».
+
 ## [2.85.0] - 2026-12-02
 
 Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4d8e2f6a1b3`,

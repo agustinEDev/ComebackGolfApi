@@ -31,6 +31,7 @@ from src.modules.user.application.ports.rechazos_del_enlace_port import (
 )
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.services.cierra_lo_que_no_se_probo import (
+    LoCerrado,
     avisa_de_la_toma,
     cierra_lo_que_no_se_probo,
     manda_sin_romper,
@@ -51,6 +52,7 @@ from src.modules.user.domain.exceptions.reset_link_locked_error import ResetLink
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.password import (
     CodigoDeContrasena,
     InvalidPasswordError,
@@ -192,7 +194,7 @@ class ResetPasswordUseCase:
     def _apunta_la_toma(
         self,
         user: User,
-        cerrado: tuple[int, int, int],
+        cerrado: LoCerrado,
         ip_address: str,
         user_agent: str,
     ) -> None:
@@ -201,9 +203,9 @@ class ResetPasswordUseCase:
             "Account claim",
             lambda: self._security_audit.log_unverified_account_claimed(
                 user_id=str(user.id.value),
-                devices_revoked=cerrado[0],
-                tokens_revoked=cerrado[1],
-                google_unlinked=cerrado[2],
+                devices_revoked=cerrado.dispositivos,
+                tokens_revoked=cerrado.tokens,
+                google_unlinked=cerrado.vinculos_quitados,
                 via="password_reset",
                 ip_address=ip_address,
                 user_agent=user_agent,
@@ -213,24 +215,30 @@ class ResetPasswordUseCase:
     def _apunta_lo_cerrado(
         self,
         user: User,
-        cerrado: tuple[int, int, int] | None,
-        google_quitado: int,
+        cerrado: LoCerrado | None,
+        quitados: tuple[OAuthProvider, ...],
         ip_address: str,
         user_agent: str,
     ) -> None:
         """
-        Al log, ya guardado: la toma (sin verificar), o el Google que se le quitó a una
-        cuenta verificada, que no es una toma y no salía en ninguna línea: sin esto no
+        Al log, ya guardado: la toma (sin verificar), o cada proveedor (Google...) que se
+        le quitó a una cuenta verificada, que no es una toma y no salía en ninguna línea: sin esto no
         quedaba rastro (Agustín, 8 nov 2026).
         """
         if cerrado is not None:
             self._apunta_la_toma(user, cerrado, ip_address, user_agent)
             return
-        if not google_quitado:
-            return
+        for proveedor in quitados:
+            self._apunta_el_desvinculo(user, proveedor, ip_address, user_agent)
+
+    def _apunta_el_desvinculo(
+        self, user: User, proveedor: OAuthProvider, ip_address: str, user_agent: str
+    ) -> None:
+        """Un proveedor quitado al restablecer, al log con la red, ya guardado."""
         registra_sin_romper(
-            "Google unlink on reset",
-            lambda: self._security_audit.log_google_account_unlinked(
+            f"{proveedor.value.capitalize()} unlink on reset",
+            lambda: self._security_audit.log_oauth_account_unlinked(
+                provider=proveedor,
                 user_id=str(user.id.value),
                 ip_address=ip_address,
                 user_agent=user_agent,
@@ -239,7 +247,7 @@ class ResetPasswordUseCase:
         )
 
     async def _avisa(
-        self, user: User, cerrado: tuple[int, int, int] | None, google_quitado: int
+        self, user: User, cerrado: LoCerrado | None, quitados: tuple[OAuthProvider, ...]
     ) -> None:
         """
         El correo, ya guardado. Si se la quedó, el de cuenta asegurada, que ya dice cuál
@@ -256,7 +264,7 @@ class ResetPasswordUseCase:
             self._email_service.send_password_changed_notification(
                 to_email=str(user.email.value),
                 user_name=user.get_full_name(),
-                google_unlinked=bool(google_quitado),
+                google_unlinked=OAuthProvider.GOOGLE in quitados,
             ),
         )
 
@@ -421,18 +429,20 @@ class ResetPasswordUseCase:
             # sesiones y guardar el usuario, en la MISMA transacción
             await guarda_el_cambio(self._uow, user.id, saliente, nueva.hashed_value)
 
-            google_quitado = 0
+            quitados: tuple[OAuthProvider, ...] = ()
             if sin_verificar:
                 # Lo que dejó quien la creó o le cambió el correo, fuera: dispositivos,
-                # sesiones y su Google
+                # sesiones y sus vínculos con proveedores (Google...)
                 user.confirm_email_ownership()
                 cerrado = await cierra_lo_que_no_se_probo(self._uow, user.id)
             else:
-                # Sesiones, dispositivos Y su Google: un acceso robado no sigue valiendo
+                # Sesiones, dispositivos Y sus vínculos (Google...): un acceso robado no sigue valiendo
                 # hasta que caduque (OWASP A07; tabla de caminos de #749), ni un Google
                 # que vinculó quien entró en la cuenta (BE #753, Agustín). Quien lo tenga
                 # de verdad lo vuelve a vincular. No es una toma: ni su log ni su aviso
-                _d, _t, google_quitado = await cierra_lo_que_no_se_probo(self._uow, user.id)
+                quitados = (
+                    await cierra_lo_que_no_se_probo(self._uow, user.id)
+                ).proveedores_quitados
                 cerrado = None
 
             # Y un cambio de correo pendiente, fuera: quizá lo pidió quien entró en
@@ -443,9 +453,9 @@ class ResetPasswordUseCase:
             await self._uow.users.save(user)
             # Commit automático al salir del contexto (todas las operaciones atomicas)
 
-        self._apunta_lo_cerrado(user, cerrado, google_quitado, ip_address, user_agent)
+        self._apunta_lo_cerrado(user, cerrado, quitados, ip_address, user_agent)
 
-        await self._avisa(user, cerrado, google_quitado)
+        await self._avisa(user, cerrado, quitados)
 
         # Security Logging: Reseteo exitoso
         registra_sin_romper(
