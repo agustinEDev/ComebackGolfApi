@@ -1,6 +1,7 @@
 """Adaptador del puerto de auditoría: el SecurityLogger compartido (logs/security_audit.log)."""
 
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.shared.infrastructure.logging.security_logger import get_security_logger
 
 
@@ -341,14 +342,17 @@ class SecurityAuditLogger(ISecurityAuditLogger):
             user_agent=user_agent,
         )
 
-    def log_google_account_linked(
+    def log_oauth_account_linked(
         self,
+        provider: OAuthProvider,
         user_id: str,
         automatic: bool,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
-        """Un Google vinculado (automático o desde el perfil)."""
+        """Un proveedor vinculado: el evento de Google, tal cual, para Google."""
+        if provider != OAuthProvider.GOOGLE:
+            raise NotImplementedError(f"No link audit event for provider {provider.value}")
         get_security_logger().log_google_account_linked(
             user_id=user_id,
             automatic=automatic,
@@ -356,14 +360,17 @@ class SecurityAuditLogger(ISecurityAuditLogger):
             user_agent=user_agent,
         )
 
-    def log_google_account_unlinked(
+    def log_oauth_account_unlinked(
         self,
+        provider: OAuthProvider,
         user_id: str,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
         via: str = "profile",
     ) -> None:
-        """Un Google desvinculado: desde el perfil o al restablecer la contraseña."""
+        """Un proveedor desvinculado: el evento de Google, tal cual, para Google."""
+        if provider != OAuthProvider.GOOGLE:
+            raise NotImplementedError(f"No unlink audit event for provider {provider.value}")
         get_security_logger().log_google_account_unlinked(
             user_id=user_id,
             ip_address=ip_address,

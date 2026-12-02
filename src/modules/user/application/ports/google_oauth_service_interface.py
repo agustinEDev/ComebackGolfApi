@@ -7,6 +7,9 @@ Define el contrato para el servicio de autenticación con Google OAuth.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from src.modules.user.application.ports.identidad_externa import IdentidadExterna
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+
 
 @dataclass
 class GoogleUserInfo:
@@ -18,6 +21,17 @@ class GoogleUserInfo:
     last_name: str
     email_verified: bool = False
     picture_url: str | None = None
+
+    def como_identidad(self) -> IdentidadExterna:
+        """Lo mismo, como identidad de cualquier proveedor (para resolver la cuenta)."""
+        return IdentidadExterna(
+            provider=OAuthProvider.GOOGLE,
+            subject=self.google_user_id,
+            email=self.email,
+            email_verified=self.email_verified,
+            first_name=self.first_name,
+            last_name=self.last_name,
+        )
 
 
 class IGoogleOAuthService(ABC):

@@ -9,6 +9,8 @@ src/modules/user/infrastructure/security/security_audit_logger.py.
 
 from abc import ABC, abstractmethod
 
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+
 
 class ISecurityAuditLogger(ABC):
     """Lo que la capa de aplicación deja en el log de auditoría de seguridad."""
@@ -300,21 +302,23 @@ class ISecurityAuditLogger(ABC):
         """Una cuenta sin verificar que se queda quien demuestra el correo."""
 
     @abstractmethod
-    def log_google_account_linked(
+    def log_oauth_account_linked(
         self,
+        provider: OAuthProvider,
         user_id: str,
         automatic: bool,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
-        """Un Google vinculado (automático o desde el perfil)."""
+        """Un proveedor (Google...) vinculado: automático por el correo o desde el perfil."""
 
     @abstractmethod
-    def log_google_account_unlinked(
+    def log_oauth_account_unlinked(
         self,
+        provider: OAuthProvider,
         user_id: str,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
         via: str = "profile",
     ) -> None:
-        """Un Google desvinculado: desde el perfil o al restablecer la contraseña."""
+        """Un proveedor desvinculado: desde el perfil o al restablecer la contraseña."""
