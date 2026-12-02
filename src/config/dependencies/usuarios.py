@@ -18,6 +18,7 @@ from src.config.dependencies.comun import (
     get_anonimiza_la_cuenta,
     get_aviso_de_la_rfeg,
     get_buzon_de_la_app,
+    get_cifrado_de_secretos,
     get_competition_uow,
     get_country_repository,
     get_email_service,
@@ -62,6 +63,7 @@ from src.modules.user.application.ports.aviso_de_sesion_cerrada_port import (
 )
 from src.modules.user.application.ports.bloqueos_interface import BloqueosInterface
 from src.modules.user.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
+from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.freno_del_login_port import IFrenoDelLogin
 from src.modules.user.application.ports.google_oauth_service_interface import (
@@ -852,6 +854,7 @@ def get_google_login_use_case(
     aviso: IAvisoDeNuevoInicio = Depends(get_aviso_de_nuevo_inicio_de_sesion),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
     email_service: IEmailService = Depends(get_email_service),
+    cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
 ) -> GoogleLoginUseCase:
     """Proveedor del caso de uso GoogleLoginUseCase."""
     return GoogleLoginUseCase(
@@ -862,6 +865,7 @@ def get_google_login_use_case(
         aviso,
         security_audit=security_audit,
         email_service=email_service,
+        cifrado=cifrado,
     )
 
 

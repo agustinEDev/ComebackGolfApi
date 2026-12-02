@@ -16,6 +16,7 @@ from src.modules.user.application.dto.oauth_dto import (
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.aviso_de_nuevo_inicio_port import IAvisoDeNuevoInicio
+from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.google_oauth_service_interface import (
     IGoogleOAuthService,
@@ -68,10 +69,13 @@ class GoogleLoginUseCase:
         *,
         security_audit: ISecurityAuditLogger,
         email_service: IEmailService,
+        cifrado: ICifradoDeSecretos | None = None,
     ):
         self._google_oauth_service = google_oauth_service
+        # El cifrado es para los proveedores con refresh token (Apple, ADR-060); Google no
+        # trae y funciona sin él (Apple apagado)
         self._resuelve = ResuelveLaCuentaExterna(
-            uow, security_audit=security_audit, email_service=email_service
+            uow, security_audit=security_audit, email_service=email_service, cifrado=cifrado
         )
         self._emite = EmiteLaSesion(
             uow,

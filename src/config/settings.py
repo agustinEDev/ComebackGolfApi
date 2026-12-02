@@ -9,6 +9,8 @@ from typing import ClassVar
 
 from dotenv import load_dotenv
 
+from src.config.configuracion_de_apple import VARIABLES_DE_APPLE, apple_configurado
+
 # Cargar variables de entorno desde .env
 load_dotenv()
 
@@ -116,19 +118,9 @@ class Settings:
 
     @property
     def apple_habilitado(self) -> bool:
-        """Si «Iniciar sesión con Apple» está activado: solo con todas sus variables."""
-        return all(
-            (valor or "").strip()
-            for valor in (
-                self.APPLE_TEAM_ID,
-                self.APPLE_KEY_ID,
-                self.APPLE_PRIVATE_KEY,
-                self.APPLE_SERVICES_ID,
-                self.APPLE_BUNDLE_ID,
-                self.APPLE_REDIRECT_URI,
-                self.APPLE_TOKEN_KEY,
-            )
-        )
+        """Si «Iniciar sesión con Apple» está activado: solo con todas sus variables (la
+        misma regla que el arranque, `apple_configurado`)."""
+        return apple_configurado({nombre: getattr(self, nombre) for nombre in VARIABLES_DE_APPLE})
 
 
 settings = Settings()

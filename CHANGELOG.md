@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 Una migración (`e3a9c7b5d1f2`), aditiva: la release anterior no lee ni escribe lo nuevo.
+**Para las notas de la release:** volver a una versión anterior a esta cuando ya haya cuentas
+vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
+`provider = 'apple'`); y en el log de seguridad la clave `google_unlinked` pasa a ser
+`links_removed`.
 
 ### Added
 
@@ -18,8 +22,12 @@ Una migración (`e3a9c7b5d1f2`), aditiva: la release anterior no lee ni escribe 
   caducidad con 60 s de margen y el nonce como SHA-256 del que guardó el front); la revocación
   del refresh token; el cifrado AES-256-GCM (`APPLE_TOKEN_KEY`, con id de clave para rotarla)
   y el ticket de vuelta de 5 minutos. En `user_oauth_accounts`, el refresh token cifrado, el
-  client id y si el correo es de reenvío; y la tabla `apple_revocations_pending` para reintentar
-  las revocaciones que fallen. Variables `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`,
+  client id y si el correo es de reenvío (guardados al dar de alta, al vincular por el correo y
+  en cada inicio de sesión); y la tabla `apple_revocations_pending`, donde se encola el token de
+  cada vínculo que se quita sin pasar por el perfil (la toma de una cuenta sin verificar,
+  restablecer la contraseña de una verificada y borrar la cuenta), en la misma transacción,
+  para revocarlo y reintentarlo si falla. Si el id_token no trae correo, se entra igual con el
+  vínculo ya hecho; sin vínculo, sin correo no hay alta ni vínculo. Variables `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`,
   `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` y `APPLE_TOKEN_KEY`: Apple se
   activa solo con todas, y fuera de desarrollo la API no arranca con ellas a medias o mal
   escritas.
@@ -33,7 +41,8 @@ Una migración (`e3a9c7b5d1f2`), aditiva: la release anterior no lee ni escribe 
   `links_removed` en vez de `google_unlinked` (cuenta los vínculos de cualquier proveedor) y
   `via` ya no vale «google» por defecto.
 - **El correo de contraseña cambiada** dice qué proveedores (Google, Apple) se le quitaron al
-  restablecerla, en vez de solo Google.
+  restablecerla, en vez de solo Google; y el de cuenta asegurada dice que se quitó la
+  contraseña con cualquier proveedor, no solo con Google.
 
 - **Por dentro, el acceso con Google ya no depende de Google**, sin cambiar nada de lo que se
   ve: resolver la cuenta (vínculo, vínculo automático por el correo verificado, la toma de una

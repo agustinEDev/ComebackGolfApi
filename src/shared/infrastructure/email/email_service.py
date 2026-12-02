@@ -39,8 +39,8 @@ logger = logging.getLogger(__name__)
 MINUTOS_POR_HORA = 60
 
 
-_CAMBIA_LA_CONTRASENA = "Cambia tu contraseña ahora: alguien puede estar usando tu cuenta."
-_CHANGE_YOUR_PASSWORD = "Change your password now: someone may be using your account."
+_CAMBIALA_YA = "Cambia tu contraseña ahora: alguien puede estar usando tu cuenta."
+_CHANGE_IT_NOW = "Change your password now: someone may be using your account."
 
 
 @dataclass(frozen=True)
@@ -532,8 +532,8 @@ If it wasn't you, change your password: {restablecer}
                 title="Google unlinked from your account",
                 hecho="se ha desvinculado la cuenta de Google de tu cuenta.",
                 done="the Google account was unlinked from your account.",
-                que_hacer=_CAMBIA_LA_CONTRASENA,
-                what_to_do=_CHANGE_YOUR_PASSWORD,
+                que_hacer=_CAMBIALA_YA,
+                what_to_do=_CHANGE_IT_NOW,
             )
         return await self._aviso_del_vinculo(to_email, user_name, "Google", textos)
 
@@ -555,8 +555,8 @@ If it wasn't you, change your password: {restablecer}
                 title="Apple unlinked from your account",
                 hecho="se ha desvinculado el ID de Apple de tu cuenta.",
                 done="the Apple ID was unlinked from your account.",
-                que_hacer=_CAMBIA_LA_CONTRASENA,
-                what_to_do=_CHANGE_YOUR_PASSWORD,
+                que_hacer=_CAMBIALA_YA,
+                what_to_do=_CHANGE_IT_NOW,
             )
         return await self._aviso_del_vinculo(to_email, user_name, "Apple", textos)
 
@@ -689,13 +689,14 @@ The Comeback Golf Team
 
     async def send_account_secured_notice(self, to_email: str, user_name: str, via: str) -> bool:
         """
-        El aviso de que se ha asegurado una cuenta sin verificar (BE #753). Con Google
-        se quitó la contraseña; al restablecer, la que vale es la que acaba de elegir.
+        El aviso de que se ha asegurado una cuenta sin verificar (BE #753). Con un
+        proveedor (Google, Apple) se quitó la contraseña; al restablecer («reset»), la que
+        vale es la que acaba de elegir.
         """
         safe_user_name = self._sanitize_name(user_name)
         restablecer = f"{_web()}/forgot-password"
-        por_google = via == "google"
-        if por_google:
+        por_un_proveedor = via != "reset"
+        if por_un_proveedor:
             que_es = (
                 "Como no estaba verificada, quitamos la contraseña y cerramos sus sesiones. "
                 'Si quieres contraseña, usa "Olvidé mi contraseña".'
@@ -736,12 +737,12 @@ We have secured your Comeback Golf account. {que_es_en}
                 aviso(que_es),
             ],
             boton=Boton("Olvidé mi contraseña", restablecer)
-            if por_google
+            if por_un_proveedor
             else Boton("Abrir la aplicación", _web()),
             ingles=Ingles(
                 frase(negrita("We have secured your account."), f" {que_es_en}"),
                 Boton("Forgot password", restablecer)
-                if por_google
+                if por_un_proveedor
                 else Boton("Open the app", _web()),
             ),
             pie="Este aviso se envía cuando se asegura una cuenta sin verificar. "

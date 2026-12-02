@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import NamedTuple
 
 from src.modules.user.application.ports.email_service_interface import IEmailService
+from src.modules.user.application.services.encola_la_revocacion import encola_la_revocacion
 from src.modules.user.application.services.revoca_sus_sesiones import revoca_sus_sesiones
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
@@ -45,13 +46,16 @@ async def cierra_lo_que_no_se_probo(
 ) -> LoCerrado:
     """
     Revoca dispositivos y sesiones y quita TODOS sus vínculos con proveedores, salvo el
-    del que demuestra el correo (`salvo`: proveedor y su id), si ya estuviera.
+    del que demuestra el correo (`salvo`: proveedor y su id), si ya estuviera. El refresh
+    token de los que lo guardan (Apple) se encola para revocarlo (ADR-060).
     """
     dispositivos, tokens = await revoca_sus_sesiones(uow, user_id)
     quitados: list[OAuthProvider] = []
     for vinculo in await uow.oauth_accounts.find_by_user_id(user_id):
         if salvo is not None and (vinculo.provider, vinculo.provider_user_id) == salvo:
             continue
+        # Su token (Apple), a la cola de revocaciones antes de perderlo (ADR-060)
+        await encola_la_revocacion(uow, vinculo)
         await uow.oauth_accounts.delete(vinculo)
         quitados.append(vinculo.provider)
     return LoCerrado(dispositivos, tokens, tuple(quitados))

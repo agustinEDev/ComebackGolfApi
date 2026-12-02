@@ -31,7 +31,8 @@ class UserOAuthAccount:
             revocarlo al desvincular o borrar la cuenta; ADR-060). Nunca en claro
         client_id: El client id con el que se canjeó (Apple: el Services ID de la web o
             el bundle id de la app); la revocación tiene que ir con el mismo
-        is_private_email: El correo es uno de reenvío del proveedor (Apple)
+        is_private_email: El correo es uno de reenvío del proveedor (Apple: True o False);
+            None en los proveedores que no lo dicen (Google)
     """
 
     def __init__(
@@ -44,7 +45,7 @@ class UserOAuthAccount:
         created_at: datetime | None = None,
         refresh_token_cifrado: str | None = None,
         client_id: str | None = None,
-        is_private_email: bool = False,
+        is_private_email: bool | None = None,
     ):
         self._id = id or OAuthAccountId.generate()
         self._user_id = user_id
@@ -91,9 +92,9 @@ class UserOAuthAccount:
         return self._client_id
 
     @property
-    def is_private_email(self) -> bool:
-        # NULL en las filas de antes de la columna (las de Google): no es de reenvío
-        return self._is_private_email is True
+    def is_private_email(self) -> bool | None:
+        # None (NULL) en los proveedores que no lo dicen, como Google
+        return self._is_private_email
 
     def actualiza_el_token(self, refresh_token_cifrado: str, client_id: str) -> None:
         """
@@ -121,7 +122,7 @@ class UserOAuthAccount:
         *,
         refresh_token_cifrado: str | None = None,
         client_id: str | None = None,
-        is_private_email: bool = False,
+        is_private_email: bool | None = None,
     ) -> "UserOAuthAccount":
         """
         Factory method para vincular una nueva cuenta OAuth.
@@ -133,7 +134,7 @@ class UserOAuthAccount:
             provider_email: Email del usuario en el proveedor
             refresh_token_cifrado: El refresh token del proveedor, ya cifrado (Apple)
             client_id: El client id del canje (Apple)
-            is_private_email: Correo de reenvío del proveedor (Apple)
+            is_private_email: Correo de reenvío del proveedor (Apple); None si no lo dice
 
         Returns:
             UserOAuthAccount nueva

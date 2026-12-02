@@ -16,6 +16,8 @@ NOMBRES_DE_ANTES = (
     # Actividad para la pasada de hándicaps en segundo plano (15 nov 2026)
     "actividad_en_sesion_propia",
     "get_accept_terms_use_case",
+    # El cifrado de los secretos de Apple (ADR-060, 3 dic 2026)
+    "get_cifrado_de_secretos",
     "get_activate_competition_use_case",
     "get_activate_uploaded_avatar_use_case",
     "get_activity_db_session",

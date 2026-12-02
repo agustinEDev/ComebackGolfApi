@@ -28,10 +28,6 @@ class AppleSignInError(ValueError):
     Apple sin responder. El mensaje nunca lleva el código, el token ni el correo."""
 
 
-class CorreoDeAppleAusenteError(AppleSignInError):
-    """El id_token de Apple no trae correo: ni alta ni vínculo sin él (APPLE_EMAIL_MISSING)."""
-
-
 class IAppleSignInService(ABC):
     """Puerto de «Iniciar sesión con Apple»."""
 
@@ -56,13 +52,14 @@ class IAppleSignInService(ABC):
                 vuelta `/apple/app-callback` (Apple exige la misma en el canje)
 
         Returns:
-            La identidad, con `provider=APPLE`, el `sub`, el correo (y si está verificado y
-            si es de reenvío), el refresh token y el client id. Sin nombre: Apple no lo
-            pone en el id_token (llega solo la primera vez, en la vuelta o en la hoja)
+            La identidad, con `provider=APPLE`, el `sub`, el correo si lo trae (None si no:
+            basta para entrar con el vínculo hecho; sin vínculo lo rechaza quien resuelve
+            la cuenta), si está verificado y si es de reenvío, el refresh token y el client
+            id. Sin nombre: Apple no lo pone en el id_token (llega solo la primera vez, en
+            la vuelta o en la hoja)
 
         Raises:
-            CorreoDeAppleAusenteError: El id_token no trae correo
-            AppleSignInError: Cualquier otro fallo del canje o del id_token
+            AppleSignInError: Cualquier fallo del canje o del id_token
         """
 
     @abstractmethod

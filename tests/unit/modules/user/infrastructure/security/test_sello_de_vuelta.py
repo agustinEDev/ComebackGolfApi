@@ -181,3 +181,85 @@ def test_t5_sella_hides_the_code_and_is_url_safe():
 
     assert CODIGO not in ticket and "Ana" not in ticket
     assert quote(ticket, safe="") == ticket
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor"),
+    [("code", "c" * 513), ("first_name", "N" * 101), ("last_name", "A" * 101)],
+)
+def test_t6_sella_with_oversized_field_raises(campo, valor):
+    """
+    Given: Un código de más de 512 caracteres o un nombre de más de 100
+    When: Se sella
+    Then: ValueError: no se mete en una URL lo que Apple nunca manda
+    """
+    datos = {"code": CODIGO, "first_name": None, "last_name": None, campo: valor}
+
+    with pytest.raises(ValueError):
+        _sello(_Reloj()).sella(
+            datos["code"],
+            from_app=False,
+            first_name=datos["first_name"],
+            last_name=datos["last_name"],
+        )
+
+
+def test_t6_sella_with_fields_at_cap_round_trips():
+    """
+    Given: Código de 512 y nombres de 100 caracteres (los topes)
+    When: Se sella y se abre
+    Then: Vuelven iguales
+    """
+    sello = _sello(_Reloj())
+
+    vuelta = sello.abre(
+        sello.sella("c" * 512, from_app=False, first_name="N" * 100, last_name="A" * 100)
+    )
+
+    assert vuelta.code == "c" * 512 and vuelta.first_name == "N" * 100
+
+
+@pytest.mark.parametrize(
+    "datos",
+    [
+        {"code": "c" * 513, "from_app": False, "iat": int(AHORA)},
+        {"code": CODIGO, "from_app": False, "iat": int(AHORA), "first_name": "N" * 101},
+        {"code": CODIGO, "from_app": False, "iat": int(AHORA), "last_name": "A" * 101},
+    ],
+)
+def test_t6_abre_with_oversized_field_raises(datos):
+    """
+    Given: Un ticket bien cifrado con un campo por encima del tope
+    When: Se abre
+    Then: TicketInvalidoError
+    """
+    ticket = CifradoDeSecretos([CLAVE]).cifra(json.dumps(datos), contexto=CONTEXTO_SELLO_DE_VUELTA)
+
+    with pytest.raises(TicketInvalidoError):
+        _sello(_Reloj()).abre(ticket)
+
+
+def test_t6_abre_with_oversized_ticket_raises():
+    """
+    Given: Un ticket de más de 2048 caracteres
+    When: Se abre
+    Then: TicketInvalidoError
+    """
+    with pytest.raises(TicketInvalidoError):
+        _sello(_Reloj()).abre("a" * 2049)
+
+
+def test_t6_abre_with_oversized_ticket_does_not_try_to_decrypt():
+    """
+    Given: Un ticket de más de 2048 caracteres
+    When: Se abre
+    Then: Se rechaza sin llegar a descifrarlo
+    """
+    cifrado = CifradoDeSecretos([CLAVE])
+    llamadas = []
+    original = cifrado.descifra
+    cifrado.descifra = lambda *a, **k: llamadas.append(1) or original(*a, **k)
+
+    with pytest.raises(TicketInvalidoError):
+        SelloDeVuelta(cifrado, reloj=_Reloj()).abre("k." + "A" * 2047)
+    assert llamadas == []

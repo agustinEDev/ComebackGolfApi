@@ -1100,6 +1100,20 @@ class TestCorreosDelCambioDeCorreo:
         assert _botones(cuerpo)[0] == f"{WEB}/forgot-password"
 
     @pytest.mark.asyncio
+    async def test_the_secured_notice_by_apple_says_the_password_is_gone(self, correo):
+        """
+        Given: Una cuenta sin verificar que se queda quien entra con Apple (ADR-060)
+        When: Sale el aviso de cuenta asegurada
+        Then: Como con Google: sin contraseña, y cómo tener una
+        """
+        await correo.send_account_secured_notice("ana@icloud.com", "Ana", "apple")
+
+        _, _, texto, cuerpo = _enviado(correo)
+        assert "quitamos la contraseña" in cuerpo and "quitamos la contraseña" in texto
+        assert "la que acabas de elegir" not in texto
+        assert _botones(cuerpo)[0] == f"{WEB}/forgot-password"
+
+    @pytest.mark.asyncio
     async def test_the_secured_notice_by_reset_keeps_the_new_password(self, correo):
         """La toma al restablecer: la contraseña es la que acaba de elegir"""
         await correo.send_account_secured_notice("ana@gmail.com", "Ana", "reset")

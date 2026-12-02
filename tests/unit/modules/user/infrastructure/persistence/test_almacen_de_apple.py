@@ -157,3 +157,32 @@ def test_in_memory_uow_has_the_apple_revocation_queue():
     Then: Es el repositorio en memoria
     """
     assert isinstance(InMemoryUnitOfWork().apple_revocations, InMemoryRevocacionPendienteRepository)
+
+
+@pytest.mark.asyncio
+async def test_sqlalchemy_queue_find_pendientes_locks_rows_skipping_locked():
+    """
+    Given: El repositorio de SQLAlchemy de la cola
+    When: Se piden las pendientes
+    Then: La consulta bloquea sus filas saltando las ya bloqueadas (dos reintentos a la vez
+          no revocan el mismo token dos veces), por antigüedad y con límite
+    """
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from src.modules.user.infrastructure.persistence.sqlalchemy.revocacion_pendiente_repository import (
+        SQLAlchemyRevocacionPendienteRepository,
+    )
+
+    start_all_mappers()
+    sesion = MagicMock()
+    sesion.execute = AsyncMock(return_value=MagicMock())
+    repo = SQLAlchemyRevocacionPendienteRepository(sesion)
+
+    await repo.find_pendientes(5)
+
+    sql = str(sesion.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE SKIP LOCKED" in sql
+    assert "ORDER BY apple_revocations_pending.created_at" in sql
+    assert "LIMIT" in sql

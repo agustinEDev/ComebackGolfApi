@@ -38,7 +38,6 @@ from src.config.configuracion_de_apple import (
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     AppleSignInError,
     ClienteDeApple,
-    CorreoDeAppleAusenteError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.identidad_externa import IdentidadExterna
@@ -190,7 +189,7 @@ class AppleSignInService(IAppleSignInService):
         }
         if cliente == ClienteDeApple.WEB:
             datos["redirect_uri"] = self._redirect_uri(from_app)
-        respuesta = await self._post(APPLE_TOKEN_URL, datos, "token exchange", cliente, from_app)
+        respuesta = await self._post(APPLE_TOKEN_URL, datos, "code exchange", cliente, from_app)
         try:
             cuerpo = respuesta.json()
         except ValueError:
@@ -200,14 +199,15 @@ class AppleSignInService(IAppleSignInService):
         if not isinstance(id_token, str) or not isinstance(refresh_token, str) or not refresh_token:
             raise AppleSignInError("Apple did not return the tokens")
         claims = await self.valida_el_id_token(id_token, audiencia=client_id, raw_nonce=raw_nonce)
-        email = claims.get("email")
-        if not isinstance(email, str) or not email.strip():
-            raise CorreoDeAppleAusenteError("Apple did not return an email")
+        # Sin correo vale para entrar con el vínculo ya hecho; sin vínculo, quien resuelve
+        # la cuenta lo rechaza (APPLE_EMAIL_MISSING). Sin correo, nada está verificado
+        crudo = claims.get("email")
+        email = crudo.strip() if isinstance(crudo, str) and crudo.strip() else None
         return IdentidadExterna(
             provider=OAuthProvider.APPLE,
             subject=claims["sub"],
-            email=email.strip(),
-            email_verified=es_verdad(claims.get("email_verified")),
+            email=email,
+            email_verified=email is not None and es_verdad(claims.get("email_verified")),
             first_name="",
             last_name="",
             is_private_email=es_verdad(claims.get("is_private_email")),
@@ -237,13 +237,13 @@ class AppleSignInService(IAppleSignInService):
             )
         except (jwt.PyJWTError, jwt.PyJWKClientError) as error:
             # El tipo dice qué falló (firma, audiencia, caducidad...); nunca el token
-            logger.warning("Apple id_token rejected: %s", type(error).__name__)
+            logger.warning("Apple identity rejected: %s", type(error).__name__)
             raise AppleSignInError("Invalid Apple id_token") from None
         nonce = claims.get("nonce")
         if not isinstance(nonce, str) or not hmac.compare_digest(
             nonce.encode("utf-8"), hash_del_nonce(raw_nonce).encode("utf-8")
         ):
-            logger.warning("Apple id_token rejected: nonce mismatch")
+            logger.warning("Apple identity rejected: nonce mismatch")
             raise AppleSignInError("Invalid Apple id_token")
         sub = claims.get("sub")
         if not isinstance(sub, str) or not sub:
@@ -264,7 +264,7 @@ class AppleSignInService(IAppleSignInService):
             "client_id": client_id,
             "client_secret": self.client_secret(client_id),
             "token": refresh_token,
-            "token_type_hint": "refresh_token",
+            "token_type_hint": "refresh_token",  # nosec B105 - an Apple API field value, not a password
         }
         await self._post(APPLE_REVOKE_URL, datos, "revoke", cliente, False)
 

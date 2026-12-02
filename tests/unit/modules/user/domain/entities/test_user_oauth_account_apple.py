@@ -52,19 +52,17 @@ def test_create_google_link_without_apple_fields_leaves_them_empty():
 
     assert vinculo.refresh_token_cifrado is None
     assert vinculo.client_id is None
-    assert vinculo.is_private_email is False
+    # Google no dice nada de reenvío: ni sí ni no
+    assert vinculo.is_private_email is None
 
 
-def test_is_private_email_with_null_column_is_false():
+def test_create_apple_link_with_own_email_keeps_false():
     """
-    Given: Una fila de antes de la columna (NULL al leerla)
-    When: Se pregunta si el correo es de reenvío
-    Then: False, no None
+    Given: Un vínculo de Apple con el correo de verdad (no de reenvío)
+    When: Se crea
+    Then: is_private_email es False, no None (Apple sí lo dice)
     """
-    vinculo = _apple()
-    vinculo._is_private_email = None
-
-    assert vinculo.is_private_email is False
+    assert _apple(is_private_email=False).is_private_email is False
 
 
 def test_actualiza_el_token_with_new_token_replaces_token_and_client():
@@ -107,3 +105,20 @@ def test_str_with_token_does_not_show_it():
 
     assert "secreto-cifrado" not in str(vinculo)
     assert "secreto-cifrado" not in repr(vinculo)
+
+
+def test_constructor_without_relay_flag_leaves_it_unknown():
+    """
+    Given: Un vínculo construido sin decir si el correo es de reenvío
+    When: Se pregunta
+    Then: None (no se inventa un «no»)
+    """
+    vinculo = UserOAuthAccount(
+        id=None,
+        user_id=UserId.generate(),
+        provider=OAuthProvider.GOOGLE,
+        provider_user_id="g-2",
+        provider_email="ana@gmail.com",
+    )
+
+    assert vinculo.is_private_email is None

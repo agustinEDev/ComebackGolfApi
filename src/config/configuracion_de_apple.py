@@ -133,7 +133,9 @@ def comprueba_la_configuracion_de_apple(entorno: Mapping[str, str]) -> None:
             )
     if entorno["APPLE_SERVICES_ID"].strip() == entorno["APPLE_BUNDLE_ID"].strip():
         raise RuntimeError("APPLE_SERVICES_ID y APPLE_BUNDLE_ID son el mismo; no se arranca")
-    if not all(_es_una_vuelta_de_apple(u) for u in en_lista(entorno["APPLE_REDIRECT_URI"])):
+    vueltas = en_lista(entorno["APPLE_REDIRECT_URI"])
+    # Con solo comas, `all` de nada sería True: hace falta al menos una
+    if not vueltas or not all(_es_una_vuelta_de_apple(u) for u in vueltas):
         raise RuntimeError(
             "APPLE_REDIRECT_URI lleva una entrada que no es https://<api>"
             f"{RUTA_DE_VUELTA}; van separadas por comas; no se arranca"
@@ -141,7 +143,8 @@ def comprueba_la_configuracion_de_apple(entorno: Mapping[str, str]) -> None:
     if not _es_una_clave_p256(normaliza_la_clave_privada(entorno["APPLE_PRIVATE_KEY"])):
         raise RuntimeError("APPLE_PRIVATE_KEY no es una clave .p8 (EC P-256); no se arranca")
     try:
-        claves_de_cifrado(entorno["APPLE_TOKEN_KEY"])
+        if not claves_de_cifrado(entorno["APPLE_TOKEN_KEY"]):
+            raise ValueError("APPLE_TOKEN_KEY has no entries")
     except ValueError:
         raise RuntimeError(
             "APPLE_TOKEN_KEY lleva una entrada que no es base64 de 32 bytes; no se arranca"

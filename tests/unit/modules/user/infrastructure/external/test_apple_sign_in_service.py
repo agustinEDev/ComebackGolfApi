@@ -30,7 +30,6 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     AppleSignInError,
     ClienteDeApple,
-    CorreoDeAppleAusenteError,
 )
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.infrastructure.external import apple_sign_in_service as modulo
@@ -626,16 +625,20 @@ async def test_v_canjea_with_private_email_variants_only_true_counts(
 
 
 @pytest.mark.parametrize("correo", [None, "", "   ", 7])
-async def test_v_canjea_without_email_raises_missing_email(servicio, apple, correo):
+async def test_v_canjea_without_email_returns_identity_without_email(servicio, apple, correo):
     """
-    Given: Un id_token sin correo
+    Given: Un id_token sin correo (o vacío, o que no es texto)
     When: Se canjea
-    Then: CorreoDeAppleAusenteError (APPLE_EMAIL_MISSING)
+    Then: La identidad, sin correo y sin verificar: con el vínculo hecho basta el sub;
+          sin él, quien resuelve la cuenta lo rechaza (APPLE_EMAIL_MISSING)
     """
-    _con_id_token(apple, _id_token(email=correo) if correo is not None else _id_token(email=None))
+    _con_id_token(apple, _id_token(email=correo))
 
-    with pytest.raises(CorreoDeAppleAusenteError):
-        await servicio.canjea(CODIGO, cliente=ClienteDeApple.WEB, raw_nonce=RAW_NONCE)
+    identidad = await servicio.canjea(CODIGO, cliente=ClienteDeApple.WEB, raw_nonce=RAW_NONCE)
+
+    assert identidad.subject == SUB
+    assert identidad.email is None
+    assert identidad.email_verified is False
 
 
 # --- R: la revocación ---

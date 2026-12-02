@@ -27,6 +27,8 @@ class SQLAlchemyRevocacionPendienteRepository(RevocacionPendienteRepositoryInter
             select(RevocacionPendiente)
             .order_by(apple_revocations_pending_table.c.created_at)
             .limit(max(limite, 0))
+            # Dos reintentos a la vez no toman la misma fila (ni revocan dos veces)
+            .with_for_update(skip_locked=True)
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())

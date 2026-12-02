@@ -98,6 +98,8 @@ def test_a3_production_with_partial_apple_config_refuses_naming_the_missing(falt
         comprueba_la_configuracion_de_seguridad(entorno)
 
     assert falta in str(error.value)
+    # Dice que está a medias, no que la que falta está mal escrita
+    assert "a medias" in str(error.value)
     for valor in (PEM_P256.strip()[40:80], CLAVE_DE_CIFRADO):
         assert valor not in str(error.value)
 
@@ -123,6 +125,10 @@ def test_a3_production_with_partial_apple_config_refuses_naming_the_missing(falt
         ("APPLE_TOKEN_KEY", "no-es-base64!"),
         ("APPLE_TOKEN_KEY", base64.b64encode(b"x" * 16).decode()),
         ("APPLE_TOKEN_KEY", f"{CLAVE_DE_CIFRADO},{base64.b64encode(b'x' * 31).decode()}"),
+        # Solo comas: puesta, pero sin ninguna entrada
+        ("APPLE_REDIRECT_URI", ","),
+        ("APPLE_REDIRECT_URI", " , , "),
+        ("APPLE_TOKEN_KEY", ","),
     ],
 )
 def test_a4_production_with_malformed_apple_variable_refuses_without_value(variable, valor):
@@ -173,6 +179,23 @@ def test_a6_settings_apple_habilitado_only_with_every_variable():
     assert ajustes.apple_habilitado is True
     ajustes.APPLE_KEY_ID = "   "
     assert ajustes.apple_habilitado is False
+
+
+def test_a6_settings_and_startup_share_one_rule(monkeypatch):
+    """
+    Given: Los settings y la comprobación de arranque
+    When: Se pregunta si Apple está activado
+    Then: Los settings preguntan a la misma regla (apple_configurado), no a una copia
+    """
+    from src.config import settings as modulo
+
+    preguntas = []
+    monkeypatch.setattr(
+        modulo, "apple_configurado", lambda entorno: preguntas.append(dict(entorno)) or True
+    )
+
+    assert Settings().apple_habilitado is True
+    assert preguntas and set(preguntas[0]) == set(VARIABLES_DE_APPLE)
 
 
 def test_a7_token_key_with_two_entries_gives_both_in_order():

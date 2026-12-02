@@ -97,7 +97,8 @@ class EmiteLaSesion:
             f"{identidad.nombre_del_proveedor} login",
             lambda: self._security_audit.log_login_attempt(
                 user_id=str(user.id.value),
-                email=identidad.email,
+                # Sin el del proveedor (no siempre lo manda), el de la cuenta
+                email=identidad.email or str(user.email.value),
                 success=motivo is None,
                 failure_reason=motivo,
                 ip_address=peticion.ip_address or "unknown",
@@ -204,7 +205,7 @@ class EmiteLaSesion:
         await self._aviso_de_nuevo_inicio.avisa(
             AvisoDeNuevoInicioRequestDTO(
                 user_id=str(user.id.value),
-                email=user.email.value if user.email else identidad.email,
+                email=user.email.value if user.email else (identidad.email or ""),
                 nombre=user.first_name,
                 device_id=device_id_str,
                 desconocido=es_nuevo,

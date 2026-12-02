@@ -12,6 +12,7 @@ import base64
 import binascii
 import hashlib
 import os
+import re
 from collections.abc import Sequence
 
 from cryptography.exceptions import InvalidTag
@@ -24,6 +25,10 @@ from src.modules.user.application.ports.cifrado_de_secretos_port import (
 )
 
 _LONGITUD_DEL_NONCE = 12
+# Tope de un cifrado, antes de decodificarlo: holgado para un refresh token de Apple o un
+# ticket (cientos de caracteres), y corta lo que llegue enorme por una URL o un cuerpo
+LONGITUD_MAXIMA_DEL_CIFRADO = 4096
+_BASE64URL = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def id_de_la_clave(clave: bytes) -> str:
@@ -36,7 +41,11 @@ def _b64(datos: bytes) -> str:
 
 
 def _de_b64(texto: str) -> bytes:
-    return base64.urlsafe_b64decode(texto + "=" * (-len(texto) % 4))
+    """base64url sin relleno, estricta: un carácter de fuera es un error, no se salta."""
+    if not _BASE64URL.match(texto) or len(texto) % 4 == 1:
+        raise ValueError("Not base64url")
+    estandar = texto.replace("-", "+").replace("_", "/") + "=" * (-len(texto) % 4)
+    return base64.b64decode(estandar, validate=True)
 
 
 class CifradoDeSecretos(ICifradoDeSecretos):
@@ -47,8 +56,12 @@ class CifradoDeSecretos(ICifradoDeSecretos):
             raise ValueError("At least one encryption key is required")
         if any(len(c) != LONGITUD_DE_LA_CLAVE_DE_CIFRADO for c in claves):
             raise ValueError("Encryption keys must be 32 bytes")
-        self._actual = id_de_la_clave(claves[0])
-        self._claves = {id_de_la_clave(c): AESGCM(c) for c in claves}
+        ids = [id_de_la_clave(c) for c in claves]
+        if len(set(ids)) != len(ids):
+            # La misma clave dos veces (o, casi imposible, dos con el mismo id)
+            raise ValueError("Duplicate encryption key")
+        self._actual = ids[0]
+        self._claves = {i: AESGCM(c) for i, c in zip(ids, claves, strict=True)}
 
     @classmethod
     def desde_la_configuracion(cls, valor: str) -> "CifradoDeSecretos":
@@ -67,6 +80,8 @@ class CifradoDeSecretos(ICifradoDeSecretos):
         return f"{self._actual}.{_b64(nonce + cifrado)}"
 
     def descifra(self, cifrado: str, *, contexto: bytes) -> str:
+        if len(cifrado) > LONGITUD_MAXIMA_DEL_CIFRADO:
+            raise SecretoIlegibleError("Unreadable secret")
         id_clave, _, cuerpo = cifrado.partition(".")
         aes = self._claves.get(id_clave)
         if aes is None or not cuerpo:

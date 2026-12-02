@@ -38,16 +38,18 @@ sheet and posts the authorization code with the bundle id as client.
   30 s apart); **RS256 only**; issuer Apple; audience the client id of the exchange
   (Services ID or bundle id); `exp`/`iat` with 60 s leeway; `nonce` == SHA-256 hex of the
   raw nonce the front kept (constant-time compare). `email_verified` and
-  `is_private_email` count only as `true` or `"true"`. No email → `APPLE_EMAIL_MISSING`.
+  `is_private_email` count only as `true` or `"true"`. The email is optional: an existing
+  link signs in by `sub`; without a link, no email → `APPLE_EMAIL_MISSING`.
 - No body, code, token, email, name or `sub` goes to the log or to error messages.
 
 **What is stored.** `user_oauth_accounts` gains `refresh_token_cifrado`, `client_id` and
-`is_private_email` (nullable; Google rows keep NULL). The refresh token is the latest
-one, needed to revoke it on unlink and on account deletion (`POST /auth/revoke`, with the
-client id it was issued to). A failed revoke goes to `apple_revocations_pending` (encrypted
-token, client id, attempts, last error), retried later (owner decision); the table has no
-foreign key to `users`, so it outlives the deleted account. It is part of the user unit of
-work, so it can be enqueued in the same transaction that unlinks or deletes.
+`is_private_email` (nullable; NULL for providers that do not say, like Google). The resolver
+stores the encrypted refresh token on sign-up, auto-link and every login (the latest is the
+one to revoke); with a token and no cipher configured it fails before writing. Every link
+removed with a token (account claim, reset of a verified account, deletion) is enqueued in
+`apple_revocations_pending` (encrypted token, client id, attempts, last error) **in the same
+transaction**, then revoked (`POST /auth/revoke`) and dequeued; failures are retried (owner
+decision), rows taken with `FOR UPDATE SKIP LOCKED`. No foreign key to `users`.
 
 **Encryption.** AES-256-GCM (`cryptography`) with `APPLE_TOKEN_KEY` (base64 of 32 bytes).
 Output `<key id>.<base64url(nonce‖ciphertext‖tag)>`; the key id is 8 hex of the key's
@@ -55,12 +57,15 @@ SHA-256. Several comma-separated keys rotate: the first encrypts, all decrypt. T
 associated data is a per-use context plus the key id: a stored refresh token cannot be
 opened as a ticket, nor a ticket as a token. The **return ticket** is
 `{code, from_app, iat, name?}` under that cipher, valid 5 minutes (60 s for clock skew).
+Size caps: code 512, names 100, ticket 2048 and any ciphertext 4096 characters, checked
+before decoding; base64url decoding is strict and duplicate keys are refused.
 
 **Configuration.** `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (PEM; literal `\n`
 normalised), `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` (one per API
 host, fixed path) and `APPLE_TOKEN_KEY`. Apple is on only with all seven. Outside
 development a partial or malformed set does not start (`configuracion_de_apple.py`, run
-by `arranque_seguro`), and the message names the variable, never its value.
+by `arranque_seguro`, the same rule `settings.apple_habilitado` uses), and the message
+names the variable, never its value.
 
 **Shared with Google.** Every `OAuthProvider` member must have its audit events
 (`APPLE LINKED` / `APPLE UNLINKED`) and its link-notice email; tests enforce both. The
@@ -84,7 +89,8 @@ default. The password-changed email lists the providers removed by a reset.
 
 ## Consequences
 
-- One migration (`e3a9c7b5d1f2`), additive.
+- One migration (`e3a9c7b5d1f2`), additive. Rolling back below this version once Apple
+  links exist breaks reading them: the older code does not know `provider = 'apple'`.
 - Apple portal set-up (App ID, Services ID with both API domains and both return paths,
   key) and the email relay for `comebackgolf.com` senders must be done before release.
 - Routes, use cases, revoke on unlink/deletion and server-to-server notifications come in
