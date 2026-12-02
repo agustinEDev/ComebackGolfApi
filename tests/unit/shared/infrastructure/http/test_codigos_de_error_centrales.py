@@ -162,8 +162,9 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.user.domain.errors.user_errors.ImageProcessingBusyError": 503,
     "src.modules.user.domain.errors.user_errors.InvalidAvatarImageError": 400,
     "src.modules.user.domain.errors.user_errors.TermsAcceptanceRequiredError": 422,
+    "src.modules.user.domain.errors.user_errors.AccountNoLongerActiveError": 401,
     "src.modules.user.domain.errors.user_errors.UserNotFoundError": 404,
-    "src.modules.user.domain.exceptions.user_has_activity_exception.UserHasActivityException": 409,
+    "src.modules.user.domain.value_objects.email.InvalidEmailError": 400,
     "src.shared.domain.value_objects.country_code.InvalidCountryCodeError": 400,
     "src.shared.infrastructure.http.upload_reader.UploadTooLargeError": 413,
 }

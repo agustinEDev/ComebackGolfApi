@@ -211,7 +211,7 @@ class TestUserRepositoryInterface:
             async def delete_by_id(self, user_id: UserId) -> bool:
                 return False
 
-            async def delete_by_id_now(self, user_id: UserId) -> bool:
+            async def lock_active(self, user_id: UserId) -> bool:
                 return False
 
             async def find_all(self, limit: int = 100, offset: int = 0):

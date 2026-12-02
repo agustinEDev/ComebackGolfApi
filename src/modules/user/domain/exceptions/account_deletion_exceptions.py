@@ -1,5 +1,5 @@
 """
-Los rechazos del borrado de la propia cuenta (1 dic 2026).
+Los rechazos del borrado de una cuenta (1 y 2 dic 2026).
 
 Cada uno lleva su `error_code`: la ruta responde con un texto fijo por código, nunca
 con el mensaje de la excepción (BE #562), y la app lo traduce.
@@ -31,3 +31,12 @@ class InvalidDeletionCodeError(Exception):
     """El código no es, ha caducado, ya se usó o se anuló al quinto fallo."""
 
     error_code = "INVALID_DELETION_CODE"
+
+
+class AccountAnonymizedError(Exception):
+    """
+    La cuenta se anonimizó al borrarla (2 dic 2026): sus datos ya no están, así que no se
+    puede reactivar ni volver a borrar.
+    """
+
+    error_code = "ACCOUNT_ANONYMIZED"

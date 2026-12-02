@@ -6,6 +6,7 @@ from src.modules.competition.application.dto.invitation_dto import (
     InvitationResponseDTO,
     SendInvitationByEmailRequestDTO,
 )
+from src.modules.competition.application.exceptions import InviteeNotFoundError
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
 )
@@ -32,6 +33,7 @@ from src.modules.competition.domain.exceptions.competition_violations import (
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -64,15 +66,27 @@ class SendInvitationByEmailUseCase:
         )
 
     async def _cuenta_del_correo(self, invitee_email: str, inviter_id: UserId) -> User | None:
-        """La cuenta de ese correo, verificada o no, o None; nunca la de quien invita."""
-        async with self._user_uow:
-            try:
-                invitee_user = await self._user_uow.users.find_by_email(Email(invitee_email))
-            except ValueError:
-                invitee_user = None
+        """
+        La cuenta de ese correo, verificada o no, o None; nunca la de quien invita.
+
+        Dentro de la transacción de la competición y sin `async with` del de usuarios:
+        comparte la sesión, y salir de él confirmaría a mitad y soltaría los bloqueos.
+        Las dos cuentas quedan bloqueadas (activas) hasta guardar la invitación
+        (ADR-059). Una cuenta de ese correo que ya no se puede usar (desactivada, o el
+        correo que ocupa el sitio en una borrada) da InviteeNotFoundError: nunca se guarda
+        una invitación atada a una cuenta que ya no está, ni a su correo.
+        """
+        usuarios = self._user_uow.users
+        await bloquea_la_cuenta_activa(usuarios, inviter_id)
+        try:
+            invitee_user = await usuarios.find_by_email(Email(invitee_email))
+        except ValueError:
+            invitee_user = None
         # 5a. No self-invitation
         if invitee_user and inviter_id == invitee_user.id:
             raise SelfInvitationViolation("Cannot invite yourself to a competition.")
+        if invitee_user:
+            await bloquea_la_cuenta_activa(usuarios, invitee_user.id, si_no=InviteeNotFoundError)
         return invitee_user
 
     async def execute(

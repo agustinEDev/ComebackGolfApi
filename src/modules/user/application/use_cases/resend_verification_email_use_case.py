@@ -107,7 +107,8 @@ class ResendVerificationEmailUseCase(_Reenvio):
             raise ResendVerificationError("El email es requerido")
         async with self._uow:
             user = await self._user_finder.by_email(Email(email))
-        if not user or user.is_email_verified():
+        # Una cuenta borrada (anonimizada) es como un correo desconocido (2 dic 2026)
+        if not user or user.is_anonymized or user.is_email_verified():
             raise ResendVerificationError(GENERIC_ERROR_MESSAGE)
         if not await self._envia(user, email):
             raise ResendVerificationError("Error al enviar el email de verificación")

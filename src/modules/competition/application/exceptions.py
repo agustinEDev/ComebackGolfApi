@@ -442,9 +442,10 @@ class EnrollmentNotApprovedError(Exception):
 
 class PlayerNoLongerAvailableError(Exception):
     """
-    Un jugador del emparejamiento ya no existe: borró su cuenta mientras se emparejaba
-    (1 dic 2026, ADR-059). Se traduce a 409 con un texto fijo: el organizador lo
-    reintenta. Los ids de las cuentas que faltan van en `missing_user_ids`.
+    Un jugador del emparejamiento ya no se puede emparejar: no existe, el administrador
+    desactivó su cuenta o la borró (anonimizada) (1 y 2 dic 2026, ADR-059). Se traduce a
+    409 con un texto fijo: el organizador lo reintenta sin él. Los ids van en
+    `missing_user_ids`.
     """
 
     error_code = "PLAYER_NO_LONGER_AVAILABLE"

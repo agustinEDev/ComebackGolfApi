@@ -12,6 +12,7 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.domain.value_objects.friendship_id import FriendshipId
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -50,12 +51,13 @@ class BlockUserUseCase:
         if blocker_id == blocked_id:
             raise SelfFriendRequestViolation("Cannot block yourself.")
 
-        async with self._user_uow:
-            blocked_user = await self._user_uow.users.find_by_id(blocked_id)
-            if not blocked_user:
-                raise AddresseeNotFoundError(f"User not found: {blocked_id_raw}")
-
         async with self._uow:
+            # Las dos cuentas, activas y bloqueadas antes que la amistad: el borrado bloquea
+            # la cuenta y luego borra sus amistades (ADR-059). A una desactivada o borrada
+            # no se la bloquea: como una que no existe
+            usuarios = self._user_uow.users
+            await bloquea_la_cuenta_activa(usuarios, blocker_id)
+            await bloquea_la_cuenta_activa(usuarios, blocked_id, si_no=AddresseeNotFoundError)
             # Con la fila bloqueada: un desbloqueo del otro a la vez va antes o
             # después, nunca en medio (SB-02, caso 20)
             friendship = await self._uow.friendships.find_by_pair_for_update(blocker_id, blocked_id)

@@ -457,23 +457,26 @@ def get_name_captains_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     lanzador: LanzadorDeActualizaciones | None = Depends(get_lanzador_de_actualizaciones),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> NameCaptainsUseCase:
     """Proveedor del caso de uso NameCaptainsUseCase (BE #320), con el refresco (#251)."""
-    return NameCaptainsUseCase(uow, lanzador, actividad=actividad)
+    return NameCaptainsUseCase(uow, lanzador, actividad=actividad, usuarios=user_uow.users)
 
 
 def get_name_vice_captain_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> NameViceCaptainUseCase:
     """Proveedor del caso de uso NameViceCaptainUseCase (BE #320)."""
-    return NameViceCaptainUseCase(uow)
+    return NameViceCaptainUseCase(uow, user_uow.users)
 
 
 def get_fill_captain_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> FillCaptainUseCase:
     """Proveedor del caso de uso FillCaptainUseCase (BE #320)."""
-    return FillCaptainUseCase(uow)
+    return FillCaptainUseCase(uow, user_uow.users)
 
 
 def get_start_competition_use_case(

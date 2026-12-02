@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Sequence
 
-from sqlalchemy import cast, exists, or_, select
+from sqlalchemy import cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,7 @@ from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.repositories.match_repository_interface import (
     MatchRepositoryInterface,
 )
+from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
@@ -168,12 +169,14 @@ class SQLAlchemyMatchRepository(MatchRepositoryInterface):
         result = await self._session.execute(statement)
         return list(result.scalars().all())
 
-    async def exists_with_player_in_unfinished_competition(self, user_id: UserId) -> bool:
+    async def find_unfinished_competitions_with_player(
+        self, user_id: UserId
+    ) -> list[CompetitionId]:
         # Por contención, como `find_completed_for_player`: los dos bandos son JSONB. La
         # competición, por su ronda
         jugador = cast([{"user_id": str(user_id.value)}], JSONB)
-        statement = select(
-            exists()
+        statement = (
+            select(rounds_table.c.competition_id)
             .select_from(
                 matches_table.join(
                     rounds_table, rounds_table.c.id == matches_table.c.round_id
@@ -188,8 +191,9 @@ class SQLAlchemyMatchRepository(MatchRepositoryInterface):
                     [CompetitionStatus.COMPLETED.value, CompetitionStatus.CANCELLED.value]
                 ),
             )
+            .distinct()
         )
-        return bool((await self._session.execute(statement)).scalar_one())
+        return list((await self._session.execute(statement)).scalars().all())
 
     async def find_finished_for_players(self, user_ids: Collection[UserId]) -> list[Match]:
         if not user_ids:

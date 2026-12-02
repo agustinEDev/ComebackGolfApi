@@ -27,12 +27,20 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     en_espera_las_pendientes,
 )
+from src.modules.competition.domain.entities.competition import CaptainNotEnrolledError
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
+
+# El texto de la entidad para un capitán que no es un inscrito aprobado
+_NO_INSCRITO = "Los capitanes tienen que ser jugadores inscritos y aprobados"
 
 
 class NameCaptainsUseCase:
@@ -52,14 +60,18 @@ class NameCaptainsUseCase:
         uow: CompetitionUnitOfWorkInterface,
         lanzador: LanzadorDeActualizaciones | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
     ):
         """
         Constructor.
 
         Args:
             uow: Unit of Work para gestionar transacciones
+            usuarios: Para bloquear las cuentas de los capitanes (activas) hasta guardar
         """
         self._uow = uow
+        self._usuarios = usuarios
         # Los avisos de Actividad: las invitaciones que se cierran (22 oct 2026)
         self._actividad = AvisosDeActividad(actividad)
         # Nombrarlos con las inscripciones abiertas las cierra: también se
@@ -114,6 +126,14 @@ class NameCaptainsUseCase:
             competition.name_captains(
                 team_a, team_b, approved_player_ids=aprobados, has_teams=reparto is not None
             )
+            # Sus cuentas, activas y bloqueadas hasta guardar (ADR-059), tras todas las
+            # validaciones (el tipo, el estado, los inscritos) y justo antes de guardar: una
+            # desactivada no se nombra, con el texto de un no inscrito, y lo cambiado en la
+            # entidad se deshace con la transacción
+            for capitan in (team_a, team_b):
+                await bloquea_la_cuenta_activa(
+                    self._usuarios, capitan, si_no=CaptainNotEnrolledError, mensaje=_NO_INSCRITO
+                )
             await self._uow.competitions.update(competition)
             # Nombrarlos cierra la inscripción: las pendientes esperan a que se
             # reabra (P1, 15 nov 2026), y la actualización de hándicaps con la RFEG (#251)

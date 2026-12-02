@@ -13,6 +13,7 @@ import pytest
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.value_objects.email import InvalidEmailError
 from src.modules.user.domain.value_objects.token_hash import hash_del_enlace
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 
 class TestUserCreation:
@@ -920,3 +921,63 @@ class TestUserDisplayNameForCompetition:
 
         assert user.display_name_or_legal(True) == "Agustin Estevez"
         assert user.display_name_or_legal(False) == "Agustin Estevez"
+
+
+class TestElDominioDeLasCuentasBorradas:
+    """
+    Nadie se da de alta ni se cambia a una dirección del dominio que ocupa el sitio del
+    correo en las cuentas borradas (`deleted.example`, CodeRabbit en BE #115): ni al
+    registrarse, ni con Google, ni al cambiar el correo (el propio o el administrador). La
+    anonimización sí lo usa.
+    """
+
+    @pytest.mark.parametrize(
+        "correo",
+        [
+            "deleted-x@deleted.example",
+            "Deleted-X@DELETED.Example",
+            "alguien@sub.deleted.example",
+        ],
+    )
+    def test_darse_de_alta_con_un_correo_del_dominio_reservado_se_rechaza(self, correo):
+        """
+        Given: Una dirección del dominio reservado, en mayúsculas o en un subdominio
+        When: Alguien se da de alta con ella, con contraseña o con Google
+        Then: InvalidEmailError, el error de siempre de un correo no válido
+        """
+        with pytest.raises(InvalidEmailError):
+            User.create("Ana", "Lopez", correo, "SecureP@ssw0rd123!")
+        with pytest.raises(InvalidEmailError):
+            User.create_from_oauth(first_name="Ana", last_name="Lopez", email_str=correo)
+
+    def test_cambiar_el_correo_a_uno_del_dominio_reservado_se_rechaza(self):
+        """
+        Given: Una cuenta
+        When: Pide cambiar su correo (ella o el administrador) a uno del dominio reservado
+        Then: InvalidEmailError, y no queda ningún correo pendiente
+        """
+        user = User.create("Ana", "Lopez", "ana@test.com", "SecureP@ssw0rd123!")
+
+        with pytest.raises(InvalidEmailError):
+            user.request_email_change("ana@deleted.example", ahora_utc_sin_zona())
+
+        assert user.pending_email is None
+
+    @pytest.mark.parametrize(
+        "correo", ["ana@deleted.example.com", "ana@notdeleted.example", "ana@example.com"]
+    )
+    def test_un_dominio_que_solo_se_parece_sigue_valiendo(self, correo):
+        """
+        Given: Un dominio que contiene el reservado pero no es él ni un subdominio suyo
+        When: Alguien se da de alta con él
+        Then: Vale
+        """
+        assert str(User.create("Ana", "Lopez", correo, "SecureP@ssw0rd123!").email) == correo
+
+    def test_la_anonimizacion_si_usa_el_dominio_reservado(self):
+        """Given: una cuenta / When: se anonimiza / Then: su correo es del dominio reservado."""
+        user = User.create("Ana", "Lopez", "ana2@test.com", "SecureP@ssw0rd123!")
+
+        user.anonimiza(ahora_utc_sin_zona())
+
+        assert str(user.email).endswith("@deleted.example")

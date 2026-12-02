@@ -41,8 +41,11 @@ class UsuariosConGenero:
     Y con hándicap: crear un Stableford o un Medal también lo exige (#251).
     """
 
-    def __init__(self, sin_genero=()):
+    def __init__(self, sin_genero=(), inactivos=()):
         self._sin_genero = set(sin_genero)
+        # Las cuentas desactivadas o borradas, y las que se han bloqueado (ADR-059)
+        self.inactivos = set(inactivos)
+        self.bloqueadas: list = []
 
     async def find_by_id(self, user_id):
         genero = None if user_id in self._sin_genero else Gender.MALE
@@ -59,8 +62,33 @@ class UsuariosConGenero:
     async def find_by_ids(self, user_ids):
         return [await self.find_by_id(u) for u in user_ids]
 
+    async def lock_active(self, user_id):
+        """Activas salvo las `inactivos`: crear, apuntarse y nombrar bloquean (ADR-059)."""
+        self.bloqueadas.append(user_id)
+        return user_id not in self.inactivos
+
 
 USUARIOS_CON_GENERO = UsuariosConGenero()
+
+
+async def con_cuenta(usuarios, user_id: UserId) -> None:
+    """
+    Da de alta una cuenta activa con ese id en una unidad de trabajo de usuarios en
+    memoria: invitar bloquea la cuenta de quien invita, que tiene que existir (ADR-059).
+    """
+    from src.modules.user.domain.entities.user import User
+    from src.modules.user.domain.value_objects.email import Email
+
+    cuenta = User(
+        id=user_id,
+        email=Email(f"org-{user_id.value}@example.com"),
+        password=None,
+        first_name="Org",
+        last_name="Anizador",
+        gender=Gender.MALE,
+    )
+    async with usuarios:
+        await usuarios.users.save(cuenta)
 
 
 async def create_competition(

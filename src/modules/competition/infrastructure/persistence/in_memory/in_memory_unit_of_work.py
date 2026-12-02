@@ -92,7 +92,8 @@ class InMemoryUnitOfWork(CompetitionUnitOfWorkInterface):
         self._countries = InMemoryCountryRepository()
         self._rounds = InMemoryRoundRepository()
         self._matches = InMemoryMatchRepository(
-            lambda rid: self._estado_por_ronda(rid)  # noqa: PLW0108 - no se copia
+            lambda rid: self._estado_por_ronda(rid),  # noqa: PLW0108 - no se copia
+            lambda rid: self._rounds.competicion_de(rid),  # noqa: PLW0108 - no se copia
         )
         self._team_assignments = InMemoryTeamAssignmentRepository()
         self._drafts = InMemoryDraftRepository()

@@ -16,6 +16,8 @@ DESPUÉS se guarda el enlace nuevo: si el envío falla, el de antes sigue valien
   R4  token que no es                              | no se envía
   R5  en segundo plano                             | la respuesta no espera al correo
   R6  la cuenta se verifica entre envío y guardado | no se guarda nada
+  R7  la cuenta se desactiva o se borra antes de    | no se envía ni se guarda; queda
+      que salga el correo en segundo plano          |   en el log (2 dic 2026)
   S1  con sesión, su correo, falla el proveedor    | error y el enlace de antes intacto
 """
 
@@ -158,6 +160,32 @@ async def test_r5_the_response_does_not_wait_for_the_email():
     assert ana.verification_token == antes and len(cola.pendientes) == 1
     await cola.envia_todo()
     assert ana.verification_token == _sha(_enviado(correo))
+
+
+@pytest.mark.parametrize("como", ["desactivada", "anonimizada"])
+async def test_r7_an_account_gone_before_sending_gets_nothing(como, caplog):
+    """
+    Given: Un reenvío en segundo plano ya lanzado
+    When: La cuenta se desactiva o se borra (anonimiza) antes de que salga el correo
+    Then: Se relee justo antes: no se envía ni se guarda nada, y el log dice por qué
+    """
+    uow, correo = InMemoryUnitOfWork(), _correo()
+    ana, viejo = await _ana(uow)
+    antes = ana.verification_token
+    cola = ReenvioEnCola(uow, correo)
+    await ResendVerificationFromLinkUseCase(uow, correo, reenvio=cola).execute(viejo)
+    if como == "desactivada":
+        ana.deactivate()
+    else:
+        ana.anonimiza(ahora_utc_sin_zona())
+        antes = None
+
+    with caplog.at_level("INFO"):
+        await cola.envia_todo()
+
+    correo.send_verification_email.assert_not_awaited()
+    assert ana.verification_token == antes
+    assert any("inactive or deleted" in r.getMessage() for r in caplog.records)
 
 
 async def test_r6_verified_between_sending_and_saving_saves_nothing():

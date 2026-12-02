@@ -74,6 +74,7 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_wor
 )
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from tests.unit.modules.competition.application.use_cases.helpers import (
+    USUARIOS_CON_GENERO,
     create_approved_enrollment,
     set_competition_status,
 )
@@ -292,7 +293,9 @@ class TestElOrganizador:
             await create_approved_enrollment(comp_uow, comp.id, jugador)
         invitacion = await _pendiente(comp_uow, comp.id, creador, invitado)
 
-        await NameCaptainsUseCase(comp_uow, actividad=registro).execute(
+        await NameCaptainsUseCase(
+            comp_uow, actividad=registro, usuarios=USUARIOS_CON_GENERO
+        ).execute(
             NameCaptainsRequestDTO(
                 competition_id=comp.id,
                 team_a_captain_id=jugadores[0].value,

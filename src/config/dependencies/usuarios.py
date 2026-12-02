@@ -15,7 +15,7 @@ from src.config.aviso_en_segundo_plano import (
 )
 from src.config.cupo_de_avisos import cupo_de_avisos
 from src.config.dependencies.comun import (
-    get_actividad_de_la_cuenta,
+    get_anonimiza_la_cuenta,
     get_aviso_de_la_rfeg,
     get_buzon_de_la_app,
     get_competition_uow,
@@ -76,7 +76,7 @@ from src.modules.user.application.ports.reenvio_de_verificacion_port import (
 )
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.ports.token_service_interface import ITokenService
-from src.modules.user.application.services.actividad_de_la_cuenta import ActividadDeLaCuenta
+from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.use_cases.accept_terms_use_case import AcceptTermsUseCase
 from src.modules.user.application.use_cases.activate_uploaded_avatar_use_case import (
     ActivateUploadedAvatarUseCase,
@@ -737,20 +737,16 @@ def get_admin_set_user_active_use_case(
 
 def get_admin_delete_user_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    competition_uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
-    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+    anonimiza: AnonimizaLaCuenta = Depends(get_anonimiza_la_cuenta),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
     quick_match_purge: PurgeTrashedQuickMatchesUseCase = Depends(
         get_purge_trashed_quick_matches_use_case
     ),
 ) -> AdminDeleteUserUseCase:
-    """Proveedor de AdminDeleteUserUseCase (con su log de seguridad desde F-20)."""
+    """Proveedor del borrado por el administrador: anonimiza, con la regla común (ADR-059)."""
     return AdminDeleteUserUseCase(
         user_uow,
-        competition_uow,
-        quick_match_uow,
-        golf_course_uow,
+        anonimiza,
         security_audit=security_audit,
         quick_match_purge=quick_match_purge,
     )
@@ -766,7 +762,7 @@ def get_request_account_deletion_code_use_case(
 
 def get_delete_own_account_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    actividad: ActividadDeLaCuenta = Depends(get_actividad_de_la_cuenta),
+    anonimiza: AnonimizaLaCuenta = Depends(get_anonimiza_la_cuenta),
     email_service: IEmailService = Depends(get_email_service),
     buzon: IBuzonDeLaApp = Depends(get_buzon_de_la_app),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
@@ -774,10 +770,10 @@ def get_delete_own_account_use_case(
         get_purge_trashed_quick_matches_use_case
     ),
 ) -> DeleteOwnAccountUseCase:
-    """Proveedor del borrado de la propia cuenta, con la regla del administrador (1 dic 2026)."""
+    """Proveedor del borrado de la propia cuenta: anonimiza, con la regla común (ADR-059)."""
     return DeleteOwnAccountUseCase(
         user_uow,
-        actividad,
+        anonimiza,
         email_service=email_service,
         buzon=buzon,
         security_audit=security_audit,

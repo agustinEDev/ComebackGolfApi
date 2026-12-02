@@ -1,15 +1,16 @@
 """
-Borrar la propia cuenta (1 dic 2026): DeleteOwnAccountUseCase.
+Borrar la propia cuenta (1 dic 2026; anonimizada desde el 2 dic 2026): DeleteOwnAccountUseCase.
 
 | Caso | Situación                                         | Resultado                                     |
 |------|---------------------------------------------------|-----------------------------------------------|
-| D1   | contraseña buena, sin actividad de otros          | borrada; correo, aviso al buzón y auditoría   |
-| D2   | contraseña buena, con actividad de otros          | desactivada y sin sesiones; correo y aviso    |
+| D1   | contraseña buena, nada en juego                   | anonimizada; correo, aviso al buzón, auditoría|
+| D2   | contraseña buena, en algo que sigue en juego      | 409 con la lista; nada cambia ni sale correo  |
 | D3   | contraseña equivocada                             | InvalidCredentialsError; nada cambia          |
-| D4   | sin contraseña, código bueno                      | borrada (o desactivada si tiene actividad)    |
+| D4   | sin contraseña, código bueno                      | anonimizada                                   |
 | D5   | código equivocado / caducado / gastado / 5 fallos | InvalidDeletionCodeError; al 5.º se anula     |
 | D6   | es administrador                                  | AdminCannotDeleteOwnAccountError; nada cambia |
 | D7   | confirmación que no toca                          | ConfirmationMethodMismatchError               |
+| D8   | ya anonimizada                                    | UserNotFoundError                             |
 | E1   | fallan los correos                                | el borrado vale igual; aviso sin datos        |
 """
 
@@ -22,19 +23,25 @@ import pytest
 from src.modules.user.application.dto.account_deletion_dto import (
     DeleteOwnAccountRequestDTO,
 )
-from src.modules.user.application.use_cases import delete_own_account_use_case as modulo
+from src.modules.user.application.exceptions import AccountInActiveCompetitionError
+from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.use_cases.delete_own_account_use_case import (
     DeleteOwnAccountUseCase,
 )
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import (
     InvalidCredentialsError,
-    UserStillReferencedError,
+    UserNotFoundError,
 )
 from src.modules.user.domain.exceptions import (
     AdminCannotDeleteOwnAccountError,
     ConfirmationMethodMismatchError,
     InvalidDeletionCodeError,
+)
+from src.modules.user.domain.value_objects.account_blocker import (
+    AccountBlocker,
+    BlockerRole,
+    BlockerType,
 )
 from src.modules.user.domain.value_objects.codigo_de_borrado import hash_del_codigo
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
@@ -46,7 +53,10 @@ pytestmark = pytest.mark.asyncio
 
 CLAVE = "SecureP@ssw0rd123"
 CODIGO = "042137"
-MOTIVOS = ["has created 1 competition(s)", "has recorded hole scores in one or more matches"]
+EN_JUEGO = [
+    AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa de Otoño", BlockerRole.ORGANIZER),
+    AccountBlocker(BlockerType.QUICK_MATCH, "q-1", "2026-12-01", BlockerRole.PLAYER),
+]
 
 
 class _Buzon:
@@ -59,18 +69,32 @@ class _Buzon:
         return self.acepta
 
 
+class _Borrador:
+    """Un borrador de datos personales: apunta a quién y si la fila seguía sin anonimizar."""
+
+    def __init__(self, uow: InMemoryUnitOfWork, tabla: str, filas: int):
+        self.uow, self.tabla, self.filas = uow, tabla, filas
+        self.llamadas: list[tuple[str, bool]] = []
+
+    async def borra_los_de(self, user_id):
+        user = await self.uow.users.find_by_id(user_id)
+        self.llamadas.append((str(user_id), user.is_anonymized))
+        return {self.tabla: self.filas}
+
+
 class _Escenario:
     """La cuenta, sus piezas y el caso de uso, con un reloj que se puede adelantar."""
 
-    def __init__(self, motivos: list[str] | None = None):
+    def __init__(self, en_juego: list[AccountBlocker] | None = None):
         self.uow = InMemoryUnitOfWork()
         self.actividad = Mock()
-        self.actividad.motivos_en_la_transaccion_abierta = AsyncMock(
-            return_value=list(motivos or [])
-        )
+        self.actividad.lo_que_la_retiene = AsyncMock(return_value=list(en_juego or []))
+        self.borradores = [
+            _Borrador(self.uow, "user_devices", 2),
+            _Borrador(self.uow, "refresh_tokens", 3),
+        ]
         self.correo = Mock()
         self.correo.send_account_deleted_notice = AsyncMock(return_value=True)
-        self.correo.send_account_deactivated_notice = AsyncMock(return_value=True)
         self.buzon = _Buzon()
         self.auditoria = Mock()
         self.limpieza = Mock()
@@ -78,7 +102,7 @@ class _Escenario:
         self.ahora = ahora_utc_sin_zona()
         self.caso = DeleteOwnAccountUseCase(
             self.uow,
-            self.actividad,
+            AnonimizaLaCuenta(self.actividad, self.borradores),
             email_service=self.correo,
             buzon=self.buzon,
             security_audit=self.auditoria,
@@ -125,13 +149,15 @@ class _Escenario:
 # --- D1 ---------------------------------------------------------------------------------
 
 
-async def test_borrar_sin_actividad_con_su_contrasena_la_borra_del_todo():
+async def test_borrar_sin_nada_en_juego_con_su_contrasena_la_anonimiza():
     """
-    Given: Una cuenta con contraseña y sin actividad de la que dependan otros
+    Given: Una cuenta con contraseña que no está en nada que siga en juego
     When: Su dueño pide borrarla con su contraseña
-    Then: deleted: la cuenta ya no existe, sus partidas rápidas tiradas se purgan, le
-          llega el correo de cuenta borrada, el buzón de la app recibe el aviso con su id
-          y queda en el log de seguridad
+    Then: deleted: la cuenta sigue en la tabla, anonimizada e inactiva; sus datos
+          personales se borran en cada módulo (antes de anonimizar la fila), sus partidas
+          rápidas tiradas se purgan, le llega el correo a su dirección de antes, el buzón
+          recibe el id y «anonimizada» sin «Responder a», y queda en el log de seguridad
+          con lo borrado
     """
     e = _Escenario()
     user = await e.con_contrasena()
@@ -139,52 +165,53 @@ async def test_borrar_sin_actividad_con_su_contrasena_la_borra_del_todo():
     respuesta = await e.borra(user, password=CLAVE)
 
     assert respuesta.result == "deleted"
-    assert await e.lee(user) is None
+    guardada = await e.lee(user)
+    assert guardada is not None and guardada.is_anonymized and not guardada.is_active
+    assert guardada.anonymized_at == e.ahora
+    assert guardada.display_name == "Jugador eliminado"
+    for borrador in e.borradores:
+        assert borrador.llamadas == [(str(user.id), False)]
     e.limpieza.execute.assert_awaited_once_with(str(user.id))
     e.correo.send_account_deleted_notice.assert_awaited_once_with("carlos@test.com", "Carlos")
-    e.correo.send_account_deactivated_notice.assert_not_awaited()
     [aviso] = e.buzon.enviados
-    assert str(user.id) in aviso["text"] and "deleted" in aviso["subject"].lower()
-    e.auditoria.log_account_deleted_by_owner.assert_called_once()
+    assert str(user.id) in aviso["text"] and "anonimizada" in aviso["text"]
+    assert aviso["reply_to"] is None and "carlos@test.com" not in aviso["text"]
     datos = e.auditoria.log_account_deleted_by_owner.call_args.kwargs
     assert (datos["user_id"], datos["outcome"]) == (str(user.id), "deleted")
+    assert (datos["devices_revoked"], datos["tokens_revoked"]) == (2, 3)
 
 
 # --- D2 ---------------------------------------------------------------------------------
 
 
-async def test_borrar_con_actividad_de_otros_la_desactiva_y_cierra_sus_sesiones(monkeypatch):
+@pytest.mark.parametrize("con_contrasena", [True, False])
+async def test_borrar_en_algo_que_sigue_en_juego_se_rechaza_con_la_lista(con_contrasena):
     """
-    Given: Una cuenta con actividad de la que dependen otros (torneos, golpes)
-    When: Su dueño pide borrarla con su contraseña
-    Then: deactivated: sigue existiendo, inactiva, con sus sesiones revocadas en la misma
-          transacción; correo de cuenta desactivada y aviso al buzón con su id y los
-          motivos, para terminar la supresión a mano; sin purga de partidas
+    Given: Una cuenta (con contraseña o solo de Google) en un torneo y una partida rápida
+           que siguen en juego
+    When: Su dueño pide borrarla con su confirmación buena
+    Then: AccountInActiveCompetitionError con lo que la retiene; la cuenta sigue igual y
+          activa, ningún borrador se llama, y no sale ningún correo, aviso ni auditoría
     """
-    e = _Escenario(motivos=MOTIVOS)
-    user = await e.con_contrasena()
-    revoca = AsyncMock(return_value=(2, 3))
-    monkeypatch.setattr(modulo, "revoca_sus_sesiones", revoca)
+    e = _Escenario(en_juego=EN_JUEGO)
+    if con_contrasena:
+        user, peticion = await e.con_contrasena(), {"password": CLAVE}
+    else:
+        user, peticion = await e.sin_contrasena(), {"code": CODIGO}
 
-    respuesta = await e.borra(user, password=CLAVE)
+    with pytest.raises(AccountInActiveCompetitionError) as rechazo:
+        await e.borra(user, **peticion)
 
-    assert respuesta.result == "deactivated"
+    assert list(rechazo.value.blocking) == EN_JUEGO
     guardada = await e.lee(user)
-    assert guardada is not None and guardada.is_active is False
-    revoca.assert_awaited_once_with(e.uow, user.id)
-    e.limpieza.execute.assert_not_awaited()
-    e.correo.send_account_deactivated_notice.assert_awaited_once_with("carlos@test.com", "Carlos")
+    assert guardada.is_active and not guardada.is_anonymized
+    assert guardada.first_name in ("Carlos", "Ana")
+    for borrador in e.borradores:
+        assert borrador.llamadas == []
     e.correo.send_account_deleted_notice.assert_not_awaited()
-    [aviso] = e.buzon.enviados
-    assert str(user.id) in aviso["text"]
-    for motivo in MOTIVOS:
-        assert motivo in aviso["text"]
-    datos = e.auditoria.log_account_deleted_by_owner.call_args.kwargs
-    assert (datos["outcome"], datos["devices_revoked"], datos["tokens_revoked"]) == (
-        "deactivated",
-        2,
-        3,
-    )
+    assert e.buzon.enviados == []
+    e.auditoria.log_account_deleted_by_owner.assert_not_called()
+    e.limpieza.execute.assert_not_awaited()
 
 
 # --- D3 ---------------------------------------------------------------------------------
@@ -227,25 +254,9 @@ async def test_borrar_sin_contrasena_con_el_codigo_bueno_la_borra():
     respuesta = await e.borra(user, code=CODIGO)
 
     assert respuesta.result == "deleted"
-    assert await e.lee(user) is None
-    e.correo.send_account_deleted_notice.assert_awaited_once_with("ana.g@example.com", "Ana")
-
-
-async def test_borrar_sin_contrasena_con_actividad_la_desactiva_y_gasta_el_codigo():
-    """
-    Given: Una cuenta solo de Google con actividad de otros y un código pedido
-    When: Se pide borrarla con ese código
-    Then: deactivated, y el código queda gastado
-    """
-    e = _Escenario(motivos=MOTIVOS)
-    user = await e.sin_contrasena()
-
-    respuesta = await e.borra(user, code=CODIGO)
-
-    assert respuesta.result == "deactivated"
     guardada = await e.lee(user)
-    assert guardada is not None and guardada.is_active is False
-    assert guardada.deletion_code_hash is None
+    assert guardada.is_anonymized and guardada.deletion_code_hash is None
+    e.correo.send_account_deleted_notice.assert_awaited_once_with("ana.g@example.com", "Ana")
 
 
 # --- D5 ---------------------------------------------------------------------------------
@@ -267,7 +278,7 @@ async def test_borrar_con_un_codigo_equivocado_cuenta_un_fallo_y_no_cambia_nada(
     assert guardada is not None and guardada.is_active is True
     assert guardada.deletion_code_attempts == 1
     assert e.buzon.enviados == []
-    e.actividad.motivos_en_la_transaccion_abierta.assert_not_awaited()
+    e.actividad.lo_que_la_retiene.assert_not_awaited()
 
 
 async def test_borrar_con_un_codigo_caducado_no_vale():
@@ -321,13 +332,16 @@ async def test_borrar_tras_cinco_fallos_anula_el_codigo_y_ni_el_bueno_vale():
 
 async def test_borrar_con_un_codigo_ya_usado_no_vale_otra_vez():
     """
-    Given: Un código ya usado (la cuenta quedó desactivada con él)
+    Given: Un código ya gastado (otra petición a la vez lo usó antes)
     When: Se vuelve a mandar
     Then: InvalidDeletionCodeError: un código no vale dos veces
     """
-    e = _Escenario(motivos=MOTIVOS)
+    e = _Escenario()
     user = await e.sin_contrasena()
-    await e.borra(user, code=CODIGO)
+    async with e.uow:
+        guardada = await e.uow.users.find_by_id(user.id)
+        vigente = guardada.codigo_de_borrado_vigente(e.ahora)
+        assert guardada.gasta_el_codigo_de_borrado(vigente, e.ahora)
 
     with pytest.raises(InvalidDeletionCodeError):
         await e.borra(user, code=CODIGO)
@@ -408,7 +422,7 @@ async def test_borrar_con_los_correos_caidos_la_borra_igual_y_lo_avisa_sin_datos
         respuesta = await e.borra(user, password=CLAVE)
 
     assert respuesta.result == "deleted"
-    assert await e.lee(user) is None
+    assert (await e.lee(user)).is_anonymized
     avisos = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     errores = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert len(avisos) == 1 and len(errores) == 1
@@ -420,12 +434,12 @@ async def test_borrar_con_los_correos_caidos_la_borra_igual_y_lo_avisa_sin_datos
 # --- Revisión del 1 dic 2026 ------------------------------------------------------------
 
 
-async def test_borrar_decide_con_la_actividad_leida_con_la_fila_bloqueada():
+async def test_borrar_decide_con_lo_leido_con_la_fila_bloqueada():
     """
     Given: Una cuenta con contraseña
     When: Su dueño la borra
-    Then: Los motivos se leen DESPUÉS de bloquear su fila, en la misma transacción: una
-          inscripción o un torneo creados mientras se comprobaba la contraseña cuentan
+    Then: Lo que la retiene se lee DESPUÉS de bloquear su fila, en la misma transacción:
+          una inscripción o un torneo creados mientras se comprobaba la contraseña cuentan
     """
     e = _Escenario()
     user = await e.con_contrasena()
@@ -436,69 +450,36 @@ async def test_borrar_decide_con_la_actividad_leida_con_la_fila_bloqueada():
         orden.append("bloqueo")
         return await bloquea(user_id)
 
-    async def motivos(user_id):
-        orden.append("motivos")
+    async def retiene(user_id):
+        orden.append("retiene")
         return []
 
     e.uow.users.find_by_id_for_update = con_bloqueo
-    e.actividad.motivos_en_la_transaccion_abierta = AsyncMock(side_effect=motivos)
+    e.actividad.lo_que_la_retiene = AsyncMock(side_effect=retiene)
 
     await e.borra(user, password=CLAVE)
 
-    assert orden == ["bloqueo", "motivos"]
+    assert orden == ["bloqueo", "retiene"]
 
 
-async def test_borrar_si_el_borrado_choca_con_una_clave_ajena_la_desactiva():
+# --- D8 ---------------------------------------------------------------------------------
+
+
+async def test_borrar_una_cuenta_ya_anonimizada_no_la_encuentra():
     """
-    Given: Una cuenta sin motivos conocidos, pero que algo de la base de datos aún
-           referencia (el borrado choca con una clave ajena)
-    When: Su dueño la borra
-    Then: No da un 500: queda deactivated, con la baja pedida apuntada, y el buzón recibe
-          el motivo para terminar a mano
+    Given: Una cuenta ya anonimizada (una sesión vieja que llega tarde)
+    When: Se pide borrarla otra vez
+    Then: UserNotFoundError, sin correos ni avisos
     """
     e = _Escenario()
     user = await e.con_contrasena()
-    e.uow.users.delete_by_id_now = AsyncMock(side_effect=UserStillReferencedError("referenced"))
-
-    respuesta = await e.borra(user, password=CLAVE)
-
-    assert respuesta.result == "deactivated"
-    guardada = await e.lee(user)
-    assert guardada is not None and guardada.is_active is False
-    assert guardada.deletion_requested_at == e.ahora
-    [aviso] = e.buzon.enviados
-    assert "could not be deleted" in aviso["text"]
-
-
-async def test_borrar_con_actividad_apunta_la_baja_pedida_en_la_cuenta():
-    """
-    Given: Una cuenta con actividad de otros
-    When: Su dueño la borra y queda desactivada
-    Then: La cuenta guarda cuándo pidió la baja (deletion_requested_at), en la misma
-          transacción: la supresión pendiente no depende de que llegue el correo
-    """
-    e = _Escenario(motivos=MOTIVOS)
-    user = await e.con_contrasena()
-
     await e.borra(user, password=CLAVE)
+    e.buzon.enviados.clear()
 
-    guardada = await e.lee(user)
-    assert guardada.deletion_requested_at == e.ahora
+    with pytest.raises(UserNotFoundError):
+        await e.borra(user, password=CLAVE)
 
-
-async def test_borrar_del_todo_no_deja_el_correo_en_el_aviso_al_buzon():
-    """
-    Given: Una cuenta sin actividad de otros
-    When: Su dueño la borra
-    Then: El aviso al buzón va sin «Responder a» (no queda su correo); con la cuenta
-          desactivada sí va, para poder escribirle durante la supresión
-    """
-    borrada, desactivada = _Escenario(), _Escenario(motivos=MOTIVOS)
-    await borrada.borra(await borrada.con_contrasena(), password=CLAVE)
-    await desactivada.borra(await desactivada.con_contrasena(), password=CLAVE)
-
-    assert borrada.buzon.enviados[0]["reply_to"] is None
-    assert desactivada.buzon.enviados[0]["reply_to"] == "carlos@test.com"
+    assert e.buzon.enviados == []
 
 
 async def test_borrar_con_codigo_si_entretanto_puso_contrasena_se_rechaza_sin_gastarlo():

@@ -16,6 +16,7 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
     QuickMatchUnitOfWorkInterface,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -68,6 +69,8 @@ class CreateQuickMatchUseCase:
         )
 
         async with self._uow:
+            # Su cuenta, activa y bloqueada hasta guardar (ADR-059)
+            await bloquea_la_cuenta_activa(self._user_uow.users, quick_match.creator_id)
             await self._uow.quick_matches.add(quick_match)
 
         return await QuickMatchDTOMapper.to_response_dto(

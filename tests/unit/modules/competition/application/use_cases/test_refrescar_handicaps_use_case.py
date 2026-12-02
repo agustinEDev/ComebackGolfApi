@@ -163,6 +163,7 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.gender import Gender
 from tests.unit.modules.competition.application.use_cases.helpers import (
+    USUARIOS_CON_GENERO,
     create_approved_enrollment,
     montar_calendario,
     plaza_para_todos,
@@ -175,6 +176,10 @@ AHORA = datetime(2030, 10, 10, 18, 0, tzinfo=UTC)
 
 class _Usuarios:
     """Los jugadores, con lo que mira el refresco: país, nombre, correo y hándicap."""
+
+    async def lock_active(self, user_id):
+        """Activas: apuntarse bloquea la cuenta (ADR-059)."""
+        return True
 
     def __init__(self):
         self.por_id: dict[UserId, MagicMock] = {}
@@ -452,7 +457,7 @@ class TestAlCerrar:
         torneo = await e.torneo()
         otro = await e.inscrito(torneo)
 
-        await NameCaptainsUseCase(e.uow, e.lanzador).execute(
+        await NameCaptainsUseCase(e.uow, e.lanzador, usuarios=USUARIOS_CON_GENERO).execute(
             NameCaptainsRequestDTO(
                 competition_id=torneo.value,
                 team_a_captain_id=e.creadores[torneo].value,
@@ -471,7 +476,7 @@ class TestAlCerrar:
         otro = await e.inscrito(torneo)
         await e.cerrar(torneo)
 
-        await NameCaptainsUseCase(e.uow, e.lanzador).execute(
+        await NameCaptainsUseCase(e.uow, e.lanzador, usuarios=USUARIOS_CON_GENERO).execute(
             NameCaptainsRequestDTO(
                 competition_id=torneo.value,
                 team_a_captain_id=e.creadores[torneo].value,

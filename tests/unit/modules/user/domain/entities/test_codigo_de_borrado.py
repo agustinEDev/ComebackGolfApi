@@ -176,36 +176,3 @@ def test_k9_el_codigo_casa_con_su_hash_y_no_con_otro():
     assert codigo_casa(codigo, guardado) is True
     otro = f"{(int(codigo) + 1) % 1_000_000:06d}"
     assert codigo_casa(otro, guardado) is False
-
-
-# --- La baja pedida (deletion_requested_at), revisión del 1 dic 2026 ---------------------
-
-
-def test_apuntar_la_baja_pedida_usa_la_misma_hora_para_updated_at():
-    """
-    Given: Una cuenta
-    When: Se apunta la baja pedida con una hora dada
-    Then: deletion_requested_at y updated_at son esa misma hora (la del reloj inyectado)
-    """
-    user = _sin_contrasena()
-    hora = AHORA - timedelta(days=3)
-
-    user.apunta_la_baja_pedida(hora)
-
-    assert user.deletion_requested_at == hora
-    assert user.updated_at == hora
-
-
-def test_reactivar_la_cuenta_quita_la_baja_pedida():
-    """
-    Given: Una cuenta desactivada con la baja pedida apuntada
-    When: Se reactiva
-    Then: Ya no tiene la baja pedida: no sale en la consulta de supresiones pendientes
-    """
-    user = _sin_contrasena()
-    user.deactivate()
-    user.apunta_la_baja_pedida(AHORA)
-
-    user.reactivate()
-
-    assert user.deletion_requested_at is None

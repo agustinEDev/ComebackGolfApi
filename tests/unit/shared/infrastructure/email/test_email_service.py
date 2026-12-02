@@ -122,7 +122,6 @@ async def _todos_los_correos(servicio, guarda=None):
         "cuenta_asegurada": servicio.send_account_secured_notice("a@b.com", "Ana", "google"),
         "codigo_de_borrado": servicio.send_account_deletion_code("a@b.com", "Ana", "042137"),
         "cuenta_borrada": servicio.send_account_deleted_notice("a@b.com", "Ana"),
-        "cuenta_desactivada": servicio.send_account_deactivated_notice("a@b.com", "Ana"),
         "correo_cambiado": servicio.send_email_changed_notice("a@b.com", "Ana", "n@b.com"),
         "nuevo_inicio": servicio.send_new_login_notification(
             "a@b.com", "Ana", "Safari en iPhone", "6 nov 2026, 10:30", "España"
@@ -420,7 +419,6 @@ DIBUJOS = {
     # El borrado de la propia cuenta (1 dic 2026): gestiones pedidas por su dueño
     "codigo_de_borrado": "gorra",
     "cuenta_borrada": "gorra",
-    "cuenta_desactivada": "gorra",
     "cambiada": "bunker",
     "cambio_pedido": "bunker",
     "intento_de_registro": "bunker",
@@ -1149,27 +1147,15 @@ class TestTheAccountDeletionEmails:
         """
         Given: Una cuenta borrada por su dueño
         When: Sale el aviso
-        Then: Dice en los dos idiomas que la cuenta y sus datos se han borrado
+        Then: Dice en los dos idiomas que la cuenta y sus datos personales se han eliminado,
+              y que los resultados con los demás se quedan como «Jugador eliminado»
         """
         await correo.send_account_deleted_notice("ana@gmail.com", "Ana")
 
-        destinatario, _, texto, cuerpo = _enviado(correo)
+        destinatario, asunto, texto, cuerpo = _enviado(correo)
         assert destinatario == "ana@gmail.com"
-        assert "Hemos borrado tu cuenta" in texto and "Hemos borrado tu cuenta" in cuerpo
-        assert "We have deleted your Comeback Golf account" in texto
-
-    @pytest.mark.asyncio
-    async def test_send_the_deactivated_notice_explains_the_month_of_the_policy(self, correo):
-        """
-        Given: Una cuenta que quedó desactivada al pedir borrarla (tenía actividad de otros)
-        When: Sale el aviso
-        Then: Dice que está desactivada y que el resto de sus datos se suprimen en un mes,
-              como dice la política de privacidad, con el enlace a ella
-        """
-        await correo.send_account_deactivated_notice("ana@gmail.com", "Ana")
-
-        _, _, texto, cuerpo = _enviado(correo)
-        for frase in ("Hemos desactivado tu cuenta", "un mes", "política de privacidad"):
+        assert asunto.startswith("Hemos eliminado tu cuenta")
+        for frase in ("Hemos eliminado tu cuenta", "«Jugador eliminado»"):
             assert frase in texto and frase in cuerpo
-        assert "within one month" in texto
-        assert f"{WEB}/privacy" in texto
+        assert "We have deleted your Comeback Golf account" in texto
+        assert "«Deleted player»" in texto

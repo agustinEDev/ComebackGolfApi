@@ -32,6 +32,17 @@ class EnvioDeLaVerificacion:
         Returns:
             True si el correo salió (y el enlace quedó guardado, si aún hacía falta)
         """
+        # Releída justo antes de mandar (sale en segundo plano, ya fuera de la petición):
+        # a una cuenta desactivada o borrada (anonimizada) mientras tanto no se le
+        # manda nada (2 dic 2026)
+        async with self._uow:
+            actual = await self._uow.users.find_by_id(datos.user_id)
+        if actual is None or not actual.is_active or actual.is_anonymized:
+            logger.info(
+                "Verification email skipped for account %s: inactive or deleted",
+                datos.user_id,
+            )
+            return False
         enviado = await self._email_service.send_verification_email(
             to_email=datos.to_email, user_name=datos.user_name, verification_token=datos.token
         )

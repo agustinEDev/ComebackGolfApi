@@ -4,7 +4,7 @@ Enrollment Repository - SQLAlchemy Implementation.
 Implementación concreta del repositorio de inscripciones usando SQLAlchemy async.
 """
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.competition.domain.entities.enrollment import Enrollment
@@ -259,9 +259,12 @@ class SQLAlchemyEnrollmentRepository(EnrollmentRepositoryInterface):
         """
         return await self.count_approved(competition_id)
 
-    async def exists_approved_in_unfinished_competition(self, user_id: UserId) -> bool:
-        statement = select(
-            exists()
+    async def find_open_enrollments_in_unfinished_competitions(
+        self, user_id: UserId
+    ) -> list[tuple[CompetitionId, EnrollmentStatus]]:
+        abiertas = [s.value for s in EnrollmentStatus if not s.is_final()]
+        statement = (
+            select(enrollments_table.c.competition_id, enrollments_table.c.status)
             .select_from(
                 enrollments_table.join(
                     competitions_table,
@@ -270,11 +273,12 @@ class SQLAlchemyEnrollmentRepository(EnrollmentRepositoryInterface):
             )
             .where(
                 enrollments_table.c.user_id == user_id,
-                enrollments_table.c.status == EnrollmentStatus.APPROVED.value,
+                enrollments_table.c.status.in_(abiertas),
                 competitions_table.c.status.not_in(_COMPETICIONES_ACABADAS),
             )
         )
-        return bool((await self._session.execute(statement)).scalar_one())
+        filas = (await self._session.execute(statement)).all()
+        return [(fila[0], EnrollmentStatus(fila[1])) for fila in filas]
 
     async def count_active_by_user(self, user_id: UserId) -> int:
         """

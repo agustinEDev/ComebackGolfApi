@@ -1,23 +1,30 @@
 """
-Qué impide borrar una cuenta, y lo que se limpia después de borrarla.
+Qué impide borrar una cuenta todavía, y lo que se limpia después de borrarla.
 
-Una sola regla para los dos caminos del borrado (1 dic 2026): el del administrador
-(AdminDeleteUserUseCase) y el del propio usuario (DeleteOwnAccountUseCase). Si una
-cuenta tiene actividad de la que dependen otros, no se borra: el administrador ve el
-409 y la desactiva; el usuario queda desactivado y el resto se suprime a mano.
+Una sola regla para los dos caminos del borrado (2 dic 2026, ADR-059): el del
+administrador (AdminDeleteUserUseCase) y el del propio usuario (DeleteOwnAccountUseCase).
+Borrar es anonimizar, y solo se rechaza mientras la cuenta esté en algo que sigue en juego.
+Lo ya terminado (torneos y partidas acabados o cancelados, golpes, campos pedidos) no lo
+impide: se queda a nombre de «Jugador eliminado».
 """
 
 import logging
+from datetime import UTC
 from typing import Protocol
 
+from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
-from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
-    GolfCourseUnitOfWorkInterface,
-)
+from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
+)
+from src.modules.user.domain.value_objects.account_blocker import (
+    AccountBlocker,
+    BlockerRole,
+    BlockerType,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -30,42 +37,53 @@ class QuickMatchPurge(Protocol):
     async def execute(self, gone_player_id: str) -> int: ...
 
 
+# El papel que se dice cuando tiene varios en el mismo torneo: el primero de la lista
+PRIORIDAD_DE_LOS_PAPELES = (
+    BlockerRole.ORGANIZER,
+    BlockerRole.CAPTAIN,
+    BlockerRole.VICE_CAPTAIN,
+    BlockerRole.PAIRED,
+    BlockerRole.ENROLLED,
+    BlockerRole.REQUESTED,
+    BlockerRole.INVITED,
+)
+
+# El papel de cada inscripción que no es final (revisión del 2 dic 2026)
+_PAPEL_DE_LA_INSCRIPCION = {
+    EnrollmentStatus.APPROVED: BlockerRole.ENROLLED,
+    EnrollmentStatus.REQUESTED: BlockerRole.REQUESTED,
+    EnrollmentStatus.INVITED: BlockerRole.INVITED,
+}
+
+
 class ActividadDeLaCuenta:
     """
-    Los motivos por los que una cuenta no se puede borrar del todo.
+    Lo que impide borrar una cuenta: lo que sigue en juego con ella dentro.
 
-    - Ha creado alguna competicion (competitions.creator_id es ON DELETE CASCADE:
-      borraria el torneo entero para todos sus participantes).
-    - Ha creado alguna partida rapida (mismo motivo, quick_matches.creator_id CASCADE).
-    - Ha solicitado algun campo de golf (golf_courses.creator_id sin ON DELETE: fallaria).
-    - Tiene algun hole score registrado (hole_scores.player_user_id sin ON DELETE: la
-      base tambien lo impide, porque borrarlos falsearia el resultado del partido para
-      sus rivales; migracion e7b9d1f3a5c2).
-    - Capitanea una sala de draft viva, o esta en algun grupo de salida (RESTRICT, #251).
-    - Esta inscrito (aprobado) o emparejado en un partido de una competicion sin terminar
-      ni cancelar: aunque aun no haya golpes, quedaria un hueco en los equipos o un
-      emparejamiento con un jugador que no existe (1 dic 2026).
+    En un torneo sin terminar ni cancelar (COMPLETED/CANCELLED):
+    - Una inscripción que no es final: aprobada (enrolled), pedida (requested) o con la
+      invitación sin responder (invited).
+    - Lo creó, o es capitán o subcapitán de un equipo.
+    - Sale en un partido (cubierto por la inscripción en la práctica; por si acaso).
 
-    Las invitaciones NO bloquean: ambas FKs de `invitations` hacia `users` son
-    ON DELETE CASCADE (migracion c7d1e4f8a2b6).
+    Un torneo sale una vez, con el papel más alto que tenga en él.
+
+    En una partida rápida sin terminar ni cancelar: la creó o juega en ella con su cuenta.
     """
 
     def __init__(
         self,
         competition_uow: CompetitionUnitOfWorkInterface,
         quick_match_uow: QuickMatchUnitOfWorkInterface,
-        golf_course_uow: GolfCourseUnitOfWorkInterface,
     ):
         self._competition_uow = competition_uow
         self._quick_match_uow = quick_match_uow
-        self._golf_course_uow = golf_course_uow
 
-    async def motivos_en_la_transaccion_abierta(self, user_id: UserId) -> list[str]:
+    async def lo_que_la_retiene(self, user_id: UserId) -> list[AccountBlocker]:
         """
-        Los motivos, en inglés y sin datos personales (vacía si se puede borrar), leídos
-        dentro de la transacción que ya tiene abierta quien llama, sin abrir ni cerrar
-        ninguna: con la fila del usuario bloqueada, decidir borrar, desactivar o dar 409
-        no se basa en una foto vieja (los dos borrados, 1 dic 2026).
+        Lo que la retiene (vacía si se puede borrar), leído dentro de la transacción que
+        ya tiene abierta quien llama, sin abrir ni cerrar ninguna: con la fila del usuario
+        bloqueada, decidir no se basa en una foto vieja.
 
         Cuenta con que las unidades de trabajo comparten la sesión de la petición, como
         las monta la composition root: entrar en una aquí confirmaría la transacción y
@@ -74,58 +92,81 @@ class ActividadDeLaCuenta:
         return [
             *await self._de_competiciones(user_id),
             *await self._de_partidas_rapidas(user_id),
-            *await self._de_campos(user_id),
         ]
 
-    async def _de_competiciones(self, user_id: UserId) -> list[str]:
-        reasons: list[str] = []
-        competitions = self._competition_uow
-        competitions_created = await competitions.competitions.count_by_creator(user_id)
-        if competitions_created > 0:
-            reasons.append(f"has created {competitions_created} competition(s)")
+    async def _de_competiciones(self, user_id: UserId) -> list[AccountBlocker]:
+        uow = self._competition_uow
+        papeles: dict[CompetitionId, list[BlockerRole]] = {}
+        competiciones: dict[CompetitionId, Competition] = {}
 
-        if await competitions.hole_scores.exists_by_player(user_id):
-            reasons.append("has recorded hole scores in one or more matches")
+        for competicion in await uow.competitions.find_unfinished_run_by(user_id):
+            competiciones[competicion.id] = competicion
+            papeles.setdefault(competicion.id, []).extend(_papeles_al_mando(competicion, user_id))
+        abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
+        for competition_id, estado in abiertas:
+            papeles.setdefault(competition_id, []).append(_PAPEL_DE_LA_INSCRIPCION[estado])
+        for competition_id in await uow.matches.find_unfinished_competitions_with_player(user_id):
+            papeles.setdefault(competition_id, []).append(BlockerRole.PAIRED)
 
-        # Una sala de draft sin capitan no existe: se dice aqui, que si no
-        # el borrado se estrella contra la clave ajena y sale un 500
-        if await competitions.drafts.exists_by_captain(user_id):
-            reasons.append("is a captain in a live draft room")
+        faltan = [cid for cid in papeles if cid not in competiciones]
+        for competicion in await uow.competitions.find_by_ids(faltan):
+            competiciones[competicion.id] = competicion
 
-        # Lo jugado en stroke play no se borra: la clave ajena es RESTRICT (#251)
-        if await competitions.partidas.existe_con_jugador(user_id):
-            reasons.append("is in one or more tee groups")
+        return [
+            AccountBlocker(
+                type=BlockerType.COMPETITION,
+                id=str(competition_id.value),
+                name=_nombre(competiciones.get(competition_id)),
+                # Una entrada por torneo, con su papel más alto (el organizador también
+                # está inscrito al crearlo: CI del 2 dic 2026)
+                role=min(de_esta, key=PRIORIDAD_DE_LOS_PAPELES.index),
+            )
+            for competition_id, de_esta in papeles.items()
+        ]
 
-        # Sin golpes todavía, pero con su sitio en un torneo vivo o en un partido:
-        # borrarle dejaría un hueco en los equipos o un emparejamiento con un jugador
-        # que no existe (revisión del 1 dic 2026, ADR-059)
-        if await competitions.enrollments.exists_approved_in_unfinished_competition(user_id):
-            reasons.append("is enrolled in a competition that is not finished")
-        if await competitions.matches.exists_with_player_in_unfinished_competition(user_id):
-            reasons.append("is paired in one or more matches")
-        return reasons
+    async def _de_partidas_rapidas(self, user_id: UserId) -> list[AccountBlocker]:
+        partidas = await self._quick_match_uow.quick_matches.find_unfinished_with_user(user_id)
+        return [
+            AccountBlocker(
+                type=BlockerType.QUICK_MATCH,
+                id=str(partida.id.value),
+                # Cuándo se juega, con su zona (se guarda en UTC sin zona): la app lo
+                # pinta en la de quien mira. Nunca los nombres de los demás jugadores
+                name=partida.played_at.replace(tzinfo=UTC).isoformat(),
+                role=BlockerRole.CREATOR if partida.creator_id == user_id else BlockerRole.PLAYER,
+            )
+            for partida in partidas
+        ]
 
-    async def _de_partidas_rapidas(self, user_id: UserId) -> list[str]:
-        if await self._quick_match_uow.quick_matches.exists_created_by(user_id):
-            return ["has created one or more quick matches"]
-        return []
 
-    async def _de_campos(self, user_id: UserId) -> list[str]:
-        golf_courses_requested = await self._golf_course_uow.golf_courses.count_by_creator(user_id)
-        if golf_courses_requested > 0:
-            return [f"has requested {golf_courses_requested} golf course(s)"]
-        return []
+def _papeles_al_mando(competicion: Competition, user_id: UserId) -> list[BlockerRole]:
+    """Organizador, capitán o subcapitán (puede ser varios a la vez)."""
+    papeles: list[BlockerRole] = []
+    if competicion.creator_id == user_id:
+        papeles.append(BlockerRole.ORGANIZER)
+    ryder_cup = competicion.ryder_cup
+    if ryder_cup is not None:
+        if user_id in (ryder_cup.team_a_captain_id, ryder_cup.team_b_captain_id):
+            papeles.append(BlockerRole.CAPTAIN)
+        if user_id in (ryder_cup.team_a_vice_captain_id, ryder_cup.team_b_vice_captain_id):
+            papeles.append(BlockerRole.VICE_CAPTAIN)
+    return papeles
+
+
+def _nombre(competicion: Competition | None) -> str:
+    """El nombre del torneo; vacío si no se encuentra (no debería pasar)."""
+    return str(competicion.name.value) if competicion is not None else ""
 
 
 async def purga_sus_partidas_rapidas(purge: QuickMatchPurge | None, user_id: UserId) -> None:
     """
     Una partida rapida se borra de verdad cuando la han tirado todos los que siguen
-    teniendo cuenta. Con esta ya borrada, puede haber partidas suyas que los demas
-    tenian en la papelera y el no: ahora cumplen la regla, y como nadie las ve, nadie
-    volveria a pulsar la papelera (26 nov 2026).
+    teniendo cuenta ACTIVA. Con esta ya anonimizada (inactiva), puede haber partidas suyas
+    que los demas tenian en la papelera y el no: ahora cumplen la regla, y como nadie las
+    ve, nadie volveria a pulsar la papelera (26 nov 2026).
 
-    Despues del borrado y con fallo seguro: la cuenta ya no existe, y lo que no se
-    pueda limpiar se queda como estaba.
+    Despues de la transaccion y con fallo seguro: lo que no se pueda limpiar se queda
+    como estaba.
     """
     if purge is None:
         return

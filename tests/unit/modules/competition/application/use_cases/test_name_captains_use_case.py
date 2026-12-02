@@ -7,6 +7,7 @@ nombrarse a si mismo. Con un numero impar se avisa y se deja seguir: quedarse
 atascado la vispera es peor que un torneo desigual.
 """
 
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -40,6 +41,8 @@ from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from tests.unit.modules.competition.application.use_cases.helpers import (
+    USUARIOS_CON_GENERO,
+    UsuariosConGenero,
     create_approved_enrollment,
     create_competition,
     set_competition_status,
@@ -83,7 +86,9 @@ async def test_nombrarlos_cierra_las_inscripciones_y_los_guarda():
     """
     uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=4)
 
-    respuesta = await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, bea), creator_id)
+    respuesta = await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+        _peticion(comp_id, ana, bea), creator_id
+    )
 
     competicion = await _competicion(uow, comp_id)
     assert competicion.status == CompetitionStatus.CLOSED
@@ -102,7 +107,9 @@ async def test_con_numeros_impares_avisa_y_deja_seguir(inscritos, desigual):
     """Con once, los equipos salen de 6 y 5: se avisa, pero se nombran igual."""
     uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=inscritos)
 
-    respuesta = await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, bea), creator_id)
+    respuesta = await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+        _peticion(comp_id, ana, bea), creator_id
+    )
 
     assert respuesta.total_players == inscritos
     assert respuesta.uneven_teams is desigual
@@ -113,7 +120,9 @@ async def test_el_organizador_puede_nombrarse_a_si_mismo():
     """Entre amigos, quien organiza suele tirar del grupo."""
     uow, comp_id, creator_id, (ana, *_) = await _montar(inscritos=3)
 
-    await NameCaptainsUseCase(uow).execute(_peticion(comp_id, creator_id, ana), creator_id)
+    await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+        _peticion(comp_id, creator_id, ana), creator_id
+    )
 
     assert (await _competicion(uow, comp_id)).ryder_cup.team_a_captain_id == creator_id
 
@@ -126,7 +135,7 @@ async def test_un_admin_puede_nombrarlos_en_la_de_otro():
     """
     uow, comp_id, _, (ana, bea, *_) = await _montar()
 
-    await NameCaptainsUseCase(uow).execute(
+    await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
         _peticion(comp_id, ana, bea), UserId(uuid4()), is_admin=True
     )
 
@@ -142,7 +151,9 @@ async def test_otro_usuario_no_puede():
     uow, comp_id, _, (ana, bea, *_) = await _montar()
 
     with pytest.raises(NotCompetitionCreatorError):
-        await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, bea), ana)
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+            _peticion(comp_id, ana, bea), ana
+        )
 
     assert (await _competicion(uow, comp_id)).status == CompetitionStatus.ACTIVE
 
@@ -156,7 +167,7 @@ async def test_una_competicion_que_no_existe():
     uow = InMemoryUnitOfWork()
 
     with pytest.raises(CompetitionNotFoundError):
-        await NameCaptainsUseCase(uow).execute(
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
             _peticion(uuid4(), UserId(uuid4()), UserId(uuid4())), UserId(uuid4()), is_admin=True
         )
 
@@ -183,7 +194,9 @@ async def test_un_capitan_tiene_que_ser_un_inscrito_aprobado(como):
             await uow.commit()
 
     with pytest.raises(CaptainNotEnrolledError):
-        await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, ajeno), creator_id)
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+            _peticion(comp_id, ana, ajeno), creator_id
+        )
 
     competicion = await _competicion(uow, comp_id)
     assert competicion.status == CompetitionStatus.ACTIVE
@@ -195,7 +208,9 @@ async def test_el_capitan_a_tambien_se_comprueba():
     uow, comp_id, creator_id, (_, bea, *_) = await _montar()
 
     with pytest.raises(CaptainNotEnrolledError):
-        await NameCaptainsUseCase(uow).execute(_peticion(comp_id, UserId(uuid4()), bea), creator_id)
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+            _peticion(comp_id, UserId(uuid4()), bea), creator_id
+        )
 
 
 async def test_con_los_equipos_repartidos_ya_no_se_cambian():
@@ -218,7 +233,9 @@ async def test_con_los_equipos_repartidos_ya_no_se_cambian():
         await uow.commit()
 
     with pytest.raises(CaptainsLockedError):
-        await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, carla), creator_id)
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+            _peticion(comp_id, ana, carla), creator_id
+        )
 
 
 async def test_en_juego_no_se_nombran():
@@ -231,7 +248,9 @@ async def test_en_juego_no_se_nombran():
     await set_competition_status(uow, comp_id, "IN_PROGRESS")
 
     with pytest.raises(CompetitionStateError):
-        await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, bea), creator_id)
+        await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+            _peticion(comp_id, ana, bea), creator_id
+        )
 
 
 async def test_bloquea_la_fila_de_la_competicion():
@@ -247,7 +266,9 @@ async def test_bloquea_la_fila_de_la_competicion():
 
     uow.competitions.find_by_id_for_update = espia
 
-    await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, bea), creator_id)
+    await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+        _peticion(comp_id, ana, bea), creator_id
+    )
 
     assert llamadas == [CompetitionId(comp_id)]
 
@@ -265,8 +286,68 @@ async def test_nombrarlos_deja_en_espera_las_invitaciones_pendientes():
     async with uow:
         await uow.invitations.add(pendiente)
 
-    await NameCaptainsUseCase(uow).execute(_peticion(comp_id, ana, bea), creator_id)
+    await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+        _peticion(comp_id, ana, bea), creator_id
+    )
 
     async with uow:
         guardada = await uow.invitations.find_by_id(pendiente.id)
     assert guardada.status == InvitationStatus.ON_HOLD
+
+
+# --- Cuentas activas (CodeRabbit en BE #115, 2 dic 2026) --------------------------------
+
+
+async def test_nombrar_a_una_cuenta_desactivada_no_la_nombra():
+    """
+    Given: una abierta con cuatro inscritos, y la cuenta de Bea desactivada por el
+           administrador (sigue inscrita)
+    When: el creador nombra a Ana y Bea
+    Then: CaptainNotEnrolledError, con el texto de siempre, y no se guarda nada (el bloqueo
+          va justo antes de guardar: la transacción se deshace)
+    """
+    uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=4)
+    usuarios = UsuariosConGenero(inactivos={bea})
+    uow.competitions.update = AsyncMock(side_effect=uow.competitions.update)
+
+    with pytest.raises(CaptainNotEnrolledError, match="inscritos y aprobados"):
+        await NameCaptainsUseCase(uow, usuarios=usuarios).execute(
+            _peticion(comp_id, ana, bea), creator_id
+        )
+
+    uow.competitions.update.assert_not_awaited()
+
+
+async def test_nombrar_en_juego_a_una_cuenta_desactivada_dice_lo_del_estado():
+    """
+    Given: una competición ya en juego, y la cuenta de Bea desactivada
+    When: el creador nombra a Ana y Bea
+    Then: CompetitionStateError, el de siempre: las validaciones del caso van antes que el
+          bloqueo de las cuentas (CI de BE #115), y ni se bloquea ninguna
+    """
+    uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=4)
+    await set_competition_status(uow, comp_id, "IN_PROGRESS")
+    usuarios = UsuariosConGenero(inactivos={bea})
+
+    with pytest.raises(CompetitionStateError):
+        await NameCaptainsUseCase(uow, usuarios=usuarios).execute(
+            _peticion(comp_id, ana, bea), creator_id
+        )
+
+    assert usuarios.bloqueadas == []
+
+
+async def test_nombrar_bloquea_las_cuentas_de_los_dos_capitanes():
+    """
+    Given: una abierta con cuatro inscritos activos
+    When: el creador nombra a Ana y Bea
+    Then: las dos cuentas se bloquean en la transacción, hasta guardar
+    """
+    uow, comp_id, creator_id, (ana, bea, *_) = await _montar(inscritos=4)
+    usuarios = UsuariosConGenero()
+
+    await NameCaptainsUseCase(uow, usuarios=usuarios).execute(
+        _peticion(comp_id, ana, bea), creator_id
+    )
+
+    assert {ana, bea} <= set(usuarios.bloqueadas)

@@ -30,8 +30,17 @@ class InMemoryUserRepository(UserRepositoryInterface):
         return None
 
     async def lock_for_pairing(self, user_ids: Collection[UserId]) -> set[UserId]:
-        # Sin bloqueos en memoria: solo cuáles existen (desactivadas incluidas)
-        return {uid for uid in user_ids if uid in self._users}
+        # Sin bloqueos en memoria: las que existen, activas y sin anonimizar, como el real
+        return {
+            uid
+            for uid in user_ids
+            if (user := self._users.get(uid)) is not None
+            and user.is_active
+            and not user.is_anonymized
+        }
+
+    async def lock_active(self, user_id: UserId) -> bool:
+        return user_id in await self.lock_for_pairing([user_id])
 
     async def find_by_id_for_update(self, user_id: UserId) -> User | None:
         # En memoria no hay concurrencia real de transacciones que bloquear.
@@ -137,10 +146,6 @@ class InMemoryUserRepository(UserRepositoryInterface):
             del self._users[user_id]
             return True
         return False
-
-    async def delete_by_id_now(self, user_id: UserId) -> bool:
-        # En memoria no hay claves ajenas que puedan chocar
-        return await self.delete_by_id(user_id)
 
     async def update(self, user: User) -> None:
         if user.id in self._users:

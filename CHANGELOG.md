@@ -15,18 +15,31 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
 - **Borrar la propia cuenta desde la app.** `POST /users/me/delete` con la contraseña, o con
   el código de 6 cifras que manda `POST /users/me/deletion-code` a las cuentas sin contraseña
   (solo Google: vale 15 minutos, se anula al quinto fallo y sirve una vez; se guarda su bcrypt,
-  nunca el código). Con la misma regla que el borrado del administrador, ahora en un solo
-  sitio (`ActividadDeLaCuenta`): sin actividad de la que dependan otros, la cuenta se borra
-  (`deleted`); con ella, se desactiva, se cierran sus sesiones y se apunta
-  `users.deletion_requested_at` en la misma transacción (`deactivated`), y el buzón de la app
-  recibe el id y los motivos para terminar la supresión a mano en el mes que dice la política
-  de privacidad (si ese aviso no sale, queda un ERROR con el id; reactivar la cuenta desde el
-  panel quita la marca). La actividad se lee con la
-  fila de la cuenta bloqueada, y un borrado que aún choque con una clave ajena la desactiva
-  en vez de dar un 500. El aviso de una cuenta borrada no guarda su correo. Borra las cookies de sesión, avisa al usuario por correo y queda en
-  el log de seguridad. Un administrador no puede borrarse (403
-  `ADMIN_CANNOT_DELETE_OWN_ACCOUNT`). Códigos nuevos: `INVALID_DELETION_CODE`,
-  `CONFIRMATION_METHOD_MISMATCH`, `ACCOUNT_HAS_PASSWORD`, `DELETION_CODE_NOT_SENT`.
+  nunca el código). Borrar es **anonimizar** (decidido el 2 dic 2026): la cuenta se queda como
+  «Jugador eliminado», sin correo (uno propio de la cuenta, `deleted-<id>@deleted.example`),
+  contraseña, alias, hándicap, país, género ni avatar, inactiva para siempre y con
+  `users.anonymized_at`; en la misma transacción se borran sus sesiones y dispositivos, sus
+  cuentas de Google, su historial de contraseñas, sus fotos (avatar y perfil), sus amistades
+  y bloqueos, su actividad publicada, las denuncias que hizo o recibió y las invitaciones que
+  recibió. Lo jugado con los demás (golpes, partidos, inscripciones, torneos y partidas que
+  creó, campos que pidió) se queda a su nombre anonimizado; las aceptaciones de los Términos
+  también, fechadas para la purga de los 3 años. En los avisos del organizador («X se ha
+  apuntado», «X ha entrado y se han deshecho los equipos») su nombre pasa a «Jugador
+  eliminado». Una cuenta borrada no recibe correos de restablecer la contraseña ni de
+  verificación (la misma respuesta que un correo desconocido) ni se la puede invitar por su
+  id (404). Solo se rechaza mientras esté en algo que
+  sigue en juego: inscrito (aprobado, pedido o invitado), organizador, capitán o subcapitán de
+  un torneo sin terminar ni cancelar, o en una partida rápida sin terminar (409
+  `ACCOUNT_IN_ACTIVE_COMPETITION`, con `blocking`: el id, el nombre del torneo o cuándo se
+  juega la partida (fecha y hora ISO con zona, para pintarla en la hora de quien mira) y el
+  papel: `organizer`, `captain`, `vice_captain`, `paired`, `enrolled`, `requested`,
+  `invited`, `creator` o `player`; un torneo sale una vez, con su papel más alto). Responde `{"result": "deleted"}`, borra las cookies de sesión, avisa al usuario
+  por correo («Hemos eliminado tu cuenta») y al buzón de la app (el id y «anonimizada», sin su
+  correo), y queda en el log de seguridad. Lo que la retiene se lee con la fila de la cuenta
+  bloqueada. Un administrador no puede borrarse (403 `ADMIN_CANNOT_DELETE_OWN_ACCOUNT`).
+  Códigos nuevos: `INVALID_DELETION_CODE`, `CONFIRMATION_METHOD_MISMATCH`,
+  `ACCOUNT_HAS_PASSWORD`, `DELETION_CODE_NOT_SENT`, `ACCOUNT_IN_ACTIVE_COMPETITION`,
+  `ACCOUNT_ANONYMIZED`.
 - **Denunciar a un jugador.** `POST /users/{user_id}/report` con un motivo
   (`INAPPROPRIATE_PHOTO`, `OFFENSIVE_NAME`, `IMPERSONATION`, `HARASSMENT`, `OTHER`) y detalles
   opcionales (hasta 500 caracteres). Se guarda en `player_reports` y avisa al buzón de la app
@@ -45,19 +58,35 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
 
 ### Changed
 
-- **El borrado del administrador tampoco borra a quien está inscrito o emparejado en un
-  partido de una competición sin terminar ni cancelar**, aunque aún no tenga golpes (409, como
-  el resto de la actividad): la regla es la misma que la del borrado propio y dejaba huecos en
-  los equipos. Ahora lee la actividad con la fila de la cuenta bloqueada, y si el borrado
-  choca con una clave ajena responde 409 en vez de 500.
+- **El borrado del administrador también anonimiza**, con la misma regla que el propio
+  (`AnonimizaLaCuenta`): ya no lo impiden los torneos y partidas terminados, los golpes ni los
+  campos pedidos, solo lo que sigue en juego (409 `ACCOUNT_IN_ACTIVE_COMPETITION` con
+  `blocking`). Una cuenta anonimizada da 404 si se vuelve a borrar, y 409 `ACCOUNT_ANONYMIZED`
+  si se intenta reactivar o editar; el listado del panel la marca con `is_anonymized`.
 - **Generar y reasignar partidos bloquean las cuentas de sus jugadores** (`FOR KEY SHARE`, con
   el repositorio de usuarios en la misma transacción) antes de guardar: un borrado de cuenta a
   la vez espera, o el emparejamiento ve que el jugador ya no existe y responde 409
   `PLAYER_NO_LONGER_AVAILABLE` con un texto fijo (los ids, al log del servidor), que se
   reintente; al abrir los sobres queda apuntado en la sesión con ese motivo, no como
-  inesperado. Uno desactivado se sigue
-  emparejando: sigue en los equipos ya formados. Los
+  inesperado. Desde el 2 dic 2026 tampoco se empareja una cuenta inactiva: ni la que el
+  administrador desactivó ni la anonimizada, por ningún camino (a mano, al generar, al abrir
+  los sobres o tras el draft). Los
   jugadores de un partido no tienen clave ajena: sin esto podía quedar uno que ya no existe.
+- **Lo que se guarda con una cuenta dentro la bloquea primero** (`FOR KEY SHARE`, solo si
+  está activa y sin anonimizar): crear un torneo o una partida rápida, pedir o aceptar una
+  plaza, invitar por id o por correo, añadir a un amigo a una partida, pedir amistad,
+  bloquear y nombrar capitanes, subcapitanes o un capitán que sustituye (a una cuenta
+  desactivada no se la nombra: el error de siempre de cada caso). Así nada se cuela justo después de borrarla, y la cuenta se bloquea antes que
+  las filas que el borrado borra (invitaciones, amistades), para que no se esperen en cruz.
+  Si la cuenta de quien lo pide ya no está, 401 como una sesión sin cuenta; si es la de otro
+  jugador, el 404 de siempre de cada caso: invitar por correo a la dirección de una cuenta
+  desactivada y bloquear a una desactivada o borrada también dan 404.
+- **Restablecer la contraseña mira la cuenta con su fila bloqueada**: a una desactivada o
+  borrada no se le genera enlace ni se le gasta cupo (la respuesta genérica de siempre, y en
+  el log su propio motivo). El reenvío de la verificación en segundo plano relee la cuenta
+  justo antes de mandar y no manda nada si ya no está activa. Y nadie puede darse de alta,
+  entrar con Google ni cambiar su correo a una dirección del dominio que ocupa el sitio del
+  correo en las cuentas borradas (`deleted.example` y sus subdominios): 400, correo no válido.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**
   (`texto_plano`, en el dominio compartido), sin cambiar lo que llega al buzón.
 
@@ -65,8 +94,7 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
 
 - **Desactivar una cuenta con varios dispositivos abiertos ya no da un 500.** SQLAlchemy ordena
   por clave primaria las filas que guarda de una vez y `UserDeviceId` no se podía ordenar
-  («Could not sort objects by primary key»): fallaba al desactivar desde el panel y al darse de
-  baja con actividad. Lo encontró la batería del Kind; ahora se ordena por su valor, como
+  («Could not sort objects by primary key»): fallaba al desactivar desde el panel. Lo encontró la batería del Kind; ahora se ordena por su valor, como
   `UserId`.
 
 ## [2.84.1] - 2026-12-01

@@ -497,9 +497,10 @@ class TestBorradoDeLaCuenta:
     async def test_admin_delete_keeps_the_acceptance_as_proof(self, client: AsyncClient):
         """
         Given: Un usuario sin actividad que aceptó los Términos al registrarse
-        When: Un admin borra su cuenta
-        Then: La cuenta desaparece pero su fila del historial sigue, sin
-            usuario, con su email, la versión y la fecha de borrado
+        When: Un admin borra su cuenta (la anonimiza, 2 dic 2026)
+        Then: Su correo ya no está en la cuenta, pero su fila del historial sigue, ligada
+            a ella, con su email, la versión y la fecha de borrado: la purga de los 3
+            años la encuentra
         """
         email = "se-va@example.com"
         datos = await create_authenticated_user(client, email, PASSWORD, "Se", "Va")
@@ -517,7 +518,7 @@ class TestBorradoDeLaCuenta:
         )
         assert len(filas) == 1
         user_id, guardado, version, borrado_en = filas[0]
-        assert user_id is None
+        assert str(user_id) == datos["user"]["id"]
         assert guardado == email
         assert version == terms_of_service.current_terms_version()
         assert borrado_en is not None

@@ -134,11 +134,11 @@ class ISecurityAuditLogger(ABC):
 
         Args:
             user_id: ID de la cuenta (la suya)
-            outcome: "deleted" (borrada) o "deactivated" (tenía actividad de otros)
+            outcome: "deleted" (borrada: anonimizada, 2 dic 2026)
             ip_address: IP del usuario ("unknown" si no se conoce)
             user_agent: Navegador del usuario ("unknown" si no se conoce)
-            devices_revoked: Dispositivos revocados al desactivarla
-            tokens_revoked: Sesiones (tokens de refresco) revocadas al desactivarla
+            devices_revoked: Dispositivos borrados al anonimizarla
+            tokens_revoked: Sesiones (tokens de refresco) borradas al anonimizarla
         """
 
     @abstractmethod

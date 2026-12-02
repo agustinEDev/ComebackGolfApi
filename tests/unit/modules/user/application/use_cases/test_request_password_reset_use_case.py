@@ -30,6 +30,7 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_wor
     InMemoryUnitOfWork,
 )
 from src.modules.user.infrastructure.security.security_audit_logger import SecurityAuditLogger
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 # Marcar todos los tests como asyncio
 pytestmark = pytest.mark.asyncio
@@ -512,3 +513,63 @@ class TestPasswordResetEmailIgnoresTheAlias:
         assert call_args.kwargs["user_name"] == user.get_full_name()
         assert call_args.kwargs["user_name"] != "Chuchi"
         assert user.display_name == "Chuchi"
+
+
+class TestCuentaQueYaNoSePuedeUsar:
+    """
+    Con la fila de la cuenta bloqueada se mira que siga activa y sin anonimizar, antes de
+    generar el enlace o mandar nada (CodeRabbit en BE #115, 2 dic 2026): una desactivada, o
+    una que se borra entre la búsqueda y el bloqueo, recibe la respuesta genérica, y el log
+    lo dice con su propio motivo, no con el del tope diario.
+    """
+
+    @staticmethod
+    async def _cuenta(uow) -> User:
+        user = User.create(
+            first_name="Carlos",
+            last_name="Ruiz",
+            email_str="carlos.reset@test.com",
+            plain_password="CurrentPassword123!",
+        )
+        async with uow:
+            await uow.users.save(user)
+        return user
+
+    @pytest.mark.parametrize("como", ["desactivada", "borrada_a_la_vez"])
+    async def test_pedir_el_enlace_de_una_cuenta_inactiva_no_genera_ni_manda_nada(self, como):
+        """
+        Given: Una cuenta desactivada, o una que se anonimiza entre la búsqueda por correo
+               y el bloqueo de su fila
+        When: Se pide el enlace de restablecer con su correo
+        Then: La respuesta genérica; ni enlace guardado ni correo; el log, con su motivo
+        """
+        uow = InMemoryUnitOfWork()
+        user = await self._cuenta(uow)
+        if como == "desactivada":
+            user.deactivate()
+        else:
+            bloquea = uow.users.find_by_id_for_update
+
+            async def se_borra_a_la_vez(user_id):
+                fila = await bloquea(user_id)
+                fila.anonimiza(ahora_utc_sin_zona())
+                return fila
+
+            uow.users.find_by_id_for_update = se_borra_a_la_vez
+        email_service = AsyncMock()
+        auditoria = MagicMock()
+        use_case = RequestPasswordResetUseCase(
+            uow, email_service, frontend_url="http://localhost:5173", security_audit=auditoria
+        )
+
+        respuesta = await use_case.execute(
+            RequestPasswordResetRequestDTO(email="carlos.reset@test.com")
+        )
+
+        assert respuesta.message.startswith("Si el email existe")
+        email_service.send_password_reset_email.assert_not_awaited()
+        assert user.password_reset_token is None
+        assert user.password_reset_emails_in_window == 0
+        datos = auditoria.log_password_reset_requested.call_args.kwargs
+        assert datos["success"] is False
+        assert datos["failure_reason"] == "Account inactive or deleted (not revealed to client)"

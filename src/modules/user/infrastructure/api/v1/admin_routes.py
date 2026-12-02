@@ -6,7 +6,7 @@ estadisticas globales de la plataforma. Todos los endpoints requieren
 autenticacion + require_admin().
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from src.config.dependencies import (
     get_admin_delete_user_use_case,
@@ -17,6 +17,9 @@ from src.config.dependencies import (
     get_get_admin_stats_use_case,
 )
 from src.config.settings import settings
+from src.modules.user.application.dto.account_deletion_dto import (
+    AccountInActiveCompetitionResponseDTO,
+)
 from src.modules.user.application.dto.admin_dto import (
     AdminListUsersRequestDTO,
     AdminListUsersResponseDTO,
@@ -26,6 +29,7 @@ from src.modules.user.application.dto.admin_dto import (
     AdminUserSummaryDTO,
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.exceptions import AccountInActiveCompetitionError
 from src.modules.user.application.use_cases.admin_delete_user_use_case import (
     AdminDeleteUserUseCase,
 )
@@ -42,7 +46,14 @@ from src.modules.user.application.use_cases.get_admin_stats_use_case import (
     GetAdminStatsUseCase,
 )
 from src.modules.user.domain.errors.user_errors import DuplicateEmailError
+from src.modules.user.domain.exceptions import (
+    AccountAnonymizedError,
+)
 from src.modules.user.infrastructure.api.authorization import require_admin
+from src.modules.user.infrastructure.api.cuenta_retenida import (
+    cuenta_anonimizada,
+    cuenta_retenida,
+)
 from src.modules.user.infrastructure.api.v1.codigos_de_cuenta import (
     EMAIL_ALREADY_IN_USE,
     TEXTOS as TEXTOS_DE_CUENTA,
@@ -129,6 +140,9 @@ async def update_user(
             ),
             user_agent=get_user_agent(request),
         )
+    except AccountAnonymizedError:
+        # Una cuenta borrada no vuelve a tener datos (2 dic 2026)
+        return cuenta_anonimizada()
     except DuplicateEmailError:
         # Con su código, para que la app lo diga en su idioma (y sin el correo en el texto)
         return respuesta_con_codigo(
@@ -162,6 +176,9 @@ async def set_user_active(
             ),
             user_agent=get_user_agent(request),
         )
+    except AccountAnonymizedError:
+        # Una cuenta borrada no vuelve (2 dic 2026)
+        return cuenta_anonimizada()
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
@@ -169,12 +186,19 @@ async def set_user_active(
 @router.delete(
     "/users/{user_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Borrado definitivo de una cuenta (Admin)",
+    summary="Borrar una cuenta (Admin)",
     description=(
-        "Borra la cuenta permanentemente. Bloqueado (409) si el usuario ha creado "
-        "competiciones/partidas rapidas, solicitado campos de golf, o tiene scores "
-        "registrados - en ese caso, usar /active para desactivar en su lugar."
+        "Borra la cuenta: la anonimiza como «Jugador eliminado», sin datos personales, y "
+        "lo jugado con los demás se queda (ADR-059). 409 ACCOUNT_IN_ACTIVE_COMPETITION, "
+        "con `blocking`, mientras esté en un torneo o una partida rápida sin terminar. "
+        "404 si no existe o ya está borrada."
     ),
+    responses={
+        409: {
+            "model": AccountInActiveCompetitionResponseDTO,
+            "description": "`error_code` ACCOUNT_IN_ACTIVE_COMPETITION con `blocking`.",
+        }
+    },
 )
 async def delete_user(
     request: Request,
@@ -189,11 +213,15 @@ async def delete_user(
             detail="Admins cannot delete their own account",
         )
     # Quién y desde dónde, para el log de seguridad (F-20)
-    await use_case.execute(
-        user_id,
-        actor_user_id=str(current_user.id),
-        ip_address=get_trusted_client_ip(
-            request, settings.TRUSTED_PROXIES, settings.TRUST_CLOUDFLARE_HEADERS
-        ),
-        user_agent=get_user_agent(request),
-    )
+    try:
+        await use_case.execute(
+            user_id,
+            actor_user_id=str(current_user.id),
+            ip_address=get_trusted_client_ip(
+                request, settings.TRUSTED_PROXIES, settings.TRUST_CLOUDFLARE_HEADERS
+            ),
+            user_agent=get_user_agent(request),
+        )
+    except AccountInActiveCompetitionError as error:
+        return cuenta_retenida(error)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

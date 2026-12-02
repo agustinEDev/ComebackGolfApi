@@ -11,6 +11,7 @@ from fastapi import status
 
 from src.modules.user.domain.errors.handicap_errors import HandicapNotFoundError
 from src.modules.user.domain.errors.user_errors import (
+    AccountNoLongerActiveError,
     AliasAlreadyTakenError,
     AvatarUploadNotFoundError,
     AvatarUploadTooLargeError,
@@ -19,18 +20,21 @@ from src.modules.user.domain.errors.user_errors import (
     TermsAcceptanceRequiredError,
     UserNotFoundError,
 )
-from src.modules.user.domain.exceptions.user_has_activity_exception import UserHasActivityException
+from src.modules.user.domain.value_objects.email import InvalidEmailError
 
 CODIGOS: dict[type[Exception], int] = {
     # 400: la petición no tiene sentido para el estado o las reglas del juego
     InvalidAvatarImageError: status.HTTP_400_BAD_REQUEST,
+    # Un correo no válido, también uno del dominio de las cuentas borradas (2 dic 2026)
+    InvalidEmailError: status.HTTP_400_BAD_REQUEST,
+    # 401: la cuenta de la sesión se desactivó o se borró a mitad (como sin cuenta)
+    AccountNoLongerActiveError: status.HTTP_401_UNAUTHORIZED,
     # 404: no existe (o no se le deja ver)
     AvatarUploadNotFoundError: status.HTTP_404_NOT_FOUND,
     HandicapNotFoundError: status.HTTP_404_NOT_FOUND,
     UserNotFoundError: status.HTTP_404_NOT_FOUND,
     # 409: choca con lo que ya hay
     AliasAlreadyTakenError: status.HTTP_409_CONFLICT,
-    UserHasActivityException: status.HTTP_409_CONFLICT,
     # 413: la subida pasa del tamaño máximo
     AvatarUploadTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
     # 422: datos que no se pueden procesar

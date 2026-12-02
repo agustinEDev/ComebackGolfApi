@@ -11,6 +11,7 @@ from src.modules.user.application.services.avisa_del_cambio_de_correo import (
 )
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.errors.user_errors import DuplicateEmailError, UserNotFoundError
+from src.modules.user.domain.exceptions import AccountAnonymizedError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -60,6 +61,7 @@ class AdminUpdateUserUseCase:
 
         Raises:
             UserNotFoundError: si no existe
+            AccountAnonymizedError: si se borró (anonimizada): no vuelve a tener datos
             DuplicateEmailError: si otra cuenta ya usa ese correo
         """
         user_id = UserId(user_id_str)
@@ -71,6 +73,8 @@ class AdminUpdateUserUseCase:
             user = await self._uow.users.find_by_id_for_update(user_id)
             if not user:
                 raise UserNotFoundError(f"User not found: {user_id_str}")
+            if user.is_anonymized:
+                raise AccountAnonymizedError("An anonymized account cannot be edited")
 
             if (
                 request.first_name is not None
@@ -142,6 +146,7 @@ class AdminUpdateUserUseCase:
             handicap=float(user.handicap) if user.handicap is not None else None,
             is_admin=user.is_admin,
             is_active=user.is_active,
+            is_anonymized=user.is_anonymized,
             email_verified=user.email_verified,
             pending_email=user.pending_email,
             created_at=user.created_at,

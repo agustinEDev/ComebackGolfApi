@@ -1,15 +1,21 @@
 """
-Borrar la propia cuenta, por la API (1 dic 2026, ADR-059).
+Borrar la propia cuenta, por la API (1 dic 2026; anonimizada desde el 2 dic, ADR-059).
 
-  D1 con contraseña y sin actividad: 200 deleted, ya no existe, sin cookies, avisos
-  D2 con actividad (ha creado un torneo): 200 deactivated, inactiva, sesiones revocadas
-  D3 contraseña equivocada: 401 CURRENT_PASSWORD_INCORRECT, nada cambia
-  D4 sin contraseña: pide el código (202) y con él se borra
-  D5 código equivocado: 400 INVALID_DELETION_CODE y un fallo apuntado; usado, no vale otra vez
+  A1 con contraseña y sin nada: 200 deleted, anonimizada («Jugador eliminado»), sin cookies,
+     sin sesiones, avisos; sus amistades, denuncias y fotos fuera; los Términos, fechados
+  A2 con un torneo suyo ya terminado: 200 deleted, y el torneo sigue a su nombre
+  B1 inscrito en un torneo vivo ajeno: 409 ACCOUNT_IN_ACTIVE_COMPETITION, role enrolled
+  B1 inscrito en uno terminado: 200 deleted; la inscripción se queda, la invitación no
+  B2 organizador de un torneo vivo: 409 con el torneo (id, nombre, organizer), sin correos
+  C1 contraseña equivocada: 401 CURRENT_PASSWORD_INCORRECT, nada cambia
+  D4 sin contraseña: pide el código (202) y con él se borra (y se gasta)
+  D5 código equivocado: 400 INVALID_DELETION_CODE y un fallo apuntado
   D6 administrador: 403 ADMIN_CANNOT_DELETE_OWN_ACCOUNT en las dos rutas, nada cambia
   D7 la confirmación que no toca: 400 CONFIRMATION_METHOD_MISMATCH; las dos o ninguna: 422
   C2 pedir el código con contraseña: 400 ACCOUNT_HAS_PASSWORD
 """
+
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -66,13 +72,20 @@ async def _solo_google(client: AsyncClient, email: str) -> dict:
     return datos
 
 
-async def _fila(email: str):
+async def _fila(user_id: str):
     resultado = await _sql(
-        "select is_active, deletion_code_hash, deletion_code_attempts, deletion_requested_at "
-        "from users where email = :e",
-        e=email,
+        "select is_active, deletion_code_hash, deletion_code_attempts, anonymized_at, "
+        "first_name, last_name, alias, email, password, email_verified, handicap, "
+        "country_code, gender, share_activity "
+        "from users where id = :id",
+        id=user_id,
     )
     return resultado.first()
+
+
+async def _cuantas(tabla: str, columna: str, user_id: str) -> int:
+    resultado = await _sql(f"select count(*) from {tabla} where {columna} = :id", id=user_id)
+    return resultado.scalar_one()
 
 
 def _cookies_borradas(respuesta) -> set[str]:
@@ -84,57 +97,125 @@ def _cookies_borradas(respuesta) -> set[str]:
     }
 
 
-async def test_borrar_sin_actividad_con_su_contrasena_la_borra_y_quita_las_cookies(
+async def test_borrar_sin_nada_en_juego_la_anonimiza_y_quita_las_cookies(
     client: AsyncClient, buzon
 ):
     """
-    Given: Una cuenta con contraseña y sin actividad de otros
+    Given: Una cuenta con contraseña, amistades, una denuncia hecha y otra recibida, una
+           foto de perfil y los Términos aceptados, en nada que siga en juego
     When: POST /users/me/delete con su contraseña
-    Then: 200 deleted; la cuenta ya no existe, la respuesta borra las cookies de sesión,
-          le llega el correo y el buzón de la app recibe su id
+    Then: 200 deleted; la fila sigue, como «Jugador eliminado», sin correo, contraseña ni
+          datos, inactiva y con anonymized_at; sin sesiones ni dispositivos ni historial
+          de contraseñas; sus amistades, denuncias y fotos fuera; los Términos se quedan,
+          fechados; el correo va a su dirección de antes y el buzón recibe su id
     """
-    datos = await _con_sesion(client, "borra_d1@example.com")
+    datos = await _con_sesion(client, "borra_a1@example.com")
+    user_id = datos["user"]["id"]
+    otro = await create_authenticated_user(
+        client, "borra_a1_otro@example.com", CLAVE, "Luis", "Otro"
+    )
+    set_auth_cookies(client, datos["cookies"])
+    await _sql(
+        "insert into friendships (id, requester_id, addressee_id, status, created_at, updated_at)"
+        " values (:f, :a, :b, 'ACCEPTED', now(), now())",
+        f=str(uuid4()),
+        a=otro["user"]["id"],
+        b=user_id,
+    )
+    for quien, a_quien in ((user_id, otro["user"]["id"]), (otro["user"]["id"], user_id)):
+        await _sql(
+            "insert into player_reports (id, reporter_id, reported_id, reason, created_at)"
+            " values (:r, :a, :b, 'OTHER', now())",
+            r=str(uuid4()),
+            a=quien,
+            b=a_quien,
+        )
+    await _sql(
+        "insert into profile_photos (id, user_id, image_data, content_type, created_at)"
+        " values (:p, :u, :img, 'image/webp', now())",
+        p=str(uuid4()),
+        u=user_id,
+        img=b"x",
+    )
 
     r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
 
     assert r.status_code == 200, r.text
     assert r.json() == {"result": "deleted"}
-    assert await _fila("borra_d1@example.com") is None
+    fila = await _fila(user_id)
+    assert (fila.first_name, fila.last_name, fila.alias) == ("Jugador", "eliminado", None)
+    assert fila.email == f"deleted-{user_id}@deleted.example"
+    assert fila.password is None and fila.handicap is None
+    assert fila.country_code is None and fila.gender is None
+    assert fila.is_active is False and fila.email_verified is False
+    assert fila.share_activity is False and fila.anonymized_at is not None
     assert {"access_token", "refresh_token", "csrf_token"} <= _cookies_borradas(r)
-    _CORREO_DEL_TEST["mock"].send_account_deleted_notice.assert_awaited_once()
+    for tabla in ("refresh_tokens", "user_devices", "password_history", "profile_photos"):
+        assert await _cuantas(tabla, "user_id", user_id) == 0, tabla
+    assert await _cuantas("friendships", "addressee_id", user_id) == 0
+    assert await _cuantas("player_reports", "reporter_id", user_id) == 0
+    assert await _cuantas("player_reports", "reported_id", user_id) == 0
+    terminos = await _sql(
+        "select count(*), count(user_deleted_at) from terms_acceptances where user_id = :id",
+        id=user_id,
+    )
+    total, fechadas = terminos.one()
+    assert total == fechadas
+    _CORREO_DEL_TEST["mock"].send_account_deleted_notice.assert_awaited_once_with(
+        "borra_a1@example.com", "Ana"
+    )
     [aviso] = buzon.enviados
-    assert datos["user"]["id"] in aviso["text"]
-    # Borrada del todo: no queda su correo en el buzón
-    assert aviso["reply_to"] is None
+    assert user_id in aviso["text"] and "anonimizada" in aviso["text"]
+    assert aviso["reply_to"] is None and "borra_a1@example.com" not in aviso["text"]
 
 
-async def test_borrar_con_actividad_la_desactiva_y_cierra_sus_sesiones(client: AsyncClient, buzon):
+async def test_borrar_con_un_torneo_suyo_terminado_lo_deja_a_su_nombre(client: AsyncClient, buzon):
     """
-    Given: Una cuenta que ha creado un torneo (otros dependen de él)
+    Given: Una cuenta que creó un torneo ya COMPLETED
     When: POST /users/me/delete con su contraseña
-    Then: 200 deactivated; la cuenta sigue, inactiva, sin sesiones vivas, y el buzón
-          recibe su id y el motivo
+    Then: 200 deleted, y el torneo sigue, con ella de creadora (anonimizada)
     """
-    datos = await _con_sesion(client, "borra_d2@example.com")
-    await create_competition(client, datos["cookies"])
+    datos = await _con_sesion(client, "borra_a2@example.com")
+    competicion = await create_competition(client, datos["cookies"])
+    await _sql("update competitions set status = 'COMPLETED' where id = :id", id=competicion["id"])
     set_auth_cookies(client, datos["cookies"])
 
     r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
 
     assert r.status_code == 200, r.text
-    assert r.json() == {"result": "deactivated"}
-    fila = await _fila("borra_d2@example.com")
-    assert fila is not None and fila.is_active is False
-    # La supresión pendiente, apuntada en la cuenta
-    assert fila.deletion_requested_at is not None
-    vivas = await _sql(
-        "select count(*) from refresh_tokens where user_id = :id and revoked = false",
-        id=datos["user"]["id"],
-    )
-    assert vivas.scalar_one() == 0
-    [aviso] = buzon.enviados
-    assert "competition" in aviso["text"]
-    _CORREO_DEL_TEST["mock"].send_account_deactivated_notice.assert_awaited_once()
+    creador = await _sql("select creator_id from competitions where id = :id", id=competicion["id"])
+    assert str(creador.scalar_one()) == datos["user"]["id"]
+
+
+async def test_borrar_organizando_un_torneo_vivo_da_409_con_el_torneo(client: AsyncClient, buzon):
+    """
+    Given: Una cuenta que ha creado un torneo que no ha terminado
+    When: POST /users/me/delete con su contraseña
+    Then: 409 ACCOUNT_IN_ACTIVE_COMPETITION con `blocking` (id, nombre y organizer); la
+          cuenta sigue igual y activa, con sus sesiones; no sale ningún correo ni aviso
+    """
+    datos = await _con_sesion(client, "borra_b2@example.com")
+    competicion = await create_competition(client, datos["cookies"])
+    set_auth_cookies(client, datos["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code == 409, r.text
+    cuerpo = r.json()
+    assert cuerpo["error_code"] == "ACCOUNT_IN_ACTIVE_COMPETITION"
+    assert cuerpo["blocking"] == [
+        {
+            "type": "competition",
+            "id": competicion["id"],
+            "name": competicion["name"],
+            "role": "organizer",
+        }
+    ]
+    fila = await _fila(datos["user"]["id"])
+    assert fila.is_active is True and fila.anonymized_at is None and fila.first_name == "Ana"
+    assert await _cuantas("refresh_tokens", "user_id", datos["user"]["id"]) > 0
+    _CORREO_DEL_TEST["mock"].send_account_deleted_notice.assert_not_awaited()
+    assert buzon.enviados == []
 
 
 async def test_borrar_con_la_contrasena_equivocada_da_401_y_no_cambia_nada(
@@ -145,14 +226,14 @@ async def test_borrar_con_la_contrasena_equivocada_da_401_y_no_cambia_nada(
     When: POST /users/me/delete con otra
     Then: 401 CURRENT_PASSWORD_INCORRECT; la cuenta sigue activa y nadie recibe nada
     """
-    await _con_sesion(client, "borra_d3@example.com")
+    datos = await _con_sesion(client, "borra_d3@example.com")
 
     r = await client.post(BORRAR, json={"password": "Otra!Clave-Mala9"}, headers=_csrf(client))
 
     assert r.status_code == 401, r.text
     assert r.json()["error_code"] == "CURRENT_PASSWORD_INCORRECT"
-    fila = await _fila("borra_d3@example.com")
-    assert fila is not None and fila.is_active is True
+    fila = await _fila(datos["user"]["id"])
+    assert fila is not None and fila.is_active is True and fila.anonymized_at is None
     assert buzon.enviados == []
 
 
@@ -160,21 +241,22 @@ async def test_borrar_sin_contrasena_con_el_codigo_del_correo_la_borra(client: A
     """
     Given: Una cuenta solo de Google
     When: Pide el código (202) y lo manda a POST /users/me/delete
-    Then: 200 deleted; en la BD solo estuvo el hash, nunca el código
+    Then: 200 deleted; en la BD solo estuvo el hash, nunca el código, y se gastó
     """
-    await _solo_google(client, "borra_d4@example.com")
+    datos = await _solo_google(client, "borra_d4@example.com")
 
     pedido = await client.post(CODIGO, headers=_csrf(client))
     assert pedido.status_code == 202, pedido.text
     codigo = _CORREO_DEL_TEST["mock"].send_account_deletion_code.call_args.args[2]
-    fila = await _fila("borra_d4@example.com")
+    fila = await _fila(datos["user"]["id"])
     assert fila.deletion_code_hash and fila.deletion_code_hash != codigo
 
     r = await client.post(BORRAR, json={"code": codigo}, headers=_csrf(client))
 
     assert r.status_code == 200, r.text
     assert r.json() == {"result": "deleted"}
-    assert await _fila("borra_d4@example.com") is None
+    fila = await _fila(datos["user"]["id"])
+    assert fila.anonymized_at is not None and fila.deletion_code_hash is None
 
 
 async def test_borrar_con_un_codigo_equivocado_da_400_y_cuenta_un_fallo(client: AsyncClient, buzon):
@@ -183,7 +265,7 @@ async def test_borrar_con_un_codigo_equivocado_da_400_y_cuenta_un_fallo(client: 
     When: Manda otro código
     Then: 400 INVALID_DELETION_CODE, un fallo apuntado y la cuenta sigue
     """
-    await _solo_google(client, "borra_d5@example.com")
+    datos = await _solo_google(client, "borra_d5@example.com")
     await client.post(CODIGO, headers=_csrf(client))
     codigo = _CORREO_DEL_TEST["mock"].send_account_deletion_code.call_args.args[2]
     otro = f"{(int(codigo) + 1) % 1_000_000:06d}"
@@ -192,27 +274,8 @@ async def test_borrar_con_un_codigo_equivocado_da_400_y_cuenta_un_fallo(client: 
 
     assert r.status_code == 400, r.text
     assert r.json()["error_code"] == "INVALID_DELETION_CODE"
-    fila = await _fila("borra_d5@example.com")
+    fila = await _fila(datos["user"]["id"])
     assert fila.is_active is True and fila.deletion_code_attempts == 1
-
-
-async def test_borrar_con_el_codigo_lo_gasta(client: AsyncClient, buzon):
-    """
-    Given: Una cuenta solo de Google con actividad, desactivada ya con su código
-    When: Se mira el código guardado
-    Then: Ya no hay ninguno: se gastó al usarlo (el caso de uso lo prueba reenviándolo;
-          aquí la sesión ya no existe)
-    """
-    datos = await _solo_google(client, "borra_d5b@example.com")
-    await create_competition(client, datos["cookies"])
-    set_auth_cookies(client, datos["cookies"])
-    await client.post(CODIGO, headers=_csrf(client))
-    codigo = _CORREO_DEL_TEST["mock"].send_account_deletion_code.call_args.args[2]
-    primera = await client.post(BORRAR, json={"code": codigo}, headers=_csrf(client))
-    assert primera.json() == {"result": "deactivated"}
-
-    fila = await _fila("borra_d5b@example.com")
-    assert fila.deletion_code_hash is None
 
 
 @pytest.mark.parametrize("ruta", [BORRAR, CODIGO])
@@ -232,7 +295,7 @@ async def test_borrar_siendo_administrador_da_403_y_no_cambia_nada(
 
     assert r.status_code == 403, r.text
     assert r.json()["error_code"] == "ADMIN_CANNOT_DELETE_OWN_ACCOUNT"
-    fila = await _fila("borra_d6@example.com")
+    fila = await _fila(datos["user"]["id"])
     assert fila is not None and fila.is_active is True
     assert buzon.enviados == []
 
@@ -277,12 +340,12 @@ async def test_borrar_con_las_dos_o_ninguna_o_un_codigo_mal_formado_da_422(
     When: Manda las dos confirmaciones, ninguna o un código que no son 6 cifras
     Then: 422, y la cuenta sigue
     """
-    await _con_sesion(client, "borra_d7c@example.com")
+    datos = await _con_sesion(client, "borra_d7c@example.com")
 
     r = await client.post(BORRAR, json=cuerpo, headers=_csrf(client))
 
     assert r.status_code == 422, r.text
-    assert await _fila("borra_d7c@example.com") is not None
+    assert (await _fila(datos["user"]["id"])).anonymized_at is None
 
 
 async def test_pedir_el_codigo_con_contrasena_da_400(client: AsyncClient, buzon):
@@ -300,13 +363,12 @@ async def test_pedir_el_codigo_con_contrasena_da_400(client: AsyncClient, buzon)
     _CORREO_DEL_TEST["mock"].send_account_deletion_code.assert_not_awaited()
 
 
-async def test_borrar_inscrito_en_un_torneo_vivo_ajeno_la_desactiva(client: AsyncClient, buzon):
+async def test_borrar_inscrito_en_un_torneo_vivo_ajeno_da_409_enrolled(client: AsyncClient, buzon):
     """
     Given: Ana, inscrita (aceptó la invitación) en un torneo de Luis que no ha terminado,
            sin golpes ni partidos
     When: Ana borra su cuenta con su contraseña
-    Then: 200 deactivated, no deleted: borrarla dejaría un hueco en los equipos; y si el
-          torneo ya terminó, sí se borra
+    Then: 409 con el torneo y el papel «enrolled»; Ana sigue igual
     """
     luis = await create_authenticated_user(
         client, "borra_ins_luis@example.com", CLAVE, "Luis", "Org"
@@ -320,17 +382,25 @@ async def test_borrar_inscrito_en_un_torneo_vivo_ajeno_la_desactiva(client: Asyn
 
     r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
 
-    assert r.status_code == 200, r.text
-    assert r.json() == {"result": "deactivated"}
-    [aviso] = buzon.enviados
-    assert "enrolled" in aviso["text"]
+    assert r.status_code == 409, r.text
+    [bloqueo] = r.json()["blocking"]
+    assert (bloqueo["type"], bloqueo["id"], bloqueo["role"]) == (
+        "competition",
+        competicion["id"],
+        "enrolled",
+    )
+    assert (await _fila(ana["user"]["id"])).is_active is True
+    assert buzon.enviados == []
 
 
-async def test_borrar_inscrito_en_un_torneo_terminado_la_borra(client: AsyncClient, buzon):
+async def test_borrar_inscrito_en_un_torneo_terminado_la_anonimiza_y_guarda_la_inscripcion(
+    client: AsyncClient, buzon
+):
     """
-    Given: Ana, inscrita en un torneo de Luis que ya está COMPLETED, sin golpes ni partidos
+    Given: Ana, inscrita por invitación en un torneo de Luis que ya está COMPLETED
     When: Ana borra su cuenta
-    Then: 200 deleted
+    Then: 200 deleted; su inscripción se queda (a nombre de la cuenta anonimizada) y la
+          invitación que recibió, que llevaba su correo, no
     """
     luis = await create_authenticated_user(
         client, "borra_fin_luis@example.com", CLAVE, "Luis", "Org"
@@ -341,9 +411,12 @@ async def test_borrar_inscrito_en_un_torneo_terminado_la_borra(client: AsyncClie
     )
     await inscrito_por_invitacion(client, luis["cookies"], competicion["id"], ana)
     await _sql("update competitions set status = 'COMPLETED' where id = :id", id=competicion["id"])
+    assert await _cuantas("invitations", "invitee_user_id", ana["user"]["id"]) == 1
     set_auth_cookies(client, ana["cookies"])
 
     r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
 
     assert r.status_code == 200, r.text
     assert r.json() == {"result": "deleted"}
+    assert await _cuantas("enrollments", "user_id", ana["user"]["id"]) == 1
+    assert await _cuantas("invitations", "invitee_user_id", ana["user"]["id"]) == 0

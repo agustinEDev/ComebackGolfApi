@@ -33,6 +33,7 @@ from src.modules.competition.domain.exceptions.competition_violations import (
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -83,13 +84,18 @@ class SendInvitationByUserIdUseCase:
         invitee_user_id = UserId(request.invitee_user_id)
 
         async def destinatario_de(competition: Competition) -> Destinatario:
-            # 4. Buscar invitee user
-            async with self._user_uow:
-                invitee_user = await self._user_uow.users.find_by_id(invitee_user_id)
-                if not invitee_user:
-                    raise InviteeNotFoundError(f"User not found: {request.invitee_user_id}")
-                invitee_email = str(invitee_user.email)
-                invitee_name = invitee_user.display_name
+            # 4. Las dos cuentas, activas y bloqueadas hasta guardar la invitación
+            #    (ADR-059). Sin `async with` del de usuarios: comparte la sesión y salir
+            #    de él confirmaría la transacción y soltaría los bloqueos. Un invitado
+            #    desactivado o borrado es como uno que no existe
+            usuarios = self._user_uow.users
+            await bloquea_la_cuenta_activa(usuarios, inviter_id)
+            await bloquea_la_cuenta_activa(usuarios, invitee_user_id, si_no=InviteeNotFoundError)
+            invitee_user = await usuarios.find_by_id(invitee_user_id)
+            if not invitee_user:
+                raise InviteeNotFoundError(f"User not found: {request.invitee_user_id}")
+            invitee_email = str(invitee_user.email)
+            invitee_name = invitee_user.display_name
 
             # 5. No self-invitation
             if inviter_id == invitee_user_id:

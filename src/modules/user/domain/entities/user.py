@@ -2,6 +2,9 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Literal
 
+from src.modules.user.domain.exceptions.account_deletion_exceptions import (
+    AccountAnonymizedError,
+)
 from src.modules.user.domain.exceptions.email_change_exceptions import (
     EmailChangeExpiredError,
     EmailChangeInvalidError,
@@ -17,7 +20,7 @@ from src.shared.domain.value_objects.gender import Gender
 from ..errors.user_errors import InvalidAvatarPresetError
 from ..value_objects import terms_of_service
 from ..value_objects.avatar_source import AvatarSource
-from ..value_objects.email import Email
+from ..value_objects.email import Email, InvalidEmailError
 from ..value_objects.handicap import Handicap
 from ..value_objects.password import Password
 from ..value_objects.token_hash import hash_del_enlace
@@ -54,6 +57,36 @@ PASSWORD_RESET_EMAILS_WINDOW = timedelta(hours=24)
 # minutos y se anula al quinto fallo. Se guarda su bcrypt, nunca el código
 DELETION_CODE_LIFETIME = timedelta(minutes=15)
 MAX_DELETION_CODE_ATTEMPTS = 5
+
+# La cuenta borrada se anonimiza (2 dic 2026): el nombre con el que se pinta lo jugado con
+# los demás y el correo que ocupa su sitio, propio de cada cuenta y que nunca recibe nada
+# (`.example` es un dominio reservado, RFC 2606; `.invalid` no pasa la validación)
+NOMBRE_ANONIMO = "Jugador"
+APELLIDO_ANONIMO = "eliminado"
+NOMBRE_VISIBLE_ANONIMO = f"{NOMBRE_ANONIMO} {APELLIDO_ANONIMO}"
+DOMINIO_ANONIMO = "deleted.example"
+
+
+def correo_anonimo(user_id: UserId) -> Email:
+    """El correo que ocupa el sitio del suyo en una cuenta anonimizada: único por cuenta."""
+    return Email(f"deleted-{user_id.value}@{DOMINIO_ANONIMO}")
+
+
+def correo_de_usuario(texto: str) -> Email:
+    """
+    Un correo que pone una persona (al darse de alta, con Google o al cambiarlo): el de
+    siempre, salvo que sea del dominio reservado a las cuentas borradas o de un subdominio
+    suyo, sin mirar mayúsculas (2 dic 2026). La única regla de ese dominio.
+
+    Raises:
+        InvalidEmailError: si no es un correo válido, o es del dominio reservado
+    """
+    correo = Email(texto)
+    dominio = correo.value.rsplit("@", 1)[1].lower()
+    if dominio == DOMINIO_ANONIMO or dominio.endswith(f".{DOMINIO_ANONIMO}"):
+        raise InvalidEmailError("El correo no es válido.")
+    return correo
+
 
 # Avatar Configuration
 AVATAR_PRESET_COUNT = 10
@@ -205,7 +238,7 @@ class User:
         deletion_code_hash: str | None = None,
         deletion_code_expires_at: datetime | None = None,
         deletion_code_attempts: int = 0,
-        deletion_requested_at: datetime | None = None,
+        anonymized_at: datetime | None = None,
     ):
         # Asignación de atributos privados (encapsulación)
         """La cuenta, con todos sus campos (también el correo pendiente, #749)."""
@@ -253,7 +286,7 @@ class User:
         self._deletion_code_hash = deletion_code_hash
         self._deletion_code_expires_at = deletion_code_expires_at
         self._deletion_code_attempts = deletion_code_attempts
-        self._deletion_requested_at = deletion_requested_at
+        self._anonymized_at = anonymized_at
 
     # ===========================================
     # PROPERTIES (Encapsulación — solo lectura)
@@ -653,7 +686,7 @@ class User:
             User: Nueva instancia con ID generado y Value Objects
         """
         user_id = UserId.generate()
-        email = Email(email_str)
+        email = correo_de_usuario(email_str)
         password = Password.from_plain_text(plain_password)
 
         # Convertir country_code si existe
@@ -704,7 +737,7 @@ class User:
             User: Nueva instancia sin password
         """
         user_id = UserId.generate()
-        email = Email(email_str)
+        email = correo_de_usuario(email_str)
         country_code = CountryCode(country_code_str) if country_code_str else None
 
         user = cls(
@@ -828,7 +861,7 @@ class User:
         Raises:
             ValueError: si es el mismo correo que ya tiene
         """
-        nuevo = Email(new_email)
+        nuevo = correo_de_usuario(new_email)
         if self.email is not None and nuevo == self.email:
             raise ValueError("El correo nuevo es el mismo que el actual")
         token = secrets.token_urlsafe(32)
@@ -1032,19 +1065,6 @@ class User:
     def deletion_code_attempts(self) -> int:
         """Los fallos con el código de borrado vigente."""
         return self._deletion_code_attempts or 0
-
-    @property
-    def deletion_requested_at(self) -> datetime | None:
-        """
-        Cuándo pidió su dueño borrarla y quedó desactivada en vez de borrada (tenía
-        actividad de otros): la supresión del resto está pendiente. None si no la pidió.
-        """
-        return self._deletion_requested_at
-
-    def apunta_la_baja_pedida(self, ahora: datetime) -> None:
-        """Deja constancia de que su dueño pidió borrarla y queda la supresión a mano."""
-        self._deletion_requested_at = ahora
-        self._updated_at = ahora
 
     def guarda_el_codigo_de_borrado(self, hash_del_codigo: str, ahora: datetime) -> None:
         """
@@ -1403,16 +1423,84 @@ class User:
         Reactiva una cuenta previamente desactivada por un admin.
 
         Raises:
+            AccountAnonymizedError: Si se anonimizó al borrarla (no tiene vuelta atrás)
             ValueError: Si la cuenta ya está activa
         """
+        if self.is_anonymized:
+            # Sus datos ya no están: no hay cuenta que devolver (2 dic 2026)
+            raise AccountAnonymizedError("An anonymized account cannot be reactivated")
         if self._is_active:
             raise ValueError("Account is already active")
 
         now = ahora_utc_sin_zona()
         self._is_active = True
-        # Reactivada, ya no está pendiente de suprimir (la baja pedida queda anulada)
-        self._deletion_requested_at = None
         self._updated_at = now
+
+    # === Anonimizar al borrar (2 dic 2026, ADR-059) ===
+
+    @property
+    def anonymized_at(self) -> datetime | None:
+        """Cuándo se anonimizó al borrarla, o None si no se ha borrado."""
+        return self._anonymized_at
+
+    @property
+    def is_anonymized(self) -> bool:
+        """Si es una cuenta borrada: «Jugador eliminado», sin datos personales."""
+        return self._anonymized_at is not None
+
+    def anonimiza(self, ahora: datetime) -> None:
+        """
+        Borra los datos personales de la fila y deja la cuenta como «Jugador eliminado»,
+        inactiva para siempre: lo jugado con los demás sigue apuntando a ella (2 dic 2026).
+
+        Se quedan el id, las fechas de alta y los Términos aceptados (su prueba vive aparte,
+        en `terms_acceptances`). Las tablas con datos personales que cuelgan de la cuenta
+        (sesiones, fotos, amistades...) las borra quien llama, en la misma transacción.
+
+        Raises:
+            AccountAnonymizedError: Si ya estaba anonimizada
+        """
+        if self.is_anonymized:
+            raise AccountAnonymizedError("The account is already anonymized")
+        self._first_name = NOMBRE_ANONIMO
+        self._last_name = APELLIDO_ANONIMO
+        self._alias = None
+        self._email = correo_anonimo(self._id)
+        self._email_verified = False
+        self._password = None
+        self._handicap = None
+        self._handicap_updated_at = None
+        self._country_code = None
+        self._gender = None
+        self._share_activity = False
+        self._feed_last_seen_at = None
+        self._avatar_source = AvatarSource.NONE
+        self._avatar_preset_id = None
+        self._active_avatar_upload_id = None
+        # Los enlaces y códigos que pudiera tener pendientes, y su rastro
+        self._verification_token = None
+        self._verification_token_expires_at = None
+        self._password_reset_token = None
+        self._reset_token_expires_at = None
+        self._password_reset_emails_in_window = 0
+        self._password_reset_window_started_at = None
+        self._register_attempt_notice_at = None
+        self._pending_email = None
+        self._pending_email_token = None
+        self._pending_email_expires_at = None
+        self._failed_login_attempts = 0
+        self._locked_until = None
+        self._failed_login_window_started_at = None
+        self._failed_login_notice_at = None
+        self._failed_login_day_attempts = 0
+        self._failed_login_day_window_started_at = None
+        self._deletion_code_hash = None
+        self._deletion_code_expires_at = None
+        self._deletion_code_attempts = 0
+        self._is_admin = False
+        self._is_active = False
+        self._anonymized_at = ahora
+        self._updated_at = ahora
 
     def __str__(self) -> str:
         """Representación string del usuario (sin mostrar password)."""

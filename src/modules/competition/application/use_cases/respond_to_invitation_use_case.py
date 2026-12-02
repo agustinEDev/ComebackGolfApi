@@ -63,6 +63,7 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -131,6 +132,7 @@ class RespondToInvitationUseCase:
         deshechos = False
 
         async with self._uow:
+            await self._bloquea_su_cuenta_si_acepta(action, current_user_id)
             # Re-fetch para tener la entidad en la sesion actual
             invitation = await self._releer_pendiente(invitation_id, action)
 
@@ -259,6 +261,15 @@ class RespondToInvitationUseCase:
         """
         if inscrito is not None:
             await self._actividad.enrolled(*inscrito, accepted_request=False)
+
+    async def _bloquea_su_cuenta_si_acepta(self, action: str, user_id: UserId) -> None:
+        """
+        Al aceptar, su cuenta (activa) se bloquea lo primero, antes que la competición y
+        la invitación: el borrado la bloquea y luego borra sus invitaciones; al revés se
+        esperarían en cruz (ADR-059). Rechazar no guarda nada suyo: no hace falta.
+        """
+        if action == "ACCEPT":
+            await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
 
     async def _releer_pendiente(
         self, invitation_id: InvitationId, action: str, bloqueada: bool = False
