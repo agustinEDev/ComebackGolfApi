@@ -49,6 +49,7 @@ from src.modules.competition.application.use_cases.remove_enrolled_player_use_ca
     RemoveEnrolledPlayerUseCase,
 )
 from src.modules.competition.domain.entities.competition import (
+    CaptainsLockedError,
     TeamsNotAssignedError,
 )
 from src.modules.competition.domain.entities.match import Match
@@ -65,6 +66,7 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.match_format import MatchFormat
 from tests.unit.modules.competition.application.use_cases.helpers import (
+    UsuariosConGenero,
     create_approved_enrollment,
     create_competition,
 )
@@ -83,6 +85,8 @@ class Torneo:
         self.ana, self.bea = UserId(uuid4()), UserId(uuid4())
         self.otros = [UserId(uuid4()) for _ in range(3)]
         self.inscripciones = {}
+        # Las cuentas: todas activas salvo las que se desactiven (ADR-059)
+        self.usuarios = UsuariosConGenero()
 
     async def montar(self, repartir: bool = True) -> "Torneo":
         """Crea la competición, inscribe a todos, nombra a Ana y Bea y, si se pide, reparte."""
@@ -92,7 +96,7 @@ class Torneo:
             self.inscripciones[jugador] = await create_approved_enrollment(
                 self.uow, creada.id, jugador
             )
-        await NameCaptainsUseCase(self.uow).execute(
+        await NameCaptainsUseCase(self.uow, usuarios=self.usuarios).execute(
             NameCaptainsRequestDTO(
                 competition_id=creada.id,
                 team_a_captain_id=self.ana.value,
@@ -125,7 +129,7 @@ class Torneo:
 
     async def subcapitan(self, equipo: str, jugador: UserId, quien: UserId, admin=False):
         """Pide el subcapitán de ese equipo en nombre de `quien`."""
-        return await NameViceCaptainUseCase(self.uow).execute(
+        return await NameViceCaptainUseCase(self.uow, self.usuarios).execute(
             NameViceCaptainRequestDTO(
                 competition_id=self.comp_id.value, team=equipo, player_id=jugador.value
             ),
@@ -135,7 +139,7 @@ class Torneo:
 
     async def cubrir(self, equipo: str, jugador: UserId, quien: UserId, admin=False):
         """Pide cubrir el puesto de capitán de ese equipo en nombre de `quien`."""
-        return await FillCaptainUseCase(self.uow).execute(
+        return await FillCaptainUseCase(self.uow, self.usuarios).execute(
             FillCaptainRequestDTO(
                 competition_id=self.comp_id.value, team=equipo, player_id=jugador.value
             ),
@@ -264,6 +268,51 @@ async def test_quien_se_retiro_ya_no_cuenta_como_de_su_equipo():
         await t.subcapitan("A", se_va, t.ana)
 
 
+async def test_a_una_cuenta_desactivada_no_se_la_elige_subcapitan():
+    """
+    Given: equipos repartidos y un jugador del equipo A con la cuenta desactivada
+    When: Ana lo elige subcapitán
+    Then: CaptainOnWrongTeamError (como uno que no es de su equipo) y no se guarda
+    """
+    t = await Torneo().montar()
+    elegido = t.de_a()
+    t.usuarios.inactivos.add(elegido)
+    t.uow.competitions.update = AsyncMock(side_effect=t.uow.competitions.update)
+
+    with pytest.raises(CaptainOnWrongTeamError):
+        await t.subcapitan("A", elegido, t.ana)
+
+    t.uow.competitions.update.assert_not_awaited()
+
+
+async def test_antes_del_draft_con_una_cuenta_desactivada_dice_que_no_hay_equipos():
+    """
+    Given: capitanes nombrados sin equipos, y un jugador con la cuenta desactivada
+    When: Ana lo elige subcapitán
+    Then: TeamsNotAssignedError, el de siempre: las validaciones van antes que el bloqueo
+          de la cuenta (CI de BE #115), y no se bloquea
+    """
+    t = await Torneo().montar(repartir=False)
+    alguien = t.otros[0]
+    t.usuarios.inactivos.add(alguien)
+    antes = len(t.usuarios.bloqueadas)
+
+    with pytest.raises(TeamsNotAssignedError):
+        await t.subcapitan("A", alguien, t.ana)
+
+    assert len(t.usuarios.bloqueadas) == antes
+
+
+async def test_elegir_subcapitan_bloquea_su_cuenta():
+    """Given: equipos repartidos / When: Ana elige subcapitán / Then: su cuenta, bloqueada."""
+    t = await Torneo().montar()
+    elegido = t.de_a()
+
+    await t.subcapitan("A", elegido, t.ana)
+
+    assert elegido in t.usuarios.bloqueadas
+
+
 async def test_antes_del_draft_no_hay_subcapitan():
     """
     Given: capitanes nombrados sin equipos
@@ -313,6 +362,53 @@ async def test_sin_subcapitan_el_organizador_cubre_el_puesto():
 
     assert (await t.competicion()).ryder_cup.team_a_captain_id == nuevo
     assert respuesta.team_a_captain_id == nuevo.value
+
+
+async def test_a_una_cuenta_desactivada_no_se_la_pone_de_capitan():
+    """
+    Given: Ana se va sin subcapitán y un jugador del equipo A con la cuenta desactivada
+    When: el organizador lo pone de capitán
+    Then: CaptainOnWrongTeamError y no se guarda nada (la transacción se deshace)
+    """
+    t = await (await Torneo().montar()).con_partidos()
+    await t.baja_de_antes(t.ana)
+    desactivado = t.de_a()
+    t.usuarios.inactivos.add(desactivado)
+    t.uow.competitions.update = AsyncMock(side_effect=t.uow.competitions.update)
+
+    with pytest.raises(CaptainOnWrongTeamError):
+        await t.cubrir("A", desactivado, t.organizador)
+
+    t.uow.competitions.update.assert_not_awaited()
+
+
+async def test_poner_de_capitan_a_uno_activo_bloquea_su_cuenta():
+    """Given: el puesto libre / When: el organizador pone a uno / Then: su cuenta, bloqueada."""
+    t = await (await Torneo().montar()).con_partidos()
+    await t.baja_de_antes(t.ana)
+    nuevo = t.de_a()
+
+    await t.cubrir("A", nuevo, t.organizador)
+
+    assert nuevo in t.usuarios.bloqueadas
+
+
+async def test_con_el_puesto_ocupado_y_una_cuenta_desactivada_dice_que_esta_ocupado():
+    """
+    Given: el capitán del equipo A en su puesto, y un jugador de ese equipo desactivado
+    When: el organizador intenta ponerlo de capitán
+    Then: CaptainsLockedError, el de siempre: las validaciones van antes que el bloqueo
+          de la cuenta (CI de BE #115), y no se bloquea
+    """
+    t = await Torneo().montar()
+    desactivado = t.de_a()
+    t.usuarios.inactivos.add(desactivado)
+    antes = len(t.usuarios.bloqueadas)
+
+    with pytest.raises(CaptainsLockedError):
+        await t.cubrir("A", desactivado, t.organizador)
+
+    assert len(t.usuarios.bloqueadas) == antes
 
 
 async def test_cubrir_el_puesto_es_cosa_del_organizador():
@@ -379,7 +475,7 @@ async def test_sin_partidos_la_baja_de_la_capitana_deshace_los_equipos_y_se_reno
     with pytest.raises(TeamsNotAssignedError):
         await t.subcapitan("B", t.otros[0], t.bea)
     nueva = t.otros[0]
-    await NameCaptainsUseCase(t.uow).execute(
+    await NameCaptainsUseCase(t.uow, usuarios=t.usuarios).execute(
         NameCaptainsRequestDTO(
             competition_id=t.comp_id.value,
             team_a_captain_id=nueva.value,

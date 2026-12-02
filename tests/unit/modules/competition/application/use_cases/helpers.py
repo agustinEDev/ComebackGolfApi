@@ -41,8 +41,11 @@ class UsuariosConGenero:
     Y con hándicap: crear un Stableford o un Medal también lo exige (#251).
     """
 
-    def __init__(self, sin_genero=()):
+    def __init__(self, sin_genero=(), inactivos=()):
         self._sin_genero = set(sin_genero)
+        # Las cuentas desactivadas o borradas, y las que se han bloqueado (ADR-059)
+        self.inactivos = set(inactivos)
+        self.bloqueadas: list = []
 
     async def find_by_id(self, user_id):
         genero = None if user_id in self._sin_genero else Gender.MALE
@@ -60,8 +63,9 @@ class UsuariosConGenero:
         return [await self.find_by_id(u) for u in user_ids]
 
     async def lock_active(self, user_id):
-        """Todas activas: crear y apuntarse bloquean la cuenta (ADR-059)."""
-        return True
+        """Activas salvo las `inactivos`: crear, apuntarse y nombrar bloquean (ADR-059)."""
+        self.bloqueadas.append(user_id)
+        return user_id not in self.inactivos
 
 
 USUARIOS_CON_GENERO = UsuariosConGenero()

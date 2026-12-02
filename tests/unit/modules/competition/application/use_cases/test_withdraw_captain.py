@@ -23,6 +23,7 @@ from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from tests.unit.modules.competition.application.use_cases.helpers import (
+    USUARIOS_CON_GENERO,
     create_approved_enrollment,
     create_competition,
 )
@@ -40,7 +41,7 @@ async def _con_capitanes():
         jugador: await create_approved_enrollment(uow, creada.id, jugador)
         for jugador in (ana, bea, carla)
     }
-    await NameCaptainsUseCase(uow).execute(
+    await NameCaptainsUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
         NameCaptainsRequestDTO(
             competition_id=creada.id, team_a_captain_id=ana.value, team_b_captain_id=bea.value
         ),

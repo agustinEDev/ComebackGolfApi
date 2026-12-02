@@ -47,12 +47,14 @@ CASCADE` and would wipe other players' history, and hole scores and tee groups b
 - The rule is read **with the user's row locked** (`FOR UPDATE`), in the transaction that
   anonymizes. An anonymized account is 404 for a second delete and 409 `ACCOUNT_ANONYMIZED`
   for reactivation or admin edits; search, profiles, password reset and verification
-  resend treat it as unknown, and inviting it by id is 404.
+  resend (checked on the locked row, and again before a background send) treat it as
+  unknown. Its domain (`deleted.example`) is refused in sign-up, Google and email changes.
 - Writes that point at an account (create a competition or quick match, request or accept
-  a place, invite by id or email, add a friend, friend request, block) take `FOR KEY
-  SHARE` on it (`lock_active`: active, not anonymized): the acting user's gone account is
-  401, another's that use case's 404. **Lock order: the account before any row the
-  anonymization deletes or updates** (invitations, friendships, activity), or 40P01.
+  a place, invite, add a friend, friend request, block, name a captain, vice-captain or
+  substitute) take `FOR KEY SHARE` on it (`lock_active`: active, not anonymized): the
+  acting user's gone account is 401, another's that use case's own error. **Lock order:
+  the account before any row the anonymization deletes or updates** (invitations,
+  friendships, activity), or 40P01; competitions and quick matches may come first.
 - Response 200 `{"result": "deleted"}`; session cookies cleared. The user gets «Hemos
   eliminado tu cuenta» (results kept as «Jugador eliminado»); the mailbox gets the id and
   «anonimizada», with no reply-to. Emails go after the commit; if they fail, it stands.
@@ -77,13 +79,11 @@ in a frozen team blocks regenerating that round until the organizer replaces the
 
 ### Reporting a player
 
-- `POST /users/{user_id}/report` stores the report in `player_reports` and emails the
-  app's mailbox in **plain text** (ids, reported public name, reason, cleaned details). It
-  lives in the **social** module, reaching the mailbox through its own port.
-- At most **10 reports per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`). A repeat of
-  the same pair within 24 hours is stored without a second notice only if an earlier one
-  was sent. A failed notice is recorded (`notice_failed_at`). A missing or deactivated
-  reported player, or one who blocked the reporter, answers the same 404 `USER_NOT_FOUND`.
+- `POST /users/{user_id}/report` stores it in `player_reports` and emails the mailbox in
+  **plain text** (ids, public name, reason, cleaned details), from the **social** module.
+- At most **10 per reporter in 24 hours** (429 `REPORT_LIMIT_REACHED`); a repeat of the pair
+  within 24 hours skips the notice only if an earlier one was sent (`notice_failed_at` on
+  failure). A missing, deactivated or blocking reported player is 404 `USER_NOT_FOUND`.
 
 ## Alternatives Considered
 

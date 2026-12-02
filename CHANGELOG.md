@@ -74,12 +74,19 @@ Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4
   jugadores de un partido no tienen clave ajena: sin esto podía quedar uno que ya no existe.
 - **Lo que se guarda con una cuenta dentro la bloquea primero** (`FOR KEY SHARE`, solo si
   está activa y sin anonimizar): crear un torneo o una partida rápida, pedir o aceptar una
-  plaza, invitar por id o por correo, añadir a un amigo a una partida, pedir amistad y
-  bloquear. Así nada se cuela justo después de borrarla, y la cuenta se bloquea antes que
+  plaza, invitar por id o por correo, añadir a un amigo a una partida, pedir amistad,
+  bloquear y nombrar capitanes, subcapitanes o un capitán que sustituye (a una cuenta
+  desactivada no se la nombra: el error de siempre de cada caso). Así nada se cuela justo después de borrarla, y la cuenta se bloquea antes que
   las filas que el borrado borra (invitaciones, amistades), para que no se esperen en cruz.
   Si la cuenta de quien lo pide ya no está, 401 como una sesión sin cuenta; si es la de otro
   jugador, el 404 de siempre de cada caso: invitar por correo a la dirección de una cuenta
   desactivada y bloquear a una desactivada o borrada también dan 404.
+- **Restablecer la contraseña mira la cuenta con su fila bloqueada**: a una desactivada o
+  borrada no se le genera enlace ni se le gasta cupo (la respuesta genérica de siempre, y en
+  el log su propio motivo). El reenvío de la verificación en segundo plano relee la cuenta
+  justo antes de mandar y no manda nada si ya no está activa. Y nadie puede darse de alta,
+  entrar con Google ni cambiar su correo a una dirección del dominio que ocupa el sitio del
+  correo en las cuentas borradas (`deleted.example` y sus subdominios): 400, correo no válido.
 - **El formulario de contacto y las denuncias limpian el texto con la misma pieza**
   (`texto_plano`, en el dominio compartido), sin cambiar lo que llega al buzón.
 

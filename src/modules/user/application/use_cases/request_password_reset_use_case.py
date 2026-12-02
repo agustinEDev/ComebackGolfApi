@@ -142,8 +142,13 @@ class RequestPasswordResetUseCase:
         # peticiones a la vez no se pasan del tope
         async with self._uow:
             bloqueado = await self._uow.users.find_by_id_for_update(user.id)
-            cabe = bloqueado is not None and bloqueado.cuenta_un_correo_de_reset(
-                ahora_utc_sin_zona()
+            # Con la fila bloqueada: una cuenta desactivada, o borrada (anonimizada) entre
+            # la búsqueda y el bloqueo, no recibe enlace ni gasta cupo (2 dic 2026)
+            usable = bloqueado is not None and bloqueado.is_active and not bloqueado.is_anonymized
+            cabe = (
+                usable
+                and bloqueado is not None
+                and bloqueado.cuenta_un_correo_de_reset(ahora_utc_sin_zona())
             )
             if cabe and bloqueado is not None:
                 user = bloqueado
@@ -153,13 +158,18 @@ class RequestPasswordResetUseCase:
 
         if not cabe:
             # Sin correo: el enlace de antes sigue valiendo, y la respuesta no lo dice (H3)
+            motivo = (
+                "Daily reset email limit reached (not revealed to client)"
+                if usable
+                else "Account inactive or deleted (not revealed to client)"
+            )
             registra_sin_romper(
                 "Request password reset",
                 lambda: security_logger.log_password_reset_requested(
                     user_id=str(user.id.value),
                     email=request.email,
                     success=False,
-                    failure_reason="Daily reset email limit reached (not revealed to client)",
+                    failure_reason=motivo,
                     ip_address=ip_address,
                     user_agent=user_agent,
                 ),
