@@ -1049,7 +1049,7 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
             GoogleLoginRequestDTO(authorization_code="code", code_verifier="v" * 43)
         )
 
-        use_case._email_service.send_account_secured_notice.assert_awaited_once_with(
+        use_case._resuelve._email_service.send_account_secured_notice.assert_awaited_once_with(
             to_email="oauth@example.com", user_name="Ana", via="google"
         )
 
@@ -1064,7 +1064,7 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
             GoogleLoginRequestDTO(authorization_code="code", code_verifier="v" * 43)
         )
 
-        use_case._email_service.send_account_secured_notice.assert_not_awaited()
+        use_case._resuelve._email_service.send_account_secured_notice.assert_not_awaited()
 
     async def test_g8c_a_failing_notice_keeps_the_login(
         self, use_case, uow, google_oauth_service, google_user_info
@@ -1072,7 +1072,9 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
         """El aviso no cambia el login."""
         await self._cuenta_con_sesion(uow, verificada=False)
         google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
-        use_case._email_service.send_account_secured_notice.side_effect = RuntimeError("smtp")
+        use_case._resuelve._email_service.send_account_secured_notice.side_effect = RuntimeError(
+            "smtp"
+        )
 
         respuesta = await use_case.execute(
             GoogleLoginRequestDTO(authorization_code="code", code_verifier="v" * 43)
@@ -1095,7 +1097,7 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
             GoogleLoginRequestDTO(authorization_code="code", code_verifier="v" * 43)
         )
 
-        use_case._email_service.send_google_account_notice.assert_awaited_once_with(
+        use_case._resuelve._email_service.send_google_account_notice.assert_awaited_once_with(
             to_email="oauth@example.com", user_name="Ana", linked=True
         )
 

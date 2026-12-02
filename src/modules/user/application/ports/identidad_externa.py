@@ -6,7 +6,7 @@ ya canjeado y comprobado por su adaptador. Con esto se resuelve la cuenta y se e
 sesión sin saber de qué proveedor viene.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 
@@ -29,12 +29,14 @@ class IdentidadExterna:
 
     provider: OAuthProvider
     subject: str
-    email: str
+    # Fuera del repr: un correo (quizá de reenvío) no va a un log ni a una traza
+    email: str = field(repr=False)
     email_verified: bool
     first_name: str
     last_name: str
     is_private_email: bool = False
-    refresh_token: str | None = None
+    # Un secreto: fuera del repr
+    refresh_token: str | None = field(default=None, repr=False)
     client_id: str | None = None
 
     @property

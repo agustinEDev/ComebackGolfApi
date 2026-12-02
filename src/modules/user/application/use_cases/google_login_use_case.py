@@ -69,10 +69,6 @@ class GoogleLoginUseCase:
         security_audit: ISecurityAuditLogger,
         email_service: IEmailService,
     ):
-        self._security_audit = security_audit
-        # El aviso de cuenta asegurada (BE #753)
-        self._email_service = email_service
-        self._token_service = token_service
         self._google_oauth_service = google_oauth_service
         self._resuelve = ResuelveLaCuentaExterna(
             uow, security_audit=security_audit, email_service=email_service

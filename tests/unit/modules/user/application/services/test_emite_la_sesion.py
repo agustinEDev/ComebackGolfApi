@@ -85,7 +85,7 @@ def _intento(auditoria) -> dict:
     return auditoria.log_login_attempt.call_args.kwargs
 
 
-async def test_with_the_link_in_place_it_issues_the_session(emisor, uow, auditoria):
+async def test_issue_with_link_in_place_returns_session(emisor, uow, auditoria):
     """
     Given: La cuenta activa, vinculada a la identidad del otro proveedor
     When: Se emite la sesión
@@ -108,7 +108,7 @@ async def test_with_the_link_in_place_it_issues_the_session(emisor, uow, auditor
     }
 
 
-async def test_link_removed_at_the_same_time_gives_no_session(emisor, uow, auditoria):
+async def test_issue_with_link_removed_meanwhile_raises(emisor, uow, auditoria):
     """
     Given: La cuenta activa, sin el vínculo (se lo quitaron a la vez)
     When: Se emite la sesión
@@ -124,7 +124,7 @@ async def test_link_removed_at_the_same_time_gives_no_session(emisor, uow, audit
     assert _intento(auditoria)["failure_reason"] == "Otro unlinked during sign-in"
 
 
-async def test_a_deactivated_account_does_not_get_in(emisor, uow, auditoria):
+async def test_issue_with_deactivated_account_raises(emisor, uow, auditoria):
     """
     Given: La cuenta desactivada
     When: Se emite la sesión

@@ -105,7 +105,9 @@ async def _vinculos(uow, cuenta) -> set:
         }
 
 
-async def test_1_the_link_wins_over_the_email(resolutor, uow, auditoria, correos):
+async def test_resolve_with_existing_link_returns_linked_account(
+    resolutor, uow, auditoria, correos
+):
     """
     Given: Una cuenta vinculada a esa identidad (con otro correo) y otra con su correo
     When: Entra con esa identidad, aunque el proveedor no verifique el correo
@@ -123,7 +125,7 @@ async def test_1_the_link_wins_over_the_email(resolutor, uow, auditoria, correos
     assert correos.method_calls == []
 
 
-async def test_2_without_link_an_unverified_email_is_refused(resolutor, uow):
+async def test_resolve_with_unverified_email_and_no_link_raises(resolutor, uow):
     """
     Given: Una cuenta con ese correo, sin vínculo
     When: Entra una identidad cuyo correo el proveedor no verificó
@@ -137,7 +139,7 @@ async def test_2_without_link_an_unverified_email_is_refused(resolutor, uow):
     assert await _vinculos(uow, cuenta) == set()
 
 
-async def test_3_a_verified_account_gets_linked_and_logged(resolutor, uow, auditoria):
+async def test_resolve_with_verified_account_email_links_and_logs(resolutor, uow, auditoria):
     """
     Given: Una cuenta verificada con ese correo
     When: Entra con esa identidad, con el correo verificado
@@ -160,9 +162,7 @@ async def test_3_a_verified_account_gets_linked_and_logged(resolutor, uow, audit
     auditoria.log_unverified_account_claimed.assert_not_called()
 
 
-async def test_4_an_unverified_account_is_claimed_and_loses_its_google(
-    resolutor, uow, auditoria, correos
-):
+async def test_resolve_with_unverified_account_email_claims_it(resolutor, uow, auditoria, correos):
     """
     Given: Una cuenta SIN verificar con ese correo y un Google que dejó quien la creó
     When: Entra con la identidad del otro proveedor, con el correo verificado
@@ -190,7 +190,7 @@ async def test_4_an_unverified_account_is_claimed_and_loses_its_google(
     assert correos.send_account_secured_notice.await_args.kwargs["via"] == "otro"
 
 
-async def test_5_without_link_nor_account_it_registers(resolutor, uow):
+async def test_resolve_without_link_nor_account_registers(resolutor, uow):
     """
     Given: Nadie con ese correo ni ese vínculo
     When: Entra con la identidad, con el correo verificado
@@ -203,7 +203,7 @@ async def test_5_without_link_nor_account_it_registers(resolutor, uow):
     assert await _vinculos(uow, cuenta.user) == {(OTRO, "otro-de-ana")}
 
 
-async def test_6_a_deactivated_account_is_neither_linked_nor_claimed(resolutor, uow, auditoria):
+async def test_resolve_with_deactivated_account_does_not_link(resolutor, uow, auditoria):
     """
     Given: Una cuenta desactivada y sin verificar con ese correo, con un Google
     When: Entra con la identidad, con el correo verificado
@@ -220,7 +220,7 @@ async def test_6_a_deactivated_account_is_neither_linked_nor_claimed(resolutor, 
     auditoria.log_oauth_account_linked.assert_not_called()
 
 
-async def test_linked_to_another_account_at_the_same_time_is_refused(resolutor, uow):
+async def test_resolve_with_concurrent_link_to_other_account_raises(resolutor, uow):
     """
     Given: Una cuenta con ese correo; la identidad, vinculada a la vez a OTRA cuenta
     When: Resuelve (la primera búsqueda no la vio: llegó a la vez)

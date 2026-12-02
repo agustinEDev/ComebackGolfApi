@@ -21,8 +21,12 @@ def compartido(monkeypatch):
     return log
 
 
-def test_google_link_writes_the_google_event_as_before(compartido):
-    """Given Google, When se apunta un vínculo, Then el evento de Google con sus datos."""
+def test_log_link_with_google_writes_google_event(compartido):
+    """
+    Given: Google como proveedor
+    When: Se apunta un vínculo
+    Then: El evento de Google de siempre, con los mismos datos
+    """
     modulo.SecurityAuditLogger().log_oauth_account_linked(
         provider=OAuthProvider.GOOGLE, user_id="u", automatic=True, ip_address="i", user_agent="a"
     )
@@ -32,8 +36,12 @@ def test_google_link_writes_the_google_event_as_before(compartido):
     )
 
 
-def test_google_unlink_writes_the_google_event_as_before(compartido):
-    """Given Google, When se apunta un desvínculo, Then el evento de Google con su vía."""
+def test_log_unlink_with_google_writes_google_event(compartido):
+    """
+    Given: Google como proveedor
+    When: Se apunta un desvínculo
+    Then: El evento de Google de siempre, con su vía
+    """
     modulo.SecurityAuditLogger().log_oauth_account_unlinked(
         provider=OAuthProvider.GOOGLE, user_id="u", ip_address="i", user_agent="a", via="profile"
     )
@@ -43,8 +51,12 @@ def test_google_unlink_writes_the_google_event_as_before(compartido):
     )
 
 
-def test_a_provider_without_its_event_is_not_logged_as_google(compartido):
-    """Given otro proveedor, When se apunta, Then falla y no escribe el evento de Google."""
+def test_log_with_unknown_provider_raises(compartido):
+    """
+    Given: Un proveedor sin evento propio
+    When: Se apunta un vínculo o un desvínculo
+    Then: Falla, y no escribe el evento de Google
+    """
     with pytest.raises(NotImplementedError):
         modulo.SecurityAuditLogger().log_oauth_account_linked(
             provider=OTRO, user_id="u", automatic=False

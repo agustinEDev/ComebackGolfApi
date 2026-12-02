@@ -41,4 +41,7 @@ def test_each_use_case_gets_the_real_audit_logger(proveedor):
     assert isinstance(logger, SecurityAuditLogger)
     otros = {n: MagicMock() for n in parametros if n != "security_audit"}
 
-    assert proveedor(**otros, security_audit=logger)._security_audit is logger
+    caso = proveedor(**otros, security_audit=logger)
+    # El de Google lo pasa a sus dos servicios (resolver la cuenta y emitir la sesión)
+    servicios = [caso._resuelve, caso._emite] if hasattr(caso, "_resuelve") else [caso]
+    assert all(s._security_audit is logger for s in servicios)

@@ -351,7 +351,7 @@ class SecurityAuditLogger(ISecurityAuditLogger):
         user_agent: str = "unknown",
     ) -> None:
         """Un proveedor vinculado: el evento de Google, tal cual, para Google."""
-        if provider is not OAuthProvider.GOOGLE:
+        if provider != OAuthProvider.GOOGLE:
             raise NotImplementedError(f"No link audit event for provider {provider.value}")
         get_security_logger().log_google_account_linked(
             user_id=user_id,
@@ -369,7 +369,7 @@ class SecurityAuditLogger(ISecurityAuditLogger):
         via: str = "profile",
     ) -> None:
         """Un proveedor desvinculado: el evento de Google, tal cual, para Google."""
-        if provider is not OAuthProvider.GOOGLE:
+        if provider != OAuthProvider.GOOGLE:
             raise NotImplementedError(f"No unlink audit event for provider {provider.value}")
         get_security_logger().log_google_account_unlinked(
             user_id=user_id,

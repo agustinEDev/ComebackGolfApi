@@ -50,7 +50,7 @@ async def _vinculos(uow, cuenta) -> set:
         }
 
 
-async def test_claim_removes_the_links_of_every_provider():
+async def test_claim_with_links_of_two_providers_removes_both():
     """
     Given: Una cuenta sin verificar con un Google y otro proveedor que dejó quien la creó
     When: Alguien demuestra el correo
@@ -67,7 +67,7 @@ async def test_claim_removes_the_links_of_every_provider():
     assert cerrado.vinculos_quitados == 2
 
 
-async def test_claim_keeps_only_the_link_of_who_proves_the_email():
+async def test_claim_with_salvo_keeps_only_that_link():
     """
     Given: Una cuenta con un Google y el vínculo del otro proveedor con el que se demuestra
     When: Se cierra lo que no se probó, salvo ese vínculo
@@ -83,7 +83,7 @@ async def test_claim_keeps_only_the_link_of_who_proves_the_email():
     assert cerrado.proveedores_quitados == (OAuthProvider.GOOGLE,)
 
 
-async def test_claim_with_the_same_provider_but_another_id_removes_it():
+async def test_claim_with_same_provider_other_id_removes_it():
     """
     Given: Una cuenta con un vínculo del otro proveedor con OTRO id (el de quien la creó)
     When: Se cierra salvo el vínculo de quien demuestra el correo (mismo proveedor)
