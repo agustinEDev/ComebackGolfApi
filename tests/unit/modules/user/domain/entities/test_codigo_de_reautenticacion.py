@@ -18,7 +18,9 @@ El código por correo, con su propósito (ADR-061, 3 dic 2026).
 | D2   | olvidarlo                                          | ya no pendiente                |
 | R1   | email-disabled                                     | desactivado desde cuándo       |
 | R2   | email-disabled posterior otra vez                  | se queda el primero            |
-| R3   | email-enabled posterior (o del mismo instante)     | activo                         |
+| R3   | email-enabled posterior                            | activo                         |
+| R3b  | email-enabled de la misma hora que el último       | nada cambia (estrictamente     |
+|      |                                                    | posterior)                     |
 | R4   | email-enabled anterior al último aviso             | nada cambia                    |
 | R5   | email-disabled anterior a un enabled ya apuntado   | nada cambia (sigue activo)     |
 | R6   | el mismo aviso otra vez                            | nada cambia                    |
@@ -233,14 +235,26 @@ def test_r2_a_later_email_disabled_keeps_the_first():
     assert vinculo.email_relay_event_at == AHORA + timedelta(hours=1)
 
 
-@pytest.mark.parametrize("despues", [timedelta(0), timedelta(seconds=1)])
-def test_r3_a_later_or_same_instant_email_enabled_clears_it(despues):
-    """Given desactivado / When email-enabled posterior o del mismo instante / Then activo."""
+def test_r3_a_later_email_enabled_clears_it():
+    """Given desactivado / When email-enabled un segundo después / Then activo."""
     vinculo = _vinculo()
     _apunta(vinculo, True, AHORA)
 
-    assert _apunta(vinculo, False, AHORA + despues) is True
+    assert _apunta(vinculo, False, AHORA + timedelta(seconds=1)) is True
     assert vinculo.email_relay_disabled_at is None
+
+
+def test_r3b_an_email_enabled_of_the_same_second_changes_nothing():
+    """
+    Given: Desactivado a una hora
+    When: Llega un email-enabled con la MISMA hora
+    Then: Nada cambia: solo cuenta uno estrictamente posterior (no se sabe cuál fue antes)
+    """
+    vinculo = _vinculo()
+    _apunta(vinculo, True, AHORA)
+
+    assert _apunta(vinculo, False, AHORA) is False
+    assert vinculo.email_relay_disabled_at == AHORA
 
 
 def test_r4_an_older_email_enabled_changes_nothing():

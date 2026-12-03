@@ -331,10 +331,14 @@ counts.
 `POST /auth/apple/notifications`; the URL to register in the Apple portal is
 `https://api.comebackgolf.com/api/v1/auth/apple/notifications`. No session, no CSRF: the
 JWT is checked with Apple's keys (the same cached client as sign-in; an unknown `kid`
-refetches them at most once every 5 minutes, otherwise 400), RS256, issuer
+refetches them at most once every 5 minutes, and an unknown `kid` always answers 503
+`APPLE_NOTIFICATION_UNAVAILABLE`, whether the refetch is throttled or the key is still not
+there after it), RS256, issuer
 `https://appleid.apple.com`, audience the bundle id or the Services ID, `iat` required and
 not in the future, `exp` if present, 60 s margin. Its `events` claim (JSON text) carries
-`type`, `sub`, `event_time` (without a valid one, the JWT's `iat` is the event time):
+`type`, `sub`, `event_time` (whole seconds; without a valid one, the JWT's `iat` is the
+event time). `account-delete` and `account-deleted` (Apple's documentation uses both) are
+the same event:
 
 - `consent-revoked`, and `account-delete` of an account with another way in: that Apple
   link is removed, its tokens queued for revocation (tried at once) and **all the account's
@@ -346,17 +350,20 @@ not in the future, `exp` if present, 60 s margin. Its `events` claim (JSON text)
   (anonymized, «Hemos eliminado tu cuenta», revocations). If something still in play holds
   it (the `ACCOUNT_IN_ACTIVE_COMPETITION` rule), the link is removed and sessions closed,
   no email, and it is deleted automatically (all pending accounts checked daily; if any
-  fails, retried 5 and 30 minutes later, then reported) once nothing holds it, unless it got a password or any
-  link meanwhile (also a new Apple ID: the old one was already removed).
+  fails, retried 5 and 30 minutes later, then reported to Sentry once) once nothing holds
+  it, unless it got a password or any link meanwhile (also a new Apple ID: the old one was already removed).
 - `email-disabled`, `email-enabled`: recorded on the link (`email_relay_disabled_at`) with
-  the event time; an older event than the last recorded one changes nothing; no email.
-- An unknown `type`, an unknown `sub`, or an event older than the link: nothing changes.
+  the event time; only an event strictly newer than the last recorded one counts (an older
+  one, or one of the same second, changes nothing); no email.
+- An unknown `type`, an unknown `sub`, or an event from before the second the link was made
+  (an event of that same second counts): nothing changes.
 
 Any valid notification answers **200** `{"status": "ok"}` (the same whatever was done);
-the same one twice leaves the same result. 400 `APPLE_NOTIFICATION_INVALID` for a bad
-signature or claims (or no `kid`); **503** `APPLE_NOTIFICATION_UNAVAILABLE` when it cannot
-be checked now (Apple's keys could not be fetched, or its `kid` is unknown and the keys
-cannot be fetched again yet): temporary, Apple resends it; 422 for a missing `payload` or one over 8192 characters (the whole body
+the same one twice leaves the same result. 400 `APPLE_NOTIFICATION_INVALID` only for a
+malformed JWT, a missing `kid`, or a bad signature or claims; **503**
+`APPLE_NOTIFICATION_UNAVAILABLE` when it cannot be checked now: Apple's keys could not be
+fetched or read, or the `kid` is unknown (refetch throttled, or still unknown after it).
+Temporary: Apple resends it; a forged `kid` gets the same 503 and changes nothing; 422 for a missing `payload` or one over 8192 characters (the whole body
 is capped at 256 KB); 404 while Apple is off; 429 over 300 a minute per network (Apple may burst from a few IPs). Neither the
 `sub` nor the email are logged.
 

@@ -34,7 +34,7 @@ Atender los avisos de servidor a servidor de Apple (ADR-062, decisiones del 3 di
 """
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -379,6 +379,31 @@ async def test_n5_an_event_older_than_the_link_is_ignored(diferencia, resultado)
     assert respuesta.result == resultado
 
 
+@pytest.mark.parametrize(
+    ("evento", "resultado"),
+    [
+        # Apple da segundos enteros; el vínculo, microsegundos: el mismo segundo cuenta
+        (datetime(2026, 12, 3, 10, 0, 0), "unlinked"),
+        (datetime(2026, 12, 3, 10, 0, 1), "unlinked"),
+        # El segundo anterior: el aviso es del vínculo de antes
+        (datetime(2026, 12, 3, 9, 59, 59), "ignored"),
+    ],
+)
+async def test_n5b_the_link_time_is_compared_to_the_second(evento, resultado):
+    """
+    Given: Un vínculo hecho a las 10:00:00.700
+    When: Llega un consent-revoked de las 10:00:00, de las 10:00:01 o de las 09:59:59
+    Then: Los dos primeros se aplican; el de antes del segundo del vínculo, ignored
+    """
+    uow = InMemoryUnitOfWork()
+    user = cuenta()
+    await _con(uow, user, _apple(user, creado=datetime(2026, 12, 3, 10, 0, 0, 700_000)))
+
+    respuesta = await _Piezas(uow, _aviso(PERMISO, ocurrio=evento)).execute()
+
+    assert respuesta.result == resultado
+
+
 async def test_n6_when_apple_fails_the_revocation_stays_queued():
     """Given Apple no revoca / When avisa consent-revoked / Then unlinked; en la cola."""
     uow = InMemoryUnitOfWork()
@@ -407,6 +432,8 @@ async def test_n7_email_relay_events_are_recorded_by_their_event_time():
     pasos = [
         (TipoDeAvisoDeApple.CORREO_DESACTIVADO, AHORA, AHORA),
         (TipoDeAvisoDeApple.CORREO_DESACTIVADO, AHORA, AHORA),
+        # Uno de la misma hora que el último apuntado: nada cambia
+        (TipoDeAvisoDeApple.CORREO_ACTIVADO, AHORA, AHORA),
         (TipoDeAvisoDeApple.CORREO_ACTIVADO, AHORA - timedelta(minutes=1), AHORA),
         (TipoDeAvisoDeApple.CORREO_ACTIVADO, AHORA + timedelta(minutes=1), None),
     ]

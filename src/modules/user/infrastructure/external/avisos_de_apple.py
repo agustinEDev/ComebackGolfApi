@@ -8,7 +8,8 @@ id_token; guardadas 24 horas y pedidas otra vez, una vez, ante un `kid` desconoc
   los manda al App ID principal (el bundle id); se acepta también el Services ID, que es
   nuestro, por si los manda con él (no está claro en su documentación).
 - `iat` obligatorio y no futuro, y `exp` si lo trae, con 60 s de margen.
-- `events`: un JSON en texto (o ya un objeto) con `type`, `sub` y `event_time` (segundos
+- `events`: un JSON en texto (o ya un objeto) con `type` (`account-delete` o
+  `account-deleted`, que Apple escribe de las dos maneras, son el mismo), `sub` y `event_time` (segundos
   desde 1970; si parece en milisegundos, se pasa a segundos). Sin un `event_time` válido,
   cuenta el `iat` del aviso: siempre hay una hora con la que decidir qué llega tarde.
 - Las claves: el MISMO cliente del JWKS que el inicio de sesión (uno por proceso, 24 horas),
@@ -48,6 +49,12 @@ _COMO_MUCHO_EN_SEGUNDOS = 10**11
 _MILISEGUNDOS = 1000
 _TOPE_DEL_SUB = 255
 _TOPE_DE_EVENTS = 4096
+# El tipo de cada evento: los nuestros, y `account-deleted`, como lo escribe a veces la
+# documentación de Apple, que es el mismo `account-delete`. Uno que no está aquí, None
+_TIPOS = {
+    **{tipo.value: tipo for tipo in TipoDeAvisoDeApple},
+    "account-deleted": TipoDeAvisoDeApple.CUENTA_BORRADA,
+}
 # Cómo dice PyJWT que el `kid` no está en las claves (tras volver a pedirlas, si podía)
 _NO_ESTA_EL_KID = "Unable to find a signing key that matches"
 
@@ -142,9 +149,8 @@ def _el_aviso(events: object, *, emitido: datetime | None) -> AvisoDeApple:
     ocurrio = _cuando(events.get("event_time")) or emitido
     if ocurrio is None:
         raise _invalido("no event time")
-    conocido = tipo in {t.value for t in TipoDeAvisoDeApple}
     return AvisoDeApple(
-        tipo=TipoDeAvisoDeApple(tipo) if conocido else None,
+        tipo=_TIPOS.get(tipo),
         subject=sub,
         ocurrio=ocurrio,
     )

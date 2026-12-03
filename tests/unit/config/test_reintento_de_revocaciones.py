@@ -531,26 +531,39 @@ async def test_a_sweep_crashing_for_good_reports_the_whole_sweep(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_failing_notice_does_not_break_the_round(monkeypatch):
-    """Given el aviso a Sentry que revienta / When el tercer intento / Then la vuelta sigue."""
+async def test_a_failing_notice_is_retried_alone_and_given_once(monkeypatch):
+    """
+    Given: Una cuenta pendiente que falla siempre, y el aviso a Sentry que falla dos veces
+    When: Vueltas cada minuto todo el día
+    Then: La vuelta nunca se rompe; el repaso, solo 3 veces; el aviso se reintenta solo él
+          en las vueltas siguientes hasta que sale, una vez, y no más ese día
+    """
     from datetime import timedelta
 
+    repasos: list[int] = []
+    intentos_del_aviso: list[int | None] = []
+
     async def borra():
+        repasos.append(1)
         return RepasoDeLasPendientes(fallidas=2)
 
-    def aviso_roto(_n):
-        raise RuntimeError("sentry")
+    def aviso(n):
+        intentos_del_aviso.append(n)
+        if len(intentos_del_aviso) <= 2:
+            raise RuntimeError("sentry")
 
     monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
     monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio([]))
     tarea, reloj = _tarea_con_reloj(borra)
-    tarea._avisa_de_pendientes = aviso_roto
+    tarea._avisa_de_pendientes = aviso
 
-    for _ in range(60):
+    for _ in range(120):
         resumen = await tarea.vuelta()
         reloj["ahora"] += timedelta(minutes=1)
 
     assert resumen.revocadas == 1
+    assert len(repasos) == 3
+    assert intentos_del_aviso == [2, 2, 2]
 
 
 def test_the_sentry_notice_of_failed_deletions_carries_only_a_count(monkeypatch):
@@ -595,3 +608,42 @@ async def test_a_pending_account_that_failed_is_retried_after_the_wait(monkeypat
         reloj["ahora"] += timedelta(minutes=1)
 
     assert len(repasos) == 2 and avisos == []
+
+
+@pytest.mark.asyncio
+async def test_a_notice_that_never_went_out_is_dropped_the_next_day(monkeypatch):
+    """
+    Given: Un día en que el repaso se agota y el aviso a Sentry no sale nunca; al día
+           siguiente el repaso va bien
+    When: Vueltas de los dos días
+    Then: El segundo día no sale el aviso del primero (es de otro día; si hoy volviera a
+          agotarse, saldría el de hoy)
+    """
+    from datetime import timedelta
+
+    dia = {"n": 1}
+    del_dia_2: list[int | None] = []
+
+    async def borra():
+        return RepasoDeLasPendientes(fallidas=1 if dia["n"] == 1 else 0)
+
+    def aviso(n):
+        if dia["n"] == 1:
+            raise RuntimeError("sentry")
+        del_dia_2.append(n)
+
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio([]))
+    tarea, reloj = _tarea_con_reloj(borra)
+    tarea._avisa_de_pendientes = aviso
+
+    for _ in range(60):
+        await tarea.vuelta()
+        reloj["ahora"] += timedelta(minutes=1)
+    dia["n"] = 2
+    reloj["ahora"] += timedelta(days=1)
+    for _ in range(10):
+        await tarea.vuelta()
+        reloj["ahora"] += timedelta(minutes=1)
+
+    assert del_dia_2 == []

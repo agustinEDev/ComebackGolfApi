@@ -88,8 +88,12 @@ class _Quitado:
 
 
 def _llega_tarde(aviso: AvisoDeApple, vinculo: UserOAuthAccount) -> bool:
-    """Si el evento pasó antes de hacerse el vínculo: no es de este vínculo."""
-    return aviso.ocurrio < vinculo.created_at
+    """
+    Si el evento pasó antes de hacerse el vínculo: no es de este vínculo. Apple da la hora
+    en segundos enteros y el vínculo la guarda con microsegundos: se compara con el segundo
+    del vínculo, así un evento de ese mismo segundo cuenta, y uno de antes, no.
+    """
+    return aviso.ocurrio < vinculo.created_at.replace(microsecond=0)
 
 
 class HandleAppleNotificationUseCase:

@@ -123,13 +123,15 @@ class UserOAuthAccount:
     def apunta_el_reenvio(self, *, desactivado: bool, cuando: datetime) -> bool:
         """
         Apunta si Apple reenvía su correo de reenvío (avisos `email-disabled` /
-        `email-enabled`, ADR-062). Un aviso anterior al último apuntado llega tarde y no
-        cambia nada; el mismo otra vez, tampoco. Desactivado, se queda desde la primera vez.
+        `email-enabled`, ADR-062). Solo cuenta uno posterior al último apuntado: uno anterior
+        o del mismo segundo no cambia nada (el mismo otra vez, tampoco). Desactivado, se queda desde la primera vez.
 
         Returns:
             True si ha cambiado algo
         """
-        if self._email_relay_event_at is not None and cuando < self._email_relay_event_at:
+        # Solo uno ESTRICTAMENTE posterior: Apple da la hora en segundos, y dos avisos del
+        # mismo segundo no dicen cuál fue antes; se queda el que ya se apuntó
+        if self._email_relay_event_at is not None and cuando <= self._email_relay_event_at:
             return False
         antes = (self._email_relay_disabled_at, self._email_relay_event_at)
         if desactivado:

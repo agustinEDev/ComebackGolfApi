@@ -27,8 +27,9 @@ cache; an unknown `kid` refetches at most once every **5 minutes**, so forged to
 make the API call Apple each time), **RS256 only**, issuer `https://appleid.apple.com`,
 audience the bundle id (primary App ID) or the Services ID (also ours; Apple's documentation
 is not explicit), `iat` required and not in the future, `exp` if present, 60 s margin.
-`events` must carry a `sub` (≤ 255) and a `type`. The event time is `event_time` (seconds,
-or ms above 10^11), or the JWT's `iat` without a valid one. Else 400 `APPLE_NOTIFICATION_INVALID`.
+`events` must carry a `sub` (≤ 255) and a `type` (`account-deleted` is read as
+`account-delete`: Apple's docs use both). The event time is `event_time` (whole seconds, or
+ms above 10^11), or the JWT's `iat` without a valid one. Else 400 `APPLE_NOTIFICATION_INVALID`.
 What is temporary (the keys cannot be fetched or read, or the `kid` is unknown and they
 cannot be fetched again yet, logged on its own line) is 503 `APPLE_NOTIFICATION_UNAVAILABLE`,
 so Apple resends it; a forged `kid` gets the same 503 and does nothing.
@@ -49,12 +50,14 @@ link locked (ADR-059 order), the link read again after the locks:
   play holds it, the link is removed, sessions closed, no email, and
   `users.apple_deletion_requested_at` set: the Apple revocation job checks ALL of them
   (paged by id) once a day per process (if it or any account fails: again 5 and 30 minutes
-  later, then a Sentry warning with the count; after-commit steps never stop it), deletes
+  later, then one Sentry warning with the count, retried alone if it fails; after-commit
+  steps never stop it), deletes
   each when nothing holds it; one with a password or any link now (even a new Apple ID:
   the old link was removed) or an administrator is kept and unmarked.
 - `email-disabled` / `email-enabled`: recorded on the link (`email_relay_disabled_at`,
-  `email_relay_event_at`); an event older than the last recorded one changes nothing.
-- An unknown `type` or `sub`, or an event older than the link (`event_time < created_at`:
+  `email_relay_event_at`); only an event strictly newer than the last recorded one counts.
+- An unknown `type` or `sub`, or an event from before the link's second (`event_time <
+  created_at` truncated to the second, as Apple sends whole seconds;
   a replay, or the event of a link already removed and made again): nothing.
 - Idempotent; neither the payload, the `sub` nor the email are logged.
 

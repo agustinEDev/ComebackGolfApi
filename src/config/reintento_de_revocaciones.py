@@ -148,6 +148,8 @@ class ReintentoDeRevocaciones:
         self._repaso_hecho = False
         self._intentos_del_repaso = 0
         self._repaso_no_antes: datetime | None = None
+        # El aviso a Sentry del repaso agotado, si aún no salió: se reintenta solo él
+        self._aviso_por_dar: tuple[int | None] | None = None
 
     async def vigilar(self) -> None:
         """Hasta que la app se apague. Una vuelta que falla no para las siguientes."""
@@ -200,7 +202,8 @@ class ReintentoDeRevocaciones:
         Una vez al día por proceso, los borrados pendientes de Apple (ADR-062). Si el repaso
         falla, o falla alguna cuenta, se reintenta en una vuelta posterior: a los 5 minutos
         y luego a los 30. Al tercer intento fallido del día, el día se da por hecho y se
-        avisa a Sentry: una cuenta que falla siempre no repasa cada minuto.
+        avisa a Sentry: una cuenta que falla siempre no repasa cada minuto. Si el aviso no
+        sale, se reintenta él solo en las vueltas siguientes (uno al día como mucho).
         """
         ahora = self._reloj()
         if self._dia_del_repaso != ahora.date():
@@ -208,6 +211,10 @@ class ReintentoDeRevocaciones:
             self._repaso_hecho = False
             self._intentos_del_repaso = 0
             self._repaso_no_antes = None
+            self._aviso_por_dar = None
+        if self._aviso_por_dar is not None:
+            # Un aviso que no salió: solo él, sin repetir el repaso
+            self._da_el_aviso()
         if self._repaso_hecho or (self._repaso_no_antes and ahora < self._repaso_no_antes):
             return
         self._intentos_del_repaso += 1
@@ -228,12 +235,25 @@ class ReintentoDeRevocaciones:
         if self._intentos_del_repaso >= REPASOS_POR_DIA:
             # Tres veces hoy: el día se da por hecho, con un aviso (sin datos de nadie)
             self._repaso_hecho = True
-            try:
-                self._avisa_de_pendientes(fallidas)
-            except Exception as error:
-                logger.warning("Pending Apple deletions notice failed: %s", type(error).__name__)
+            self._aviso_por_dar = (fallidas,)
+            self._da_el_aviso()
             return
         self._repaso_no_antes = ahora + ESPERAS_ENTRE_REPASOS[self._intentos_del_repaso - 1]
+
+    def _da_el_aviso(self) -> None:
+        """
+        El aviso del repaso agotado. Si falla, se queda por dar y se reintenta en las vueltas
+        siguientes, sin repetir el repaso; salido, ya no más ese día.
+        """
+        if self._aviso_por_dar is None:
+            return
+        (fallidas,) = self._aviso_por_dar
+        try:
+            self._avisa_de_pendientes(fallidas)
+        except Exception as error:
+            logger.warning("Pending Apple deletions notice failed: %s", type(error).__name__)
+            return
+        self._aviso_por_dar = None
 
     async def _purga(self, servicio: ReintentaLasRevocaciones) -> None:
         """Las agotadas hace más de 30 días, fuera. Si falla, solo un aviso en el log."""

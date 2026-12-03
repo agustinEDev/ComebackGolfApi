@@ -91,7 +91,9 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   entrar: entonces la cuenta se borra como cuando la borra su dueño, o, si algo en juego la
   retiene, queda pendiente y se borra sola cuando nada la retenga (lo mira una vez al día
   la tarea de las revocaciones de Apple). Desactivar o activar el reenvío del correo se
-  apunta en el vínculo, por la hora del evento. Migración `b8e4f2a6c9d1`. Idempotente;
+  apunta en el vínculo, por la hora del evento (solo uno estrictamente posterior al último).
+  `account-delete` y `account-deleted` (Apple usa las dos) son el mismo evento; un evento del
+  mismo segundo en que se hizo el vínculo cuenta. Migración `b8e4f2a6c9d1`. Idempotente;
   siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si no, y 503
   `APPLE_NOTIFICATION_UNAVAILABLE` si ahora no se puede comprobar (las claves de Apple), para
   que Apple lo reenvíe. Una cuenta pendiente que vuelve a entrar (contraseña o cualquier

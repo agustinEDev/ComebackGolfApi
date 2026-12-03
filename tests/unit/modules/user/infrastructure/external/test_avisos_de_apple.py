@@ -146,6 +146,24 @@ async def test_a1b_each_known_type_is_read(lector, tipo):
     assert (await lector.lee(_aviso(ev=_events(type=tipo)))).tipo == TipoDeAvisoDeApple(tipo)
 
 
+@pytest.mark.parametrize("escrito", ["account-delete", "account-deleted"])
+async def test_a1c_both_spellings_of_account_delete_are_the_same_event(lector, escrito):
+    """
+    Given: El evento de Apple ID borrado, escrito de las dos maneras que usa Apple
+    When: Se lee
+    Then: Los dos son CUENTA_BORRADA
+    """
+    aviso = await lector.lee(_aviso(ev=_events(type=escrito)))
+
+    assert aviso.tipo == TipoDeAvisoDeApple.CUENTA_BORRADA
+
+
+@pytest.mark.parametrize("tipo", ["account-deletes", "Account-Delete", "consent-revoke"])
+async def test_a4b_near_misses_are_still_unknown(lector, tipo):
+    """Given un tipo parecido pero no igual / When se lee / Then desconocido (None)."""
+    assert (await lector.lee(_aviso(ev=_events(type=tipo)))).tipo is None
+
+
 async def test_a4_an_unknown_type_is_read_as_none(lector):
     """Given un tipo que Apple añada mañana / When se lee / Then tipo None (se ignora)."""
     assert (await lector.lee(_aviso(ev=_events(type="new-thing")))).tipo is None
