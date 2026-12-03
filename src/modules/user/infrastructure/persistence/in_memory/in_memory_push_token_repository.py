@@ -27,11 +27,15 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
 
     async def save_for_device(
         self, device_id: UserDeviceId, token: PushToken, now: datetime
-    ) -> None:
+    ) -> list[UserId]:
+        de_quien = []
         for otro in [d for d, t in self._tokens.items() if t.value == token.value]:
             del self._tokens[otro]
+            if otro != device_id and (device := await self._devices.find_by_id(otro)):
+                de_quien.append(device.user_id)
         self._tokens[device_id] = token
         self.updated_at[device_id] = now
+        return de_quien
 
     async def find_by_device(self, device_id: UserDeviceId) -> PushToken | None:
         if await self._devices.find_by_id(device_id) is None:
@@ -41,15 +45,15 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
     async def delete_for_device(self, device_id: UserDeviceId) -> int:
         return 1 if self._tokens.pop(device_id, None) is not None else 0
 
-    async def delete_for_devices_without_session(self, last_used_before: datetime) -> int:
-        sin_sesion = []
+    async def delete_for_revoked_devices(self) -> int:
+        revocados = []
         for device_id in self._tokens:
             device = await self._devices.find_by_id(device_id)
-            if device is None or not device.is_active or device.last_used_at < last_used_before:
-                sin_sesion.append(device_id)
-        for device_id in sin_sesion:
+            if device is None or not device.is_active:
+                revocados.append(device_id)
+        for device_id in revocados:
             del self._tokens[device_id]
-        return len(sin_sesion)
+        return len(revocados)
 
     async def delete_all_for_user(self, user_id: UserId) -> int:
         suyos = []

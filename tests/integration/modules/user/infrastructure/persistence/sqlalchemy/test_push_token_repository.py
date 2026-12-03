@@ -95,9 +95,10 @@ async def test_t2_second_token_same_device_replaces_it(db_session):
     iphone = await _dispositivo(db_session, ana, "iPhone")
     await repo.save_for_device(iphone.id, PushToken.crear("IOS", TOKEN, None), AHORA)
 
-    await repo.save_for_device(
+    de_quien = await repo.save_for_device(
         iphone.id, PushToken.crear("IOS", OTRO, None), AHORA + timedelta(hours=1)
     )
+    assert de_quien == []
 
     assert await _filas(db_session) == 1
     assert (await repo.find_by_device(iphone.id)).value == OTRO
@@ -114,12 +115,14 @@ async def test_t3_same_token_other_account_moves_it(db_session):
     repo = SQLAlchemyPushTokenRepository(db_session)
     ana = await _cuenta(db_session, "t3a@example.com")
     luis = await _cuenta(db_session, "t3l@example.com")
-    de_ana = await _dispositivo(db_session, ana, "iPhone A")
+    # El de Luis primero: de quién era lo dice el dispositivo del token, no el orden
     de_luis = await _dispositivo(db_session, luis, "iPhone L")
+    de_ana = await _dispositivo(db_session, ana, "iPhone A")
     await repo.save_for_device(de_ana.id, PushToken.crear("IOS", TOKEN, None), AHORA)
 
-    await repo.save_for_device(de_luis.id, PushToken.crear("IOS", TOKEN, None), AHORA)
+    de_quien = await repo.save_for_device(de_luis.id, PushToken.crear("IOS", TOKEN, None), AHORA)
 
+    assert de_quien == [ana.id]
     assert await _filas(db_session) == 1
     assert await repo.find_by_device(de_ana.id) is None
     assert (await repo.find_by_device(de_luis.id)).value == TOKEN
@@ -246,12 +249,12 @@ async def test_t10_same_token_saved_at_once_from_two_devices_never_fails(db_sess
     assert (await SQLAlchemyPushTokenRepository(db_session).find_by_device(de_luis.id)) is not None
 
 
-async def test_t11_tokens_of_devices_without_session_are_removed(db_session):
+async def test_t11_only_tokens_of_revoked_devices_are_removed(db_session):
     """
     T11. Given tres dispositivos con token: uno usado hace una hora, uno sin usar desde
          hace 25 h y uno revocado
-    When: Se quitan los de dispositivos sin sesión (corte: hace 24 h)
-    Then: Solo queda el del usado hace una hora
+    When: Se quitan los de dispositivos revocados
+    Then: Solo pierde el suyo el revocado: el inactivo sigue recibiendo avisos
     """
     repo = SQLAlchemyPushTokenRepository(db_session)
     ana = await _cuenta(db_session, "t11@example.com")
@@ -268,11 +271,44 @@ async def test_t11_tokens_of_devices_without_session_are_removed(db_session):
         await repo.save_for_device(device.id, PushToken.crear("IOS", f"tok{i}", None), AHORA)
         dispositivos.append(device)
 
-    quitados = await repo.delete_for_devices_without_session(ahora - timedelta(hours=24))
+    quitados = await repo.delete_for_revoked_devices()
 
-    assert quitados == 2
+    assert quitados == 1
     assert [await repo.find_by_device(d.id) is not None for d in dispositivos] == [
         True,
-        False,
+        True,
         False,
     ]
+
+
+async def test_t12_save_takes_the_prefixed_64_bit_lock_with_a_timeout(db_session):
+    """
+    T12. Given un guardado sin confirmar
+    When: Otra conexión intenta el candado del token con la convención del repositorio
+          (`hashtextextended('push-token:<token>', 0)`)
+    Then: Está cogido (no el de 32 bits sin prefijo), y la transacción espera 5 s como mucho
+    """
+    ana = await _cuenta(db_session, "t12@example.com")
+    movil = await _dispositivo(db_session, ana, "Pixel")
+    await db_session.commit()
+
+    async with AsyncSession(db_session.bind) as guarda, AsyncSession(db_session.bind) as otra:
+        await SQLAlchemyPushTokenRepository(guarda).save_for_device(
+            movil.id, PushToken.crear("ANDROID", TOKEN, None), AHORA
+        )
+        tope = (await guarda.execute(text("SHOW lock_timeout"))).scalar_one()
+        libre_el_nuevo = (
+            await otra.execute(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:k, 0))"),
+                {"k": f"push-token:{TOKEN}"},
+            )
+        ).scalar_one()
+        libre_el_viejo = (
+            await otra.execute(text("SELECT pg_try_advisory_xact_lock(hashtext(:t))"), {"t": TOKEN})
+        ).scalar_one()
+        await guarda.rollback()
+        await otra.rollback()
+
+    assert tope == "5s"
+    assert libre_el_nuevo is False
+    assert libre_el_viejo is True

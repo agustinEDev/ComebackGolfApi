@@ -202,7 +202,7 @@ async def get_my_feed_unseen_count(
         "missing handicap. Capped at 99."
     ),
 )
-@limiter.limit("120/minute")  # Por usuario: la app lo pide al abrirse y al volver
+@limiter.limit("60/minute")  # Por usuario: cuesta más que el de Actividad (revisión)
 async def get_my_badge(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     current_user: UserResponseDTO = Depends(get_current_user),

@@ -13,8 +13,6 @@ ni en un 422, que FastAPI rellenaría con lo recibido (`input`). Por eso el cuer
 valida aquí y sus errores salen sin lo que llegó.
 """
 
-import json
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
 
@@ -42,6 +40,10 @@ from src.modules.user.application.use_cases.register_push_token_use_case import 
     RegisterPushTokenUseCase,
 )
 from src.modules.user.domain.value_objects.push_token import PushTokenInvalidoError
+from src.shared.infrastructure.http.http_context_validator import (
+    get_trusted_client_ip,
+    get_user_agent,
+)
 
 
 def push_activado() -> None:
@@ -85,7 +87,9 @@ async def _cuerpo(request: Request) -> PushTokenBodyDTO:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=error.errors(include_url=False, include_context=False, include_input=False),
         ) from None
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
+        # JSON mal formado (`JSONDecodeError` y `UnicodeDecodeError` son ValueError) o
+        # anidado hasta reventar la pila del analizador: un 422, nunca un 500
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The body must be JSON.",
@@ -123,6 +127,8 @@ async def register_my_push_token(
                 user_id=str(current_user.id),
                 device_id=dispositivo,
                 access_issued_at=getattr(request.state, "emision_del_acceso", None),
+                ip_address=get_trusted_client_ip(request),
+                user_agent=get_user_agent(request),
                 platform=cuerpo.platform,
                 token=cuerpo.token,
                 apns_environment=cuerpo.apns_environment,

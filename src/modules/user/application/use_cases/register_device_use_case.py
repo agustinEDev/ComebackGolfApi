@@ -205,6 +205,4 @@ class RegisterDeviceUseCase:
         """
         if device.is_idle():
             await self._uow.refresh_tokens.revoke_all_for_device(device.id)
-            # Y su token de avisos: la sesión caducó; la app lo vuelve a mandar (ADR-063)
-            await self._uow.push_tokens.delete_for_device(device.id)
         device.update_last_used()

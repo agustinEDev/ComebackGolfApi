@@ -1184,3 +1184,23 @@ class OwnerCredentialInAppEnvironmentAuditEvent(SecurityAuditEvent):
         base = super().to_dict()
         base.update({"variable": self.variable})
         return base
+
+
+@dataclass(frozen=True)
+class PushTokenMovedAuditEvent(SecurityAuditEvent):
+    """
+    Un token de avisos que era del dispositivo de otra cuenta pasó a esta (ADR-063): el
+    teléfono cambió de cuenta, o alguien mandó un token ajeno. Nunca lleva el token.
+    """
+
+    previous_user_id: str = ""
+
+    def resumen(self, user_info: str) -> str:
+        """La línea del log, sin el token."""
+        return f"PUSH TOKEN MOVED | {user_info} | from user: {self.previous_user_id}"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializa con la cuenta de la que salió."""
+        base = super().to_dict()
+        base.update({"previous_user_id": self.previous_user_id})
+        return base

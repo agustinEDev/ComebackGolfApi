@@ -12,7 +12,6 @@ from src.modules.user.application.dto.device_dto import (
     PurgeStaleSessionsRequestDTO,
     PurgeStaleSessionsResponseDTO,
 )
-from src.modules.user.domain.entities.user_device import SESSION_IDLE_TIMEOUT
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -40,11 +39,10 @@ class PurgeStaleSessionsUseCase:
             tokens = await self._uow.refresh_tokens.delete_expired_before(
                 ahora - timedelta(days=DIAS_TRAS_CADUCAR_PARA_BORRAR_UN_REFRESCO)
             )
-            # Sin sesión no hay avisos (ADR-063): fuera el token de los dispositivos
-            # revocados o cuya sesión caducó por inactividad, aunque nadie la haya tocado
-            avisos = await self._uow.push_tokens.delete_for_devices_without_session(
-                ahora - SESSION_IDLE_TIMEOUT
-            )
+            # Los tokens de avisos de los dispositivos revocados, por si alguno quedó: la
+            # red de seguridad (ADR-063). Los inactivos los conservan: siguen recibiendo
+            # avisos hasta la purga de los 30 días
+            avisos = await self._uow.push_tokens.delete_for_revoked_devices()
         return PurgeStaleSessionsResponseDTO(
             dispositivos=dispositivos, tokens=tokens, avisos=avisos
         )

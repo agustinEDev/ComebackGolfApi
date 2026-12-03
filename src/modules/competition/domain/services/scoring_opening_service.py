@@ -102,6 +102,6 @@ class ScoringOpeningService:
         (ADR-063: lo que pone un partido programado en el número del icono).
         """
         abre = ScoringOpeningService.opens_at_for_round(round_date, session_type, hoja, timezone)
-        if abre is None or abre.tzinfo is None:
+        if abre is None:
             return False
         return now.astimezone(abre.tzinfo).date() == round_date and now >= abre

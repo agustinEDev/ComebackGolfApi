@@ -201,3 +201,26 @@ def test_push_config_repr_never_shows_the_secrets():
 
     assert "PRIVATE KEY" not in repr(config)
     assert "secreta" not in repr(config)
+
+
+@pytest.mark.parametrize(
+    ("de_apple", "valor"),
+    [
+        ("APPLE_KEY_ID", APNS["APNS_KEY_ID"]),
+        ("APPLE_PRIVATE_KEY", PEM_P256),
+        # La misma, en una línea como en Render: sigue siendo la misma clave
+        ("APPLE_PRIVATE_KEY", PEM_P256.strip().replace("\n", "\\n")),
+    ],
+)
+def test_push_with_the_sign_in_with_apple_key_does_not_start(de_apple, valor):
+    """
+    Given: APNs con la misma clave (id o .p8) que «Iniciar sesión con Apple»
+    When: Se comprueba al arrancar / se lee en desarrollo
+    Then: RuntimeError (APNs lleva una clave solo suya: revocar una no puede tumbar la
+          otra) / APNs apagado
+    """
+    entorno = {**APNS, de_apple: valor}
+
+    with pytest.raises(RuntimeError, match="APNS_"):
+        comprueba_la_configuracion_de_push(entorno)
+    assert ConfiguracionDePush.desde(entorno).apns is False

@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Avisos al móvil, primera parte (ADR-063): los tokens de cada dispositivo y el número del
 icono. Aún no se manda ningún aviso (la cola y el envío por APNs y FCM son la segunda
-parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce la tabla.
+parte). Dos migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`, que la release
+anterior no conoce) y `d5a9b3e7f2c4` (índices GIN de los jugadores de un partido, creados
+CONCURRENTLY: no bloquean escrituras).
 
 ### Added
 
@@ -27,11 +29,14 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   plataforma es un 422; fuera de desarrollo, uno a medias o mal escrito no arranca. El token nunca se escribe en un log ni vuelve en una respuesta
   (tampoco en un 422).
 - **El token se va con la sesión**: cerrar sesión, revocar un dispositivo (también por el
-  robo de su refresco), la inactividad (24 h: al refrescar o volver a entrar, y en la limpieza
-  de cada hora), borrar la cuenta y la purga de dispositivos sin usar quitan el suyo;
-  cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la toma de una
-  cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma transacción.
-- **El número del icono (ADR-063)**: `GET /api/v1/users/me/badge` (sesión, 120/min) da
+  robo de su refresco), borrar la cuenta y la purga de dispositivos sin usar (30 días) quitan
+  el suyo; cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la
+  toma de una cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma
+  transacción. La limpieza de cada hora quita los que quedaran en dispositivos revocados. La
+  inactividad no lo quita: la sesión caduca a las 24 h, pero el teléfono sigue recibiendo
+  avisos. Si un token pasa de otra cuenta a esta, queda en el log de seguridad (sin el
+  token).
+- **El número del icono (ADR-063)**: `GET /api/v1/users/me/badge` (sesión, 60/min) da
   `{"count": n}`, de 0 a 99: lo nuevo de Actividad (la regla del feed) más una por cada cosa
   que espera, como «Requiere tu atención»: invitaciones por contestar (pendientes y sin
   caducar, las en espera no), partidos y partidas de hoy ya abiertos en la hora del campo o

@@ -60,8 +60,17 @@ def _comprueba_apns(entorno: Mapping[str, str]) -> bool:
         raise RuntimeError(
             "APPLE_BUNDLE_ID no es un identificador como com.ejemplo.app; no se arranca"
         )
-    if not es_una_clave_p256(normaliza_la_clave_privada(entorno["APNS_PRIVATE_KEY"])):
+    clave = normaliza_la_clave_privada(entorno["APNS_PRIVATE_KEY"])
+    if not es_una_clave_p256(clave):
         raise RuntimeError("APNS_PRIVATE_KEY no es una clave .p8 (EC P-256); no se arranca")
+    # Una clave solo para APNs (ADR-063): revocar la de «Iniciar sesión con Apple» no puede
+    # dejar sin avisos, ni al revés
+    if _valor(entorno, "APNS_KEY_ID") == _valor(entorno, "APPLE_KEY_ID"):
+        raise RuntimeError("APNS_KEY_ID es la de APPLE_KEY_ID: APNs lleva la suya; no se arranca")
+    if clave == normaliza_la_clave_privada(entorno.get("APPLE_PRIVATE_KEY")):
+        raise RuntimeError(
+            "APNS_PRIVATE_KEY es la de APPLE_PRIVATE_KEY: APNs lleva la suya; no se arranca"
+        )
     return True
 
 

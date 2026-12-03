@@ -1,18 +1,18 @@
 """
-Sin sesión no hay avisos: el token se va cuando la sesión caduca por inactividad
-(ADR-063, decisión del 3 dic 2026).
+La inactividad NO quita el token de avisos (ADR-063, decisión del dueño del 3 dic 2026,
+que corrige la anterior): la sesión caduca a las 24 h igual, pero el teléfono sigue
+recibiendo avisos, y tocar uno lleva a entrar otra vez.
 
     #   dónde se ve la inactividad                               | token
     ----|-----------------------------------------------------|----------------------------
-    I1  un refresco de un dispositivo que lleva 25 h sin usarse  | fuera (SESSION_IDLE)
-    I2  volver a entrar con ese dispositivo (`_reanuda`)          | fuera; luego la app lo
-                                                                  |   vuelve a mandar
-    I3  la limpieza de cada hora                                  | fuera el de los inactivos y
-                                                                  |   revocados; el activo sigue
+    I1  un refresco de un dispositivo que lleva 25 h sin usarse  | sigue (SESSION_IDLE)
+    I2  volver a entrar con ese dispositivo (`_reanuda`)          | sigue, y la app lo puede
+                                                                  |   volver a mandar
+    I3  la limpieza de cada hora                                  | solo fuera el del revocado
     I4  un refresco de un dispositivo en uso                      | sigue
 """
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -21,6 +21,7 @@ from src.modules.user.application.dto.device_dto import (
     PurgeStaleSessionsRequestDTO,
     RegisterDeviceRequestDTO,
 )
+from src.modules.user.application.dto.push_token_dto import RegisterPushTokenRequestDTO
 from src.modules.user.application.dto.user_dto import RefreshAccessTokenRequestDTO
 from src.modules.user.application.use_cases.purge_stale_sessions_use_case import (
     PurgeStaleSessionsUseCase,
@@ -30,11 +31,14 @@ from src.modules.user.application.use_cases.refresh_access_token_use_case import
     RefreshRejectedError,
 )
 from src.modules.user.application.use_cases.register_device_use_case import RegisterDeviceUseCase
+from src.modules.user.application.use_cases.register_push_token_use_case import (
+    RegisterPushTokenUseCase,
+)
 from src.modules.user.domain.entities.refresh_token import RefreshToken
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.entities.user_device import UserDevice
 from src.modules.user.domain.value_objects.device_fingerprint import DeviceFingerprint
-from src.modules.user.domain.value_objects.push_token import PushToken
+from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -88,11 +92,11 @@ def _refresco(uow, usuario) -> RefreshAccessTokenUseCase:
     )
 
 
-async def test_refresh_of_idle_device_removes_its_push_token():
+async def test_refresh_of_idle_device_keeps_its_push_token():
     """
     I1. Given un iPhone con token que lleva 25 h sin usarse
     When: Refresca
-    Then: SESSION_IDLE y el iPhone se queda sin token
+    Then: SESSION_IDLE, pero el iPhone conserva su token
     """
     uow, usuario, dispositivo = await _escena(horas_sin_uso=25)
     refresco = _refresco(uow, usuario)
@@ -100,7 +104,7 @@ async def test_refresh_of_idle_device_removes_its_push_token():
     with pytest.raises(RefreshRejectedError):
         await refresco.execute(RefreshAccessTokenRequestDTO(user_agent=IPHONE), JWT)
 
-    assert await uow.push_tokens.find_by_device(dispositivo.id) is None
+    assert await uow.push_tokens.find_by_device(dispositivo.id) is not None
 
 
 async def test_refresh_of_device_in_use_keeps_its_push_token():
@@ -117,28 +121,43 @@ async def test_refresh_of_device_in_use_keeps_its_push_token():
     assert await uow.push_tokens.find_by_device(dispositivo.id) is not None
 
 
-async def test_login_again_on_idle_device_removes_its_push_token():
+async def test_login_again_on_idle_device_keeps_token_and_can_register_again():
     """
     I2. Given un iPhone con token que lleva 25 h sin usarse
-    When: Vuelve a entrar desde él (se reanuda el dispositivo)
-    Then: Se queda sin token hasta que la app lo vuelva a mandar
+    When: Vuelve a entrar desde él (se reanuda el dispositivo) y la app manda otro token
+          con el acceso nuevo
+    Then: Conservó el suyo mientras tanto, y el nuevo se guarda: la inactividad no cierra
+          las sesiones del dispositivo, así que su acceso nuevo vale
     """
     uow, usuario, dispositivo = await _escena(horas_sin_uso=25)
 
     respuesta = await RegisterDeviceUseCase(uow).execute(
         RegisterDeviceRequestDTO(user_id=str(usuario.id.value), user_agent=IPHONE, ip_address=IP)
     )
+    conservado = await uow.push_tokens.find_by_device(dispositivo.id)
+    await RegisterPushTokenUseCase(
+        uow, plataformas=frozenset(PushPlatform), security_audit=Mock()
+    ).execute(
+        RegisterPushTokenRequestDTO(
+            user_id=str(usuario.id.value),
+            device_id=respuesta.device_id,
+            access_issued_at=datetime.now(UTC).timestamp(),
+            platform="IOS",
+            token="ef" * 32,
+        )
+    )
 
     assert respuesta.device_id == str(dispositivo.id.value)
-    assert await uow.push_tokens.find_by_device(dispositivo.id) is None
+    assert conservado is not None
+    assert (await uow.push_tokens.find_by_device(dispositivo.id)).value == "ef" * 32
 
 
-async def test_hourly_cleanup_removes_tokens_of_idle_and_revoked_devices():
+async def test_hourly_cleanup_removes_only_tokens_of_revoked_devices():
     """
     I3. Given un dispositivo en uso, uno con 25 h sin usarse y uno revocado, cada uno con
         su token
     When: Pasa la limpieza de cada hora
-    Then: Solo conserva el suyo el que está en uso, y dice cuántos quitó
+    Then: Solo pierde el suyo el revocado, y dice cuántos quitó
     """
     uow, usuario, en_uso = await _escena(horas_sin_uso=1)
     inactivo = await _con_token(uow, usuario, "Mozilla/5.0 (iPad) Mobile", "cd" * 32, 25)
@@ -150,7 +169,7 @@ async def test_hourly_cleanup_removes_tokens_of_idle_and_revoked_devices():
         PurgeStaleSessionsRequestDTO(ahora=ahora_utc_sin_zona())
     )
 
-    assert resumen.avisos == 2
+    assert resumen.avisos == 1
     assert await uow.push_tokens.find_by_device(en_uso.id) is not None
-    assert await uow.push_tokens.find_by_device(inactivo.id) is None
+    assert await uow.push_tokens.find_by_device(inactivo.id) is not None
     assert uow.push_tokens._tokens.get(revocado.id) is None

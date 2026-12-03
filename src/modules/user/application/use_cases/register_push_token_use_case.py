@@ -11,7 +11,9 @@ from src.modules.user.application.exceptions import (
     PushDeviceNotFoundError,
     PushPlatformUnavailableError,
 )
+from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.services.dispositivo_de_la_sesion import dispositivo_legible
+from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -35,11 +37,20 @@ class RegisterPushTokenUseCase:
     def __init__(
         self,
         uow: UserUnitOfWorkInterface,
-        plataformas: frozenset[PushPlatform] = frozenset(PushPlatform),
+        *,
+        plataformas: frozenset[PushPlatform],
+        security_audit: ISecurityAuditLogger,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
+        """
+        Args:
+            plataformas: Las que tienen su proveedor configurado. Sin valor por defecto a
+                propósito: olvidarlo no puede aceptar tokens que nadie sabrá enviar
+            security_audit: Donde queda que un token pasó de otra cuenta a esta
+        """
         self._uow = uow
         self._plataformas = plataformas
+        self._security_audit = security_audit
         self._reloj = reloj
 
     async def execute(self, request: RegisterPushTokenRequestDTO) -> RegisterPushTokenResponseDTO:
@@ -65,5 +76,21 @@ class RegisterPushTokenUseCase:
                 or not dispositivo.admite_el_acceso(request.access_issued_at)
             ):
                 raise PushDeviceNotFoundError("Dispositivo desconocido.")
-            await self._uow.push_tokens.save_for_device(device_id, token, self._reloj())
+            de_quien = await self._uow.push_tokens.save_for_device(device_id, token, self._reloj())
+        # Ya guardado: el log no cambia la respuesta. Solo si venía de OTRA cuenta (el mismo
+        # teléfono con otra sesión, o un token ajeno); nunca con el token
+        for anterior in {u for u in de_quien if u != UserId(request.user_id)}:
+            self._anota_el_cambio(request, anterior)
         return RegisterPushTokenResponseDTO(device_id=str(device_id.value))
+
+    def _anota_el_cambio(self, request: RegisterPushTokenRequestDTO, anterior: UserId) -> None:
+        """Al log de seguridad: el token pasó de `anterior` a esta cuenta (sin el token)."""
+        registra_sin_romper(
+            "Push token moved",
+            lambda: self._security_audit.log_push_token_moved(
+                user_id=request.user_id,
+                previous_user_id=str(anterior.value),
+                ip_address=request.ip_address or "unknown",
+                user_agent=request.user_agent or "unknown",
+            ),
+        )

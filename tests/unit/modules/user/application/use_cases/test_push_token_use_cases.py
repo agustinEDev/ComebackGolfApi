@@ -10,6 +10,7 @@ Casos de la tabla aprobada (3 dic 2026):
 """
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 
@@ -75,8 +76,15 @@ def uow() -> InMemoryUnitOfWork:
 
 
 @pytest.fixture
-def registrar(uow) -> RegisterPushTokenUseCase:
-    return RegisterPushTokenUseCase(uow, reloj=lambda: AHORA)
+def auditoria() -> Mock:
+    return Mock()
+
+
+@pytest.fixture
+def registrar(uow, auditoria) -> RegisterPushTokenUseCase:
+    return RegisterPushTokenUseCase(
+        uow, plataformas=frozenset(PushPlatform), security_audit=auditoria, reloj=lambda: AHORA
+    )
 
 
 async def test_register_for_current_device_stores_it(uow, registrar):
@@ -291,7 +299,9 @@ async def test_register_for_platform_without_provider_is_rejected(uow, disponibl
     """
     yo = UserId.generate()
     movil = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
-    registrar = RegisterPushTokenUseCase(uow, plataformas=frozenset(disponibles))
+    registrar = RegisterPushTokenUseCase(
+        uow, plataformas=frozenset(disponibles), security_audit=Mock()
+    )
 
     with pytest.raises(PushPlatformUnavailableError):
         await registrar.execute(_guardar(yo, movil, platform=plataforma))
@@ -335,3 +345,41 @@ async def test_register_with_access_issued_after_closing_is_accepted(uow, regist
     await registrar.execute(_guardar(yo, iphone))
 
     assert await uow.push_tokens.find_by_device(iphone.id) is not None
+
+
+async def test_register_token_moved_from_other_account_is_logged(uow, registrar, auditoria):
+    """
+    Given: El token guardado para el teléfono de Ana
+    When: Llega el mismo desde la sesión de Luis
+    Then: Queda en el log de seguridad que pasó de Ana a Luis, sin el token
+    """
+    ana, luis = UserId.generate(), UserId.generate()
+    de_ana = await _dispositivo(uow, ana, "Mozilla/5.0 (iPhone) Mobile Safari Ana")
+    de_luis = await _dispositivo(uow, luis, "Mozilla/5.0 (iPhone) Mobile Safari Luis")
+    await registrar.execute(_guardar(ana, de_ana))
+
+    await registrar.execute(_guardar(luis, de_luis))
+
+    auditoria.log_push_token_moved.assert_called_once()
+    llamada = auditoria.log_push_token_moved.call_args.kwargs
+    assert (llamada["user_id"], llamada["previous_user_id"]) == (
+        str(luis.value),
+        str(ana.value),
+    )
+    assert TOKEN not in str(auditoria.mock_calls)
+
+
+async def test_register_token_moved_between_own_devices_is_not_logged(uow, registrar, auditoria):
+    """
+    Given: El token en el iPhone de Ana
+    When: Llega desde otro dispositivo de Ana
+    Then: Se mueve sin nada en el log de seguridad: es de la misma cuenta
+    """
+    ana = UserId.generate()
+    iphone = await _dispositivo(uow, ana, "Mozilla/5.0 (iPhone) Mobile Safari")
+    ipad = await _dispositivo(uow, ana, "Mozilla/5.0 (iPad) Mobile Safari")
+    await registrar.execute(_guardar(ana, iphone))
+
+    await registrar.execute(_guardar(ana, ipad))
+
+    auditoria.log_push_token_moved.assert_not_called()

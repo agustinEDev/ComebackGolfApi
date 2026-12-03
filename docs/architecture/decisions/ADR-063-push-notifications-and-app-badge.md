@@ -35,18 +35,18 @@ while that item is counted; once it is not, the entry counts like any other. It 
 itself when each is resolved. A fixed number of queries, no N+1.
 
 **The tokens.** Table `push_tokens`: one per `user_devices` row (FK, cascade), `platform`
-`IOS`|`ANDROID`, the token (≤ 1024: a unique btree rejects keys over ~2700 bytes; APNs
-tokens are 64 hex, FCM ~160), and for iOS the APNs environment. `PUT
-/api/v1/users/me/push-token` (session + CSRF; the device is the session's, the `did` of
-the access token, locked like logout and refused if its access predates a session close,
-never from the body or the device cookie) replaces
-it; saves of one token are serialized by an advisory lock, so a race never 500s. Only for a
-platform whose provider is configured (else 422). `DELETE` removes it. No session, no
-notifications: it goes on logout, device revocation, idleness (24 h, when it is detected
-and in the hourly cleanup), account deletion, stale device purge, Apple's 410 or FCM's
-`UNREGISTERED`, and all of them on a password change or when every session is closed. The
-token is never logged nor returned. **Accepted risk:** a token PUT from another account
-moves there; it is not guessable and the provider binds it to its device.
+`IOS`|`ANDROID`, the token (≤ 1024: a unique btree rejects keys over ~2700 bytes), and for
+iOS the APNs environment. `PUT /api/v1/users/me/push-token` (session + CSRF) stores it for
+the session's device (the access token's `did`, never the body or the device cookie),
+locked like logout and refused if the access predates a session close; saves of one token
+queue on an advisory lock. Only for a platform whose provider is configured (else 422).
+`DELETE` removes it. It also goes on logout, device revocation, password change and every
+other close of all sessions, account deletion, the 30-day stale device purge (cascade), and
+Apple's 410 or FCM's `UNREGISTERED`; the hourly cleanup drops any left on revoked devices.
+**Idleness does not remove it** (owner, 3 Dec): the session still expires after 24 h, but
+the phone keeps getting notifications, and tapping one leads to sign in. Never logged nor
+returned. **Accepted risk:** a token PUT from another account moves there (logged as a
+security event); it is not guessable and the provider binds it to its device.
 
 **The outbox.** Table `push_outbox`, written **in the same transaction** as its cause, so a
 rollback sends nothing and a provider outage never blocks the cause:
@@ -69,15 +69,14 @@ noise); sent and dropped rows purged after 7 days. Off in tests.
 **The providers** (ports in `application`, adapters in `infrastructure`):
 
 - iOS: **APNs directly** over HTTP/2, a provider JWT (ES256, cached 50 min) signed with a
-  **new .p8 key only for APNs** (`APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APPLE_TEAM_ID`), topic
+  **new .p8 key only for APNs** (`APNS_KEY_ID`, `APNS_PRIVATE_KEY`, never Sign in with
+  Apple's; `APPLE_TEAM_ID`), topic
   `APPLE_BUNDLE_ID`. Alert: `aps.alert`, `aps.badge`, `aps.sound`; silent: `aps.badge` only.
   Nothing for iOS goes through Google.
 - Android: **FCM HTTP v1** with a service account (`FCM_SERVICE_ACCOUNT_JSON`): a
   notification with `notification_count`, or a data message when silent.
-- Off (404 on the routes, nothing queued) while both are missing; with one, only its
-  platform's tokens are accepted. APNs needs its four variables (with `APPLE_BUNDLE_ID`)
-  and an EC P-256 key; FCM a service account JSON. Outside development, a half or
-  malformed provider does not start, like Sign in with Apple.
+- Off (404) while both are missing; with one, only its platform's tokens. A half or
+  malformed provider does not start outside development, like Sign in with Apple.
 
 **The text** is in the user's language, with detail («Te han invitado a Torneo de
 Navidad», «Tu salida: sábado 9:10») and never a handicap, an email or a report. The payload
@@ -92,10 +91,11 @@ carries only an **internal route** to open, checked by the app against its own r
 
 ## Consequences
 
-- Two migrations, additive (`push_tokens`, `push_outbox`).
+- In two parts. **This one**: the tokens and the badge, with two additive migrations
+  (`push_tokens`, and GIN indexes on the match players, built concurrently). **Next**: the
+  outbox (`push_outbox`), the sender and the APNs/FCM adapters.
 - Manual steps: Push Notifications on the App ID and a new APNs key; a Firebase project for
   Android only; `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `FCM_SERVICE_ACCOUNT_JSON` in Render
   (the Apple team and bundle ids are already there); review both stores' privacy answers.
 - The web asks for permission from a card in Activity and a switch in the profile, never on
   opening (web ADR-018); the apps get a small native plugin (iOS 1.1, Android 1.2).
-- `GET /users/me/badge` can later feed the dashboard's «Requiere tu atención»; not here.

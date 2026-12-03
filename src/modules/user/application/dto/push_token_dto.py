@@ -21,6 +21,7 @@ class PushTokenBodyDTO(BaseModel):
     platform: Literal["IOS", "ANDROID"] = Field(..., description="IOS or ANDROID")
     token: str = Field(
         ...,
+        repr=False,
         min_length=1,
         max_length=MAX_LONGITUD_DEL_TOKEN,
         description="The APNs device token (iOS) or the FCM registration token (Android).",
@@ -41,6 +42,9 @@ class RegisterPushTokenRequestDTO(BaseModel):
     platform: str
     token: str = Field(..., repr=False)
     apns_environment: str | None = None
+    # Para el log de seguridad, si el token pasa de otra cuenta
+    ip_address: str | None = None
+    user_agent: str | None = None
 
 
 class DeletePushTokenRequestDTO(BaseModel):

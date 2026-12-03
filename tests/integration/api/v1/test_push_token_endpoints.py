@@ -185,6 +185,24 @@ async def test_put_with_non_json_body_returns_422(client: AsyncClient):
     assert r.status_code == 422, r.text
 
 
+async def test_put_with_deeply_nested_json_returns_422(client: AsyncClient):
+    """
+    4. Given: Ana con sesión
+    When: PUT con un JSON anidado 100.000 veces (revienta la pila del analizador)
+    Then: 422, nunca un 500
+    """
+    ana = await _persona(client, "push4n@example.com")
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.put(
+        RUTA,
+        content=("[" * 100_000 + "]" * 100_000).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert r.status_code == 422, r.text
+
+
 async def test_put_without_session_returns_401(client: AsyncClient):
     """
     5. Given: Sin sesión

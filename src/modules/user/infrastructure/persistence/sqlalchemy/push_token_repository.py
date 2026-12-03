@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,20 +33,34 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
 
     async def save_for_device(
         self, device_id: UserDeviceId, token: PushToken, now: datetime
-    ) -> None:
+    ) -> list[UserId]:
         tabla = push_tokens_table
         # Dos guardados del MISMO token a la vez (dos cuentas en el mismo teléfono, casi a
         # la vez) chocarían en el índice único con un 500. Un candado de la transacción por
-        # el token los pone en fila: el segundo espera, quita la fila del primero y deja
-        # la suya. Una colisión de `hashtext` solo hace esperar a uno ajeno, nunca falla
-        await self._session.execute(select(func.pg_advisory_xact_lock(func.hashtext(token.value))))
-        # Primero fuera de cualquier OTRO dispositivo que lo tuviera (único): el teléfono
-        # ha cambiado de cuenta, o la app se reinstaló con otra sesión
+        # el token los pone en fila: el segundo espera, quita la fila del primero y deja la
+        # suya. Con prefijo y en 64 bits, como los demás candados del repositorio: no
+        # comparte claves con los de los procesos periódicos. Y con tope de espera: mejor
+        # un error a los 5 s que una petición colgada
+        await self._session.execute(text("SET LOCAL lock_timeout = '5s'"))
         await self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:clave, 0))"),
+            {"clave": f"push-token:{token.value}"},
+        )
+        # Primero fuera de cualquier OTRO dispositivo que lo tuviera (único): el teléfono
+        # ha cambiado de cuenta, o la app se reinstaló con otra sesión. Devuelve de quién
+        # eran, para el log de seguridad
+        dispositivos = user_devices_table.c
+        quitados = await self._session.execute(
             delete(tabla)
-            .where(tabla.c.token == token.value, tabla.c.device_id != device_id)
+            .where(
+                tabla.c.token == token.value,
+                tabla.c.device_id != device_id,
+                tabla.c.device_id == dispositivos.id,
+            )
+            .returning(dispositivos.user_id)
             .execution_options(synchronize_session=False)
         )
+        de_quien = list(quitados.scalars().all())
         entorno = token.apns_environment.value if token.apns_environment else None
         alta = insert(tabla).values(
             device_id=device_id,
@@ -67,8 +81,10 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
                 },
             )
         )
+        return de_quien
 
     async def find_by_device(self, device_id: UserDeviceId) -> PushToken | None:
+        """El token del dispositivo (lo usará el envío de la parte 2 de ADR-063)."""
         tabla = push_tokens_table.c
         fila = (
             await self._session.execute(
@@ -95,14 +111,11 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
         )
         return filas_afectadas(resultado) or 0
 
-    async def delete_for_devices_without_session(self, last_used_before: datetime) -> int:
-        dispositivos = user_devices_table.c
-        sin_sesion = select(dispositivos.id).where(
-            or_(dispositivos.is_active.is_(False), dispositivos.last_used_at < last_used_before)
-        )
+    async def delete_for_revoked_devices(self) -> int:
+        revocados = select(user_devices_table.c.id).where(user_devices_table.c.is_active.is_(False))
         resultado = await self._session.execute(
             delete(push_tokens_table)
-            .where(push_tokens_table.c.device_id.in_(sin_sesion))
+            .where(push_tokens_table.c.device_id.in_(revocados))
             .execution_options(synchronize_session=False)
         )
         return filas_afectadas(resultado) or 0
