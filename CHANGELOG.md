@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.86.0] - 2026-12-03
+
+«Iniciar sesión con Apple» completo (ADR-060, ADR-061, ADR-062). **Sale junto con la web 2.100.0, la API primero**: desde esta versión vincular o desvincular Google o Apple pide confirmar también a las cuentas sin contraseña (el código por correo de la web). Las rutas de Apple responden 404 mientras falte su configuración en Render.
+
 Cuatro migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`, `b8e4f2a6c9d1`), aditivas: la release anterior no lee ni escribe lo nuevo.
 **Para las notas de la release:** volver a una versión anterior a esta cuando ya haya cuentas
 vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
