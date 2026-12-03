@@ -22,6 +22,10 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   falten `APNS_KEY_ID` y `APNS_PRIVATE_KEY`, o `FCM_SERVICE_ACCOUNT_JSON`, las dos rutas
   responden 404. El token nunca se escribe en un log ni vuelve en una respuesta (tampoco en
   un 422).
+- **El token se va con la sesión**: cerrar sesión, revocar un dispositivo (también por el
+  robo de su refresco), borrar la cuenta y la purga de dispositivos sin usar quitan el suyo;
+  cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la toma de una
+  cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma transacción.
 
 ## [2.86.0] - 2026-12-03
 

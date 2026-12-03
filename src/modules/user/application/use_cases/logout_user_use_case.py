@@ -155,6 +155,8 @@ class LogoutUserUseCase:
         # Bloqueado el dispositivo, sus tokens (el mismo orden que los refrescos, F-02) y
         # la hora del cierre
         revocados = await self._uow.refresh_tokens.revoke_all_for_device(id_del_dispositivo)
+        # Y su token de avisos: sin sesión, ese teléfono no recibe nada (ADR-063)
+        await self._uow.push_tokens.delete_for_device(id_del_dispositivo)
         dispositivo.cierra_las_sesiones(ahora_en_utc())
         await self._uow.user_devices.save(dispositivo)
         return revocados
@@ -180,4 +182,6 @@ class LogoutUserUseCase:
             await self._uow.refresh_tokens.save(actual)
             return 1
         await self._uow.user_devices.find_by_id_for_update(actual.device_id)
+        # Su token de avisos, con la sesión (ADR-063)
+        await self._uow.push_tokens.delete_for_device(actual.device_id)
         return await self._uow.refresh_tokens.revoke_all_for_device(actual.device_id)
