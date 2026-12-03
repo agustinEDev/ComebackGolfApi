@@ -11,6 +11,7 @@ competicion guarda su identificador, y la zona vive en `golf_course`.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
@@ -40,3 +41,13 @@ class ICompetitionTimezone(ABC):
         otro sitio. `None` cuando el campo no existe o no tiene zona.
         """
         raise NotImplementedError
+
+    async def for_courses(
+        self, golf_course_ids: Sequence[GolfCourseId]
+    ) -> dict[GolfCourseId, str | None]:
+        """
+        La zona de cada uno de esos campos (`None` si no se sabe). Por defecto, uno a
+        uno; el adaptador de verdad los lee de una vez, para que quien pregunta por
+        varios campos no haga una consulta por campo (ADR-063).
+        """
+        return {campo: await self.for_course(campo) for campo in golf_course_ids}

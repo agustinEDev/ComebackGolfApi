@@ -9,6 +9,7 @@ que aqui solo hay que ir a buscarla.
 """
 
 import logging
+from collections.abc import Sequence
 
 from sqlalchemy import inspect
 from sqlalchemy.exc import NoInspectionAvailable
@@ -126,3 +127,14 @@ class CompetitionTimezoneFromCourse(ICompetitionTimezone):
             logger.warning("Se pidio la zona de un campo que no existe: %s", golf_course_id.value)
             return None
         return campo.timezone
+
+    async def for_courses(
+        self, golf_course_ids: Sequence[GolfCourseId]
+    ) -> dict[GolfCourseId, str | None]:
+        """Las zonas de esos campos en una sola lectura (ADR-063); `None` si no existe."""
+        if not golf_course_ids:
+            return {}
+        zonas: dict[GolfCourseId, str | None] = dict.fromkeys(golf_course_ids)
+        for campo in await self._golf_courses.find_by_ids(list(golf_course_ids)):
+            zonas[campo.id] = campo.timezone
+        return zonas
