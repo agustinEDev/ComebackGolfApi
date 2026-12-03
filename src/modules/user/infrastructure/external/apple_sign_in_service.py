@@ -37,7 +37,6 @@ from src.config.configuracion_de_apple import (
 )
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     AppleSignInError,
-    AppleTokenYaInvalidoError,
     ClienteDeApple,
     IAppleSignInService,
 )
@@ -55,9 +54,6 @@ APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke"
 APPLE_KEYS_URL = "https://appleid.apple.com/auth/keys"
 
 HTTP_OK = 200
-HTTP_BAD_REQUEST = 400
-# Lo que responde Apple al revocar un token que ya no vale: ya está revocado
-ERRORES_DE_TOKEN_YA_INVALIDO = frozenset({"invalid_grant", "invalid_token"})
 TIEMPO_DE_ESPERA = 10.0  # segundos, para Apple
 VIGENCIA_DEL_SECRETO = 3600  # el client secret: una hora como mucho
 RENUEVA_EL_SECRETO_ANTES = 300  # se rehace si le quedan menos de 5 minutos
@@ -356,9 +352,6 @@ class AppleSignInService(IAppleSignInService):
         except httpx.HTTPError as error:
             logger.warning("Apple %s network error: %s", que, type(error).__name__)
             raise AppleSignInError(f"Apple {que} failed") from None
-        if que == "revoke" and _token_ya_invalido(respuesta):
-            logger.info("Apple revoke: already revoked (client=%s)", cliente.value)
-            raise AppleTokenYaInvalidoError("Apple token already invalid")
         if respuesta.status_code != HTTP_OK:
             # Con el cliente y from_app: una vuelta sin dar de alta en Apple falla solo ahí
             logger.warning(
@@ -370,15 +363,3 @@ class AppleSignInService(IAppleSignInService):
             )
             raise AppleSignInError(f"Apple {que} failed")
         return respuesta
-
-
-def _token_ya_invalido(respuesta: httpx.Response) -> bool:
-    """Un 400 con `invalid_grant` o `invalid_token`: el token ya no vale. Otro 400
-    (`invalid_client`, por ejemplo) es un fallo nuestro y se reintenta."""
-    if respuesta.status_code != HTTP_BAD_REQUEST:
-        return False
-    try:
-        cuerpo = respuesta.json()
-    except ValueError:
-        return False
-    return isinstance(cuerpo, dict) and cuerpo.get("error") in ERRORES_DE_TOKEN_YA_INVALIDO

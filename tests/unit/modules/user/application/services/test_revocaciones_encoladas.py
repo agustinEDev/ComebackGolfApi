@@ -156,3 +156,19 @@ async def test_anonymize_retained_account_enqueues_nothing():
             )
 
     assert await _cola(uow) == []
+
+
+async def test_enqueued_revocation_keeps_the_apple_sub_of_the_link():
+    """
+    Given: Una cuenta con un Apple (con token) que se cierra
+    When: Se encola su revocación
+    Then: La fila lleva el sub de ese Apple: si se vuelve a vincular, no se revoca
+    """
+    uow = InMemoryUnitOfWork()
+    cuenta = await _cuenta(uow, con_google=False)
+
+    async with uow:
+        await cierra_lo_que_no_se_probo(uow, cuenta.id)
+        (fila,) = await uow.apple_revocations.find_pendientes(10)
+
+    assert fila.subject == "a-1"

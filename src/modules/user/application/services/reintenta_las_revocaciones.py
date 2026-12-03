@@ -4,12 +4,14 @@ una transacción ni con una fila bloqueada.
 
 Una vuelta tiene tres pasos:
 1. `reclama`: en una transacción corta, toma las que toca (sin agotar y pasada su espera,
-   `SKIP LOCKED`) y las marca como suyas durante un plazo (5 minutos). Al confirmarla,
+   `SKIP LOCKED`) y las marca como suyas durante un plazo (10 minutos). Al confirmarla,
    ninguna otra vuelta las toma mientras tanto; si esta se cae, vuelven a tocar al acabar
    el plazo.
 2. `procesa`: llama a Apple con cada una, sin transacción abierta, y apunta el resultado
-   en una transacción corta por fila: revocada (o el token ya no valía) → sale de la
+   en una transacción corta por fila: revocada (Apple da 200 también si ya no valía) → sale de la
    cola; si no → un intento más, sumado en la base de datos, y la siguiente espera.
+Antes de llamar a Apple, si el `sub` de la fila se ha vuelto a vincular a alguna cuenta,
+se quita sin revocar: revocar cortaría la autorización del vínculo nuevo.
 3. Las que llegan al máximo de intentos se dejan de intentar: ERROR en el log (llega a
    Sentry) con su id; nunca el token ni el client id. Solo si el fallo quedó guardado.
 
@@ -24,12 +26,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
-    AppleTokenYaInvalidoError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
     ICifradoDeSecretos,
+)
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    vuelto_a_vincular,
 )
 from src.modules.user.domain.entities.revocacion_pendiente import (
     MAXIMO_DE_INTENTOS,
@@ -42,9 +46,10 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
-TANDA = 25
-# Lo que una vuelta se queda con las que reclama: de sobra para 25 llamadas a Apple
-PLAZO_DE_LA_RECLAMACION = timedelta(minutes=5)
+TANDA = 10
+# Lo que una vuelta se queda con las que reclama: de sobra para 10 llamadas a Apple de
+# 10 s como mucho cada fase (conectar, responder), con su transacción corta cada una
+PLAZO_DE_LA_RECLAMACION = timedelta(minutes=10)
 # Las agotadas se borran pasado este tiempo desde su último intento
 CONSERVA_LAS_AGOTADAS = timedelta(days=30)
 
@@ -55,6 +60,8 @@ class ResumenDeLaVuelta:
 
     revocadas: int = 0
     fallidas: int = 0
+    # Quitadas sin revocar: su Apple se ha vuelto a vincular
+    omitidas: int = 0
     agotadas: list[uuid.UUID] = field(default_factory=list)
 
 
@@ -92,6 +99,15 @@ class ReintentaLasRevocaciones:
         """Apple, sin transacción; cada resultado, en la suya."""
         resumen = ResumenDeLaVuelta()
         for revocacion in revocaciones:
+            vinculado = await vuelto_a_vincular(self._uow, revocacion)
+            if vinculado is None:
+                # No se sabe: se deja; al acabar el plazo vuelve a tocar
+                continue
+            if vinculado:
+                # Vuelto a vincular: revocarlo cortaría el vínculo nuevo. Se quita sin más
+                if await self._quita(revocacion):
+                    resumen.omitidas += 1
+                continue
             if await self._intenta(revocacion):
                 if await self._quita(revocacion):
                     resumen.revocadas += 1
@@ -120,14 +136,12 @@ class ReintentaLasRevocaciones:
             return await self._uow.apple_revocations.cuenta_agotadas()
 
     async def _intenta(self, revocacion: RevocacionPendiente) -> bool:
-        """Si salió (revocado, o el token ya no valía). Nunca lanza."""
+        """Si Apple la revocó (un 200). Nunca lanza."""
         try:
             token = self._cifrado.descifra(
                 revocacion.token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
             )
             await self._apple.revoca(token, revocacion.client_id)
-        except AppleTokenYaInvalidoError:
-            return True
         except Exception as error:
             logger.warning("Apple revocation retry failed: %s", type(error).__name__)
             return False

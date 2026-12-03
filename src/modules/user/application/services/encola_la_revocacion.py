@@ -27,7 +27,9 @@ async def encola_la_revocacion(
     """
     encoladas = []
     for token_cifrado, client_id in vinculo.tokens_guardados():
-        revocacion = RevocacionPendiente.encola(token_cifrado, client_id)
+        revocacion = RevocacionPendiente.encola(
+            token_cifrado, client_id, subject=vinculo.provider_user_id
+        )
         await uow.apple_revocations.save(revocacion)
         encoladas.append(revocacion)
     return encoladas

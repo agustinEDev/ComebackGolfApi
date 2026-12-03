@@ -42,6 +42,19 @@ class _AppleQueMiraElCommit(AppleFalso):
         await super().revoca(refresh_token, client_id)
 
 
+class _BorraLosVinculos:
+    """El borrador de datos personales que quita sus vínculos, como el de verdad."""
+
+    def __init__(self, uow):
+        self._uow = uow
+
+    async def borra_los_de(self, user_id):
+        vinculos = await self._uow.oauth_accounts.find_by_user_id(user_id)
+        for vinculo in vinculos:
+            await self._uow.oauth_accounts.delete(vinculo)
+        return {"user_oauth_accounts": len(vinculos)}
+
+
 class _NadaLaRetiene:
     async def lo_que_la_retiene(self, user_id):
         return []
@@ -71,7 +84,7 @@ def _borrado(uow, apple, *, propia=None, purga=None) -> AdminDeleteUserUseCase:
     # La propia de la revocación, por defecto sobre el mismo almacén: la misma base de datos
     return AdminDeleteUserUseCase(
         uow,
-        AnonimizaLaCuenta(_NadaLaRetiene(), []),
+        AnonimizaLaCuenta(_NadaLaRetiene(), [_BorraLosVinculos(uow)]),
         security_audit=MagicMock(),
         quick_match_purge=purga or AsyncMock(),
         revocaciones=IntentaLasRevocaciones(propia or uow, apple, cifrado()),
@@ -216,7 +229,7 @@ async def test_own_delete_when_revocation_db_fails_still_deletes_and_emails():
     apple = AppleFalso(falla_la_revocacion=True)
     caso = DeleteOwnAccountUseCase(
         uow,
-        AnonimizaLaCuenta(_NadaLaRetiene(), []),
+        AnonimizaLaCuenta(_NadaLaRetiene(), [_BorraLosVinculos(uow)]),
         email_service=correo,
         buzon=buzon,
         security_audit=MagicMock(),

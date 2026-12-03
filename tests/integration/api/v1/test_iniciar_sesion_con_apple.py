@@ -249,6 +249,68 @@ async def test_unlink_when_apple_fails_keeps_the_revocation_queued(
     assert await _cola() == 1
 
 
+async def test_unlink_with_apple_down_then_relink_the_retry_does_not_revoke(
+    client: AsyncClient, apple: AppleFalso
+):
+    """
+    Given: Un Apple desvinculado con Apple caído (la revocación en la cola) y vuelto a
+           vincular después
+    When: Pasa el reintento, con Apple ya funcionando
+    Then: No lo revoca (cortaría el vínculo nuevo): la fila sale de la cola sin llamar
+    """
+    import contextlib
+    from datetime import timedelta
+
+    from src.config.dependencies import get_db_session
+    from src.modules.user.application.services.reintenta_las_revocaciones import (
+        ReintentaLasRevocaciones,
+    )
+    from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
+        SQLAlchemyUnitOfWork,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+    from tests.unit.modules.user.apple_de_prueba import cifrado as cifrado_de_prueba
+
+    email = "ana@example.com"
+    datos = await create_authenticated_user(client, email, CLAVE, "Ana", "Lopez")
+    await sql_en_la_bd_de_test("update users set email_verified = true where email = :e", e=email)
+    set_auth_cookies(client, datos["cookies"])
+    csrf = {"X-CSRF-Token": client.cookies.get("csrf_token", "")}
+
+    async def _vincula(letra: str) -> None:
+        await client.post("/api/v1/auth/reauthenticate", json={"password": CLAVE}, headers=csrf)
+        consulta = await _vuelta(client, state="link:" + letra * 32)
+        r = await client.post(
+            "/api/v1/auth/apple/link",
+            json={"ticket": consulta["ticket"][0], "nonce": NONCE},
+            headers=csrf,
+        )
+        assert r.status_code == 200, r.text
+
+    await _vincula("1")
+    apple.falla_la_revocacion = True
+    await client.post("/api/v1/auth/reauthenticate", json={"password": CLAVE}, headers=csrf)
+    assert (await client.delete("/api/v1/auth/apple/unlink", headers=csrf)).status_code == 200
+    assert await _cola() == 1
+    await _vincula("2")
+    apple.falla_la_revocacion = False
+
+    override = app.dependency_overrides[get_db_session]
+    async with contextlib.aclosing(override()) as sesiones:
+        async for sesion in sesiones:
+            resumen = await ReintentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(sesion),
+                apple,
+                cifrado_de_prueba(),
+                reloj=lambda: ahora_utc_sin_zona() + timedelta(hours=1),
+            ).vuelta()
+            break
+
+    assert resumen.omitidas == 1
+    assert apple.revocados == []
+    assert await _cola() == 0
+
+
 async def test_passwordless_google_account_unlinks_apple_without_the_mark(
     client: AsyncClient, apple: AppleFalso
 ):

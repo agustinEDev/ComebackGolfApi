@@ -259,10 +259,12 @@ account, a password reset and the claim of an unverified account do the same. If
 fails, they stay queued and a background job retries them every minute with growing waits
 (1 min, 5 min, 30 min, 2 h, then every 12 h; it gives up after 20 attempts, about a week,
 with an error in Sentry, and purges those rows 30 days later). The job never calls Apple
-inside a transaction, and only picks up a new row 2 minutes after it was queued. Apple answering that the token is already invalid
-counts as revoked. A sign-in or link rejected after Apple exchanged the code also queues and
-revokes that fresh token, unless that Apple ID is already linked to an account (revoking it
-could cut the authorization that link uses). None of this ever changes the response.
+inside a transaction, and only picks up a new row 2 minutes after it was queued. Apple
+answers 200 for a token that is already invalid (RFC 7009), so any other answer is retried.
+A queued token whose Apple ID has been linked again is dropped without revoking it. A
+sign-in or link rejected after Apple exchanged the code also queues and revokes that fresh
+token, unless that Apple ID is already linked to an account (revoking it could cut the
+authorization that link uses). None of this ever changes the response.
 
 **Reauthentication mark for the front.** `POST /auth/reauthenticate` leaves a mark valid for
 5 minutes and one action: confirm the password right before linking or unlinking (the Apple

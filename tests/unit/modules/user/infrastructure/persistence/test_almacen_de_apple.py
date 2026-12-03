@@ -68,6 +68,8 @@ def test_mappers_with_apple_know_the_revocation_queue_without_users_fk():
         "created_at",
         # El reintento con esperas (PR 7a, migración f6c2a8d4b1e3)
         "next_attempt_at",
+        # El sub de Apple del token (migración a7d3e9f1c5b2)
+        "provider_user_id",
     }
     assert not tabla.foreign_keys
     assert tabla.c.last_error_at.nullable is True

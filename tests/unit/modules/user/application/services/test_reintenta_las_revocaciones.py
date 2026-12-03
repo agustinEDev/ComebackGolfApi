@@ -4,7 +4,8 @@ El reintento de la cola de revocaciones de Apple (ADR-060, PR 7a).
   Caso                                       | Resultado
   -------------------------------------------|------------------------------------------
   nueva (sin intentos)                       | Apple la revoca; sale de la cola
-  Apple: el token ya no vale (invalid_grant) | sale de la cola (ya revocado)
+  Apple responde 400 (invalid_grant...)      | un fallo más: se reintenta (RFC 7009: el
+                                             |   token ya inválido da 200)
   Apple falla                                | se queda: un intento más y su espera
   aún en su espera                           | ni se intenta
   agotada (MAXIMO_DE_INTENTOS)               | ni se intenta, se queda
@@ -18,9 +19,6 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from src.modules.user.application.ports.apple_sign_in_service_interface import (
-    AppleTokenYaInvalidoError,
-)
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
     CONTEXTO_SELLO_DE_VUELTA,
@@ -40,11 +38,6 @@ from tests.unit.modules.user.apple_de_prueba import SERVICES_ID, AppleFalso, cif
 pytestmark = pytest.mark.asyncio
 
 AHORA = datetime(2026, 12, 3, 12)
-
-
-class _AppleYaRevocado(AppleFalso):
-    async def revoca(self, refresh_token, client_id):
-        raise AppleTokenYaInvalidoError("invalid_grant")
 
 
 async def _encola(uow, *, fallos=0, ultimo=None, token="rt", contexto=None, creada=None):
@@ -85,21 +78,6 @@ async def test_retry_new_revocation_is_revoked_and_dequeued():
 
     assert apple.revocados == [("rt", SERVICES_ID)]
     assert (resumen.revocadas, resumen.fallidas) == (1, 0)
-    assert await _cola(uow) == []
-
-
-async def test_retry_token_already_invalid_is_dequeued():
-    """
-    Given: Apple dice que el token ya no vale (invalid_grant)
-    When: Se reintenta
-    Then: Sale de la cola, como revocado
-    """
-    uow = InMemoryUnitOfWork()
-    await _encola(uow)
-
-    resumen = await _vuelta(uow, _AppleYaRevocado())
-
-    assert resumen.revocadas == 1
     assert await _cola(uow) == []
 
 
@@ -211,7 +189,7 @@ async def test_reclama_leases_rows_so_another_round_does_not_take_them():
     """
     Given: Una revocación que toca
     When: Una vuelta la reclama y otra mira a la vez
-    Then: La primera la tiene hasta dentro de 5 minutos; la segunda no ve ninguna
+    Then: La primera la tiene hasta dentro de 10 minutos; la segunda no ve ninguna
     """
     uow = InMemoryUnitOfWork()
     await _encola(uow)
@@ -219,7 +197,7 @@ async def test_reclama_leases_rows_so_another_round_does_not_take_them():
 
     (reclamada,) = await servicio.reclama()
 
-    assert reclamada.next_attempt_at == AHORA + timedelta(minutes=5)
+    assert reclamada.next_attempt_at == AHORA + timedelta(minutes=10)
     assert await servicio.reclama() == []
 
 
@@ -276,3 +254,109 @@ async def test_purga_removes_only_rows_given_up_more_than_30_days_ago():
     assert {r.id for r in await _cola(uow)} == {reciente.id, viva.id}
     assert vieja.id not in {r.id for r in await _cola(uow)}
     assert await servicio.cuenta_las_agotadas() == 1
+
+
+# Vuelto a vincular (code-review de PR 7a):
+#   sub de la fila           | resultado
+#   vinculado otra vez       | sale de la cola sin llamar a Apple (omitida)
+#   sin vincular             | se revoca
+#   sin sub (filas de antes) | se revoca
+#   no se puede mirar        | ni se intenta ni se apunta nada: vuelve al acabar el plazo
+
+
+async def _vincula(uow, sub):
+    from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+    from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    async with uow:
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(UserId.generate(), OAuthProvider.APPLE, sub, "x@x.com")
+        )
+
+
+async def _encola_con_sub(uow, sub, token="rt"):
+    revocacion = RevocacionPendiente.encola(
+        cifrado().cifra(token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE),
+        SERVICES_ID,
+        subject=sub,
+        ahora=AHORA - timedelta(hours=1),
+    )
+    async with uow:
+        await uow.apple_revocations.save(revocacion)
+    return revocacion
+
+
+async def test_retry_of_a_relinked_apple_dequeues_without_revoking():
+    """
+    Given: Una revocación de un Apple que se ha vuelto a vincular a una cuenta
+    When: El reintento la procesa
+    Then: Sale de la cola sin llamar a Apple (cortaría el vínculo nuevo)
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    await _encola_con_sub(uow, "apple-sub-1")
+    await _vincula(uow, "apple-sub-1")
+
+    resumen = await _vuelta(uow, apple)
+
+    assert apple.revocados == []
+    assert (resumen.omitidas, resumen.revocadas) == (1, 0)
+    assert await _cola(uow) == []
+
+
+@pytest.mark.parametrize("sub", ["otro-sub", None], ids=["sin vincular", "fila de antes"])
+async def test_retry_of_an_unlinked_or_old_row_revokes(sub):
+    """
+    Given: Una revocación de un Apple sin vincular, o una de antes sin sub
+    When: El reintento la procesa
+    Then: Se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    await _encola_con_sub(uow, sub)
+    await _vincula(uow, "apple-sub-1")
+
+    await _vuelta(uow, apple)
+
+    assert apple.revocados == [("rt", SERVICES_ID)]
+
+
+async def test_retry_when_the_relink_lookup_fails_leaves_the_row_untouched():
+    """
+    Given: La consulta de vínculos que falla
+    When: El reintento procesa
+    Then: Ni Apple ni fallo apuntado: la fila sigue igual (vuelve al acabar el plazo)
+    """
+    from unittest.mock import AsyncMock
+
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    revocacion = await _encola_con_sub(uow, "apple-sub-1")
+    uow.oauth_accounts.find_by_provider_and_provider_user_id = AsyncMock(
+        side_effect=RuntimeError("db")
+    )
+
+    resumen = await ReintentaLasRevocaciones(uow, apple, cifrado(), reloj=lambda: AHORA).procesa(
+        [revocacion]
+    )
+
+    assert apple.revocados == [] and resumen.fallidas == 0
+    (fila,) = await _cola(uow)
+    assert fila.attempts == 0
+
+
+def test_the_lease_outlasts_a_whole_batch_of_slow_calls():
+    """
+    Given: La tanda y el tiempo máximo de una llamada a Apple (10 s por fase, dos fases)
+    When: Se comparan con el plazo de la reclamación
+    Then: Toda la tanda cabe de sobra: el plazo no caduca a mitad de tanda
+    """
+    from src.modules.user.application.services.reintenta_las_revocaciones import (
+        PLAZO_DE_LA_RECLAMACION,
+        TANDA,
+    )
+    from src.modules.user.infrastructure.external.apple_sign_in_service import (
+        TIEMPO_DE_ESPERA,
+    )
+
+    assert TANDA == 10
+    assert timedelta(minutes=10) == PLAZO_DE_LA_RECLAMACION
+    assert PLAZO_DE_LA_RECLAMACION.total_seconds() > TANDA * 2 * TIEMPO_DE_ESPERA * 2

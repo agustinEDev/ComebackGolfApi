@@ -35,12 +35,14 @@ def test_migration_hangs_from_the_apple_head_and_is_the_only_head():
     """
     Given: Las migraciones
     When: Se mira esta
-    Then: Va tras e3a9c7b5d1f2 y es el único head
+    Then: Va tras e3a9c7b5d1f2, y la cadena tiene un solo head que pasa por ella
     """
     scripts = ScriptDirectory.from_config(Config(str(RAIZ / "alembic.ini")))
 
     assert scripts.get_revision(REVISION).down_revision == "e3a9c7b5d1f2"
-    assert scripts.get_heads() == [REVISION]
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    assert REVISION in {r.revision for r in scripts.iterate_revisions(heads[0], "base")}
 
 
 def test_migration_upgrade_adds_only_nullable_columns_without_default(monkeypatch):

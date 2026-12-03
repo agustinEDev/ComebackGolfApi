@@ -18,7 +18,6 @@ import logging
 from collections.abc import Iterable
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
-    AppleTokenYaInvalidoError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
@@ -30,9 +29,31 @@ from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPend
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
+
+
+async def vuelto_a_vincular(
+    uow: UserUnitOfWorkInterface, revocacion: RevocacionPendiente
+) -> bool | None:
+    """
+    Si el `sub` de la revocación vuelve a estar vinculado a alguna cuenta (entonces no se
+    revoca: cortaría la autorización del vínculo nuevo). False sin `sub` (filas de antes);
+    None si no se pudo mirar.
+    """
+    if not revocacion.subject:
+        return False
+    try:
+        async with uow:
+            vinculo = await uow.oauth_accounts.find_by_provider_and_provider_user_id(
+                OAuthProvider.APPLE, revocacion.subject
+            )
+    except Exception as error:
+        logger.warning("Apple relink lookup failed: %s", type(error).__name__)
+        return None
+    return vinculo is not None
 
 
 class IntentaLasRevocaciones:
@@ -93,6 +114,7 @@ class IntentaLasRevocaciones:
             revocacion = RevocacionPendiente.encola(
                 cifrado.cifra(identidad.refresh_token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE),
                 identidad.client_id,
+                subject=identidad.subject,
             )
             async with self._uow:
                 await self._uow.apple_revocations.save(revocacion)
@@ -132,14 +154,18 @@ class IntentaLasRevocaciones:
         apple: IAppleSignInService,
         cifrado: ICifradoDeSecretos,
     ) -> bool:
+        vinculado = await vuelto_a_vincular(self._uow, revocacion)
+        if vinculado is None:
+            # No se sabe: se deja en la cola, sin revocar ni apuntar nada
+            return False
+        if vinculado:
+            # Ese Apple se ha vuelto a vincular: revocar cortaría el vínculo nuevo
+            return await self._quita_sin_revocar(revocacion)
         try:
             token = cifrado.descifra(
                 revocacion.token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
             )
             await apple.revoca(token, revocacion.client_id)
-        except AppleTokenYaInvalidoError:
-            # Ya no vale: para la cola, revocado
-            pass
         except Exception as error:
             logger.warning("Apple revocation failed, left queued: %s", type(error).__name__)
             await self._apunta_el_fallo(revocacion)
@@ -150,6 +176,15 @@ class IntentaLasRevocaciones:
         except Exception as error:
             # Revocado en Apple: el reintento lo volverá a revocar, que no hace daño
             logger.warning("Apple revocation done but not dequeued: %s", type(error).__name__)
+            return False
+        return True
+
+    async def _quita_sin_revocar(self, revocacion: RevocacionPendiente) -> bool:
+        try:
+            async with self._uow:
+                await self._uow.apple_revocations.delete(revocacion)
+        except Exception as error:
+            logger.warning("Apple revocation not dequeued: %s", type(error).__name__)
             return False
         return True
 

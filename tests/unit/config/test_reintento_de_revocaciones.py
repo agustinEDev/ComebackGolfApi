@@ -214,7 +214,7 @@ async def test_apple_is_called_after_releasing_the_lock(monkeypatch):
     """
     Given: Una vuelta con Apple encendido
     When: Se hace
-    Then: Reclama y purga con el candado; procesa (llama a Apple) ya sin él (revisor M3)
+    Then: Purga y luego reclama con el candado; procesa (llama a Apple) ya sin él (M3)
     """
     registro: list = []
     monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
@@ -222,7 +222,7 @@ async def test_apple_is_called_after_releasing_the_lock(monkeypatch):
 
     resumen = await ReintentoDeRevocaciones(_FabricaDeSesiones(), _encendido).vuelta()
 
-    assert registro == [("reclama", True), ("purga", True), ("procesa", False)]
+    assert registro == [("purga", True), ("reclama", True), ("procesa", False)]
     assert resumen.revocadas == 1
 
 
@@ -269,3 +269,69 @@ def test_the_sentry_warning_carries_only_the_count(monkeypatch):
     modulo.avisa_a_sentry(3)
 
     assert llamadas == [("Apple revocations given up and still queued: 3", "warning")]
+
+
+class _ServicioQueFalla(_Servicio):
+    """Purga y cuenta fallan; reclama y procesa, bien."""
+
+    async def purga_las_agotadas(self):
+        self.registro.append(("purga", estado["con_candado"]))
+        raise RuntimeError("purge failed")
+
+    async def cuenta_las_agotadas(self):
+        self.registro.append(("cuenta", estado["con_candado"]))
+        raise RuntimeError("count failed")
+
+
+@pytest.mark.asyncio
+async def test_purge_and_count_failing_never_stop_the_batch(monkeypatch):
+    """
+    Given: La purga y la cuenta de agotadas que fallan
+    When: Una vuelta
+    Then: Van antes de reclamar; la tanda se reclama y se procesa igual
+    """
+    registro: list = []
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(
+        modulo, "ReintentaLasRevocaciones", lambda *a, **k: _ServicioQueFalla(registro)
+    )
+
+    resumen = await ReintentoDeRevocaciones(_FabricaDeSesiones(), _encendido).vuelta()
+
+    assert [paso for paso, _ in registro] == ["purga", "cuenta", "reclama", "procesa"]
+    assert resumen.revocadas == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_count_is_retried_the_same_day(monkeypatch):
+    """
+    Given: La cuenta de agotadas falla en la primera vuelta del día y va bien en la segunda
+    When: Dos vueltas el mismo día
+    Then: El aviso sale en la segunda (el día no se dio por avisado sin contar)
+    """
+    from datetime import datetime
+
+    avisos: list[int] = []
+    llamadas = {"n": 0}
+
+    class _Cuenta(_Servicio):
+        async def cuenta_las_agotadas(self):
+            llamadas["n"] += 1
+            if llamadas["n"] == 1:
+                raise RuntimeError("count failed")
+            return 2
+
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Cuenta([]))
+    tarea = ReintentoDeRevocaciones(
+        _FabricaDeSesiones(),
+        _encendido,
+        avisa=avisos.append,
+        reloj=lambda: datetime(2026, 12, 3, 10),
+    )
+
+    await tarea.vuelta()
+    await tarea.vuelta()
+    await tarea.vuelta()
+
+    assert avisos == [2]

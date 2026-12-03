@@ -48,6 +48,8 @@ class RevocacionPendiente:
         last_error_at: Cuándo falló el último, o None si aún no se reintentó
         created_at: Cuándo se encoló
         next_attempt_at: Cuándo toca el siguiente intento; None: ya
+        subject: El `sub` de Apple del token: si se vuelve a vincular, ya no se revoca
+            (None en las filas de antes, que se revocan sin mirar)
     """
 
     def __init__(
@@ -59,6 +61,7 @@ class RevocacionPendiente:
         last_error_at: datetime | None = None,
         created_at: datetime | None = None,
         next_attempt_at: datetime | None = None,
+        subject: str | None = None,
     ):
         self._id = id
         self._token_cifrado = token_cifrado
@@ -67,10 +70,16 @@ class RevocacionPendiente:
         self._last_error_at = last_error_at
         self._created_at = created_at or ahora_utc_sin_zona()
         self._next_attempt_at = next_attempt_at
+        self._subject = subject
 
     @classmethod
     def encola(
-        cls, token_cifrado: str, client_id: str, *, ahora: datetime | None = None
+        cls,
+        token_cifrado: str,
+        client_id: str,
+        *,
+        subject: str | None = None,
+        ahora: datetime | None = None,
     ) -> "RevocacionPendiente":
         """
         Una revocación nueva, sin intentos. El reintento no la toma hasta pasado
@@ -88,6 +97,7 @@ class RevocacionPendiente:
             client_id=client_id,
             created_at=creada,
             next_attempt_at=creada + ESPERA_DEL_INTENTO_INMEDIATO,
+            subject=subject,
         )
 
     @property
@@ -113,6 +123,10 @@ class RevocacionPendiente:
     @property
     def created_at(self) -> datetime:
         return self._created_at
+
+    @property
+    def subject(self) -> str | None:
+        return self._subject
 
     @property
     def next_attempt_at(self) -> datetime | None:

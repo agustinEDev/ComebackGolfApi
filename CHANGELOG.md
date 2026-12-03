@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Dos migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`), aditivas: la release anterior no lee ni escribe lo nuevo.
+Tres migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`), aditivas: la release anterior no lee ni escribe lo nuevo.
 **Para las notas de la release:** volver a una versión anterior a esta cuando ya haya cuentas
 vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 `provider = 'apple'`); y en el log de seguridad la clave `google_unlinked` pasa a ser
@@ -45,8 +45,8 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   30 min, 2 h y luego cada 12 h) y deja de intentarlo a los 20 intentos, con un error en
   Sentry; las borra 30 días después y avisa a Sentry una vez al día de cuántas hay. No llama
   a Apple dentro de una transacción: reclama las filas, confirma y apunta cada resultado
-  aparte. Arranca solo con Apple configurado. Si Apple dice que el token ya no vale, cuenta
-  como revocado.
+  aparte. Arranca solo con Apple configurado. Un token cuyo Apple se ha vuelto a vincular
+  se quita de la cola sin revocarlo (cortaría el vínculo nuevo).
 - **Un token de Apple por cliente**: entrar desde la web y desde la app de iOS ya no pisa el
   token del otro; al desvincular, borrar la cuenta, restablecer la contraseña o tomar una
   cuenta sin verificar se revocan todos. Restablecer y la toma también los intentan revocar

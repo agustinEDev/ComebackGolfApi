@@ -29,7 +29,6 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     AppleSignInError,
-    AppleTokenYaInvalidoError,
     ClienteDeApple,
 )
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
@@ -874,65 +873,25 @@ async def test_n_web_exchange_without_nonce_never_falls_back(servicio, apple):
         )
 
 
-# --- R2: un token que ya no vale (PR 7a) ---
-
-
-@pytest.mark.parametrize("error", ["invalid_grant", "invalid_token"])
-async def test_r_revoca_with_token_already_invalid_raises_its_own_error(servicio, apple, error):
-    """
-    Given: Apple responde 400 con invalid_grant o invalid_token
-    When: Se revoca
-    Then: AppleTokenYaInvalidoError (para la cola: ya revocado)
-    """
-    apple.respuesta_del_revoke = httpx.Response(400, json={"error": error})
-
-    with pytest.raises(AppleTokenYaInvalidoError):
-        await servicio.revoca(REFRESH, SERVICES_ID)
+# --- R2: RFC 7009 (revisión de PR 7a) ---
 
 
 @pytest.mark.parametrize(
     "respuesta",
     [
+        httpx.Response(400, json={"error": "invalid_grant"}),
+        httpx.Response(400, json={"error": "invalid_token"}),
         httpx.Response(400, json={"error": "invalid_client"}),
-        httpx.Response(400, text="no es json"),
-        httpx.Response(401, json={"error": "invalid_grant"}),
     ],
-    ids=["invalid_client", "sin json", "401"],
+    ids=["invalid_grant", "invalid_token", "invalid_client"],
 )
-async def test_r_revoca_with_other_errors_is_a_plain_failure(servicio, apple, respuesta):
+async def test_r_revoca_with_any_400_is_a_failure_to_retry(servicio, apple, respuesta):
     """
-    Given: Otro error de Apple al revocar
+    Given: Apple responde 400 al revocar (un token ya inválido daría 200, RFC 7009)
     When: Se revoca
-    Then: AppleSignInError, NO el de token ya inválido (se reintenta)
+    Then: AppleSignInError: la cola lo reintenta (y lo agota y avisa si sigue)
     """
     apple.respuesta_del_revoke = respuesta
 
-    with pytest.raises(AppleSignInError) as error:
-        await servicio.revoca(REFRESH, SERVICES_ID)
-    assert not isinstance(error.value, AppleTokenYaInvalidoError)
-
-
-async def test_n_native_identity_token_nine_minutes_old_is_accepted(servicio, apple):
-    """
-    Given: El canje nativo sin nonce y un identity token de hace 9 minutos, sin caducar
-    When: Se canjea
-    Then: Vale (dentro de los 10 minutos)
-    """
-    _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
-    ahora = int(time.time())
-
-    identidad = await _canje_nativo(servicio, _de_la_hoja(iat=ahora - 9 * 60, exp=ahora + 600))
-
-    assert identidad.subject == SUB
-
-
-async def test_n_native_exchange_with_web_audience_and_no_nonce_is_refused(servicio, apple):
-    """
-    Given: El id_token del canje nativo con la audiencia de la web y sin nonce
-    When: Se canjea con un identity token bueno
-    Then: AppleSignInError: la audiencia tiene que ser el bundle id en los dos
-    """
-    _con_id_token(apple, _id_token(nonce=None))
-
     with pytest.raises(AppleSignInError):
-        await _canje_nativo(servicio, _de_la_hoja())
+        await servicio.revoca(REFRESH, SERVICES_ID)

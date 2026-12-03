@@ -30,41 +30,41 @@ always answers 303 (no-store, no-referrer) to the front of that site, with the t
 nonce to `/apple` or `/apple/link`; the iOS sheet posts its code to `/apple/native` or
 `/apple/native/link` (bundle id as client). Unlink is `DELETE /apple/unlink`. With a
 password, link and unlink spend the 5-minute mark of `/auth/reauthenticate` (path
-`/api/v1/auth`; any valid one among duplicate cookies, still `aud` `google-link` so marks
-issued during a deploy keep working); unlink needs another way in. Without Apple configured, a
-well-formed request gets 404 (a malformed body may get 422 first). The name only counts at
+`/api/v1/auth`; any valid one among duplicate cookies; `aud` still `google-link`); unlink
+needs another way in. Apple off: 404 for a well-formed request (malformed may get 422). The name only counts at
 sign-up and only if valid; without one the answer says `name_missing`. The return is a
 public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
 
 **Exchange and checks** (`AppleSignInService`):
 
-- Client secret: a JWT ES256 signed with the `.p8` key (`kid` = key id, `iss` = team id,
-  `aud` = `https://appleid.apple.com`, `sub` = client id), valid one hour at most and
-  reused until 5 minutes before it expires.
+- Client secret: JWT ES256 with the `.p8` key (`kid` key id, `iss` team id, `aud` Apple,
+  `sub` client id), one hour at most, reused until 5 minutes before it expires.
 - `id_token`: Apple's JWKS, cached 24 hours, refetched once for an unknown `kid` (PyJWT,
   30 s apart); **RS256 only**; issuer Apple; audience the client id of the exchange
   (Services ID or bundle id); `exp`/`iat` with 60 s leeway; `nonce` == SHA-256 hex of the
   raw nonce the front kept (constant-time compare). On iOS, if the exchange's `id_token`
   has no nonce, the sheet's `identity_token` must carry it: same checks (`aud` the bundle id
   on both), same `sub` (a stolen code with one's own token fails) and `iat` ≤ 10 min old.
-  `email_verified` and
-  `is_private_email` count only as `true` or `"true"`. The email is optional: an existing
-  link signs in by `sub`; without a link, no email → `APPLE_EMAIL_MISSING`.
+  `email_verified`/`is_private_email` count only as `true` or `"true"`. The email is
+  optional: a link signs in by `sub`; without one, no email → `APPLE_EMAIL_MISSING`.
 - No body, code, ticket, state, token, email, name or `sub` goes to the log or to errors.
 
 **What is stored.** `user_oauth_accounts` gains `refresh_token_cifrado`, `client_id`,
 `is_private_email`, `otro_refresh_token_cifrado` and `otro_client_id`: the latest token of
 EACH client (web and iOS), encrypted; nothing is revoked while linked. A deactivated
-account's login stores a token only for a client that has none. Removing a link (unlink,
-claim, reset, deletion) enqueues all its tokens **in the same transaction**, due 2 minutes
-later; as their last step, in their own session, they revoke them at once and dequeue.
-A job (own switch: Apple on, not tests) claims due rows every minute (advisory lock
-`3012_2026` only for the claim, `SKIP LOCKED`, a 5-minute lease, committed), calls Apple
-with nothing locked and records each outcome in a short transaction (`attempts + 1` in
-SQL). Waits 1 min, 5 min, 30 min, 2 h, then 12 h; after 20 it gives up (Sentry error),
-purges those 30 days later and sends a daily count as a warning. `invalid_grant` /
-`invalid_token` count as revoked. A rejected sign-in or link revokes its fresh token unless
-that `sub` is linked to any account (it would cut that account's grant; trade-off).
+account's login stores a token only for a client that has none (if it has one, revoking
+that one at deletion cuts the grant anyway). Removing a link (unlink, claim, reset,
+deletion) enqueues all its tokens with their `sub` **in the same transaction**, due 2
+minutes later; as their last step, in their own session, they revoke them and dequeue.
+A job (Apple on, not tests) runs every minute: purge and daily count first (each may fail
+alone), then claims 10 due rows (lock `3012_2026` only for that, `SKIP LOCKED`, a 10-minute
+lease, committed), calls Apple with nothing locked and records each outcome in a short
+transaction (`attempts + 1` in SQL). Waits 1 min, 5 min, 30 min, 2 h, then 12 h; after 20
+it gives up (Sentry error), purges those 30 days later, and warns Sentry of the count once
+a day per process. Apple answers 200 for an already-invalid token (RFC 7009): any other
+answer is retried. A queued row whose `sub` is linked again is dequeued without revoking,
+and a rejected sign-in or link never revokes the fresh token of a linked `sub` (it would
+cut that link's grant; trade-off).
 
 **Encryption.** AES-256-GCM (`cryptography`) with `APPLE_TOKEN_KEY` (base64 of 32 bytes).
 Output `<key id>.<base64url(nonce‖ciphertext‖tag)>`; the key id is 8 hex of the key's
@@ -95,5 +95,5 @@ malformed set does not start, naming the variable, never its value.
 
 ## Consequences
 
-- Additive migrations `e3a9c7b5d1f2`, `f6c2a8d4b1e3`; rolling back with Apple links breaks.
+- Additive migrations `e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`; rollback with links breaks.
 - Before release: Apple portal set-up and the email relay. Notifications: a later PR.

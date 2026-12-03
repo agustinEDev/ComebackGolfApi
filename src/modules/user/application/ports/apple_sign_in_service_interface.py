@@ -28,11 +28,6 @@ class AppleSignInError(ValueError):
     Apple sin responder. El mensaje nunca lleva el código, el token ni el correo."""
 
 
-class AppleTokenYaInvalidoError(AppleSignInError):
-    """Apple no revoca el token porque ya no vale (`invalid_grant`, `invalid_token`): ya
-    revocado o caducado. Para la cola es lo mismo que revocarlo: se quita."""
-
-
 class IAppleSignInService(ABC):
     """Puerto de «Iniciar sesión con Apple»."""
 
@@ -79,7 +74,9 @@ class IAppleSignInService(ABC):
             refresh_token: El token en claro
             client_id: El client id con el que se emitió (uno de los dos configurados)
 
+        Apple sigue el RFC 7009: un token que ya no vale responde 200, como uno revocado.
+        Cualquier otra respuesta (un 400 incluido) es un fallo que se reintenta.
+
         Raises:
-            AppleTokenYaInvalidoError: Apple dice que el token ya no vale (ya revocado)
             AppleSignInError: Apple no lo revocó, no respondió o el client id no es nuestro
         """

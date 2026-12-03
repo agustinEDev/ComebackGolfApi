@@ -3,9 +3,10 @@ El reintento de las revocaciones de Apple, cada minuto (ADR-060).
 
 Como la limpieza de sesiones, una tarea del propio proceso de la API, pero sin llamar a
 Apple con nada bloqueado:
-1. Con el candado de Postgres y en una sesión corta: reclama una tanda (las marca suyas
-   5 minutos y confirma), borra las agotadas hace más de 30 días y, una vez al día, avisa
-   a Sentry de cuántas hay agotadas (un aviso, sin datos de nadie). Suelta el candado.
+1. Con el candado de Postgres y en una sesión corta: borra las agotadas hace más de 30
+   días y, una vez al día por proceso, avisa a Sentry de cuántas hay agotadas (un aviso,
+   sin datos de nadie), cada cosa sin parar la vuelta si falla; luego reclama una tanda
+   (las marca suyas 10 minutos y confirma). Suelta el candado.
 2. Sin candado ni transacción abierta: llama a Apple con cada una y apunta cada resultado
    en su transacción corta (otra sesión).
 
@@ -124,10 +125,11 @@ class ReintentoDeRevocaciones:
         async def _con_el_candado() -> list[RevocacionPendiente]:
             async with self._fabrica() as sesion:
                 servicio = _servicio(sesion)
-                reclamadas = await servicio.reclama()
-                await servicio.purga_las_agotadas()
+                # Antes de reclamar, y sin parar la vuelta si fallan: un fallo aquí nunca
+                # deja filas reclamadas sin intentar
+                await self._purga(servicio)
                 await self._aviso_diario(servicio)
-                return reclamadas
+                return await servicio.reclama()
 
         reclamadas = await con_candado(
             self._fabrica.kw["bind"], CANDADO_DEL_REINTENTO, _con_el_candado
@@ -138,12 +140,27 @@ class ReintentoDeRevocaciones:
         async with self._fabrica() as sesion:
             return await _servicio(sesion).procesa(reclamadas)
 
+    async def _purga(self, servicio: ReintentaLasRevocaciones) -> None:
+        """Las agotadas hace más de 30 días, fuera. Si falla, solo un aviso en el log."""
+        try:
+            await servicio.purga_las_agotadas()
+        except Exception as error:
+            logger.warning("Apple revocation purge failed: %s", type(error).__name__)
+
     async def _aviso_diario(self, servicio: ReintentaLasRevocaciones) -> None:
-        """Una vez al día, cuántas hay agotadas, si hay alguna."""
+        """
+        Una vez al día POR PROCESO (con varios, uno por cada uno), cuántas hay agotadas, si
+        hay alguna. El día solo se da por avisado si se pudo contar: si falla, se vuelve a
+        intentar en la vuelta siguiente.
+        """
         hoy = self._reloj().date()
         if self._ultimo_aviso == hoy:
             return
+        try:
+            agotadas = await servicio.cuenta_las_agotadas()
+        except Exception as error:
+            logger.warning("Apple revocation count failed: %s", type(error).__name__)
+            return
         self._ultimo_aviso = hoy
-        agotadas = await servicio.cuenta_las_agotadas()
         if agotadas:
             self._avisa(agotadas)
