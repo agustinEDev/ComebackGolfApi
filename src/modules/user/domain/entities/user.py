@@ -60,6 +60,7 @@ MAX_DELETION_CODE_ATTEMPTS = 5
 # El código para reautenticarse sin contraseña antes de vincular o desvincular un proveedor
 # (ADR-061): el mismo mecanismo, en su PROPIA casilla, 10 minutos y 5 fallos
 REAUTHENTICATION_CODE_LIFETIME = timedelta(minutes=10)
+MAX_REAUTHENTICATION_CODE_ATTEMPTS = 5
 
 # La cuenta borrada se anonimiza (2 dic 2026): el nombre con el que se pinta lo jugado con
 # los demás y el correo que ocupa su sitio, propio de cada cuenta y que nunca recibe nada
@@ -1192,7 +1193,7 @@ class User:
             return False
         self._reauth_code_attempts = self.reauth_code_attempts + 1
         self._updated_at = ahora_utc_sin_zona()
-        if self._reauth_code_attempts >= MAX_DELETION_CODE_ATTEMPTS:
+        if self._reauth_code_attempts >= MAX_REAUTHENTICATION_CODE_ATTEMPTS:
             self._anula_el_codigo_de_reautenticacion()
             return True
         return False

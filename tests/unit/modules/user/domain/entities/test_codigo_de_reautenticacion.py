@@ -29,7 +29,7 @@ from datetime import timedelta
 import pytest
 
 from src.modules.user.domain.entities.user import (
-    MAX_DELETION_CODE_ATTEMPTS,
+    MAX_REAUTHENTICATION_CODE_ATTEMPTS,
     REAUTHENTICATION_CODE_LIFETIME,
     User,
 )
@@ -144,10 +144,11 @@ def test_s4_the_fifth_failure_voids_it_and_leaves_the_deletion_code():
 
     resultados = [
         user.apunta_un_fallo_del_codigo_de_reautenticacion("h")
-        for _ in range(MAX_DELETION_CODE_ATTEMPTS)
+        for _ in range(MAX_REAUTHENTICATION_CODE_ATTEMPTS)
     ]
 
-    assert resultados == [False] * (MAX_DELETION_CODE_ATTEMPTS - 1) + [True]
+    assert MAX_REAUTHENTICATION_CODE_ATTEMPTS == 5
+    assert resultados == [False] * (MAX_REAUTHENTICATION_CODE_ATTEMPTS - 1) + [True]
     assert user.reauth_code_hash is None and user.reauth_code_attempts == 0
     assert user.deletion_code_hash == "de-borrar" and user.deletion_code_attempts == 0
 

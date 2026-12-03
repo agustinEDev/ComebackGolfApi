@@ -80,7 +80,7 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 - **Borrar una cuenta solo de Apple**, con el código de borrado del correo, como las de solo
   Google; sus tokens de Apple se revocan tras el borrado.
 - **Los avisos de servidor a servidor de Apple (ADR-062)**: `POST
-  /api/v1/auth/apple/notifications`, exenta de CSRF, 60 por minuto por red. Comprueba el JWT
+  /api/v1/auth/apple/notifications`, exenta de CSRF, 300 por minuto por red (Apple puede mandar ráfagas desde pocas IPs). Comprueba el JWT
   con las claves de Apple (RS256, emisor, audiencia el bundle id o el Services ID, `iat`).
   Las claves de Apple, con el mismo cliente que el inicio de sesión: un `kid` desconocido las
   vuelve a pedir como mucho una vez cada 5 minutos. Retirar el permiso a la app quita ese
@@ -95,8 +95,9 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si no, y 503
   `APPLE_NOTIFICATION_UNAVAILABLE` si ahora no se puede comprobar (las claves de Apple), para
   que Apple lo reenvíe. Una cuenta pendiente que vuelve a entrar (contraseña o cualquier
-  vínculo, también un Apple ID nuevo) ya no se borra; el repaso diario las recorre todas y
-  se repite si alguna falla. **Tras la release**, dar de alta en el portal de Apple
+  vínculo, también un Apple ID nuevo) ya no se borra; el repaso diario las recorre todas y,
+  si alguna falla, se repite a los 5 y a los 30 minutos; al tercer fallo del día, un aviso
+  en Sentry con cuántas (sin datos de nadie). **Tras la release**, dar de alta en el portal de Apple
   `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
 - **Vincular con un proveedor a la vez desde dos peticiones** ya no da un 500: la
   restricción que salta se traduce (con Apple, `APPLE_ALREADY_LINKED` o

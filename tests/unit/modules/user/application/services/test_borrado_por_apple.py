@@ -15,6 +15,7 @@ Los borrados que pidió Apple y esperaban (ADR-062): BorradoPorApple.borra_las_p
 | P9   | administrador                              | ya no pendiente; no se borra          |
 | P10  | más de una página, las primeras retenidas  | se repasan todas: ninguna se queda    |
 |      |                                            | siempre fuera                         |
+| P11  | lo de después del borrado revienta         | el repaso sigue; cuenta como borrada  |
 """
 
 from datetime import timedelta
@@ -251,3 +252,26 @@ async def test_p10_every_page_is_checked_so_none_starves():
     for user in retenidas:
         guardada = await _guardada(uow, user)
         assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is not None
+
+
+async def test_p11_a_failure_after_the_commit_does_not_stop_the_sweep():
+    """
+    Given: Dos pendientes libres, y lo de después del borrado (correo, buzón...) que revienta
+    When: El repaso
+    Then: Las dos borradas (ya confirmadas), contadas como borradas y no como fallidas
+    """
+    uow = InMemoryUnitOfWork()
+    una = await _pendiente(uow, "una@example.com")
+    otra = await _pendiente(uow, "otra@example.com")
+    borrado = _borrado()
+
+    async def revienta(*_a, **_k):
+        raise RuntimeError("smtp")
+
+    borrado._remata.remata = revienta
+
+    repaso = await borrado.borra_las_pendientes(uow)
+
+    assert (repaso.borradas, repaso.fallidas) == (2, 0)
+    assert (await _guardada(uow, una)).is_anonymized
+    assert (await _guardada(uow, otra)).is_anonymized

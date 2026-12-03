@@ -140,9 +140,18 @@ class BorradoPorApple:
                     )
                     fallidas += 1
                     continue
-                if borrada is not None:
+                if borrada is None:
+                    continue
+                borradas += 1
+                try:
                     await self.remata(borrada)
-                    borradas += 1
+                except Exception as error:
+                    # Ya está borrada (confirmada): lo de después que falle no para el repaso
+                    logger.warning(
+                        "After-deletion steps for account %s failed: %s",
+                        user_id,
+                        type(error).__name__,
+                    )
             if len(pagina) < PENDIENTES_POR_PAGINA:
                 return RepasoDeLasPendientes(borradas=borradas, fallidas=fallidas)
             ultima = pagina[-1]

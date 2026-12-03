@@ -17,8 +17,8 @@ the Apple portal. App Review expects it handled before the iOS app ships.
 ## Decision
 
 **The route.** `POST /api/v1/auth/apple/notifications`, JSON `{"payload": "<JWT>"}`. No
-session and **CSRF-exempt** (exact path): Apple's signature authenticates it. 60 per minute
-per network, `payload` up to 8192 characters (the body, 256 KB like any other), 404 while
+session and **CSRF-exempt** (exact path): Apple's signature authenticates it. 300 per
+minute per network (Apple may send bursts, retries included, from a few IPs), `payload` up to 8192 characters (the body, 256 KB like any other), 404 while
 Apple is off. Always **200** `{"status": "ok"}` for a valid notification, whatever it did.
 To register after the release: `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
 
@@ -29,8 +29,9 @@ audience the bundle id (primary App ID) or the Services ID (also ours; Apple's d
 is not explicit), `iat` required and not in the future, `exp` if present, 60 s margin.
 `events` must carry a `sub` (≤ 255) and a `type`. The event time is `event_time` (seconds,
 or ms above 10^11), or the JWT's `iat` without a valid one. Else 400 `APPLE_NOTIFICATION_INVALID`.
-What is temporary (the keys cannot be fetched, or the `kid` is unknown and they cannot be
-fetched again yet) is 503 `APPLE_NOTIFICATION_UNAVAILABLE`, so Apple resends it.
+What is temporary (the keys cannot be fetched or read, or the `kid` is unknown and they
+cannot be fetched again yet, logged on its own line) is 503 `APPLE_NOTIFICATION_UNAVAILABLE`,
+so Apple resends it; a forged `kid` gets the same 503 and does nothing.
 
 **What it does** (owner decisions, 3 Dec 2026), in one transaction with the account then the
 link locked (ADR-059 order), the link read again after the locks:
@@ -47,7 +48,8 @@ link locked (ADR-059 order), the link read again after the locks:
   cuenta», the mailbox notice, revocations), without the email above. If something still in
   play holds it, the link is removed, sessions closed, no email, and
   `users.apple_deletion_requested_at` set: the Apple revocation job checks ALL of them
-  (paged by id) once a day per process, retrying the next round if any failed, and deletes
+  (paged by id) once a day per process (if it or any account fails: again 5 and 30 minutes
+  later, then a Sentry warning with the count; after-commit steps never stop it), deletes
   each when nothing holds it; one with a password or any link now (even a new Apple ID:
   the old link was removed) or an administrator is kept and unmarked.
 - `email-disabled` / `email-enabled`: recorded on the link (`email_relay_disabled_at`,

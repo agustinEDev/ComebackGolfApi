@@ -58,13 +58,13 @@ class UnlinkGoogleAccountUseCase:
             UnlinkGoogleAccountResponseDTO con confirmación
 
         Raises:
-            ReauthenticationRequiredError: Sin la marca de contraseña confirmada
+            ReauthenticationRequiredError: Sin la marca de /auth/reauthenticate
             ValueError: Si no tiene cuenta Google vinculada o si es su único método de auth
                 (ni contraseña ni otro proveedor)
         """
-        # Pide la contraseña, como vincular (tabla D, Agustín, 8 nov 2026): con solo una
-        # sesión robada se quitaba el Google del dueño. Antes que nada: el 403 no dice si
-        # hay Google vinculado (D4)
+        # Pide la marca, como vincular (tabla D, Agustín, 8 nov 2026; sin contraseña, la del
+        # código del correo, ADR-061): con solo una sesión robada se quitaba el Google del
+        # dueño. Antes que nada: el 403 no dice si hay Google vinculado (D4)
         if not reautenticado:
             raise ReauthenticationRequiredError("Reauthenticate first")
         user_id = request.user_id

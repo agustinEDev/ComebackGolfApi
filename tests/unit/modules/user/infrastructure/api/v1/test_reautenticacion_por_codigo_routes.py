@@ -296,3 +296,16 @@ def test_l4_reauthenticating_a_gone_account_is_401():
     )
 
     assert respuesta.status_code == 401
+
+
+def test_c6_the_unreachable_text_points_to_forwarding_or_the_mailbox():
+    """
+    Given: El texto fijo de REAUTHENTICATION_EMAIL_UNREACHABLE
+    When: Se lee
+    Then: Dice que active el reenvío o escriba a hola@comebackgolf.com, y no propone
+          restablecer la contraseña (ese correo iría al mismo reenvío muerto)
+    """
+    texto = TEXTOS_DE_LA_REAUTENTICACION["REAUTHENTICATION_EMAIL_UNREACHABLE"]
+
+    assert "forwarding back on" in texto and "hola@comebackgolf.com" in texto
+    assert "password" not in texto.lower()

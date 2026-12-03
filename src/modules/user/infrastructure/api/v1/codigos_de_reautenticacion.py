@@ -38,7 +38,7 @@ TEXTOS_DE_LA_REAUTENTICACION = {
     REAUTHENTICATION_CODE_NOT_SENT: "We could not send the code. Please try again later.",
     REAUTHENTICATION_EMAIL_UNREACHABLE: (
         "Your account email is an Apple relay address and Apple is not forwarding it. "
-        "Turn forwarding back on in your Apple ID settings, or set a password with "
-        '"Forgot your password?".'
+        "Turn forwarding back on in your Apple account settings, or write to "
+        "hola@comebackgolf.com."
     ),
 }

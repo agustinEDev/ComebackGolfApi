@@ -12,7 +12,6 @@ Un administrador no puede borrarse: la app se quedaría sin dueño.
 Los correos salen después de la base de datos; si fallan, el borrado vale igual.
 """
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -53,8 +52,6 @@ from src.modules.user.domain.value_objects.codigo_de_borrado import codigo_casa
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

@@ -272,11 +272,11 @@ async def test_m3_unknown_kids_refetch_the_keys_at_most_once_every_5_minutes(jwk
     assert ESPERA_ENTRE_RECARGAS == 300
 
 
-@pytest.mark.parametrize("fallo", ["red", "tiempo", "respuesta_rota"])
+@pytest.mark.parametrize("fallo", ["red", "tiempo", "respuesta_rota", "no_json", "cortada"])
 async def test_t1_keys_that_cannot_be_fetched_now_are_temporary(monkeypatch, fallo):
     """
-    Given: Las claves de Apple sin pedir aún, y Apple que no responde, tarda o responde algo
-           que no es un juego de claves
+    Given: Las claves de Apple sin pedir aún, y Apple que no responde, tarda, responde algo
+           que no es un juego de claves, algo que no es JSON o una respuesta cortada
     When: Llega un aviso
     Then: AvisoDeAppleNoComprobableError (503): pasajero, Apple lo reenvía
     """
@@ -288,6 +288,10 @@ async def test_t1_keys_that_cannot_be_fetched_now_are_temporary(monkeypatch, fal
                 raise urllib.error.URLError("caída")
             if fallo == "tiempo":
                 raise TimeoutError()
+            if fallo == "no_json":
+                return io.BytesIO(b"<html>Bad gateway</html>")
+            if fallo == "cortada":
+                return io.BytesIO(b'{"keys": [{"kty": "RSA", "kid": "app')
             return io.BytesIO(b"[]")
 
     monkeypatch.setattr(jwt.jwks_client.urllib.request, "build_opener", lambda *h: _Abridor())
@@ -307,3 +311,26 @@ async def test_t2_a_token_without_key_id_is_invalid_not_temporary(lector):
 
     with pytest.raises(AvisoDeAppleInvalidoError):
         await lector.lee(sin_kid)
+
+
+async def test_l2_an_unknown_kid_has_its_own_log_line_without_token_data(jwks, caplog):
+    """
+    Given: Las claves en caché y un aviso con un `kid` que no está, dentro de la espera
+    When: Se lee
+    Then: 503 y su propia línea en el log, sin el `kid`, el aviso ni nada suyo
+    """
+    caplog.set_level(logging.DEBUG)
+    lector = LectorDeAvisosDeApple((BUNDLE_ID,), claves=cliente_de_las_claves())
+    await lector.lee(_aviso())
+    inventado = jwt.encode(
+        {"iss": APPLE_ISSUER, "aud": BUNDLE_ID, "iat": int(time.time()), "events": "{}"},
+        OTRA_CLAVE,
+        algorithm="RS256",
+        headers={"kid": "kid-inventado-123"},
+    )
+
+    with pytest.raises(AvisoDeAppleNoComprobableError):
+        await lector.lee(inventado)
+
+    assert "Apple notification with an unknown key id" in caplog.text
+    assert "kid-inventado-123" not in caplog.text and inventado not in caplog.text

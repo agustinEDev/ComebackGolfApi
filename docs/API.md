@@ -123,7 +123,7 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/apple`, `/auth/apple/native` | 30/minute each | network |
 | `POST /auth/apple/link`, `/auth/apple/native/link` | 10/hour each | user |
 | `DELETE /auth/apple/unlink` | 10/hour | user |
-| `POST /auth/apple/notifications` | 60/minute | network |
+| `POST /auth/apple/notifications` | 300/minute (Apple may burst from few IPs) | network |
 | `POST /auth/reauthenticate/code` | 3/hour | user |
 | `POST /auth/reauthenticate` | counts in the 10/hour of `PATCH /users/security` | user |
 | `POST /auth/register` | 30/hour | network |
@@ -214,7 +214,7 @@ Errors with an `error_code` and a fixed English `detail`:
 |--------|--------------|-------|------|
 | 409 | `ACCOUNT_HAS_PASSWORD` | both | The account has a password: confirm with it (also `code` sent to `/reauthenticate` for such an account) |
 | 403 | `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL` | `/code` | The account email is not verified |
-| 409 | `REAUTHENTICATION_EMAIL_UNREACHABLE` | `/code` | The account email is the Apple relay address of a link whose forwarding Apple reported disabled: the code would not arrive (turn forwarding back on in the Apple ID, or set a password with «Forgot password») |
+| 409 | `REAUTHENTICATION_EMAIL_UNREACHABLE` | `/code` | The account email is the Apple relay address of a link whose forwarding Apple reported disabled: the code would not arrive. Text: "Your account email is an Apple relay address and Apple is not forwarding it. Turn forwarding back on in your Apple account settings, or write to hola@comebackgolf.com." (a password reset would go to the same relay) |
 | 502 | `REAUTHENTICATION_CODE_NOT_SENT` | `/code` | The email could not be sent (ask again later) |
 | 400 | `INVALID_REAUTHENTICATION_CODE` | `/reauthenticate` | Wrong, expired, used, replaced or voided code (each wrong one counts; the 5th voids it) |
 | 409 | `ACCOUNT_WITHOUT_PASSWORD` | `/reauthenticate` | `password` sent for an account without one: use the code |
@@ -345,8 +345,8 @@ not in the future, `exp` if present, 60 s margin. Its `events` claim (JSON text)
   provider, not an administrator): the account is **deleted like `POST /users/me/delete`**
   (anonymized, «Hemos eliminado tu cuenta», revocations). If something still in play holds
   it (the `ACCOUNT_IN_ACTIVE_COMPETITION` rule), the link is removed and sessions closed,
-  no email, and it is deleted automatically (all pending accounts checked daily; a failure
-  is retried on the next round) once nothing holds it, unless it got a password or any
+  no email, and it is deleted automatically (all pending accounts checked daily; if any
+  fails, retried 5 and 30 minutes later, then reported) once nothing holds it, unless it got a password or any
   link meanwhile (also a new Apple ID: the old one was already removed).
 - `email-disabled`, `email-enabled`: recorded on the link (`email_relay_disabled_at`) with
   the event time; an older event than the last recorded one changes nothing; no email.
@@ -357,7 +357,7 @@ the same one twice leaves the same result. 400 `APPLE_NOTIFICATION_INVALID` for 
 signature or claims (or no `kid`); **503** `APPLE_NOTIFICATION_UNAVAILABLE` when it cannot
 be checked now (Apple's keys could not be fetched, or its `kid` is unknown and the keys
 cannot be fetched again yet): temporary, Apple resends it; 422 for a missing `payload` or one over 8192 characters (the whole body
-is capped at 256 KB); 404 while Apple is off; 429 over 60 a minute per network. Neither the
+is capped at 256 KB); 404 while Apple is off; 429 over 300 a minute per network (Apple may burst from a few IPs). Neither the
 `sub` nor the email are logged.
 
 ### Users

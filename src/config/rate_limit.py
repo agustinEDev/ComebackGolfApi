@@ -67,8 +67,10 @@ APPLE_LINK_LIMIT = "10/hour"
 # Desvincular Apple, por usuario: cada uno intenta una revocación en Apple (revisor L5)
 APPLE_UNLINK_LIMIT = "10/hour"
 # Los avisos de servidor a servidor de Apple (ADR-062), por red: Apple manda uno por
-# evento de cada usuario; cada uno cuesta comprobar una firma RS256
-APPLE_NOTIFICATIONS_LIMIT = "60/minute"
+# evento de cada usuario, y puede mandar ráfagas desde pocas IPs (sus reintentos incluidos);
+# cada uno cuesta comprobar una firma RS256, y uno inventado no llama a Apple (la espera de
+# 5 minutos de las claves)
+APPLE_NOTIFICATIONS_LIMIT = "300/minute"
 REGISTER_LIMIT = "30/hour"
 EMAIL_SENDING_LIMIT = "30/hour"  # forgot-password y resend-verification
 RESET_PASSWORD_LIMIT = "20/hour"  # nosec B105 - a rate limit, not a password

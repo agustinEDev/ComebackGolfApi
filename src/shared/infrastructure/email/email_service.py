@@ -610,7 +610,7 @@ If it wasn't you, change your password: {restablecer}
             boton, button, destino = (
                 "¿Olvidaste tu contraseña?",
                 "Forgot your password?",
-                (restablecer),
+                restablecer,
             )
         subject = f"{titulo} | {title}"
         text_body = f"""

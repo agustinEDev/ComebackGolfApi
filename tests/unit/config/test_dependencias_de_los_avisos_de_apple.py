@@ -59,3 +59,10 @@ def test_the_reader_and_the_sign_in_share_one_jwks_client(monkeypatch):
     assert lector._claves is comun.get_apple_sign_in_service()
     assert lector._claves is comun.get_claves_de_apple()
     assert lector._claves.cooldown_duration == 300
+
+
+def test_the_notifications_limit_allows_apple_bursts():
+    """Given el límite de los avisos / Then 300 por minuto y red: Apple manda ráfagas."""
+    from src.config.rate_limit import APPLE_NOTIFICATIONS_LIMIT
+
+    assert APPLE_NOTIFICATIONS_LIMIT == "300/minute"
