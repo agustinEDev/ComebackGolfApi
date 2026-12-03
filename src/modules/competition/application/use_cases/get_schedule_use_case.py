@@ -41,7 +41,6 @@ from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.entities.plaza_en_franja import PlazaEnFranja
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.entities.team_assignment import TeamAssignment
-from src.modules.competition.domain.policies.zona_horaria import zona_del_campo
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -482,12 +481,9 @@ def _hoja(
 def _abre(ronda: Round, zona: str | None) -> datetime | None:
     """
     Una franja de stroke play abre a su primera salida, como en su vista de
-    anotar (#551); una sesión de Ryder, a la hora de su sesión (BE #305).
+    anotar (#551); una sesión de Ryder, a la hora de su sesión (BE #305). La regla
+    vive en el dominio: la usa también el número del icono (ADR-063).
     """
-    hoja = ronda.hoja_de_salidas
-    if hoja is None:
-        return ScoringOpeningService.opens_at(ronda.round_date, ronda.session_type, zona)
-    campo = zona_del_campo(zona)
-    if campo is None or ronda.round_date is None:
-        return None
-    return datetime.combine(ronda.round_date, hoja.hora_de(1), tzinfo=campo)
+    return ScoringOpeningService.opens_at_for_round(
+        ronda.round_date, ronda.session_type, ronda.hoja_de_salidas, zona
+    )
