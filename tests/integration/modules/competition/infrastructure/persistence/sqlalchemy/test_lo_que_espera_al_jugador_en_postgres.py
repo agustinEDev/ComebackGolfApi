@@ -7,7 +7,8 @@ las reglas del dominio que reproducen.
 | Q1   | invitaciones             | pendiente por cuenta, por correo, la misma por las | 2, igual |
 |      |                          | dos, en espera, caducada, aceptada                 | al dominio |
 | Q2   | invitaciones             | el correo sin verificar (None)                     | solo la de la cuenta |
-| Q3   | solicitudes por aprobar  | REQUESTED en su ACTIVE, en su CLOSED, en otra      | 1        |
+| Q3   | solicitudes por aprobar  | 2 REQUESTED en una ACTIVE suya, 1 en otra ACTIVE   | 2 (una por |
+|      |                          | suya, 1 en su CLOSED y 1 en la de otro             | competición) |
 | Q4   | sesiones sin partidos    | con motivo en juego, sin motivo, en ACTIVE         | 1, igual al caso de uso |
 | Q5   | pistas                   | nada                                               | ninguna  |
 | Q6   | pistas                   | capitán con sesión esperando partidos              | sobres   |
@@ -17,6 +18,7 @@ las reglas del dominio que reproducen.
 |      |                          | de una competición ACTIVE                          |          |
 | Q10  | hoyos por validar        | apuntado por el jugador y sin validar / validado   | solo el primero |
 | Q11  | partidas abiertas        | por validar según `Partida.may_mark`               | igual al dominio |
+| Q12  | zonas de los campos      | con zona, sin zona, inexistente                    | una consulta ligera |
 """
 
 from datetime import date, datetime, time, timedelta
@@ -24,7 +26,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.engine import Engine
 
 from src.modules.competition.application.use_cases.list_my_sessions_without_matches_use_case import (
     ListMySessionsWithoutMatchesUseCase,
@@ -70,10 +73,14 @@ from src.modules.competition.infrastructure.persistence.sqlalchemy.partida_repos
 from src.modules.competition.infrastructure.persistence.sqlalchemy.round_repository import (
     SQLAlchemyRoundRepository,
 )
+from src.modules.competition.infrastructure.services.competition_timezone_from_course import (
+    CompetitionTimezoneFromCourse,
+)
 from src.modules.golf_course.domain.entities.golf_course import GolfCourse
 from src.modules.golf_course.domain.entities.hole import Hole
 from src.modules.golf_course.domain.entities.tee import Tee
 from src.modules.golf_course.domain.value_objects.course_type import CourseType
+from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.golf_course.infrastructure.persistence.repositories.golf_course_repository import (
     GolfCourseRepository,
@@ -193,8 +200,9 @@ async def test_q1_invitations_count_matches_domain_rule(db_session):
     """
     Q1. Given una pendiente por cuenta, una por correo, una a la vez por cuenta y por
         correo, una en espera, una caducada y una aceptada
-    When: Se cuentan las por contestar
-    Then: 3, lo mismo que dice el dominio (pendiente y sin caducar) de sus invitaciones
+    When: Se piden las por contestar
+    Then: Sus 3 ids, una vez cada una: lo mismo que dice el dominio (pendiente y sin
+          caducar) de sus invitaciones
     """
     s = db_session
     yo = await _persona(s, "q1@example.com")
@@ -218,7 +226,7 @@ async def test_q1_invitations_count_matches_domain_rule(db_session):
         )
     ahora = ahora_utc_sin_zona()
 
-    cuenta = await SQLAlchemyLoQueEsperaAlJugador(s).invitaciones_por_contestar(
+    ids = await SQLAlchemyLoQueEsperaAlJugador(s).invitaciones_por_contestar(
         yo, "q1@example.com", ahora
     )
 
@@ -229,8 +237,9 @@ async def test_q1_invitations_count_matches_domain_rule(db_session):
         for i in await repo.find_by_invitee_user_id(yo, limit=100)
         + await repo.find_by_invitee_email("q1@example.com", limit=100)
     }
-    dominio = sum(1 for i in todas.values() if i.is_pending() and not i.is_expired())
-    assert cuenta == dominio == 3
+    dominio = {str(i.id.value) for i in todas.values() if i.is_pending() and not i.is_expired()}
+    assert sorted(ids) == sorted(dominio)
+    assert len(dominio) == 3
 
 
 async def test_q2_invitations_without_verified_email_only_by_account(db_session):
@@ -242,25 +251,36 @@ async def test_q2_invitations_without_verified_email_only_by_account(db_session)
     await _invitacion(s, competicion, org, user=yo)
     await _invitacion(s, competicion, org, email="q2@example.com")
 
-    cuenta = await SQLAlchemyLoQueEsperaAlJugador(s).invitaciones_por_contestar(
+    ids = await SQLAlchemyLoQueEsperaAlJugador(s).invitaciones_por_contestar(
         yo, None, ahora_utc_sin_zona()
     )
 
-    assert cuenta == 1
+    assert len(ids) == 1
 
 
-async def test_q3_enrollment_requests_only_in_own_active_competitions(db_session):
-    """Q3. Given REQUESTED en mi ACTIVE, en mi CLOSED y en la de otro / Then 1."""
+async def test_q3_enrollment_requests_count_once_per_own_active_competition(db_session):
+    """
+    Q3. Given dos REQUESTED en una ACTIVE mía, una en otra ACTIVE mía, una en mi CLOSED y
+        una en la ACTIVE de otro
+    When: Se cuentan las solicitudes por aprobar
+    Then: 2: una por competición con alguna, como la tarjeta de la web
+    """
     s = db_session
-    yo, otro, jugador = await _persona(s), await _persona(s), await _persona(s)
-    for creador, estado in ((yo, "ACTIVE"), (yo, "CLOSED"), (otro, "ACTIVE")):
+    yo, otro = await _persona(s), await _persona(s)
+    for creador, estado, solicitudes in (
+        (yo, "ACTIVE", 2),
+        (yo, "ACTIVE", 1),
+        (yo, "CLOSED", 1),
+        (otro, "ACTIVE", 1),
+    ):
         competicion = await _competicion(s, creador, estado)
-        await SQLAlchemyEnrollmentRepository(s).add(
-            Enrollment.request(EnrollmentId(uuid4()), competicion.id, jugador)
-        )
+        for _ in range(solicitudes):
+            await SQLAlchemyEnrollmentRepository(s).add(
+                Enrollment.request(EnrollmentId(uuid4()), competicion.id, await _persona(s))
+            )
     await s.flush()
 
-    assert await SQLAlchemyLoQueEsperaAlJugador(s).solicitudes_por_aprobar(yo) == 1
+    assert await SQLAlchemyLoQueEsperaAlJugador(s).solicitudes_por_aprobar(yo) == 2
 
 
 async def test_q4_sessions_without_matches_match_the_use_case(db_session):
@@ -525,3 +545,37 @@ async def test_q11_open_tee_groups_holes_to_validate_match_may_mark(db_session):
         for jugador in jugadores:
             (abierta,) = await consulta.partidas_abiertas(jugador, *VENTANA)
             assert abierta.hoyos_por_validar is False, cambio
+
+
+async def test_q12_zones_of_courses_in_one_light_query(db_session):
+    """
+    Q12. Given un campo con zona, uno sin ella y un id que no existe
+    When: Se piden sus zonas
+    Then: La de cada uno (None sin zona o sin campo), en una sola consulta que no lee
+          barras ni hoyos
+    """
+    s = db_session
+    org = await _persona(s)
+    con_zona, sin_zona = await _campo(s, org), await _campo(s, org)
+    await s.execute(
+        text("UPDATE golf_courses SET timezone = 'Atlantic/Canary' WHERE id = :id"),
+        {"id": str(con_zona.value)},
+    )
+    await s.commit()
+    no_existe = GolfCourseId.generate()
+    sentencias: list[str] = []
+
+    def _cuenta(conn, cursor, statement, *args):
+        sentencias.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _cuenta)
+    try:
+        zonas = await CompetitionTimezoneFromCourse(GolfCourseRepository(s)).for_courses(
+            [con_zona, sin_zona, no_existe]
+        )
+    finally:
+        event.remove(Engine, "before_cursor_execute", _cuenta)
+
+    assert zonas == {con_zona: "Atlantic/Canary", sin_zona: None, no_existe: None}
+    assert len(sentencias) == 1
+    assert "tees" not in sentencias[0] and "holes" not in sentencias[0]

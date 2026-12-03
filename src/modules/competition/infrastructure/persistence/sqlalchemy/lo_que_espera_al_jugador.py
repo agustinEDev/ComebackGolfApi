@@ -34,7 +34,7 @@ from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
 from src.modules.competition.domain.value_objects.setup_mode import SetupMode
 from src.modules.competition.infrastructure.persistence.sqlalchemy.invitation_repository import (
-    _suya_y_aceptable,
+    suya_y_aceptable,
 )
 from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers import (
     competitions_table,
@@ -69,21 +69,22 @@ class SQLAlchemyLoQueEsperaAlJugador(ILoQueEsperaAlJugador):
 
     async def invitaciones_por_contestar(
         self, user_id: UserId, email_verificado: str | None, ahora: datetime
-    ) -> int:
+    ) -> list[str]:
         # La misma condición que `pendiente_de` y `find_acceptable_ids`: PENDING y sin
-        # caducar, por su cuenta o por su correo; cada invitación una vez
-        consulta = select(func.count(distinct(invitations_table.c.id))).where(
-            _suya_y_aceptable(user_id, email_verificado, ahora)
+        # caducar, por su cuenta o por su correo (una fila por invitación)
+        consulta = select(invitations_table.c.id).where(
+            suya_y_aceptable(user_id, email_verificado, ahora)
         )
-        return int(await self._session.scalar(consulta) or 0)
+        return [str(i.value) for i in (await self._session.execute(consulta)).scalars().all()]
 
     async def solicitudes_por_aprobar(self, user_id: UserId) -> int:
-        # Como la tarjeta de la web: de sus competiciones ACTIVE, las REQUESTED
+        # Como la tarjeta de la web: una fila por competición ACTIVE suya con alguna
+        # REQUESTED (decisión del dueño, 3 dic 2026)
         suyas = select(competitions_table.c.id).where(
             competitions_table.c.creator_id == user_id,
             competitions_table.c.status == CompetitionStatus.ACTIVE.value,
         )
-        consulta = select(func.count()).where(
+        consulta = select(func.count(distinct(enrollments_table.c.competition_id))).where(
             enrollments_table.c.competition_id.in_(suyas),
             enrollments_table.c.status == EnrollmentStatus.REQUESTED.value,
         )

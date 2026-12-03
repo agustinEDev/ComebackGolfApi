@@ -31,8 +31,11 @@ def _para_quien(user_id: UserId, email: str | None) -> ColumnElement[bool]:
     return para_quien
 
 
-def _suya_y_aceptable(user_id: UserId, email: str | None, now: datetime) -> ColumnElement[bool]:
-    """Las que aún puede aceptar: PENDING y sin caducar en `now`."""
+def suya_y_aceptable(user_id: UserId, email: str | None, now: datetime) -> ColumnElement[bool]:
+    """
+    Las que aún puede aceptar: PENDING y sin caducar en `now`. Pública: la usa también el
+    número del icono (ADR-063), con la misma regla.
+    """
     tabla = invitations_table.c
     return and_(
         _para_quien(user_id, email),
@@ -177,7 +180,7 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         tabla = invitations_table.c
         stmt = (
             select(tabla.id, tabla.expires_at)
-            .where(_suya_y_aceptable(user_id, email, now), tabla.competition_id == competition_id)
+            .where(suya_y_aceptable(user_id, email, now), tabla.competition_id == competition_id)
             .order_by(tabla.created_at.desc())
             .limit(1)
         )

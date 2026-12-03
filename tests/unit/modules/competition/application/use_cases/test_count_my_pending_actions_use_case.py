@@ -73,7 +73,7 @@ class _Consulta(ILoQueEsperaAlJugador):
 
     async def invitaciones_por_contestar(self, user_id, email_verificado, ahora):
         self.invitaciones_con = (user_id, email_verificado, ahora)
-        return 2
+        return ["inv-1", "inv-2"]
 
     async def solicitudes_por_aprobar(self, user_id):
         return 3
@@ -148,6 +148,7 @@ async def test_counts_come_from_the_query_one_per_type():
     r = await caso.execute(_pide())
 
     assert (r.invitations, r.enrollment_requests, r.sessions_without_matches) == (2, 3, 1)
+    assert r.invitation_ids == ["inv-1", "inv-2"]
     assert r.total == 6
 
 

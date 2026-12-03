@@ -116,7 +116,6 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
-        skip_types: Collection[ActivityEventType] = (),
         skip_own_notices: OwnNotices | None = None,
     ) -> int:
         # Por tarjetas, como el SQL: los logros de una vuelta son una
@@ -127,7 +126,6 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 if self._entra(e, slices)
                 and (since is None or e.published_at > since)
                 and not (skip_private_enrollments and self._apuntado_a_privado(e))
-                and e.type not in skip_types
                 and not (
                     skip_own_notices is not None
                     and e.user_id == skip_own_notices.user_id

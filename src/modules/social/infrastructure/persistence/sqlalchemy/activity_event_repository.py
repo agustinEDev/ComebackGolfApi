@@ -229,7 +229,6 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
-        skip_types: Collection[ActivityEventType] = (),
         skip_own_notices: OwnNotices | None = None,
     ) -> int:
         condicion = self._condicion(slices)
@@ -243,10 +242,6 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             condicion = and_(
                 condicion,
                 not_(self._en_la_papelera(hide_trashed_quick_matches_from)),
-            )
-        if skip_types:
-            condicion = and_(
-                condicion, activity_events_table.c.type.not_in(sorted(set(skip_types)))
             )
         if skip_own_notices is not None and skip_own_notices.notices:
             condicion = and_(condicion, not_(self._avisos_propios(skip_own_notices)))

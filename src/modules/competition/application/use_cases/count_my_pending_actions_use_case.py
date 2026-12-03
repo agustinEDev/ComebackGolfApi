@@ -4,7 +4,8 @@ Caso de uso: cuánto espera a un jugador en las competiciones (ADR-063).
 Alimenta el número del icono de la app, junto con Actividad y las partidas rápidas. Cuenta
 lo mismo que «Requiere tu atención» de la web, y en un número FIJO de consultas:
 
-- Invitaciones, solicitudes por aprobar y sesiones sin partidos: un recuento cada una.
+- Invitaciones (sus ids), competiciones con solicitudes por aprobar y sesiones sin
+  partidos: una consulta cada una.
 - Partidos y partidas de hoy: se leen los abiertos del jugador, sus rondas, las zonas de
   sus campos y los hoyos por validar, una lectura de cada; la regla de qué abre hoy es la
   del dominio (`partidos_que_esperan`).
@@ -104,13 +105,14 @@ class CountMyPendingActionsUseCase:
         )
 
         return MyPendingActionsCountDTO(
-            invitations=invitaciones,
+            invitations=len(invitaciones),
             enrollment_requests=solicitudes,
             sessions_without_matches=sesiones,
             matches=partidos,
             envelopes=sobres,
             assigned_places=len(plazas),
             handicaps_not_updated=len(como_organizador) + len(como_jugador),
+            invitation_ids=invitaciones,
             assigned_place_round_ids=plazas,
             handicaps_competition_ids_as_organizer=como_organizador,
             handicaps_competition_ids_as_player=como_jugador,

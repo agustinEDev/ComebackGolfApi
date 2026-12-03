@@ -34,13 +34,14 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   que espera, como «Requiere tu atención»: invitaciones por contestar (pendientes y sin
   caducar, las en espera no), partidos y partidas de hoy ya abiertos en la hora del campo o
   en juego, o con hoyos del jugador al que marca por validar (uno por partido), partidas
-  rápidas en juego, solicitudes de inscripción por aprobar, sobres, sesiones sin partidos,
-  plazas de la lista de espera, hándicaps sin actualizar con la RFEG, las solicitudes de
-  amistad (una en total) y la falta de hándicap. Lo pendiente cuenta una vez: su aviso en
-  Actividad (una invitación, una solicitud de amistad, una plaza de la lista de espera, unos
-  hándicaps sin actualizar o sin encontrar en la RFEG) no suma otra mientras el pendiente se
-  cuente; vista la plaza o resuelto el hándicap, el aviso cuenta como cualquier otro. Cuesta las mismas consultas tenga el jugador una competición o
-  varias.
+  rápidas en juego, cada competición suya con solicitudes de inscripción por aprobar,
+  sobres, sesiones sin partidos, plazas de la lista de espera, hándicaps sin actualizar con
+  la RFEG, las solicitudes de amistad (una en total) y la falta de hándicap. Lo pendiente
+  cuenta una vez: su aviso en Actividad (una invitación, una plaza de la lista de espera,
+  unos hándicaps sin actualizar o sin encontrar en la RFEG, casados por su tipo y su origen;
+  una solicitud de amistad) no suma otra mientras ese pendiente se cuente; si ya no se
+  cuenta, el aviso cuenta como cualquier otro. Cuesta las mismas consultas tenga el jugador
+  una competición o varias.
 
 ### Changed
 

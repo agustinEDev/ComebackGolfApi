@@ -184,10 +184,13 @@ async def test_badge_pending_invitation_entry_does_not_add(e):
     Then: 2 (la invitación una vez y la tarjeta), no 3
     """
     yo = await e.persona()
-    await e.eventos(
-        yo, ActivityEventType.INVITED_TO_TOURNAMENT, ActivityEventType.ENROLLMENT_APPROVED
+    await e.avisos(
+        yo,
+        (ActivityEventType.INVITED_TO_TOURNAMENT, "inv-1"),
+        (ActivityEventType.ENROLLMENT_APPROVED, "comp-1"),
     )
     e.competiciones.cuantas = 1
+    e.competiciones.avisos = frozenset({(ActivityEventType.INVITED_TO_TOURNAMENT, "inv-1")})
 
     assert await e.numero(yo) == 2
 
@@ -264,3 +267,16 @@ async def test_badge_only_the_matching_notice_is_skipped(e):
     e.competiciones.avisos = frozenset({(PLAZA, "franja-1"), (SIN_ACTUALIZAR, "comp-1")})
 
     assert await e.numero(yo) == 5
+
+
+async def test_badge_invitation_notice_not_counted_as_pending_counts(e):
+    """
+    B10. Given el aviso nuevo de una invitación que las competiciones no cuentan (no casa
+         con su cuenta ni con su correo verificado)
+    When: Se pide el número
+    Then: 1: el aviso cuenta como cualquier otro
+    """
+    yo = await e.persona()
+    await e.avisos(yo, (ActivityEventType.INVITED_TO_TOURNAMENT, "inv-ajena"))
+
+    assert await e.numero(yo) == 1

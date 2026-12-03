@@ -21,17 +21,18 @@ pytestmark = pytest.mark.asyncio
 
 async def test_adapter_maps_counted_items_to_their_activity_notices():
     """
-    Given: Una plaza contada (franja r1), una competición sin actualizar como organizador
-           (c1) y otra como jugador (c2)
+    Given: Dos invitaciones contadas (i1, i2), una plaza (franja r1), una competición sin
+           actualizar como organizador (c1) y otra como jugador (c2)
     When: El adaptador cuenta
-    Then: El total, y los avisos: la plaza por su franja, los hándicaps por la competición
-          con el tipo de cada lado
+    Then: El total, y los avisos: las invitaciones por su id (los dos tipos de aviso), la
+          plaza por su franja y los hándicaps por la competición con el tipo de cada lado
     """
     caso = AsyncMock()
     caso.execute.return_value = MyPendingActionsCountDTO(
         invitations=2,
         assigned_places=1,
         handicaps_not_updated=2,
+        invitation_ids=["i1", "i2"],
         assigned_place_round_ids=["r1"],
         handicaps_competition_ids_as_organizer=["c1"],
         handicaps_competition_ids_as_player=["c2"],
@@ -42,6 +43,10 @@ async def test_adapter_maps_counted_items_to_their_activity_notices():
     assert r.total == 5
     assert r.notices == frozenset(
         {
+            (ActivityEventType.INVITED_TO_TOURNAMENT, "i1"),
+            (ActivityEventType.INVITATION_ACCEPTABLE_AGAIN, "i1"),
+            (ActivityEventType.INVITED_TO_TOURNAMENT, "i2"),
+            (ActivityEventType.INVITATION_ACCEPTABLE_AGAIN, "i2"),
             (ActivityEventType.PLACE_FROM_WAITING_LIST, "r1"),
             (ActivityEventType.HANDICAPS_NOT_UPDATED, "c1"),
             (ActivityEventType.RFEG_HANDICAP_NOT_FOUND, "c2"),

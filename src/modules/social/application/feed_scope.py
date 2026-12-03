@@ -6,7 +6,7 @@ del boton y el de la pantalla tienen que salir de la misma regla, o acabarian
 discrepando en cuanto una de las dos cambiara.
 """
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -153,7 +153,6 @@ async def count_unseen(
     events: ActivityEventRepositoryInterface,
     scope: FeedScope,
     requests: Sequence[Friendship] = (),
-    skip_types: Collection[ActivityEventType] = (),
     skip_own_notices: frozenset[tuple[ActivityEventType, str]] = frozenset(),
 ) -> int:
     """
@@ -168,9 +167,8 @@ async def count_unseen(
     Recibe el repositorio y no la unidad de trabajo para contar dentro de la
     misma que ya tenga abierta quien llama.
 
-    `skip_types` deja fuera esos tipos: el número del icono (ADR-063) no cuenta aquí
-    lo que ya cuenta como pendiente, y `skip_own_notices` los avisos propios (por tipo y
-    origen) de lo pendiente que ese número ya cuenta.
+    `skip_own_notices` deja fuera los avisos propios (por tipo y origen) de lo
+    pendiente que el número del icono ya cuenta (ADR-063).
     """
     # Sin los apuntados a torneos que ahora son privados: el feed no los enseña
     # (regla E), y el numero tiene que decir lo mismo que la pantalla
@@ -185,7 +183,6 @@ async def count_unseen(
         # Ni lo de partidas rapidas que su autor tiene en la papelera, salvo
         # lo mio (22 oct 2026)
         hide_trashed_quick_matches_from=scope.viewer_id,
-        skip_types=skip_types,
         skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices)
         if skip_own_notices
         else None,

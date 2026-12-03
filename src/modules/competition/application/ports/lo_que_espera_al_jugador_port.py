@@ -56,16 +56,20 @@ class ILoQueEsperaAlJugador(ABC):
     @abstractmethod
     async def invitaciones_por_contestar(
         self, user_id: UserId, email_verificado: str | None, ahora: datetime
-    ) -> int:
+    ) -> list[str]:
         """
-        Sus invitaciones PENDING sin caducar en `ahora` (UTC sin zona, el reloj de
-        `Invitation.is_expired`), por su cuenta o por su correo verificado, cada una una
-        vez. Las ON_HOLD no: esperan a que se reabra la inscripción.
+        Los ids de sus invitaciones PENDING sin caducar en `ahora` (UTC sin zona, el reloj
+        de `Invitation.is_expired`), por su cuenta o por su correo verificado, cada una una
+        vez. Las ON_HOLD no: esperan a que se reabra la inscripción. Los ids, porque son el
+        origen de su aviso en Actividad, que no cuenta otra vez.
         """
 
     @abstractmethod
     async def solicitudes_por_aprobar(self, user_id: UserId) -> int:
-        """Las inscripciones REQUESTED de las competiciones ACTIVE que creó, una por una."""
+        """
+        Cuántas competiciones ACTIVE que creó tienen alguna inscripción REQUESTED: una por
+        competición, como la tarjeta de la web.
+        """
 
     @abstractmethod
     async def sesiones_sin_partidos(self, user_id: UserId) -> int:

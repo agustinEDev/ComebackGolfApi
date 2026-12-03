@@ -24,13 +24,13 @@ Owner decisions, 3 Dec 2026.
 the dashboard's «Requiere tu atención»: tournament invitations not answered (pending, not
 expired), each match open for scoring today (in progress, or scheduled for today in the
 course's time and past its opening hour) or with rival holes to validate, counted **once
-per match**, quick matches in progress, enrollment requests to approve as creator,
+per match**, quick matches in progress, each own competition with requests to approve,
 envelopes to deliver, sessions without matches, places assigned from the waiting list,
 handicaps not updated with the RFEG, pending friend requests (one in all, like the card)
 and a missing handicap. Something pending is counted **once**: its unseen Activity entry
-(an invitation, a friend request, a place from the waiting list, handicaps not updated or
-not found) does not add another while the pending item is counted; once it is not (the
-place seen, the handicap resolved), the entry counts like any other. It goes down by
+(matched by type and source: the invitation, the round of a waiting-list place, the
+competition of handicaps not updated or not found; a friend request) does not add another
+while that item is counted; once it is not, the entry counts like any other. It goes down by
 itself when each is resolved. A fixed number of queries, no N+1.
 
 **The tokens.** Table `push_tokens`: one per `user_devices` row (FK, cascade), `platform`

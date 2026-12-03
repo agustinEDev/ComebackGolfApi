@@ -135,6 +135,6 @@ class CompetitionTimezoneFromCourse(ICompetitionTimezone):
         if not golf_course_ids:
             return {}
         zonas: dict[GolfCourseId, str | None] = dict.fromkeys(golf_course_ids)
-        for campo in await self._golf_courses.find_by_ids(list(golf_course_ids)):
-            zonas[campo.id] = campo.timezone
+        # Solo la zona, sin cargar barras ni hoyos
+        zonas.update(await self._golf_courses.find_timezones(list(golf_course_ids)))
         return zonas

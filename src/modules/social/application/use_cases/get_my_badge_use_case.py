@@ -28,7 +28,6 @@ from src.modules.social.application.ports.pending_actions_interface import (
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
-from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -37,13 +36,6 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 # El tope del número: el mismo que el de Actividad
 BADGE_CAP = 99
-
-# Los avisos de Actividad de lo que ya cuenta como pendiente. El contador del feed ya deja
-# fuera los de invitaciones que no se pueden aceptar, así que los que quedan son de
-# invitaciones por contestar: esas cuentan una vez, como invitación
-YA_CUENTAN_COMO_PENDIENTES = frozenset(
-    {ActivityEventType.INVITED_TO_TOURNAMENT, ActivityEventType.INVITATION_ACCEPTABLE_AGAIN}
-)
 
 
 class GetMyBadgeUseCase:
@@ -81,14 +73,13 @@ class GetMyBadgeUseCase:
         scope = await resolve_feed_scope(self._social_uow, self._user_uow, yo, self._reloj)
         async with self._social_uow:
             solicitudes = await pending_requests(self._social_uow.friendships, yo)
-            # Lo nuevo de Actividad sin las solicitudes, las invitaciones por contestar ni
-            # los avisos de las plazas y los hándicaps que se cuentan como pendientes: esos
-            # cuentan una vez, como pendientes. Si el pendiente ya no está (una plaza vista,
-            # un hándicap resuelto), su aviso cuenta como cualquier otro
+            # Lo nuevo de Actividad sin las solicitudes de amistad ni los avisos (por su tipo
+            # y origen) de las invitaciones, plazas y hándicaps que se cuentan como
+            # pendientes: esos cuentan una vez. Si el pendiente ya no se cuenta (una plaza
+            # vista, un hándicap resuelto), su aviso cuenta como cualquier otro
             novedades = await count_unseen(
                 self._social_uow.activity_events,
                 scope,
-                skip_types=YA_CUENTAN_COMO_PENDIENTES,
                 skip_own_notices=competiciones.notices,
             )
 

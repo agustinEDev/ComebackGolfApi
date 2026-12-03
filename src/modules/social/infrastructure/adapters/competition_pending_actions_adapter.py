@@ -32,10 +32,19 @@ class CompetitionPendingActionsAdapter(CompetitionPendingActionsInterface):
                 verified_email=correo_del_invitado(email, email_verified),
             )
         )
-        # Los avisos de lo contado: la plaza por su franja, los hándicaps por la competición
-        # (el origen con el que los publica CompetitionActivityPublisher)
+        # Los avisos de lo contado: las invitaciones por su id, la plaza por su franja, los
+        # hándicaps por la competición (el origen con el que los publica
+        # CompetitionActivityPublisher)
         avisos = (
             {
+                (tipo, i)
+                for i in contadas.invitation_ids
+                for tipo in (
+                    ActivityEventType.INVITED_TO_TOURNAMENT,
+                    ActivityEventType.INVITATION_ACCEPTABLE_AGAIN,
+                )
+            }
+            | {
                 (ActivityEventType.PLACE_FROM_WAITING_LIST, r)
                 for r in contadas.assigned_place_round_ids
             }
