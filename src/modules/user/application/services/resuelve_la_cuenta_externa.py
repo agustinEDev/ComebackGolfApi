@@ -192,10 +192,7 @@ class ResuelveLaCuentaExterna:
                 user = await self._uow.users.find_by_id(oauth_account.user_id)
                 if not user:
                     raise ValueError("User associated with OAuth account not found")
-                if token_cifrado is not None and identidad.client_id is not None:
-                    # El último token es el que hay que revocar (ADR-060)
-                    oauth_account.actualiza_el_token(token_cifrado, identidad.client_id)
-                    await self._uow.oauth_accounts.save(oauth_account)
+                await self._guarda_el_token(oauth_account, identidad, token_cifrado)
                 return CuentaResuelta(user, False, False, None)
 
             # Sin vínculo: un alta o un vínculo por correo, y sin correo no hay ninguno
@@ -228,6 +225,8 @@ class ResuelveLaCuentaExterna:
                     identidad.provider, identidad.subject
                 )
                 if ya is not None and ya.user_id == user.id:
+                    # Un login: también guarda el token de este acceso
+                    await self._guarda_el_token(ya, identidad, token_cifrado)
                     return CuentaResuelta(user, False, False, None)
                 if ya is not None:
                     # Vinculada a otra cuenta a la vez: un rechazo, no un duplicado
@@ -253,6 +252,18 @@ class ResuelveLaCuentaExterna:
             return CuentaResuelta(
                 await self._da_de_alta(identidad, token_cifrado), True, False, None
             )
+
+    async def _guarda_el_token(
+        self, vinculo: UserOAuthAccount, identidad: IdentidadExterna, token_cifrado: str | None
+    ) -> None:
+        """
+        En un login con el vínculo ya hecho, el token de este acceso sustituye al guardado:
+        el último es el que hay que revocar (ADR-060). Sin token, lo guardado no cambia.
+        """
+        if token_cifrado is None or identidad.client_id is None:
+            return
+        vinculo.actualiza_el_token(token_cifrado, identidad.client_id)
+        await self._uow.oauth_accounts.save(vinculo)
 
     async def _vincula(
         self, user: User, identidad: IdentidadExterna, token_cifrado: str | None

@@ -19,7 +19,10 @@ from src.modules.user.application.ports.cifrado_de_secretos_port import (
 )
 from src.modules.user.application.ports.sello_de_vuelta_port import TicketInvalidoError
 from src.modules.user.infrastructure.security.cifrado_de_secretos import CifradoDeSecretos
-from src.modules.user.infrastructure.security.sello_de_vuelta import SelloDeVuelta
+from src.modules.user.infrastructure.security.sello_de_vuelta import (
+    LONGITUD_MAXIMA_DEL_TICKET,
+    SelloDeVuelta,
+)
 
 CLAVE = bytes(range(32))
 AHORA = 1_800_000_000.0
@@ -241,17 +244,17 @@ def test_t6_abre_with_oversized_field_raises(datos):
 
 def test_t6_abre_with_oversized_ticket_raises():
     """
-    Given: Un ticket de más de 2048 caracteres
+    Given: Un ticket de más caracteres que el tope
     When: Se abre
     Then: TicketInvalidoError
     """
     with pytest.raises(TicketInvalidoError):
-        _sello(_Reloj()).abre("a" * 2049)
+        _sello(_Reloj()).abre("a" * (LONGITUD_MAXIMA_DEL_TICKET + 1))
 
 
 def test_t6_abre_with_oversized_ticket_does_not_try_to_decrypt():
     """
-    Given: Un ticket de más de 2048 caracteres
+    Given: Un ticket de un carácter más que el tope
     When: Se abre
     Then: Se rechaza sin llegar a descifrarlo
     """
@@ -261,5 +264,76 @@ def test_t6_abre_with_oversized_ticket_does_not_try_to_decrypt():
     cifrado.descifra = lambda *a, **k: llamadas.append(1) or original(*a, **k)
 
     with pytest.raises(TicketInvalidoError):
-        SelloDeVuelta(cifrado, reloj=_Reloj()).abre("k." + "A" * 2047)
+        SelloDeVuelta(cifrado, reloj=_Reloj()).abre("k." + "A" * (LONGITUD_MAXIMA_DEL_TICKET - 1))
     assert llamadas == []
+
+
+@pytest.mark.parametrize(
+    "nombre",
+    [
+        "é" * 100,
+        ('"\\' * 50),
+        "é\"\\'" * 25,
+        "\U0001f3cc" * 100,  # 4 bytes cada uno en UTF-8
+    ],
+)
+def test_t7_sella_with_max_sizes_and_escaped_chars_always_opens(nombre):
+    """
+    Given: Un código de 512 caracteres y dos nombres de 100 que se escapan o pesan más
+           de un byte en JSON (é, comillas, barras, emoji)
+    When: Se sella y se abre
+    Then: El ticket cabe en el tope y se abre con lo mismo: todo lo que sella, abre
+    """
+    sello = _sello(_Reloj())
+    codigo = "c" * 512
+
+    ticket = sello.sella(codigo, from_app=True, first_name=nombre, last_name=nombre)
+
+    assert len(ticket) <= LONGITUD_MAXIMA_DEL_TICKET
+    vuelta = sello.abre(ticket)
+    assert (vuelta.code, vuelta.first_name, vuelta.last_name) == (codigo, nombre, nombre)
+
+
+def test_t7_sella_with_payload_too_heavy_raises_instead_of_unopenable_ticket():
+    """
+    Given: Nombres de 100 caracteres de control (cada uno, 6 bytes escapado en JSON)
+           y un código de 512 caracteres de control
+    When: Se sella
+    Then: ValueError: nunca sale un ticket que luego no se pueda abrir
+    """
+    sello = _sello(_Reloj())
+
+    with pytest.raises(ValueError):
+        sello.sella("\x01" * 512, from_app=False, first_name="\x01" * 100, last_name="\x01" * 100)
+
+
+def test_t7_sella_at_exact_content_cap_still_opens():
+    """
+    Given: Un contenido de exactamente el tope de bytes (nombres de caracteres de control
+           y emoji, y el código que llena lo que falta)
+    When: Se sella y se abre
+    Then: Se abre: el tope del ticket sale del tope del contenido, no al revés
+    """
+    from src.modules.user.infrastructure.security.sello_de_vuelta import (
+        LONGITUD_MAXIMA_DEL_CONTENIDO,
+    )
+
+    nombre, apellidos = "\x01" * 100, "\U0001f3cc" * 100
+    sello = _sello(_Reloj())
+    base = json.dumps(
+        {
+            "code": "",
+            "from_app": False,
+            "iat": int(AHORA),
+            "first_name": nombre,
+            "last_name": apellidos,
+        },
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    codigo = "c" * (LONGITUD_MAXIMA_DEL_CONTENIDO - len(base.encode("utf-8")))
+    assert 0 < len(codigo) <= 512
+
+    ticket = sello.sella(codigo, from_app=False, first_name=nombre, last_name=apellidos)
+
+    assert sello.abre(ticket).code == codigo

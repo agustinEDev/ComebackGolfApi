@@ -28,7 +28,13 @@ _MARGEN_DEL_RELOJ = 60
 # eso pasa de aquí, y el ticket va en una URL
 LONGITUD_MAXIMA_DEL_CODIGO = 512
 LONGITUD_MAXIMA_DEL_NOMBRE = 100
-LONGITUD_MAXIMA_DEL_TICKET = 2048
+# Lo que se cifra, en bytes UTF-8 del JSON: los topes de arriba son de caracteres, y un
+# carácter pesa hasta 4 bytes (o 6, escapado). Con 512 de código y dos nombres de 100 de
+# 4 bytes caben de sobra; lo que no quepa no se sella
+LONGITUD_MAXIMA_DEL_CONTENIDO = 1536
+# El ticket que sale de ese contenido: id de clave (8) + «.» + base64url sin relleno de
+# nonce (12) + contenido + etiqueta (16). Todo lo que se sella cabe, y se abre
+LONGITUD_MAXIMA_DEL_TICKET = 9 + -(-4 * (12 + LONGITUD_MAXIMA_DEL_CONTENIDO + 16) // 3)
 
 
 def _cabe(valor: object, tope: int) -> bool:
@@ -73,9 +79,11 @@ class SelloDeVuelta(ISelloDeVuelta):
             datos["first_name"] = first_name
         if last_name:
             datos["last_name"] = last_name
-        return self._cifrado.cifra(
-            json.dumps(datos, separators=(",", ":")), contexto=CONTEXTO_SELLO_DE_VUELTA
-        )
+        # Sin escapar a \uXXXX lo que no es ASCII: se mide en bytes, que es lo que se cifra
+        contenido = json.dumps(datos, separators=(",", ":"), ensure_ascii=False)
+        if len(contenido.encode("utf-8")) > LONGITUD_MAXIMA_DEL_CONTENIDO:
+            raise ValueError("Return ticket content too large")
+        return self._cifrado.cifra(contenido, contexto=CONTEXTO_SELLO_DE_VUELTA)
 
     def abre(self, ticket: str) -> VueltaDeApple:
         if len(ticket) > LONGITUD_MAXIMA_DEL_TICKET:

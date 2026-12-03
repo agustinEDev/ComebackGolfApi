@@ -232,3 +232,76 @@ async def test_t4_refresh_token_without_client_id_fails_closed(uow, cifrado):
 
     async with uow:
         assert await uow.users.find_by_email(Email(CORREO)) is None
+
+
+async def _vinculo_de_otra_pestana(uow, cifrado, *, token_previo: str | None):
+    """
+    Una cuenta verificada con el vínculo de Apple ya creado por otra petición a la vez:
+    la primera búsqueda de este acceso no lo vio, la segunda (con la fila bloqueada) sí.
+    """
+    cuenta = await _cuenta_verificada(uow)
+    async with uow:
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(
+                cuenta.id,
+                OAuthProvider.APPLE,
+                SUB,
+                CORREO,
+                refresh_token_cifrado=(
+                    cifrado.cifra(token_previo, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE)
+                    if token_previo
+                    else None
+                ),
+                client_id=SERVICES_ID if token_previo else None,
+                is_private_email=True,
+            )
+        )
+    repo = uow.oauth_accounts
+    buscar = repo.find_by_provider_and_provider_user_id
+    vistas = []
+
+    async def busca_sin_verlo_la_primera_vez(provider, sub):
+        vistas.append(sub)
+        return None if len(vistas) == 1 else await buscar(provider, sub)
+
+    repo.find_by_provider_and_provider_user_id = busca_sin_verlo_la_primera_vez
+    return cuenta
+
+
+async def test_t6_concurrent_link_with_new_token_stores_it(uow, cifrado):
+    """
+    Given: Otra petición vinculó este Apple a la misma cuenta justo antes (otra pestaña)
+    When: Este acceso, con su propio refresh token, llega a la segunda búsqueda
+    Then: Es un login, y el vínculo guarda el token y el client id de este acceso
+    """
+    cuenta = await _vinculo_de_otra_pestana(uow, cifrado, token_previo="r.de-la-otra")
+
+    resuelta = await _resuelve(
+        _resolutor(uow, cifrado), _apple(refresh="r.de-esta", client_id=BUNDLE_ID)
+    )
+
+    vinculo = await _vinculo(uow, cuenta)
+    assert not resuelta.vinculada and not resuelta.es_nueva
+    assert (
+        cifrado.descifra(vinculo.refresh_token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE)
+        == "r.de-esta"
+    )
+    assert vinculo.client_id == BUNDLE_ID
+
+
+async def test_t6_concurrent_link_without_token_keeps_stored_pair(uow, cifrado):
+    """
+    Given: El mismo caso, pero este acceso no trae refresh token
+    When: Se resuelve
+    Then: El token y el client id guardados no cambian
+    """
+    cuenta = await _vinculo_de_otra_pestana(uow, cifrado, token_previo="r.de-la-otra")
+
+    await _resuelve(_resolutor(uow, cifrado), _apple(refresh=None, client_id=None))
+
+    vinculo = await _vinculo(uow, cuenta)
+    assert (
+        cifrado.descifra(vinculo.refresh_token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE)
+        == "r.de-la-otra"
+    )
+    assert vinculo.client_id == SERVICES_ID

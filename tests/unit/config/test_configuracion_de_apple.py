@@ -185,13 +185,13 @@ def test_a6_settings_and_startup_share_one_rule(monkeypatch):
     """
     Given: Los settings y la comprobación de arranque
     When: Se pregunta si Apple está activado
-    Then: Los settings preguntan a la misma regla (apple_configurado), no a una copia
+    Then: Los settings preguntan a la misma regla (apple_utilizable), no a una copia
     """
     from src.config import settings as modulo
 
     preguntas = []
     monkeypatch.setattr(
-        modulo, "apple_configurado", lambda entorno: preguntas.append(dict(entorno)) or True
+        modulo, "apple_utilizable", lambda entorno: preguntas.append(dict(entorno)) or True
     )
 
     assert Settings().apple_habilitado is True
@@ -209,3 +209,62 @@ def test_a7_token_key_with_two_entries_gives_both_in_order():
     claves = claves_de_cifrado(f"{otra}, {CLAVE_DE_CIFRADO}")
 
     assert claves == [bytes(range(1, 33)), bytes(range(32))]
+
+
+@pytest.mark.parametrize(
+    ("variable", "valor"),
+    [
+        ("APPLE_TOKEN_KEY", "no-es-base64!"),
+        ("APPLE_TOKEN_KEY", ","),
+        ("APPLE_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----basura"),
+        ("APPLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/apple/callback"),
+    ],
+)
+def test_a8_development_with_malformed_apple_leaves_apple_disabled(caplog, variable, valor):
+    """
+    Given: Desarrollo (donde el arranque no comprueba Apple) con todas las variables
+           puestas y una mal escrita
+    When: Se pregunta si Apple está activado
+    Then: No lo está (Apple apagado, Google sigue igual), y el log dice qué variable, sin
+          su valor
+    """
+    ajustes = Settings()
+    for nombre, bueno in APPLE.items():
+        setattr(ajustes, nombre, bueno)
+    setattr(ajustes, variable, valor)
+
+    with caplog.at_level("WARNING"):
+        assert ajustes.apple_habilitado is False
+
+    assert variable in caplog.text
+    if len(valor) > 12:
+        assert valor not in caplog.text
+
+
+def test_a8_get_cifrado_with_malformed_key_returns_none_without_raising(monkeypatch):
+    """
+    Given: Apple con todas las variables y APPLE_TOKEN_KEY mal escrita (desarrollo)
+    When: Se pide el cifrado (lo pide también el acceso con Google)
+    Then: None, sin lanzar: el acceso con Google no se rompe por Apple
+    """
+    from src.config.dependencies import comun
+
+    for nombre, bueno in APPLE.items():
+        monkeypatch.setattr(comun.settings, nombre, bueno)
+    monkeypatch.setattr(comun.settings, "APPLE_TOKEN_KEY", "no-es-base64!")
+
+    assert comun.get_cifrado_de_secretos() is None
+
+
+def test_a8_get_cifrado_with_good_config_returns_cipher(monkeypatch):
+    """
+    Given: Apple con todas las variables bien
+    When: Se pide el cifrado
+    Then: Lo hay
+    """
+    from src.config.dependencies import comun
+
+    for nombre, bueno in APPLE.items():
+        monkeypatch.setattr(comun.settings, nombre, bueno)
+
+    assert comun.get_cifrado_de_secretos() is not None

@@ -10,11 +10,15 @@ dicen qué variable falla, nunca su valor: la clave privada y la de cifrado son 
 
 import base64
 import binascii
+import logging
 import re
 from collections.abc import Mapping
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from src.config.arranque_seguro import en_lista
+
+logger = logging.getLogger(__name__)
 
 VARIABLES_DE_APPLE = (
     "APPLE_TEAM_ID",
@@ -149,3 +153,29 @@ def comprueba_la_configuracion_de_apple(entorno: Mapping[str, str]) -> None:
         raise RuntimeError(
             "APPLE_TOKEN_KEY lleva una entrada que no es base64 de 32 bytes; no se arranca"
         ) from None
+
+
+def apple_utilizable(entorno: Mapping[str, str]) -> bool:
+    """
+    Si Apple se puede usar: todas las variables puestas Y bien escritas.
+
+    Fuera de desarrollo el arranque ya rechazó una mal escrita, así que es lo mismo que
+    `apple_configurado`. En desarrollo (donde el arranque no mira Apple), una mal escrita
+    deja Apple apagado en vez de romper cada petición que pide el cifrado, Google
+    incluido. Se avisa en el log una vez por configuración, con la variable, sin su valor.
+    """
+    return _utilizable(tuple((entorno.get(v) or "") for v in VARIABLES_DE_APPLE))
+
+
+@lru_cache(maxsize=8)
+def _utilizable(valores: tuple[str, ...]) -> bool:
+    entorno = dict(zip(VARIABLES_DE_APPLE, valores, strict=True))
+    if not apple_configurado(entorno):
+        return False
+    try:
+        comprueba_la_configuracion_de_apple(entorno)
+    except RuntimeError as error:
+        # El mensaje nombra la variable, nunca su valor
+        logger.warning("Sign in with Apple disabled: %s", error)
+        return False
+    return True

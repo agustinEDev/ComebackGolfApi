@@ -57,15 +57,16 @@ SHA-256. Several comma-separated keys rotate: the first encrypts, all decrypt. T
 associated data is a per-use context plus the key id: a stored refresh token cannot be
 opened as a ticket, nor a ticket as a token. The **return ticket** is
 `{code, from_app, iat, name?}` under that cipher, valid 5 minutes (60 s for clock skew).
-Size caps: code 512, names 100, ticket 2048 and any ciphertext 4096 characters, checked
-before decoding; base64url decoding is strict and duplicate keys are refused.
+Size caps: code 512 and names 100 characters, sealed content 1536 UTF-8 bytes (so every
+ticket sealed opens; ticket cap 2095), any ciphertext 4096, checked before decoding; base64url decoding is strict and duplicate keys are refused.
 
 **Configuration.** `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (PEM; literal `\n`
 normalised), `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` (one per API
 host, fixed path) and `APPLE_TOKEN_KEY`. Apple is on only with all seven. Outside
 development a partial or malformed set does not start (`configuracion_de_apple.py`, run
-by `arranque_seguro`, the same rule `settings.apple_habilitado` uses), and the message
-names the variable, never its value.
+by `arranque_seguro`), and the message names the variable, never its value.
+`settings.apple_habilitado` uses the same checks: in development a malformed set leaves
+Apple off (logged once) instead of breaking every request, Google included.
 
 **Shared with Google.** Every `OAuthProvider` member must have its audit events
 (`APPLE LINKED` / `APPLE UNLINKED`) and its link-notice email; tests enforce both. The
