@@ -23,6 +23,7 @@ from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
 )
 from src.modules.user.application.services.encola_la_revocacion import encola_la_revocacion
+from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -50,10 +51,19 @@ class AnonimizaLaCuenta:
         self._borradores = borradores
 
     async def en_la_transaccion_abierta(
-        self, uow: UserUnitOfWorkInterface, user: User, ahora: datetime
+        self,
+        uow: UserUnitOfWorkInterface,
+        user: User,
+        ahora: datetime,
+        *,
+        encoladas: list[RevocacionPendiente] | None = None,
     ) -> Mapping[str, int]:
         """
         Anonimiza la cuenta, ya bloqueada por quien llama, si nada la retiene.
+
+        Args:
+            encoladas: Si se da, ahí quedan las revocaciones encoladas, para que quien
+                llama las intente tras confirmar la transacción (IntentaLasRevocaciones)
 
         Returns:
             Cuántas filas se borraron en cada tabla, para el log y la auditoría
@@ -68,7 +78,9 @@ class AnonimizaLaCuenta:
         # Los tokens de sus vínculos (Apple), a la cola de revocaciones ANTES de que los
         # borradores quiten las filas que los guardan (ADR-060)
         for vinculo in await uow.oauth_accounts.find_by_user_id(user.id):
-            await encola_la_revocacion(uow, vinculo)
+            encolada = await encola_la_revocacion(uow, vinculo)
+            if encolada is not None and encoladas is not None:
+                encoladas.append(encolada)
         borradas: dict[str, int] = {}
         for borrador in self._borradores:
             borradas.update(await borrador.borra_los_de(user.id))

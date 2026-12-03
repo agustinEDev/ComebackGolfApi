@@ -17,6 +17,9 @@ class InMemoryRevocacionPendienteRepository(RevocacionPendienteRepositoryInterfa
     async def save(self, revocacion: RevocacionPendiente) -> None:
         self._filas[revocacion.id] = revocacion
 
+    async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
+        return self._filas.get(id)
+
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
         return sorted(self._filas.values(), key=lambda r: r.created_at)[: max(limite, 0)]
 

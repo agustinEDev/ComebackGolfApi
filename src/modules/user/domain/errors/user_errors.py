@@ -169,3 +169,23 @@ class AccountNoLongerActiveError(UserDomainError):
 
     def __init__(self, message: str = "Usuario no encontrado"):
         super().__init__(message)
+
+
+class VinculoRepetidoError(ValueError):
+    """
+    Un vínculo con un proveedor chocó al guardarse con otro hecho a la vez (ADR-060).
+
+    Lo lanza el repositorio de vínculos al chocar con una de sus restricciones únicas:
+    entre la comprobación del caso de uso y el guardado cabe otra petición. Un
+    ValueError, como el resto de rechazos del acceso con un proveedor.
+    """
+
+
+class IdentidadYaVinculadaError(VinculoRepetidoError):
+    """Esa identidad del proveedor (proveedor + `sub`) se vinculó a la vez a una cuenta
+    (`uq_oauth_provider_user`)."""
+
+
+class ProveedorYaVinculadoError(VinculoRepetidoError):
+    """La cuenta se vinculó a la vez con otra identidad de ese proveedor
+    (`uq_user_provider`)."""

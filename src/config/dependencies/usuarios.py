@@ -1,6 +1,6 @@
 """
 Proveedores del módulo de usuarios: registro, sesión, contraseña, perfil, dispositivos,
-Google, avatar.
+avatar. Los de Google y Apple, en `identidad_externa`.
 """
 
 from fastapi import Depends
@@ -18,7 +18,6 @@ from src.config.dependencies.comun import (
     get_anonimiza_la_cuenta,
     get_aviso_de_la_rfeg,
     get_buzon_de_la_app,
-    get_cifrado_de_secretos,
     get_competition_uow,
     get_country_repository,
     get_email_service,
@@ -26,6 +25,7 @@ from src.config.dependencies.comun import (
     get_golf_course_uow,
     get_handicap_service,
     get_image_processor,
+    get_intenta_las_revocaciones,
     get_purge_trashed_quick_matches_use_case,
     get_quick_match_uow,
     get_social_uow,
@@ -63,12 +63,8 @@ from src.modules.user.application.ports.aviso_de_sesion_cerrada_port import (
 )
 from src.modules.user.application.ports.bloqueos_interface import BloqueosInterface
 from src.modules.user.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
-from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.freno_del_login_port import IFrenoDelLogin
-from src.modules.user.application.ports.google_oauth_service_interface import (
-    IGoogleOAuthService,
-)
 from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
@@ -79,6 +75,9 @@ from src.modules.user.application.ports.reenvio_de_verificacion_port import (
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.ports.token_service_interface import ITokenService
 from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.use_cases.accept_terms_use_case import AcceptTermsUseCase
 from src.modules.user.application.use_cases.activate_uploaded_avatar_use_case import (
     ActivateUploadedAvatarUseCase,
@@ -119,12 +118,6 @@ from src.modules.user.application.use_cases.get_my_avatar_upload_image_use_case 
 )
 from src.modules.user.application.use_cases.get_recent_matches_use_case import (
     GetRecentMatchesUseCase,
-)
-from src.modules.user.application.use_cases.google_login_use_case import (
-    GoogleLoginUseCase,
-)
-from src.modules.user.application.use_cases.link_google_account_use_case import (
-    LinkGoogleAccountUseCase,
 )
 from src.modules.user.application.use_cases.list_avatar_presets_use_case import (
     ListAvatarPresetsUseCase,
@@ -175,9 +168,6 @@ from src.modules.user.application.use_cases.search_users_use_case import SearchU
 from src.modules.user.application.use_cases.set_avatar_preset_use_case import (
     SetAvatarPresetUseCase,
 )
-from src.modules.user.application.use_cases.unlink_google_account_use_case import (
-    UnlinkGoogleAccountUseCase,
-)
 from src.modules.user.application.use_cases.unlock_account_use_case import (
     UnlockAccountUseCase,
 )
@@ -209,9 +199,6 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.infrastructure.external.filesystem_avatar_preset_provider import (
     FileSystemAvatarPresetProvider,
-)
-from src.modules.user.infrastructure.external.google_oauth_service import (
-    GoogleOAuthService,
 )
 from src.modules.user.infrastructure.security.security_audit_logger import SecurityAuditLogger
 from src.shared.domain.repositories.country_repository_interface import (
@@ -744,6 +731,7 @@ def get_admin_delete_user_use_case(
     quick_match_purge: PurgeTrashedQuickMatchesUseCase = Depends(
         get_purge_trashed_quick_matches_use_case
     ),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
 ) -> AdminDeleteUserUseCase:
     """Proveedor del borrado por el administrador: anonimiza, con la regla común (ADR-059)."""
     return AdminDeleteUserUseCase(
@@ -751,6 +739,7 @@ def get_admin_delete_user_use_case(
         anonimiza,
         security_audit=security_audit,
         quick_match_purge=quick_match_purge,
+        revocaciones=revocaciones,
     )
 
 
@@ -771,6 +760,7 @@ def get_delete_own_account_use_case(
     quick_match_purge: PurgeTrashedQuickMatchesUseCase = Depends(
         get_purge_trashed_quick_matches_use_case
     ),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
 ) -> DeleteOwnAccountUseCase:
     """Proveedor del borrado de la propia cuenta: anonimiza, con la regla común (ADR-059)."""
     return DeleteOwnAccountUseCase(
@@ -780,6 +770,7 @@ def get_delete_own_account_use_case(
         buzon=buzon,
         security_audit=security_audit,
         quick_match_purge=quick_match_purge,
+        revocaciones=revocaciones,
     )
 
 
@@ -841,60 +832,9 @@ def get_revoke_device_use_case(
     return RevokeDeviceUseCase(uow, security_audit)
 
 
-def get_google_oauth_service() -> IGoogleOAuthService:
-    """Proveedor del servicio de Google OAuth."""
-    return GoogleOAuthService()
-
-
-def get_google_login_use_case(
-    uow: UserUnitOfWorkInterface = Depends(get_uow),
-    token_service: ITokenService = Depends(get_token_service),
-    google_oauth_service: IGoogleOAuthService = Depends(get_google_oauth_service),
-    register_device_use_case: RegisterDeviceUseCase = Depends(get_register_device_use_case),
-    aviso: IAvisoDeNuevoInicio = Depends(get_aviso_de_nuevo_inicio_de_sesion),
-    security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
-    email_service: IEmailService = Depends(get_email_service),
-    cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
-) -> GoogleLoginUseCase:
-    """Proveedor del caso de uso GoogleLoginUseCase."""
-    return GoogleLoginUseCase(
-        uow,
-        token_service,
-        google_oauth_service,
-        register_device_use_case,
-        aviso,
-        security_audit=security_audit,
-        email_service=email_service,
-        cifrado=cifrado,
-    )
-
-
-def get_link_google_account_use_case(
-    uow: UserUnitOfWorkInterface = Depends(get_uow),
-    google_oauth_service: IGoogleOAuthService = Depends(get_google_oauth_service),
-    security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
-    email_service: IEmailService = Depends(get_email_service),
-) -> LinkGoogleAccountUseCase:
-    """Proveedor del caso de uso LinkGoogleAccountUseCase."""
-    return LinkGoogleAccountUseCase(
-        uow, google_oauth_service, security_audit=security_audit, email_service=email_service
-    )
-
-
 def get_reauthenticate_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
 ) -> ReauthenticateUseCase:
     """Proveedor del caso de uso que comprueba la contraseña actual (BE #753)."""
     return ReauthenticateUseCase(uow, security_audit=security_audit)
-
-
-def get_unlink_google_account_use_case(
-    uow: UserUnitOfWorkInterface = Depends(get_uow),
-    email_service: IEmailService = Depends(get_email_service),
-    security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
-) -> UnlinkGoogleAccountUseCase:
-    """Proveedor del caso de uso UnlinkGoogleAccountUseCase."""
-    return UnlinkGoogleAccountUseCase(
-        uow, email_service=email_service, security_audit=security_audit
-    )

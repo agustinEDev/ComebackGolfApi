@@ -12,6 +12,8 @@ Una migración (`e3a9c7b5d1f2`), aditiva: la release anterior no lee ni escribe 
 vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 `provider = 'apple'`); y en el log de seguridad la clave `google_unlinked` pasa a ser
 `links_removed`.
+**No publicar esta release sin el reintento de la cola de revocaciones de Apple** (el
+siguiente PR de Apple): sin él, una revocación que falle se queda en la cola para siempre.
 
 ### Added
 
@@ -31,6 +33,24 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` y `APPLE_TOKEN_KEY`: Apple se
   activa solo con todas, y fuera de desarrollo la API no arranca con ellas a medias o mal
   escritas.
+- **Las rutas de «Iniciar sesión con Apple» (ADR-060)**, en `/api/v1/auth`: las dos vueltas de
+  Apple (`/apple/callback` y `/apple/app-callback`, exentas de CSRF, siempre 303 al front sin
+  caché ni Referer, con el código sellado en un ticket de 5 minutos), entrar o darse de alta
+  con el ticket (`/apple`) o desde la hoja nativa de iOS (`/apple/native`), vincular
+  (`/apple/link` y `/apple/native/link`) y desvincular (`DELETE /apple/unlink`), con los
+  límites y las reglas de Google y sus códigos de error `APPLE_*`. El nombre de Apple solo vale
+  para el alta y solo si es un nombre de verdad; sin él la respuesta trae `name_missing` para
+  completar el perfil. Con Apple sin configurar, todas responden 404 a una petición bien
+  formada. Vincular, 10 por hora y usuario.
+- **Revocar el token de Apple al momento**: al desvincular Apple y al borrar la cuenta, como
+  último paso (tras los avisos) y en su propia sesión de base de datos; si Apple falla, se
+  queda en la cola para reintentarlo. También el token recién canjeado de un acceso o un
+  vínculo con Apple rechazados. Nunca cambia la respuesta.
+- **Desvincular Apple sin contraseña**: una cuenta sin contraseña (p. ej. Google y Apple)
+  desvincula Apple sin confirmar nada, como al vincular; con contraseña, con la marca.
+- **Vincular con un proveedor a la vez desde dos peticiones** ya no da un 500: la
+  restricción que salta se traduce (con Apple, `APPLE_ALREADY_LINKED` o
+  `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT`; con Google, el 400 de siempre).
 - **El aviso por correo de Apple vinculado o desvinculado**, como el de Google, y sus líneas
   `APPLE LINKED` / `APPLE UNLINKED` en el log de seguridad. Un test exige ambas cosas a cada
   proveedor.
@@ -40,6 +60,11 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 - **El log de una cuenta sin verificar que se queda quien demuestra el correo** dice
   `links_removed` en vez de `google_unlinked` (cuenta los vínculos de cualquier proveedor) y
   `via` ya no vale «google» por defecto.
+- **La marca de contraseña confirmada** (`POST /auth/reauthenticate`) vale ahora para todo
+  `/api/v1/auth` (antes solo `/auth/google`): la piden también vincular y desvincular Apple. Al
+  gastarla se borra también la de la ruta de antes.
+- **Por dentro, los proveedores de Google** salen de `dependencies/usuarios.py` (en el tope de
+  líneas) a `dependencies/identidad_externa.py`, con los de Apple.
 - **El correo de contraseña cambiada** dice qué proveedores (Google, Apple) se le quitaron al
   restablecerla, en vez de solo Google; y el de cuenta asegurada dice que se quitó la
   contraseña con cualquier proveedor, no solo con Google.

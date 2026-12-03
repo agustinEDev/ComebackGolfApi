@@ -110,6 +110,8 @@ from src.modules.user.application.use_cases.upload_avatar_use_case import (  # n
 )
 from src.modules.user.infrastructure.api.v1 import (  # noqa: E402
     admin_routes,
+    apple_auth_routes,
+    apple_callback_routes,
     auth_routes,
     avatar_routes,
     device_routes,
@@ -526,6 +528,19 @@ app.include_router(
 
 app.include_router(
     google_auth_routes.router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
+
+# Iniciar sesión con Apple (ADR-060): la vuelta de Apple, y entrar, vincular y desvincular
+app.include_router(
+    apple_callback_routes.router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
+
+app.include_router(
+    apple_auth_routes.router,
     prefix="/api/v1/auth",
     tags=["Authentication"],
 )

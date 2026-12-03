@@ -53,7 +53,11 @@ from src.modules.user.domain.errors.user_errors import InvalidCredentialsError
 from src.modules.user.domain.exceptions import AccountDeactivatedException
 from src.modules.user.infrastructure.api.v1.codigos_de_cuenta import (
     CURRENT_PASSWORD_INCORRECT,
-    TEXTOS as TEXTOS_DE_CUENTA,
+)
+from src.modules.user.infrastructure.api.v1.codigos_de_reautenticacion import (
+    ACCOUNT_WITHOUT_PASSWORD,
+    REAUTHENTICATION_REQUIRED,
+    TEXTOS_DE_LA_REAUTENTICACION,
 )
 from src.modules.user.infrastructure.api.v1.cookie_de_dispositivo import (
     es_la_app_instalada,
@@ -195,24 +199,15 @@ async def google_login(
     return login_response
 
 
-# Los errores de la marca de reautenticación (BE #753), con su código para traducirlos
-ACCOUNT_WITHOUT_PASSWORD = "ACCOUNT_WITHOUT_PASSWORD"  # nosec B105 - an error code, not a password
-REAUTHENTICATION_REQUIRED = "REAUTHENTICATION_REQUIRED"
-_TEXTOS_DE_LA_REAUTENTICACION = {
-    CURRENT_PASSWORD_INCORRECT: TEXTOS_DE_CUENTA[CURRENT_PASSWORD_INCORRECT],
-    ACCOUNT_WITHOUT_PASSWORD: "This account has no password.",
-    REAUTHENTICATION_REQUIRED: "Enter your current password first.",
-}
-
-
 @router.post(
     "/reauthenticate",
     response_model=ReauthenticateResponseDTO,
     status_code=status.HTTP_200_OK,
     summary="Confirmar la contraseña actual",
     description=(
-        "Con la contraseña actual, deja una marca de 5 minutos (cookie httpOnly) que pide "
-        "/auth/google/link (BE #753). Los intentos cuentan en el límite de seguridad del "
+        "Con la contraseña actual, deja una marca de 5 minutos (cookie httpOnly, Path "
+        "/api/v1/auth) que piden vincular y desvincular Google y Apple (BE #753, ADR-060). "
+        "Los intentos cuentan en el límite de seguridad del "
         "usuario (429 TOO_MANY_SECURITY_CHANGES)."
     ),
     tags=["Authentication"],
@@ -244,12 +239,12 @@ async def reauthenticate(
     except InvalidCredentialsError:
         return respuesta_con_codigo(
             status.HTTP_401_UNAUTHORIZED,
-            _TEXTOS_DE_LA_REAUTENTICACION,
+            TEXTOS_DE_LA_REAUTENTICACION,
             CURRENT_PASSWORD_INCORRECT,
         )
     except AccountWithoutPasswordError:
         return respuesta_con_codigo(
-            status.HTTP_409_CONFLICT, _TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_WITHOUT_PASSWORD
+            status.HTTP_409_CONFLICT, TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_WITHOUT_PASSWORD
         )
     reautenticacion.pon_la_cookie(response, reautenticacion.emite(user_id))
     return ReauthenticateResponseDTO(expires_in=int(reautenticacion.DURACION.total_seconds()))
@@ -298,7 +293,7 @@ async def link_google_account(
         return vinculado
     except ReauthenticationRequiredError:
         return respuesta_con_codigo(
-            status.HTTP_403_FORBIDDEN, _TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
+            status.HTTP_403_FORBIDDEN, TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
         )
     except GoogleLinkNeedsVerifiedEmailError:
         # Sin el correo verificado, sin Google: con su código, para que la app diga
@@ -369,7 +364,7 @@ async def unlink_google_account(
         return desvinculado
     except ReauthenticationRequiredError:
         return respuesta_con_codigo(
-            status.HTTP_403_FORBIDDEN, _TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
+            status.HTTP_403_FORBIDDEN, TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
         )
     except ValueError as e:
         error_msg = str(e)

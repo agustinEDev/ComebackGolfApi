@@ -8,6 +8,7 @@ from src.modules.user.application.dto.oauth_dto import (
     LinkGoogleAccountRequestDTO,
     LinkGoogleAccountResponseDTO,
 )
+from src.modules.user.application.exceptions import ReauthenticationRequiredError
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.google_oauth_service_interface import (
     IGoogleOAuthService,
@@ -22,6 +23,12 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
 
+__all__ = [
+    "GoogleLinkNeedsVerifiedEmailError",
+    "LinkGoogleAccountUseCase",
+    "ReauthenticationRequiredError",
+]
+
 
 class GoogleLinkNeedsVerifiedEmailError(ValueError):
     """Vincular Google pide el correo de la cuenta verificado.
@@ -30,13 +37,6 @@ class GoogleLinkNeedsVerifiedEmailError(ValueError):
     verificarlo, metía su propio Google y lo conservaba aunque el dueño del correo
     la recuperara (revisión de la pre-captura, #749). La ruta responde 403 con
     GOOGLE_LINK_NEEDS_VERIFIED_EMAIL.
-    """
-
-
-class ReauthenticationRequiredError(PermissionError):
-    """
-    Vincular Google pide la contraseña actual a una cuenta que la tiene (BE #753): con
-    solo la sesión, una robada podía añadir un Google que sobrevive al restablecimiento.
     """
 
 

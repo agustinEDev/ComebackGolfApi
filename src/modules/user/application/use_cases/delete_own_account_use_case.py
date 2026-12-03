@@ -29,7 +29,11 @@ from src.modules.user.application.services.actividad_de_la_cuenta import (
     purga_sus_partidas_rapidas,
 )
 from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
+from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import (
     InvalidCredentialsError,
@@ -66,6 +70,8 @@ class _Borrada:
     destino: str
     nombre: str
     borradas: Mapping[str, int]
+    # Los tokens de Apple encolados, para revocarlos ya confirmado el borrado (ADR-060)
+    encoladas: tuple[RevocacionPendiente, ...] = ()
 
 
 class DeleteOwnAccountUseCase:
@@ -80,6 +86,7 @@ class DeleteOwnAccountUseCase:
         buzon: IBuzonDeLaApp,
         security_audit: ISecurityAuditLogger,
         quick_match_purge: QuickMatchPurge | None = None,
+        revocaciones: IntentaLasRevocaciones | None = None,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
         """
@@ -90,6 +97,7 @@ class DeleteOwnAccountUseCase:
             buzon: El buzón de la app, para el aviso al dueño de la app
             security_audit: El log de seguridad
             quick_match_purge: La limpieza de sus partidas rápidas tras borrarla
+            revocaciones: Revoca ya, tras el borrado, los tokens de Apple encolados
             reloj: La hora de ahora, sin zona (los tests la fijan)
         """
         self._uow = uow
@@ -98,6 +106,7 @@ class DeleteOwnAccountUseCase:
         self._buzon = buzon
         self._security_audit = security_audit
         self._quick_match_purge = quick_match_purge
+        self._revocaciones = revocaciones
         self._reloj = reloj
 
     async def execute(self, request: DeleteOwnAccountRequestDTO) -> DeleteOwnAccountResponseDTO:
@@ -126,6 +135,9 @@ class DeleteOwnAccountUseCase:
         await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
         await self._avisa_al_usuario(borrada)
         await self._avisa_al_buzon(user_id)
+        # Lo último: Apple, en su propia sesión y lo mejor posible (lo que falle, a la cola)
+        if self._revocaciones is not None:
+            await self._revocaciones.intenta(borrada.encoladas)
         return DeleteOwnAccountResponseDTO(result="deleted")
 
     async def _comprueba(self, user: User, request: DeleteOwnAccountRequestDTO) -> _Comprobado:
@@ -191,10 +203,11 @@ class DeleteOwnAccountUseCase:
 
             # Lo que hace falta para el correo, antes de que deje de estar
             destino, nombre = str(user.email.value), user.first_name
+            encoladas: list[RevocacionPendiente] = []
             borradas = await self._anonimiza.en_la_transaccion_abierta(
-                self._uow, user, self._reloj()
+                self._uow, user, self._reloj(), encoladas=encoladas
             )
-            return _Borrada(destino, nombre, borradas)
+            return _Borrada(destino, nombre, borradas, tuple(encoladas))
 
     def _apunta(
         self, user_id: UserId, borrada: _Borrada, request: DeleteOwnAccountRequestDTO

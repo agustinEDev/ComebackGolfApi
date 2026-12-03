@@ -1,11 +1,11 @@
 """
-La marca de «autenticado hace poco» para vincular o desvincular Google (BE #753, punto 2;
-desvincular desde el 8 nov 2026).
+La marca de «autenticado hace poco» para vincular o desvincular un proveedor (BE #753,
+punto 2; desvincular desde el 8 nov 2026; Apple desde ADR-060).
 
 Una cookie firmada, httpOnly, de 5 minutos y atada al usuario, solo para las rutas de
-Google. La deja POST /auth/reauthenticate con la contraseña actual y la gasta
-/auth/google/link o /auth/google/unlink al empezar: sirve para una sola acción, también si
-falla. Sin migración: lo gastado vive en memoria, como
+/auth (Google y Apple: antes solo /auth/google). La deja POST /auth/reauthenticate con la
+contraseña actual y la gasta el vínculo o la desvinculación al empezar: sirve para una
+sola acción, también si falla. Sin migración: lo gastado vive en memoria, como
 el freno del login (un proceso; un reinicio solo deja usar otra vez una marca de menos
 de 5 minutos).
 """
@@ -22,7 +22,9 @@ from src.shared.domain.services.instante_utc import ahora_en_utc
 from src.shared.infrastructure.security.cookie_handler import is_production
 
 COOKIE = "reauth_token"
-RUTA = "/api/v1/auth/google"
+RUTA = "/api/v1/auth"
+# La de antes del ADR-060: una marca puesta ahí antes de desplegar se borra también
+RUTA_ANTERIOR = "/api/v1/auth/google"
 DURACION = timedelta(minutes=5)
 _PROPOSITO = "google-link"
 
@@ -90,6 +92,7 @@ def pon_la_cookie(response: Response, token: str) -> None:
 
 
 def borra_la_cookie(response: Response) -> None:
-    response.delete_cookie(
-        key=COOKIE, path=RUTA, httponly=True, secure=is_production(), samesite="strict"
-    )
+    for ruta in (RUTA, RUTA_ANTERIOR):
+        response.delete_cookie(
+            key=COOKIE, path=ruta, httponly=True, secure=is_production(), samesite="strict"
+        )

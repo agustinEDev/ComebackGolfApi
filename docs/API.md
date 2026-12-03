@@ -119,6 +119,9 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/login` | 5/minute | email + origin (login brake) |
 | `POST /auth/login` | 30 failed/minute | network, failures only |
 | `POST /auth/google` | 30/minute | network |
+| `POST /auth/apple/callback`, `/auth/apple/app-callback` | 30/minute each | network |
+| `POST /auth/apple`, `/auth/apple/native` | 30/minute each | network |
+| `POST /auth/apple/link`, `/auth/apple/native/link` | 10/hour each | user |
 | `POST /auth/register` | 30/hour | network |
 | `POST /auth/verify-email` | 60/hour | network |
 | `POST /auth/forgot-password`, `/auth/resend-verification`, `/auth/resend-verification-link` | 30/hour + 3/hour per email | network + email |
@@ -183,6 +186,72 @@ session (public competitions or public data); — no session.
 | 409 | `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE` | The verified account with that email already has another Google account linked (another `sub`). Nothing changes and no session: sign in with email and password (without one, create it with "Forgot password"), unlink the old Google account from the profile, then link the new one |
 
 The 409 tells that the email has an account with a Google account linked only to someone who controls a Google identity with that email verified by Google; accepted, like the password reset flow.
+
+#### Sign in with Apple (ADR-060)
+
+Every Apple route answers **404** for a well-formed request while Apple is not configured
+(any `APPLE_*` variable missing); a malformed body may get 422 first. The reauthentication mark of `POST /auth/reauthenticate` (cookie `reauth_token`,
+`Path=/api/v1/auth`, 5 minutes, one use) is the one Google uses.
+
+| Method | Path | Description | Session | CSRF |
+|--------|------|-------------|---------|------|
+| `POST` | `/api/v1/auth/apple/callback` | Apple's `form_post` return (web, PWA) | — | exempt |
+| `POST` | `/api/v1/auth/apple/app-callback` | Apple's `form_post` return (Android app) | — | exempt |
+| `POST` | `/api/v1/auth/apple` | Sign in or register with the return ticket | — | exempt |
+| `POST` | `/api/v1/auth/apple/native` | Sign in or register from the iOS native sheet | — | exempt |
+| `POST` | `/api/v1/auth/apple/link` | Link Apple with the return ticket | ✅ | ✅ |
+| `POST` | `/api/v1/auth/apple/native/link` | Link Apple from the iOS native sheet | ✅ | ✅ |
+| `DELETE` | `/api/v1/auth/apple/unlink` | Unlink Apple and revoke its token | ✅ | ✅ |
+
+**Returns** (`application/x-www-form-urlencoded`: `code`, `id_token`, `state`, `user`,
+`error`). Always **303**, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, to the
+front of the site the request came through (`FRONTEND_URL`, ADR-055):
+`/auth/apple/callback` (or `/auth/apple/app-callback`) with `?ticket=…&state=…`;
+`?error=user_cancelled_authorize|generic&state=…` when Apple sends an error or another
+field is missing, malformed or too long (the state, once valid, always comes back);
+`?error=generic` with **no state** only when the state itself fails (not exactly
+`(login|link):<32 lowercase hex>`, with `.app` at the end on the app return and only there)
+or the form cannot be read (files, too many fields).
+Field caps: code 512 (printable ASCII), state 64, user 1024, id_token 4096, error 64;
+no files. The `user` JSON is read only for `name.firstName`/`name.lastName` (up to 100
+characters each; its email is ignored). The ticket lasts 5 minutes and is sealed for the
+API only (AES-GCM): the code never travels in clear through the front.
+
+**Bodies.** `POST /apple` and `/apple/link`: `{"ticket": str (≤ 2100), "nonce": str}`.
+`POST /apple/native` and `/apple/native/link`: `{"authorization_code": str (≤ 512),
+"nonce": str, "given_name"?: str (≤ 100), "family_name"?: str (≤ 100)}` (the names only
+matter when the account is created). `nonce` is the raw nonce kept when the sign-in
+started (16-128 characters `A-Z a-z 0-9 - . _ ~`); Apple signs its SHA-256 in hex.
+Malformed bodies answer 422.
+
+**Responses.** Sign-in: like `POST /auth/google` (session cookies, `csrf_token`, `user`,
+`is_new_user`, `device_id`) plus `name_missing`: the account has no first or last name (Apple
+did not give it, or it was not a valid name), so the front sends the user to complete the
+profile. Link: `{"message", "provider": "apple", "provider_email"}` (may be a private relay
+address). Unlink: `{"message", "provider": "apple"}`.
+
+Errors with an `error_code` and a fixed English `detail`:
+
+| Status | `error_code` | Routes | When |
+|--------|--------------|--------|------|
+| 400 | `APPLE_AUTH_FAILED` | sign-in, link | Ticket expired, tampered or malformed; Apple refused the code; the `id_token` or its nonce did not match |
+| 400 | `APPLE_EMAIL_MISSING` | sign-in, link | No link and Apple gave no email (or linking without one) |
+| 400 | `APPLE_EMAIL_NOT_VERIFIED` | sign-in | No link and Apple did not verify the email |
+| 403 | `ACCOUNT_DEACTIVATED` | sign-in | The account is deactivated |
+| 409 | `APPLE_ACCOUNT_LINKED_TO_ANOTHER_APPLE` | sign-in | The verified account with that email already has another Apple linked |
+| 403 | `REAUTHENTICATION_REQUIRED` | link, unlink | Missing, used or expired mark; only accounts with a password need it (on unlink it is checked before looking at the links) |
+| 403 | `APPLE_LINK_NEEDS_VERIFIED_EMAIL` | link | The account email is not verified |
+| 409 | `APPLE_ALREADY_LINKED` | link | The account already has an Apple linked (also when another request links one at the same time) |
+| 409 | `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT` | link | That Apple is linked to another account (also when it is linked at the same time) |
+| 400 | `APPLE_NOT_LINKED` | unlink | No Apple linked |
+| 409 | `APPLE_ONLY_SIGN_IN_METHOD` | unlink | No password and no other provider |
+
+Unlinking queues the revocation of the stored Apple token in the same transaction and, as
+the very last step (after the notices), revokes it right away in its own database session;
+if Apple fails, it stays queued (there is no automatic retry yet). Deleting the account does
+the same. A sign-in
+or link rejected after Apple exchanged the code (any error above except the ticket ones)
+also queues and revokes that fresh token. None of this ever changes the response.
 
 ### Users
 

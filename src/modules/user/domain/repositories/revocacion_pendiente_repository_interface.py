@@ -6,6 +6,7 @@ usuarios: una revocación se puede encolar en la misma transacción que desvincu
 borra la cuenta, y así no se pierde si Apple falla después.
 """
 
+import uuid
 from abc import ABC, abstractmethod
 
 from ..entities.revocacion_pendiente import RevocacionPendiente
@@ -17,6 +18,10 @@ class RevocacionPendienteRepositoryInterface(ABC):
     @abstractmethod
     async def save(self, revocacion: RevocacionPendiente) -> None:
         """Encola una revocación, o guarda sus intentos."""
+
+    @abstractmethod
+    async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
+        """La de ese id, si sigue en la cola."""
 
     @abstractmethod
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
