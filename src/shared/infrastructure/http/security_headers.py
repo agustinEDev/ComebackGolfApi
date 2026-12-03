@@ -54,16 +54,20 @@ def apply_security_headers(response: Response, path: str | None = None) -> None:
 
     Algunas rutas (p. ej. las imágenes de preset de avatar, assets inmutables)
     fijan su propio Cache-Control antes de llegar aquí; sin esto, el
-    Cache-Control: no-store de la política lo pisaría siempre.
+    Cache-Control: no-store de la política lo pisaría siempre. Lo mismo con un
+    Referrer-Policy propio, más estricto (la vuelta de Apple, ADR-060: no-referrer).
 
     Args:
         response: La respuesta
         path: La ruta pedida; /docs y /redoc salen con la CSP de la documentación
     """
     route_cache_control = response.headers.get("cache-control")
+    route_referrer_policy = response.headers.get("referrer-policy")
     _secure_headers.set_headers(response)
     if route_cache_control is not None:
         response.headers["cache-control"] = route_cache_control
+    if route_referrer_policy is not None:
+        response.headers["referrer-policy"] = route_referrer_policy
     if path is not None and (path.rstrip("/") or "/") in _PAGINAS_DE_LA_DOCUMENTACION:
         response.headers["content-security-policy"] = CSP_DE_LA_DOCUMENTACION
     else:

@@ -88,6 +88,16 @@ class TestSecurityHeaders:
         apply_security_headers(response)
         assert response.headers["cache-control"] == "no-store"
 
+    def test_a_route_referrer_policy_is_kept(self):
+        """
+        Given: una ruta que fija su propio Referrer-Policy (la vuelta de Apple, ADR-060)
+        When: se aplica la política
+        Then: se respeta el de la ruta, no se pisa con el general
+        """
+        response = Response("x", headers={"Referrer-Policy": "no-referrer"})
+        apply_security_headers(response)
+        assert response.headers["referrer-policy"] == "no-referrer"
+
     @pytest.mark.parametrize("ruta", ["/docs", "/redoc", "/docs/", "/redoc/"])
     def test_the_docs_pages_get_their_own_csp(self, ruta):
         """

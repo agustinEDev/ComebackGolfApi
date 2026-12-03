@@ -5,7 +5,7 @@ Con solo la sesión, una robada podía añadir un Google que sobrevive a restabl
 contraseña. Ahora: POST /auth/reauthenticate con la contraseña deja una marca de 5
 minutos (cookie firmada, httpOnly), y /auth/google/link la exige y la gasta.
 
-  P1 contraseña correcta: 200 y la marca, httpOnly, de 5 minutos, solo para /auth/google
+  P1 contraseña correcta: 200 y la marca, httpOnly, de 5 minutos, solo para /auth
   P2 contraseña incorrecta: 401 CURRENT_PASSWORD_INCORRECT, sin marca
   P3 los intentos cuentan en el límite de seguridad: el 11.º en la hora, 429
   P4 vincular sin marca: 403 REAUTHENTICATION_REQUIRED, sin gastar el código de Google
@@ -97,7 +97,8 @@ async def test_p1_the_right_password_leaves_a_five_minute_mark(client: AsyncClie
     cookie = _cookie_de_la_marca(r)
     assert cookie is not None
     assert "HttpOnly" in cookie and "Max-Age=300" in cookie
-    assert "Path=/api/v1/auth/google" in cookie
+    # Para todo /auth desde el ADR-060: la piden Google y Apple. Ni más ni menos
+    assert "Path=/api/v1/auth;" in cookie
 
 
 async def test_p2_a_wrong_password_leaves_no_mark(client: AsyncClient):

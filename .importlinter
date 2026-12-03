@@ -270,6 +270,19 @@ modules =
     src.config.dependencies.social
     src.config.dependencies.soporte
 
+[importlinter:contract:identidad-externa-solo-de-usuarios]
+name = Los proveedores de Google y Apple solo usan comun y usuarios (ADR-060)
+type = forbidden
+source_modules =
+    src.config.dependencies.identidad_externa
+forbidden_modules =
+    src.config.dependencies.competicion
+    src.config.dependencies.competicion_juego
+    src.config.dependencies.campos
+    src.config.dependencies.partida_rapida
+    src.config.dependencies.social
+    src.config.dependencies.soporte
+
 [importlinter:contract:dominio-de-usuarios-por-capas]
 name = El dominio de usuarios va en una dirección: servicios > repositorios > entidades > errores, excepciones y valores > puertos (B10, fase 5)
 type = layers

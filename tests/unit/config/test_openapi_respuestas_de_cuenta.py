@@ -17,6 +17,14 @@ from main import app as fastapi_app
         ("/api/v1/users/security", "patch", {"400", "401", "403", "404", "409", "429"}),
         ("/api/v1/auth/login", "post", {"401", "403", "423", "429"}),
         ("/api/v1/auth/google/unlink", "delete", {"400", "403"}),
+        # Apple (ADR-060)
+        ("/api/v1/auth/apple/callback", "post", {"303", "404", "429"}),
+        ("/api/v1/auth/apple/app-callback", "post", {"303", "404", "429"}),
+        ("/api/v1/auth/apple", "post", {"400", "403", "404", "409", "429"}),
+        ("/api/v1/auth/apple/native", "post", {"400", "403", "404", "409", "429"}),
+        ("/api/v1/auth/apple/link", "post", {"400", "403", "404", "409"}),
+        ("/api/v1/auth/apple/native/link", "post", {"400", "403", "404", "409"}),
+        ("/api/v1/auth/apple/unlink", "delete", {"400", "403", "404", "409"}),
     ],
 )
 def test_the_account_route_documents_its_error_responses(ruta, metodo, codigos):
@@ -54,3 +62,43 @@ def test_the_documented_response_names_only_the_codes_it_carries(
     assert dice in descripcion or dice == estado
     if no_dice:
         assert no_dice not in descripcion
+
+
+@pytest.mark.parametrize(
+    ("ruta", "metodo", "estado", "codigo"),
+    [
+        ("/api/v1/auth/apple", "post", "400", "APPLE_AUTH_FAILED"),
+        ("/api/v1/auth/apple", "post", "400", "APPLE_EMAIL_MISSING"),
+        ("/api/v1/auth/apple", "post", "400", "APPLE_EMAIL_NOT_VERIFIED"),
+        ("/api/v1/auth/apple", "post", "403", "ACCOUNT_DEACTIVATED"),
+        ("/api/v1/auth/apple", "post", "409", "APPLE_ACCOUNT_LINKED_TO_ANOTHER_APPLE"),
+        ("/api/v1/auth/apple/link", "post", "403", "REAUTHENTICATION_REQUIRED"),
+        ("/api/v1/auth/apple/link", "post", "403", "APPLE_LINK_NEEDS_VERIFIED_EMAIL"),
+        ("/api/v1/auth/apple/link", "post", "409", "APPLE_ALREADY_LINKED"),
+        ("/api/v1/auth/apple/link", "post", "409", "APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT"),
+        ("/api/v1/auth/apple/unlink", "delete", "400", "APPLE_NOT_LINKED"),
+        ("/api/v1/auth/apple/unlink", "delete", "403", "REAUTHENTICATION_REQUIRED"),
+        ("/api/v1/auth/apple/unlink", "delete", "409", "APPLE_ONLY_SIGN_IN_METHOD"),
+    ],
+)
+def test_apple_routes_name_each_error_code_in_openapi(ruta, metodo, estado, codigo):
+    """
+    Given: El esquema OpenAPI de la app
+    When: Se mira una ruta de Apple (ADR-060)
+    Then: La respuesta de ese estado nombra el código que devuelve
+    """
+    respuesta = fastapi_app.openapi()["paths"][ruta][metodo]["responses"][estado]
+
+    assert codigo in respuesta["description"]
+
+
+def test_apple_callbacks_document_the_form_body():
+    """
+    Given: El esquema OpenAPI de la app
+    When: Se mira la vuelta de Apple
+    Then: Declara el cuerpo de formulario (form_post) con sus campos
+    """
+    cuerpo = fastapi_app.openapi()["paths"]["/api/v1/auth/apple/callback"]["post"]["requestBody"]
+    campos = cuerpo["content"]["application/x-www-form-urlencoded"]["schema"]["properties"]
+
+    assert {"code", "id_token", "state", "user", "error"} == set(campos)

@@ -10,7 +10,11 @@ from src.modules.user.application.services.actividad_de_la_cuenta import (
     purga_sus_partidas_rapidas,
 )
 from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
+from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.errors.user_errors import UserNotFoundError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -41,6 +45,7 @@ class AdminDeleteUserUseCase:
         *,
         security_audit: ISecurityAuditLogger,
         quick_match_purge: QuickMatchPurge | None = None,
+        revocaciones: IntentaLasRevocaciones | None = None,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
         """
@@ -50,12 +55,14 @@ class AdminDeleteUserUseCase:
             security_audit: El log de seguridad, donde queda cada borrado (F-20)
             quick_match_purge: La limpieza de sus partidas rapidas que, al irse el,
                 quedan tiradas a la papelera por todos (26 nov 2026)
+            revocaciones: Revoca ya, tras el borrado, los tokens de Apple encolados
             reloj: La hora de ahora, sin zona (los tests la fijan)
         """
         self._user_uow = user_uow
         self._anonimiza = anonimiza
         self._security_audit = security_audit
         self._quick_match_purge = quick_match_purge
+        self._revocaciones = revocaciones
         self._reloj = reloj
 
     async def execute(
@@ -77,12 +84,13 @@ class AdminDeleteUserUseCase:
         # Todo con la fila bloqueada y en una transacción: lo que se apunte mientras
         # tanto cuenta. Las aceptaciones de los Términos se quedan, fechadas para su
         # purga a los 3 años (lo hace el borrador de usuarios)
+        encoladas: list[RevocacionPendiente] = []
         async with self._user_uow:
             user = await self._user_uow.users.find_by_id_for_update(user_id)
             if user is None or user.is_anonymized:
                 raise UserNotFoundError(f"User not found: {user_id_str}")
             borradas = await self._anonimiza.en_la_transaccion_abierta(
-                self._user_uow, user, self._reloj()
+                self._user_uow, user, self._reloj(), encoladas=encoladas
             )
 
         logger.info("Account %s anonymized by an admin; rows removed: %s", user_id, borradas)
@@ -96,5 +104,9 @@ class AdminDeleteUserUseCase:
                 user_agent=user_agent or "unknown",
             ),
         )
+
+        # Ya confirmado el borrado: Apple, lo mejor posible (lo que falle sigue en la cola)
+        if self._revocaciones is not None:
+            await self._revocaciones.intenta(encoladas)
 
         await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)

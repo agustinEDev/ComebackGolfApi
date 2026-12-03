@@ -125,6 +125,9 @@ from src.modules.social.infrastructure.persistence.sqlalchemy.social_unit_of_wor
 )
 from src.modules.support.infrastructure.services.contact_mailer import ContactMailer
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    IAppleSignInService,
+)
 from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
@@ -134,9 +137,13 @@ from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.ports.image_processor_interface import IImageProcessor
+from src.modules.user.application.ports.sello_de_vuelta_port import ISelloDeVuelta
 from src.modules.user.application.services.actividad_de_la_cuenta import ActividadDeLaCuenta
 from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.services.datos_del_acceso import CLAIM_DEL_DISPOSITIVO
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.use_cases.get_current_user_use_case import (
     GetCurrentUserUseCase,
 )
@@ -149,6 +156,10 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.user_device_id import UserDeviceId
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.modules.user.infrastructure.external.apple_sign_in_service import (
+    AppleSignInService,
+    ConfiguracionDeApple,
+)
 from src.modules.user.infrastructure.external.pillow_image_processor import (
     PillowImageProcessor,
 )
@@ -162,6 +173,7 @@ from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import 
     SQLAlchemyUnitOfWork,
 )
 from src.modules.user.infrastructure.security.cifrado_de_secretos import CifradoDeSecretos
+from src.modules.user.infrastructure.security.sello_de_vuelta import SelloDeVuelta
 from src.shared.domain.repositories.country_repository_interface import (
     CountryRepositoryInterface,
 )
@@ -791,3 +803,34 @@ def get_cifrado_de_secretos() -> ICifradoDeSecretos | None:
     if not settings.apple_habilitado:
         return None
     return CifradoDeSecretos.desde_la_configuracion(settings.APPLE_TOKEN_KEY)
+
+
+# Uno por proceso: guarda las claves públicas de Apple (24 h) y el client secret (1 h)
+_servicio_de_apple: dict[str, IAppleSignInService] = {}
+
+
+def get_apple_sign_in_service() -> IAppleSignInService | None:
+    """El servicio de Apple (ADR-060), uno por proceso; None con Apple apagado."""
+    if not settings.apple_habilitado:
+        return None
+    if "uno" not in _servicio_de_apple:
+        _servicio_de_apple["uno"] = AppleSignInService(
+            ConfiguracionDeApple.desde_settings(settings)
+        )
+    return _servicio_de_apple["uno"]
+
+
+def get_sello_de_vuelta(
+    cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
+) -> ISelloDeVuelta | None:
+    """El sello del ticket de vuelta de Apple (ADR-060); None con Apple apagado."""
+    return SelloDeVuelta(cifrado) if cifrado is not None else None
+
+
+def get_intenta_las_revocaciones(
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+    apple: IAppleSignInService | None = Depends(get_apple_sign_in_service),
+    cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
+) -> IntentaLasRevocaciones:
+    """La revocación al momento de los tokens de Apple encolados (ADR-060)."""
+    return IntentaLasRevocaciones(uow, apple, cifrado)

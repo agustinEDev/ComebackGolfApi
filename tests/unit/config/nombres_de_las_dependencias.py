@@ -18,6 +18,16 @@ NOMBRES_DE_ANTES = (
     "get_accept_terms_use_case",
     # El cifrado de los secretos de Apple (ADR-060, 3 dic 2026)
     "get_cifrado_de_secretos",
+    # Iniciar sesión con Apple: servicio, sello, revocación al momento y casos de uso
+    # (ADR-060, 3 dic 2026)
+    "_servicio_de_apple",
+    "_apple_encendido",
+    "get_apple_sign_in_service",
+    "get_sello_de_vuelta",
+    "get_intenta_las_revocaciones",
+    "get_apple_login_use_case",
+    "get_link_apple_account_use_case",
+    "get_unlink_apple_account_use_case",
     "get_activate_competition_use_case",
     "get_activate_uploaded_avatar_use_case",
     "get_activity_db_session",

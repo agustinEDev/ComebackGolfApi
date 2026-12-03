@@ -22,6 +22,8 @@ PAQUETE = RAIZ / "src/config/dependencies"
 SUBMODULOS = (
     "comun",
     "usuarios",
+    # Google y Apple, fuera de `usuarios` por el tope de líneas (ADR-060)
+    "identidad_externa",
     "competicion",
     "competicion_juego",
     "campos",

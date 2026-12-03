@@ -139,6 +139,14 @@ EXEMPT_PATHS: Final[set[str]] = {
     "/api/v1/auth/resend-verification-link",
     "/api/v1/support/contact",  # Public endpoint - no existing session
     "/api/v1/auth/google",  # Public endpoint - Google OAuth login/register
+    # Apple (ADR-060). Las dos vueltas las manda Apple (form_post desde appleid.apple.com,
+    # sin cookie ni cabecera nuestra); solo leen la forma del state y responden 303. Y el
+    # canje del ticket o de la hoja nativa, públicos como el de Google. Vincular y
+    # desvincular, con sesión, SÍ se validan
+    "/api/v1/auth/apple/callback",
+    "/api/v1/auth/apple/app-callback",
+    "/api/v1/auth/apple",
+    "/api/v1/auth/apple/native",
 }
 
 

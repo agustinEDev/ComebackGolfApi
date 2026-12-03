@@ -58,6 +58,10 @@ from src.shared.infrastructure.security.usuario_del_acceso import usuario_del_ac
 # La fuerza bruta la acota el freno del login (5/min por correo, 30 fallos/min por red)
 LOGIN_ATTEMPTS_LIMIT = "120/minute"
 GOOGLE_LOGIN_LIMIT = "30/minute"
+# Apple (ADR-060), como Google: la vuelta de Apple (form_post) y el canje del ticket o de
+# la hoja nativa, cada uno con su cuenta por red
+APPLE_CALLBACK_LIMIT = "30/minute"
+APPLE_LOGIN_LIMIT = "30/minute"
 REGISTER_LIMIT = "30/hour"
 EMAIL_SENDING_LIMIT = "30/hour"  # forgot-password y resend-verification
 RESET_PASSWORD_LIMIT = "20/hour"  # nosec B105 - a rate limit, not a password
