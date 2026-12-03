@@ -100,6 +100,7 @@ class ActivityEventRepositoryInterface(ABC):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_types: Collection[ActivityEventType] = (),
     ) -> int:
         """
         Cuantas tarjetas de esos trozos se publicaron despues de `since` (todas
@@ -121,6 +122,9 @@ class ActivityEventRepositoryInterface(ABC):
         Con `hide_trashed_quick_matches_from` (quien mira) tampoco cuenta lo
         que salio de una partida rapida (`ActivityEvent.comes_from_a_quick_match`)
         que tiene en la papelera su autor o quien mira: lo propio tampoco.
+
+        Con `skip_types` tampoco cuenta los de esos tipos: el número del icono no cuenta
+        dos veces lo que ya cuenta como pendiente (una invitación por contestar, ADR-063).
         """
 
     @abstractmethod

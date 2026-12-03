@@ -26,6 +26,23 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   robo de su refresco), borrar la cuenta y la purga de dispositivos sin usar quitan el suyo;
   cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la toma de una
   cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma transacción.
+- **El número del icono (ADR-063)**: `GET /api/v1/users/me/badge` (sesión, 120/min) da
+  `{"count": n}`, de 0 a 99: lo nuevo de Actividad (la regla del feed) más una por cada cosa
+  que espera, como «Requiere tu atención»: invitaciones por contestar (pendientes y sin
+  caducar, las en espera no), partidos y partidas de hoy ya abiertos en la hora del campo o
+  en juego, o con hoyos del jugador al que marca por validar (uno por partido), partidas
+  rápidas en juego, solicitudes de inscripción por aprobar, sobres, sesiones sin partidos,
+  plazas de la lista de espera, hándicaps sin actualizar con la RFEG, las solicitudes de
+  amistad (una en total) y la falta de hándicap. Lo pendiente cuenta una vez: su aviso en
+  Actividad no suma otra. Cuesta las mismas consultas tenga el jugador una competición o
+  varias.
+
+### Changed
+
+- La regla de cuándo abre una ronda (la hora de su sesión, o la primera salida de una
+  franja con hoja de salidas) pasa al dominio (`ScoringOpeningService`); la agenda la usa
+  igual. «Las plazas asignadas» lee sus competiciones y franjas de una vez, no una por
+  competición.
 
 ## [2.86.0] - 2026-12-03
 

@@ -26,7 +26,8 @@ expired), each match open for scoring today (in progress, or scheduled for today
 course's time and past its opening hour) or with rival holes to validate, counted **once
 per match**, quick matches in progress, enrollment requests to approve as creator,
 envelopes to deliver, sessions without matches, places assigned from the waiting list,
-handicaps not updated with the RFEG, and a missing handicap. Something pending is counted
+handicaps not updated with the RFEG, pending friend requests (one in all, like the card)
+and a missing handicap. Something pending is counted
 **once**: its unseen Activity entry (an invitation, a friend request) does not add another.
 It goes down by itself when each is resolved. A fixed number of queries, no N+1.
 

@@ -6,7 +6,7 @@ del boton y el de la pantalla tienen que salir de la misma regla, o acabarian
 discrepando en cuanto una de las dos cambiara.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -27,6 +27,7 @@ from src.modules.social.domain.value_objects.activity_audience import (
     types_seen_by_author,
     types_seen_by_friends,
 )
+from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -151,6 +152,7 @@ async def count_unseen(
     events: ActivityEventRepositoryInterface,
     scope: FeedScope,
     requests: Sequence[Friendship] = (),
+    skip_types: Collection[ActivityEventType] = (),
 ) -> int:
     """
     Cuanto de lo que veria en el feed ha llegado desde mi ultima visita, con el
@@ -163,6 +165,9 @@ async def count_unseen(
 
     Recibe el repositorio y no la unidad de trabajo para contar dentro de la
     misma que ya tenga abierta quien llama.
+
+    `skip_types` deja fuera esos tipos: el número del icono (ADR-063) no cuenta aquí
+    lo que ya cuenta como pendiente.
     """
     # Sin los apuntados a torneos que ahora son privados: el feed no los enseña
     # (regla E), y el numero tiene que decir lo mismo que la pantalla
@@ -177,6 +182,7 @@ async def count_unseen(
         # Ni lo de partidas rapidas que su autor tiene en la papelera, salvo
         # lo mio (22 oct 2026)
         hide_trashed_quick_matches_from=scope.viewer_id,
+        skip_types=skip_types,
     )
     solicitudes = sum(
         1

@@ -228,6 +228,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_types: Collection[ActivityEventType] = (),
     ) -> int:
         condicion = self._condicion(slices)
         if condicion is None:
@@ -240,6 +241,10 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             condicion = and_(
                 condicion,
                 not_(self._en_la_papelera(hide_trashed_quick_matches_from)),
+            )
+        if skip_types:
+            condicion = and_(
+                condicion, activity_events_table.c.type.not_in(sorted(set(skip_types)))
             )
 
         # Una fila por tarjeta: los logros de una vuelta de un jugador comparten
