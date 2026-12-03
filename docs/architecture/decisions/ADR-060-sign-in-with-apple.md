@@ -44,14 +44,14 @@ public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
   (Services ID or bundle id); `exp`/`iat` with 60 s leeway; `nonce` == SHA-256 hex of the
   raw nonce the front kept (constant-time compare). On iOS, if the exchange's `id_token`
   has no nonce, the sheet's `identity_token` must carry it: same checks (`aud` the bundle id
-  on both), same `sub` (a stolen code with one's own token fails) and `iat` ≤ 10 min old.
+  on both), same `sub` (a stolen code with one's own token fails), `iat` ≤ 10 min + 60 s.
   `email_verified`/`is_private_email` count only as `true` or `"true"`. The email is
   optional: a link signs in by `sub`; without one, no email → `APPLE_EMAIL_MISSING`.
 - No body, code, ticket, state, token, email, name or `sub` goes to the log or to errors.
 
 **What is stored.** `user_oauth_accounts` gains `refresh_token_cifrado`, `client_id`,
 `is_private_email`, `otro_refresh_token_cifrado`, `otro_client_id`: the latest token of EACH
-client (web, iOS), encrypted; nothing is revoked while linked. A deactivated account's login
+client, encrypted, written with the account then the link locked; none revoked while linked. A deactivated account's login
 stores a token only for a client with none (revoking the stored one cuts the grant anyway).
 Removing a link (unlink, claim, reset, deletion) enqueues all its tokens with their `sub`
 **in the same transaction**, due 2 min later; as their last step, in their own session,

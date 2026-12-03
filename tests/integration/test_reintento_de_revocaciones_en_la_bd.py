@@ -288,3 +288,75 @@ async def test_sql_and_in_memory_queues_follow_the_same_rules(client: AsyncClien
     assert purgadas_bd == await memoria.purga_agotadas(AHORA - timedelta(days=30)) == 1
     assert agotadas_bd == await memoria.cuenta_agotadas() == 1
     assert {r.id for r in await _cola()} == {r.id for r in memoria.todas()}
+
+
+async def test_concurrent_web_and_native_sign_ins_keep_both_tokens(client: AsyncClient):
+    """
+    Given: Una cuenta con su Apple vinculado, sin tokens
+    When: A la vez, un acceso desde la web y otro desde la app de iOS (dos sesiones)
+    Then: El vínculo guarda los dos, cada uno con su cliente: el segundo espera al bloqueo
+          (cuenta y luego vínculo) y lee lo que el primero confirmó (CodeRabbit en #123)
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.modules.user.application.ports.cifrado_de_secretos_port import (
+        CONTEXTO_REFRESH_TOKEN_DE_APPLE as CONTEXTO,
+    )
+    from src.modules.user.application.ports.identidad_externa import IdentidadExterna
+    from src.modules.user.application.services.resuelve_la_cuenta_externa import (
+        ResuelveLaCuentaExterna,
+    )
+    from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+    from src.modules.user.domain.value_objects.email import Email
+    from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+    from tests.conftest import create_authenticated_user
+    from tests.unit.modules.user.apple_de_prueba import BUNDLE_ID
+
+    email = "concurrente@example.com"
+    await create_authenticated_user(client, email, "V@l1dP@ss123!", "Ana", "Lopez")
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            user = await uow.users.find_by_email(Email(email))
+            await uow.oauth_accounts.save(
+                UserOAuthAccount.create(user.id, OAuthProvider.APPLE, "apple-sub-c", email)
+            )
+
+    def _identidad(token: str, client_id: str) -> IdentidadExterna:
+        return IdentidadExterna(
+            provider=OAuthProvider.APPLE,
+            subject="apple-sub-c",
+            email=email,
+            email_verified=True,
+            first_name="",
+            last_name="",
+            is_private_email=False,
+            refresh_token=token,
+            client_id=client_id,
+        )
+
+    async def _entra(token: str, client_id: str):
+        async with _sesion() as sesion:
+            await ResuelveLaCuentaExterna(
+                SQLAlchemyUnitOfWork(sesion),
+                security_audit=MagicMock(),
+                email_service=AsyncMock(),
+                cifrado=cifrado(),
+            ).resuelve(_identidad(token, client_id), ip_address="1.2.3.4", user_agent="UA")
+
+    await asyncio.wait_for(
+        asyncio.gather(_entra("rt-web", SERVICES_ID), _entra("rt-ios", BUNDLE_ID)), timeout=10
+    )
+
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            vinculo = await uow.oauth_accounts.find_by_provider_and_provider_user_id(
+                OAuthProvider.APPLE, "apple-sub-c"
+            )
+    guardados = {
+        cliente: cifrado().descifra(token, contexto=CONTEXTO)
+        for token, cliente in vinculo.tokens_guardados()
+    }
+    assert guardados == {SERVICES_ID: "rt-web", BUNDLE_ID: "rt-ios"}

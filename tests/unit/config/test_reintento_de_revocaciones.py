@@ -335,3 +335,67 @@ async def test_a_failed_count_is_retried_the_same_day(monkeypatch):
     await tarea.vuelta()
 
     assert avisos == [2]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_sentry_notice_does_not_stop_the_batch_and_is_retried(monkeypatch):
+    """
+    Given: 3 agotadas y el aviso a Sentry que falla la primera vez
+    When: Dos vueltas el mismo día
+    Then: La primera reclama y procesa igual; el aviso se repite en la segunda (el día solo
+          se da por avisado cuando el aviso sale), y ya no en una tercera
+    """
+    from datetime import datetime
+
+    registro: list = []
+    avisos: list[int] = []
+
+    def avisa(n: int) -> None:
+        avisos.append(n)
+        if len(avisos) == 1:
+            raise RuntimeError("sentry down")
+
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(
+        modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio(registro, agotadas=3)
+    )
+    tarea = ReintentoDeRevocaciones(
+        _FabricaDeSesiones(), _encendido, avisa=avisa, reloj=lambda: datetime(2026, 12, 3, 10)
+    )
+
+    primera = await tarea.vuelta()
+    await tarea.vuelta()
+    await tarea.vuelta()
+
+    assert primera.revocadas == 1
+    assert ("procesa", False) in registro
+    assert avisos == [3, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_zero_count_marks_the_day_without_notice(monkeypatch):
+    """
+    Given: Ninguna agotada
+    When: Dos vueltas el mismo día
+    Then: Ningún aviso, y la cuenta se hace una sola vez (el día queda dado por avisado)
+    """
+    from datetime import datetime
+
+    cuentas = {"n": 0}
+
+    class _Cero(_Servicio):
+        async def cuenta_las_agotadas(self):
+            cuentas["n"] += 1
+            return 0
+
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Cero([]))
+    avisos: list[int] = []
+    tarea = ReintentoDeRevocaciones(
+        _FabricaDeSesiones(), _encendido, avisa=avisos.append, reloj=lambda: datetime(2026, 12, 3)
+    )
+
+    await tarea.vuelta()
+    await tarea.vuelta()
+
+    assert avisos == [] and cuentas["n"] == 1

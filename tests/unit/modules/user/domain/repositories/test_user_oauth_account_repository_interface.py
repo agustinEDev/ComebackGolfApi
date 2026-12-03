@@ -49,7 +49,8 @@ class TestUserOAuthAccountRepositoryInterface:
         """Debe definir método delete."""
         assert hasattr(UserOAuthAccountRepositoryInterface, "delete")
 
-    def test_defines_five_abstract_methods(self):
-        """Debe tener exactamente 5 métodos abstractos."""
+    def test_defines_six_abstract_methods(self):
+        """Debe tener exactamente 6 métodos abstractos (con el bloqueo del vínculo, #123)."""
         abstract_methods = UserOAuthAccountRepositoryInterface.__abstractmethods__
-        assert len(abstract_methods) == 5
+        assert len(abstract_methods) == 6
+        assert "find_by_id_for_update" in abstract_methods

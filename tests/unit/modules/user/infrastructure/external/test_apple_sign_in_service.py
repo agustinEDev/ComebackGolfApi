@@ -854,18 +854,18 @@ async def test_n_native_exchange_without_nonce_uses_a_good_identity_token(servic
     "hoja",
     [
         # Un atacante junta el código de la víctima con SU identity token (su sub)
-        _de_la_hoja(sub="otro.sub.0001"),
-        _de_la_hoja(nonce=hashlib.sha256(b"otro").hexdigest()),
-        _de_la_hoja(nonce=None),
-        _id_token(),  # aud del Services ID
-        _de_la_hoja(aud="com.otra.app"),
-        _de_la_hoja(clave=OTRA_CLAVE_RSA),
+        lambda: _de_la_hoja(sub="otro.sub.0001"),
+        lambda: _de_la_hoja(nonce=hashlib.sha256(b"otro").hexdigest()),
+        lambda: _de_la_hoja(nonce=None),
+        _id_token,  # aud del Services ID
+        lambda: _de_la_hoja(aud="com.otra.app"),
+        lambda: _de_la_hoja(clave=OTRA_CLAVE_RSA),
         # Viejo: emitido hace 11 minutos (más el margen), aunque no haya caducado
-        _de_la_hoja(iat=int(time.time()) - 11 * 60 - 61, exp=int(time.time()) + 600),
-        _de_la_hoja(iat=int(time.time()) + 600),  # del futuro, más allá del margen
-        _de_la_hoja(exp=int(time.time()) - 61),  # caducado
-        _de_la_hoja(iat=None),
-        _de_la_hoja(exp=None),
+        lambda: _de_la_hoja(iat=int(time.time()) - 11 * 60 - 61, exp=int(time.time()) + 600),
+        lambda: _de_la_hoja(iat=int(time.time()) + 600),  # del futuro, más allá del margen
+        lambda: _de_la_hoja(exp=int(time.time()) - 61),  # caducado
+        lambda: _de_la_hoja(iat=None),
+        lambda: _de_la_hoja(exp=None),
     ],
     ids=[
         "codigo ajeno con identity token propio (otro sub)",
@@ -883,14 +883,16 @@ async def test_n_native_exchange_without_nonce_uses_a_good_identity_token(servic
 )
 async def test_n_native_exchange_without_nonce_and_bad_identity_token_raises(servicio, apple, hoja):
     """
-    Given: El canje nativo sin nonce y un identity token que no vale para él
+    Given: El canje nativo sin nonce y un identity token que no vale para él (cada uno se
+           construye al ejecutar el test, no al recogerlo)
     When: Se canjea
     Then: AppleSignInError
     """
     _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
 
     with pytest.raises(AppleSignInError):
-        await _canje_nativo(servicio, hoja)
+        # Construido aquí, al ejecutarse: las horas (iat, exp) son las de ahora
+        await _canje_nativo(servicio, hoja())
 
 
 async def test_n_web_exchange_without_nonce_never_falls_back(servicio, apple):

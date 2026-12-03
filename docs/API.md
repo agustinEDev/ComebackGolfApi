@@ -218,17 +218,17 @@ no files. The `user` JSON is read only for `name.firstName`/`name.lastName` (up 
 characters each; its email is ignored). The ticket lasts 5 minutes and is sealed for the
 API only (AES-GCM): the code never travels in clear through the front.
 
-**Bodies.** `POST /apple` and `/apple/link`: `{"ticket": str (≤ 2100), "nonce": str}`.
-`POST /apple/native` and `/apple/native/link`: `{"authorization_code": str (≤ 512),
-"nonce": str, "identity_token"?: str (1-4096), "given_name"?: str (≤ 100),
-"family_name"?: str (≤ 100)}` (the names only matter when the account is created). Send
-the sheet's `identityToken` as `identity_token`: if the `id_token` from the code exchange
-has no nonce, the nonce is checked in it instead (Apple's keys, RS256, issuer, audience
-the bundle id on both tokens, expiry, nonce, issued at most 10 minutes ago and not in the
-future) and its `sub` must be the exchange's. Without it, such an
-exchange answers `APPLE_AUTH_FAILED`. `nonce` is the raw nonce kept when the sign-in
-started (16-128 characters `A-Z a-z 0-9 - . _ ~`); Apple signs its SHA-256 in hex.
-Malformed bodies answer 422.
+**Bodies.** `POST /apple` and `/apple/link`: `{"ticket": str (≤ 2100), "nonce": str}`. `POST
+/apple/native` and `/apple/native/link`: `{"authorization_code": str (≤ 512), "nonce": str,
+"identity_token"?: str (1-4096), "given_name"?: str (≤ 100), "family_name"?: str (≤ 100)}`
+(the names only matter when the account is created). Send the sheet's `identityToken` as
+`identity_token`: if the `id_token` from the code exchange has no nonce, the nonce is
+checked in it instead (Apple's keys, RS256, issuer, audience the bundle id on both tokens,
+expiry, nonce, issued at most 10 minutes plus the 60 s clock-skew margin ago (660 s) and not
+in the future) and its `sub` must be the exchange's. Without it, such an exchange answers
+`APPLE_AUTH_FAILED`. `nonce` is the raw nonce kept when the sign-in started (16-128
+characters `A-Z a-z 0-9 - . _ ~`); Apple signs its SHA-256 in hex. Malformed bodies answer
+422.
 
 **Responses.** Sign-in: like `POST /auth/google` (session cookies, `csrf_token`, `user`,
 `is_new_user`, `device_id`) plus `name_missing`: the account has no first or last name (Apple

@@ -269,17 +269,25 @@ class ResuelveLaCuentaExterna:
     ) -> None:
         """
         En un login con el vínculo ya hecho, el token de este acceso se guarda (el último
-        de su cliente, ADR-060). Sin token, lo guardado no cambia. Con la cuenta
-        desactivada el acceso se rechaza después: el token de un cliente que ya tiene uno
-        no se cambia (revisor L2), pero el de un cliente sin ninguno sí se guarda, para
-        revocarlo al borrar la cuenta (nadie más lo revocaría: el Apple está vinculado).
+        de su cliente, ADR-060). Sin token, lo guardado no cambia.
+
+        Antes de leer los tokens se bloquea la cuenta y luego el vínculo (el orden de
+        ADR-059), y se relee el vínculo: otro acceso a la vez espera y ve lo que este
+        confirma, y ninguno pisa el token del otro cliente. Con la cuenta desactivada el
+        acceso se rechaza después: el token de un cliente que ya tiene uno no se cambia
+        (revisor L2), pero el de un cliente sin ninguno sí se guarda, para revocarlo al
+        borrar la cuenta (nadie más lo revocaría: el Apple está vinculado).
         """
         if token_cifrado is None or identidad.client_id is None:
             return
-        if not user.is_active and vinculo.tiene_token_de(identidad.client_id):
+        bloqueada = await self._uow.users.find_by_id_for_update(user.id)
+        actual = await self._uow.oauth_accounts.find_by_id_for_update(vinculo.id)
+        if bloqueada is None or actual is None:
             return
-        vinculo.actualiza_el_token(token_cifrado, identidad.client_id)
-        await self._uow.oauth_accounts.save(vinculo)
+        if not bloqueada.is_active and actual.tiene_token_de(identidad.client_id):
+            return
+        actual.actualiza_el_token(token_cifrado, identidad.client_id)
+        await self._uow.oauth_accounts.save(actual)
 
     async def _vincula(
         self, user: User, identidad: IdentidadExterna, token_cifrado: str | None

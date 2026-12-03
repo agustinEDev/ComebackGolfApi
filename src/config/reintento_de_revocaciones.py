@@ -150,8 +150,8 @@ class ReintentoDeRevocaciones:
     async def _aviso_diario(self, servicio: ReintentaLasRevocaciones) -> None:
         """
         Una vez al día POR PROCESO (con varios, uno por cada uno), cuántas hay agotadas, si
-        hay alguna. El día solo se da por avisado si se pudo contar: si falla, se vuelve a
-        intentar en la vuelta siguiente.
+        hay alguna. El día solo se da por avisado si se pudo contar y el aviso salió (o no
+        había ninguna): si algo falla, se repite en la vuelta siguiente, sin parar la tanda.
         """
         hoy = self._reloj().date()
         if self._ultimo_aviso == hoy:
@@ -161,6 +161,11 @@ class ReintentoDeRevocaciones:
         except Exception as error:
             logger.warning("Apple revocation count failed: %s", type(error).__name__)
             return
-        self._ultimo_aviso = hoy
         if agotadas:
-            self._avisa(agotadas)
+            try:
+                self._avisa(agotadas)
+            except Exception as error:
+                # Sin aviso, el día no se da por avisado: se repite en la vuelta siguiente
+                logger.warning("Apple revocation notice failed: %s", type(error).__name__)
+                return
+        self._ultimo_aviso = hoy

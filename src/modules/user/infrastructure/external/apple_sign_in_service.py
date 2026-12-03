@@ -60,7 +60,8 @@ VIGENCIA_DEL_SECRETO = 3600  # el client secret: una hora como mucho
 RENUEVA_EL_SECRETO_ANTES = 300  # se rehace si le quedan menos de 5 minutos
 VIGENCIA_DE_LAS_CLAVES = 86400  # las claves públicas de Apple, 24 horas
 MARGEN_DEL_RELOJ = 60  # segundos de margen en exp e iat del id_token
-# El identity token de la hoja nativa, cuando hace falta: emitido hace 10 minutos como mucho
+# El identity token de la hoja nativa, cuando hace falta: emitido hace 10 minutos como mucho,
+# más el margen del reloj (MARGEN_DEL_RELOJ, 60 s): hasta 660 s de edad vale; 661, no
 EDAD_MAXIMA_DEL_IDENTITY_TOKEN = 600
 
 
@@ -240,7 +241,8 @@ class AppleSignInService(IAppleSignInService):
         Con la web el id_token del canje trae el nonce, siempre. Con la hoja nativa de iOS
         puede no traerlo: entonces el nonce se comprueba en el `identity_token` que dio la
         hoja, que tiene que pasar lo mismo (firma, emisor, audiencia el bundle id, exp,
-        iat no futuro), ser del mismo `sub` y de hace 10 minutos como mucho. Si el del
+        iat no futuro), ser del mismo `sub` y de hace 10 minutos más 60 s de margen del
+        reloj como mucho (660 s). Si el del
         canje sí lo trae, se comprueba ese y el `identity_token` no hace falta.
         """
         if cliente == ClienteDeApple.WEB:
