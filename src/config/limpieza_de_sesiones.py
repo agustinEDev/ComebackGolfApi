@@ -53,7 +53,7 @@ class LimpiezaDeSesiones:
                 resumen = await self.vuelta()
                 if resumen and (resumen.dispositivos or resumen.tokens or resumen.avisos):
                     logger.info(
-                        "Old sessions cleaned: %s devices, %s refresh tokens, %s push tokens",
+                        "Old sessions cleaned: %s devices, %s old refreshes, %s phones no longer notified",
                         resumen.dispositivos,
                         resumen.tokens,
                         resumen.avisos,
