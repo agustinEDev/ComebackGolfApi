@@ -100,7 +100,26 @@ def _comprueba_fcm(entorno: Mapping[str, str]) -> bool:
             f"{VARIABLE_DE_FCM} no es una cuenta de servicio (type, project_id, private_key,"
             " client_email); no se arranca"
         )
+    if not _es_una_clave_rsa(cuenta["private_key"]):
+        raise RuntimeError(
+            f"{VARIABLE_DE_FCM} lleva una private_key que no es una clave RSA PKCS#8; no se arranca"
+        )
     return True
+
+
+def _es_una_clave_rsa(pem: str) -> bool:
+    """Si es una clave privada RSA que se puede leer (la de una cuenta de servicio)."""
+    # Solo aquí, al arrancar: el resto de config no carga cryptography
+    from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: PLC0415
+    from cryptography.hazmat.primitives.serialization import (  # noqa: PLC0415
+        load_pem_private_key,
+    )
+
+    try:
+        clave = load_pem_private_key(pem.encode(), password=None)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(clave, rsa.RSAPrivateKey)
 
 
 def comprueba_la_configuracion_de_push(entorno: Mapping[str, str]) -> None:

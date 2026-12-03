@@ -35,7 +35,8 @@ push_tokens_table = Table(
     # Las de la migración c4f8a2d6e1b9, también aquí: los tests ven lo mismo que producción
     CheckConstraint("platform IN ('IOS', 'ANDROID')", name="ck_push_tokens_platform"),
     CheckConstraint(
-        "(platform = 'IOS' AND apns_environment IN ('production', 'sandbox'))"
+        "(platform = 'IOS' AND apns_environment IS NOT NULL"
+        " AND apns_environment IN ('production', 'sandbox'))"
         " OR (platform = 'ANDROID' AND apns_environment IS NULL)",
         name="ck_push_tokens_apns_environment",
     ),

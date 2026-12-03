@@ -7,6 +7,7 @@ Seguridad de las rutas del token de avisos (ADR-063, casos 5 y 9 de la tabla).
 
 import logging
 import os
+from pathlib import Path
 
 import pytest
 from fastapi import status
@@ -15,6 +16,7 @@ from httpx import AsyncClient
 from src.config.configuracion_de_push import ConfiguracionDePush
 from src.config.csrf_config import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from src.config.settings import Settings
+from src.shared.infrastructure.logging.security_logger import get_security_logger
 
 pytestmark = pytest.mark.asyncio
 
@@ -107,24 +109,38 @@ async def test_put_push_token_with_csrf_passes(client: AsyncClient):
     assert r.status_code == status.HTTP_204_NO_CONTENT, r.text
 
 
-async def test_push_token_is_never_logged(client: AsyncClient, caplog):
+async def test_push_token_is_never_logged(client: AsyncClient, caplog, capsys):
     """
-    Given: Una sesión con CSRF
-    When: Guarda un token, manda uno que no vale y lo quita
-    Then: Ningún log lleva el token
+    Given: Dos cuentas con CSRF
+    When: Una guarda un token, manda uno que no vale y lo quita; luego la otra guarda el
+          token de la primera (se mueve: evento de seguridad)
+    Then: Ni el log normal, ni el de auditoría de seguridad (su fichero y su salida, que
+          van por su propio hilo y no pasan por caplog) llevan el token, y el evento del
+          cambio sí está
     """
-    csrf = await _entra(client, "push_log@example.com")
-    client.cookies.set(CSRF_COOKIE_NAME, csrf)
-    cabeceras = {CSRF_HEADER_NAME: csrf}
     caplog.set_level(logging.DEBUG)
+    audit = get_security_logger()
+    capsys.readouterr()
+    for email in ("push_log@example.com", "push_log_otra@example.com"):
+        csrf = await _entra(client, email)
+        client.cookies.set(CSRF_COOKIE_NAME, csrf)
+        cabeceras = {CSRF_HEADER_NAME: csrf}
+        await client.put(RUTA, json={"platform": "ANDROID", "token": TOKEN}, headers=cabeceras)
+        if email == "push_log@example.com":
+            await client.put(
+                RUTA,
+                json={"platform": "ANDROID", "token": TOKEN, "apns_environment": "sandbox"},
+                headers=cabeceras,
+            )
+            await client.put(
+                RUTA, json={"platform": "ANDROID", "token": TOKEN + " x"}, headers=cabeceras
+            )
+            await client.delete(RUTA, headers=cabeceras)
+            await client.put(RUTA, json={"platform": "ANDROID", "token": TOKEN}, headers=cabeceras)
 
-    await client.put(RUTA, json={"platform": "ANDROID", "token": TOKEN}, headers=cabeceras)
-    await client.put(
-        RUTA,
-        json={"platform": "ANDROID", "token": TOKEN, "apns_environment": "sandbox"},
-        headers=cabeceras,
-    )
-    await client.put(RUTA, json={"platform": "ANDROID", "token": TOKEN + " x"}, headers=cabeceras)
-    await client.delete(RUTA, headers=cabeceras)
+    audit.vacia()  # lo escribe su hilo
+    auditoria = (Path(audit.log_dir) / audit.log_file).read_text() + capsys.readouterr().out
 
+    assert "PushTokenMovedAuditEvent" in auditoria
+    assert TOKEN not in auditoria
     assert TOKEN not in caplog.text

@@ -312,3 +312,19 @@ async def test_t12_save_takes_the_prefixed_64_bit_lock_with_a_timeout(db_session
     assert tope == "5s"
     assert libre_el_nuevo is False
     assert libre_el_viejo is True
+
+
+async def test_t8b_ios_row_without_apns_environment_is_rejected_by_the_database(db_session):
+    """T8b. Given un dispositivo / When se escribe a mano iOS sin entorno de APNs / Then la
+    restricción lo rechaza (un NULL dejaba pasar la comprobación)."""
+    ana = await _cuenta(db_session, "t8b@example.com")
+    iphone = await _dispositivo(db_session, ana, "iPhone")
+
+    with pytest.raises(IntegrityError):
+        await db_session.execute(
+            text(
+                "insert into push_tokens (device_id, platform, token, apns_environment,"
+                " created_at, updated_at) values (:d, 'IOS', 'x', NULL, now(), now())"
+            ),
+            {"d": str(iphone.id.value)},
+        )

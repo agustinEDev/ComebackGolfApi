@@ -30,6 +30,7 @@ __all__ = [
     "RUTA_DE_VUELTA",
     "RUTA_DE_VUELTA_DE_LA_APP",
     "VARIABLES_DE_APPLE",
+    "VARIABLES_PROPIAS_DE_APPLE",
     "apple_configurado",
     "apple_utilizable",
     "claves_de_cifrado",
@@ -49,6 +50,11 @@ VARIABLES_DE_APPLE = (
     "APPLE_BUNDLE_ID",
     "APPLE_REDIRECT_URI",
     "APPLE_TOKEN_KEY",
+)
+# Las que son SOLO de «Iniciar sesión con Apple»: el Team ID y el bundle id también los usa
+# APNs (ADR-063), así que con solo esos dos Apple no está configurado, ni a medias
+VARIABLES_PROPIAS_DE_APPLE = tuple(
+    v for v in VARIABLES_DE_APPLE if v not in ("APPLE_TEAM_ID", "APPLE_BUNDLE_ID")
 )
 
 
@@ -99,13 +105,15 @@ def es_una_clave_p256(pem: str) -> bool:
 
 def comprueba_la_configuracion_de_apple(entorno: Mapping[str, str]) -> None:
     """
-    Fuera de desarrollo: o ninguna variable de Apple, o todas y bien escritas.
+    Fuera de desarrollo: o ninguna variable propia de Apple (APPLE_TEAM_ID y
+    APPLE_BUNDLE_ID solas pueden ser de APNs), o todas y bien escritas.
 
     Raises:
         RuntimeError: Con la variable que falla, nunca su valor
     """
     puestas = [v for v in VARIABLES_DE_APPLE if (entorno.get(v) or "").strip()]
-    if not puestas:
+    # Sin ninguna de las suyas, no hay Apple: los ids compartidos pueden ser de APNs
+    if not any(v in puestas for v in VARIABLES_PROPIAS_DE_APPLE):
         return
     if len(puestas) != len(VARIABLES_DE_APPLE):
         faltan = ", ".join(v for v in VARIABLES_DE_APPLE if v not in puestas)

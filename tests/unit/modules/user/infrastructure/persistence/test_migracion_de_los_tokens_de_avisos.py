@@ -69,3 +69,32 @@ def test_the_mappers_know_the_table_with_its_cascade():
     assert clave.ondelete == "CASCADE"
     assert tabla.c.token.unique is True
     assert tabla.c.token.type.length == 1024
+
+
+def test_migration_and_mapper_share_the_same_check_constraints(monkeypatch):
+    """
+    Given: La migración y el mapper (los tests construyen el esquema con el mapper)
+    When: Se comparan sus restricciones CHECK
+    Then: Son las mismas, también la que exige el entorno de APNs en iOS (un NULL la
+          dejaba pasar)
+    """
+    from sqlalchemy import CheckConstraint
+
+    migracion = _migracion()
+    op = MagicMock()
+    monkeypatch.setattr(migracion, "op", op)
+    migracion.upgrade()
+    start_all_mappers()
+
+    de_la_migracion = {
+        c.name: str(c.sqltext)
+        for c in op.create_table.call_args.args
+        if isinstance(c, CheckConstraint)
+    }
+    del_mapper = {
+        c.name: str(c.sqltext)
+        for c in metadata.tables["push_tokens"].constraints
+        if isinstance(c, CheckConstraint)
+    }
+    assert de_la_migracion == del_mapper
+    assert "apns_environment IS NOT NULL" in de_la_migracion["ck_push_tokens_apns_environment"]

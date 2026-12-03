@@ -41,10 +41,11 @@ APNS = {
     "APPLE_TEAM_ID": "TEAM123456",
     "APPLE_BUNDLE_ID": "com.comebackgolf.app",
 }
+CLAVE_RSA = _pem(rsa.generate_private_key(public_exponent=65537, key_size=2048))
 CUENTA = {
     "type": "service_account",
     "project_id": "comeback-golf",
-    "private_key": "-----BEGIN PRIVATE KEY-----\nsecreta\n-----END PRIVATE KEY-----\n",
+    "private_key": CLAVE_RSA,
     "client_email": "push@comeback-golf.iam.gserviceaccount.com",
 }
 FCM = {"FCM_SERVICE_ACCOUNT_JSON": json.dumps(CUENTA)}
@@ -157,18 +158,28 @@ def test_push_with_fcm_service_account_is_on_for_android():
         json.dumps({**CUENTA, "type": "authorized_user"}),
         *(json.dumps({k: v for k, v in CUENTA.items() if k != campo}) for campo in CUENTA),
         json.dumps({**CUENTA, "client_email": ""}),
+        # Una clave que no es RSA, o que no se puede leer
+        json.dumps({**CUENTA, "private_key": PEM_P256}),
+        json.dumps(
+            {
+                **CUENTA,
+                "private_key": "-----BEGIN PRIVATE KEY-----\nsecreta\n-----END PRIVATE KEY-----\n",
+            }
+        ),
     ],
 )
 def test_push_with_bad_fcm_service_account_does_not_start(valor):
     """
     Given: FCM_SERVICE_ACCOUNT_JSON que no es JSON, no es un objeto, no es una cuenta de
-           servicio o le falta un campo (type, project_id, private_key, client_email)
+           servicio, le falta un campo (type, project_id, private_key, client_email) o su
+           clave no es una RSA que se pueda leer
     When: Se comprueba al arrancar / se lee en desarrollo
     Then: RuntimeError que nombra la variable sin su valor / FCM apagado
     """
     with pytest.raises(RuntimeError, match="FCM_SERVICE_ACCOUNT_JSON") as error:
         comprueba_la_configuracion_de_push({"FCM_SERVICE_ACCOUNT_JSON": valor})
     assert "secreta" not in str(error.value)
+    assert "PRIVATE KEY" not in str(error.value)
     assert ConfiguracionDePush.desde({"FCM_SERVICE_ACCOUNT_JSON": valor}).fcm is False
 
 

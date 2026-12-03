@@ -43,7 +43,8 @@ def upgrade() -> None:
         sa.UniqueConstraint("token", name="push_tokens_token_key"),
         sa.CheckConstraint("platform IN ('IOS', 'ANDROID')", name="ck_push_tokens_platform"),
         sa.CheckConstraint(
-            "(platform = 'IOS' AND apns_environment IN ('production', 'sandbox'))"
+            "(platform = 'IOS' AND apns_environment IS NOT NULL"
+        " AND apns_environment IN ('production', 'sandbox'))"
             " OR (platform = 'ANDROID' AND apns_environment IS NULL)",
             name="ck_push_tokens_apns_environment",
         ),

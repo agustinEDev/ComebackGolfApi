@@ -53,6 +53,10 @@ CONCURRENTLY: no bloquean escrituras).
 
 ### Changed
 
+- «Iniciar sesión con Apple» se da por configurado solo con sus variables propias:
+  `APPLE_TEAM_ID` y `APPLE_BUNDLE_ID` solas (las que comparte con APNs) ya no son una
+  configuración a medias. Con alguna propia, se siguen exigiendo todas. El motor de la base
+  de datos esconde los valores enviados en el texto de sus errores (`hide_parameters`).
 - La regla de cuándo abre una ronda (la hora de su sesión, o la primera salida de una
   franja con hoja de salidas) pasa al dominio (`ScoringOpeningService`); la agenda la usa
   igual. «Las plazas asignadas» lee sus competiciones y franjas de una vez, no una por
