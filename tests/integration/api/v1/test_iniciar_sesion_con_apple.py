@@ -274,6 +274,9 @@ async def test_passwordless_google_account_unlinks_apple_without_the_mark(
         )
         assert entra.status_code == 200, entra.text
         csrf = {"X-CSRF-Token": client.cookies.get("csrf_token", "")}
+        # Una cuenta nueva de Google acepta los términos antes de usar la app
+        acepta = await client.post("/api/v1/users/me/accept-terms", headers=csrf)
+        assert acepta.status_code == 200, acepta.text
         consulta = await _vuelta(client, state="link:" + "a" * 32)
         vinculo = await client.post(
             "/api/v1/auth/apple/link",
