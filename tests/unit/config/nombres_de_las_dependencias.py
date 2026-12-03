@@ -16,6 +16,9 @@ NOMBRES_DE_ANTES = (
     # Actividad para la pasada de hándicaps en segundo plano (15 nov 2026)
     "actividad_en_sesion_propia",
     "get_accept_terms_use_case",
+    # El token de avisos del dispositivo de la sesión (ADR-063, 3 dic 2026)
+    "get_register_push_token_use_case",
+    "get_delete_push_token_use_case",
     # El cifrado de los secretos de Apple (ADR-060, 3 dic 2026)
     "get_cifrado_de_secretos",
     # Iniciar sesión con Apple: servicio, sello, revocación al momento y casos de uso

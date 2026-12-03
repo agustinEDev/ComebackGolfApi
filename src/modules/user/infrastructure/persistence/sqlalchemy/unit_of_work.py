@@ -8,6 +8,9 @@ from src.modules.user.domain.errors.user_errors import (
 from src.modules.user.domain.repositories.password_history_repository_interface import (
     PasswordHistoryRepositoryInterface,
 )
+from src.modules.user.domain.repositories.push_token_repository_interface import (
+    PushTokenRepositoryInterface,
+)
 from src.modules.user.domain.repositories.refresh_token_repository_interface import (
     RefreshTokenRepositoryInterface,
 )
@@ -34,6 +37,9 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.password_history_repository import (
     SQLAlchemyPasswordHistoryRepository,
+)
+from src.modules.user.infrastructure.persistence.sqlalchemy.push_token_repository import (
+    SQLAlchemyPushTokenRepository,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.refresh_token_repository import (
     SQLAlchemyRefreshTokenRepository,
@@ -79,6 +85,7 @@ class SQLAlchemyUnitOfWork(UserUnitOfWorkInterface):
         self._avatar_uploads = SQLAlchemyUserAvatarUploadRepository(session)
         self._terms_acceptances = SQLAlchemyTermsAcceptanceRepository(session)
         self._apple_revocations = SQLAlchemyRevocacionPendienteRepository(session)
+        self._push_tokens = SQLAlchemyPushTokenRepository(session)
 
     @property
     def users(self) -> UserRepositoryInterface:
@@ -111,6 +118,10 @@ class SQLAlchemyUnitOfWork(UserUnitOfWorkInterface):
     @property
     def apple_revocations(self) -> RevocacionPendienteRepositoryInterface:
         return self._apple_revocations
+
+    @property
+    def push_tokens(self) -> PushTokenRepositoryInterface:
+        return self._push_tokens
 
     async def __aenter__(self):
         return self

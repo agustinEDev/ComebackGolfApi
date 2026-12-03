@@ -10,6 +10,7 @@ from typing import ClassVar
 from dotenv import load_dotenv
 
 from src.config.configuracion_de_apple import VARIABLES_DE_APPLE, apple_utilizable
+from src.config.configuracion_de_push import ConfiguracionDePush
 
 # Cargar variables de entorno desde .env
 load_dotenv()
@@ -122,6 +123,9 @@ class Settings:
         escritas (la misma regla que el arranque). En desarrollo, una mal escrita lo deja
         apagado en vez de romper las peticiones."""
         return apple_utilizable({nombre: getattr(self, nombre) for nombre in VARIABLES_DE_APPLE})
+
+    # Los avisos al móvil (ADR-063): APNs para iOS, FCM para Android. Sin ninguno, apagados
+    PUSH: ClassVar[ConfiguracionDePush] = ConfiguracionDePush.desde(os.environ)
 
 
 settings = Settings()

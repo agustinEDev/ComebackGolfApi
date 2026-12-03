@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Avisos al móvil, primera parte (ADR-063): los tokens de cada dispositivo y el número del
+icono. Aún no se manda ningún aviso (la cola y el envío por APNs y FCM son la segunda
+parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce la tabla.
+
+### Added
+
+- **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
+  (sesión y CSRF) guarda el token de APNs (iOS, con su entorno `production` o `sandbox`) o de
+  FCM (Android) para el dispositivo de la sesión, el `did` del token de acceso, nunca uno del
+  cuerpo ni la cookie del dispositivo; uno por dispositivo, y el mismo token en un solo
+  dispositivo (si el teléfono cambia de cuenta, deja la anterior). `DELETE` lo quita (204
+  también sin token). Tabla `push_tokens`, colgada de `user_devices` en cascada. Mientras
+  falten `APNS_KEY_ID` y `APNS_PRIVATE_KEY`, o `FCM_SERVICE_ACCOUNT_JSON`, las dos rutas
+  responden 404. El token nunca se escribe en un log ni vuelve en una respuesta (tampoco en
+  un 422).
+
 ## [2.86.0] - 2026-12-03
 
 «Iniciar sesión con Apple» completo (ADR-060, ADR-061, ADR-062). **Sale junto con la web 2.100.0, la API primero**: desde esta versión vincular o desvincular Google o Apple pide confirmar también a las cuentas sin contraseña (el código por correo de la web). Las rutas de Apple responden 404 mientras falte su configuración en Render.

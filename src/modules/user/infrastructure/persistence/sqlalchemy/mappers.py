@@ -332,6 +332,11 @@ def start_mappers():
     from src.modules.user.infrastructure.persistence.sqlalchemy.password_history_mapper import (  # noqa: PLC0415
         start_mappers as start_password_history_mappers,
     )
+
+    # La tabla de los tokens de avisos (ADR-063): sin entidad, solo su metadata
+    from src.modules.user.infrastructure.persistence.sqlalchemy.push_token_mapper import (  # noqa: PLC0415, F401
+        push_tokens_table,
+    )
     from src.modules.user.infrastructure.persistence.sqlalchemy.refresh_token_mapper import (  # noqa: PLC0415
         start_mappers as start_refresh_token_mappers,
     )
