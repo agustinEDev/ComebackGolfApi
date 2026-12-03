@@ -18,6 +18,7 @@ sesión como la de producción.
 """
 
 from datetime import timedelta
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -26,6 +27,7 @@ from httpx import AsyncClient
 from main import app
 from src.config.dependencies import (
     get_apple_sign_in_service,
+    get_buzon_de_la_app,
     get_cifrado_de_secretos,
     get_lector_de_avisos_de_apple,
 )
@@ -70,11 +72,19 @@ def apple(monkeypatch):
     app.dependency_overrides[get_apple_sign_in_service] = lambda: falso
     app.dependency_overrides[get_cifrado_de_secretos] = cifrado
     app.dependency_overrides[get_lector_de_avisos_de_apple] = lambda: lector
+    # El buzón de la app, sin salir a ningún sitio (lo usan los borrados)
+    buzon = AsyncMock()
+    buzon.send.return_value = True
+    app.dependency_overrides[get_buzon_de_la_app] = lambda: buzon
     limiter.reset()
     yield falso, lector
-    for proveedor in (get_apple_sign_in_service, get_cifrado_de_secretos):
+    for proveedor in (
+        get_apple_sign_in_service,
+        get_cifrado_de_secretos,
+        get_lector_de_avisos_de_apple,
+        get_buzon_de_la_app,
+    ):
         app.dependency_overrides.pop(proveedor, None)
-    app.dependency_overrides.pop(get_lector_de_avisos_de_apple, None)
     limiter.reset()
 
 
@@ -98,17 +108,24 @@ async def _uno(sentencia: str, **parametros):
 
 
 async def test_k1_passwordless_code_leaves_the_mark_once(
-    client: AsyncClient, apple, mock_external_services
+    client: AsyncClient, apple, mock_external_services, monkeypatch
 ):
     """
     Given: Una cuenta creada con Apple (sin contraseña)
-    When: Pide el código (sin CSRF, con CSRF), lo canjea y lo vuelve a canjear
+    When: Pide el código sin la cabecera CSRF con el CSRF de verdad (TEST_CSRF: en los tests
+          de integración el middleware está apagado salvo con ella, como en
+          test_link_without_csrf_is_refused), luego con la cabecera; lo canjea y lo vuelve
+          a canjear
     Then: Sin CSRF 403; 202 con expires_in 600 y el código solo en el correo; 200 con la
           marca; el segundo canje 400 INVALID_REAUTHENTICATION_CODE
     """
     csrf = await _solo_apple(client)
 
-    assert (await client.post("/api/v1/auth/reauthenticate/code")).status_code == 403
+    monkeypatch.setenv("TEST_CSRF", "true")
+    sin_cabecera = await client.post("/api/v1/auth/reauthenticate/code")
+    monkeypatch.delenv("TEST_CSRF")
+    assert sin_cabecera.status_code == 403, sin_cabecera.text
+    assert sin_cabecera.json()["error_code"] == "CSRF_VALIDATION_FAILED"
     pide = await client.post("/api/v1/auth/reauthenticate/code", headers=csrf)
     assert pide.status_code == 202, pide.text
     assert pide.json()["expires_in"] == 600
@@ -126,7 +143,7 @@ async def test_k1_passwordless_code_leaves_the_mark_once(
 
 async def test_k1b_an_account_with_password_cannot_ask_for_the_code(client: AsyncClient, apple):
     """Given una cuenta con contraseña / When pide el código / Then 409 ACCOUNT_HAS_PASSWORD."""
-    datos = await create_authenticated_user(client, "con.clave@example.com", CLAVE, "Ana", "L")
+    datos = await create_authenticated_user(client, "con.clave@example.com", CLAVE, "Ana", "Lopez")
     set_auth_cookies(client, datos["cookies"])
     csrf = {"X-CSRF-Token": client.cookies.get("csrf_token", "")}
 
