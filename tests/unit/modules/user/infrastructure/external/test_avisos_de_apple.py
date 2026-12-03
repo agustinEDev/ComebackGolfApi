@@ -32,6 +32,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from src.modules.user.application.ports.notificaciones_de_apple_port import (
     AvisoDeAppleInvalidoError,
+    AvisoDeAppleNoComprobableError,
     TipoDeAvisoDeApple,
 )
 from src.modules.user.infrastructure.external.apple_sign_in_service import (
@@ -237,10 +238,11 @@ async def test_the_reader_needs_a_client_id():
 
 async def test_m3_unknown_kids_refetch_the_keys_at_most_once_every_5_minutes(jwks):
     """
-    Given: Las claves ya en caché, y avisos firmados con un `kid` que Apple no tiene
-    When: Llegan dos seguidos, y otro pasados 5 minutos
-    Then: Los tres, inválidos (400); las claves se piden una vez para la caché, una para el
-          primero y ninguna para el segundo; pasados 5 minutos, una más
+    Given: Las claves ya en caché, y avisos firmados con un `kid` que no está
+    When: Llegan dos seguidos, otro antes de 5 minutos y otro pasados
+    Then: Todos, no comprobables AHORA (503: si es de Apple, lo reenvía); las claves se
+          piden una vez para la caché, una para el primero y ninguna hasta pasados 5
+          minutos, entonces una más
     """
     lector = LectorDeAvisosDeApple((BUNDLE_ID,), claves=cliente_de_las_claves())
     await lector.lee(_aviso())
@@ -254,17 +256,54 @@ async def test_m3_unknown_kids_refetch_the_keys_at_most_once_every_5_minutes(jwk
     jwks.monotonic += ESPERA_ENTRE_RECARGAS + 1
 
     for _ in range(2):
-        with pytest.raises(AvisoDeAppleInvalidoError):
+        with pytest.raises(AvisoDeAppleNoComprobableError):
             await lector.lee(inventado)
     assert jwks.pedidas == 2
 
     jwks.monotonic += ESPERA_ENTRE_RECARGAS - 1
-    with pytest.raises(AvisoDeAppleInvalidoError):
+    with pytest.raises(AvisoDeAppleNoComprobableError):
         await lector.lee(inventado)
     assert jwks.pedidas == 2
 
     jwks.monotonic += 2
-    with pytest.raises(AvisoDeAppleInvalidoError):
+    with pytest.raises(AvisoDeAppleNoComprobableError):
         await lector.lee(inventado)
     assert jwks.pedidas == 3
     assert ESPERA_ENTRE_RECARGAS == 300
+
+
+@pytest.mark.parametrize("fallo", ["red", "tiempo", "respuesta_rota"])
+async def test_t1_keys_that_cannot_be_fetched_now_are_temporary(monkeypatch, fallo):
+    """
+    Given: Las claves de Apple sin pedir aún, y Apple que no responde, tarda o responde algo
+           que no es un juego de claves
+    When: Llega un aviso
+    Then: AvisoDeAppleNoComprobableError (503): pasajero, Apple lo reenvía
+    """
+    import urllib.error
+
+    class _Abridor:
+        def open(self, peticion, timeout):
+            if fallo == "red":
+                raise urllib.error.URLError("caída")
+            if fallo == "tiempo":
+                raise TimeoutError()
+            return io.BytesIO(b"[]")
+
+    monkeypatch.setattr(jwt.jwks_client.urllib.request, "build_opener", lambda *h: _Abridor())
+    lector = LectorDeAvisosDeApple((BUNDLE_ID,), claves=cliente_de_las_claves())
+
+    with pytest.raises(AvisoDeAppleNoComprobableError):
+        await lector.lee(_aviso())
+
+
+async def test_t2_a_token_without_key_id_is_invalid_not_temporary(lector):
+    """Given un aviso sin `kid` en la cabecera / When se lee / Then inválido (400)."""
+    sin_kid = jwt.encode(
+        {"iss": APPLE_ISSUER, "aud": BUNDLE_ID, "iat": int(time.time()), "events": "{}"},
+        CLAVE_DE_APPLE,
+        algorithm="RS256",
+    )
+
+    with pytest.raises(AvisoDeAppleInvalidoError):
+        await lector.lee(sin_kid)

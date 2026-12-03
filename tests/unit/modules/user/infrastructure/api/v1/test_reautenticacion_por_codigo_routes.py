@@ -30,6 +30,7 @@ POST /auth/apple/notifications:
 |------|----------------------------------------|-------------------------------------------------|
 | A1   | unlinked / recorded / ignored          | 200 {"status": "ok"}, siempre igual             |
 | A2   | AvisoDeAppleInvalidoError              | 400 APPLE_NOTIFICATION_INVALID                  |
+| A2b  | AvisoDeAppleNoComprobableError         | 503 APPLE_NOTIFICATION_UNAVAILABLE              |
 | A3   | sin payload, o de más de 8 KB          | 422, sin llamar al caso de uso                  |
 | A4   | Apple apagado                          | 404                                             |
 """
@@ -50,6 +51,7 @@ from src.modules.user.application.dto.oauth_dto import RequestReauthenticationCo
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.notificaciones_de_apple_port import (
     AvisoDeAppleInvalidoError,
+    AvisoDeAppleNoComprobableError,
 )
 from src.modules.user.application.use_cases.reauthenticate_use_case import (
     InvalidReauthenticationCodeError,
@@ -238,6 +240,19 @@ def test_a1_any_valid_notification_answers_the_same_200(apple_encendido, resulta
     assert respuesta.status_code == 200
     assert respuesta.json() == {"status": "ok"}
     assert caso.llamadas[0][0][0].payload == "jwt"
+
+
+def test_a2b_a_notification_that_cannot_be_checked_now_is_503(apple_encendido):
+    """Given las claves de Apple no disponibles / When llega un aviso / Then 503, Apple reenvía."""
+    respuesta = _avisos(_Caso(AvisoDeAppleNoComprobableError("x"))).post(
+        "/api/v1/auth/apple/notifications", json={"payload": "jwt"}
+    )
+
+    assert respuesta.status_code == 503
+    assert respuesta.json() == {
+        "detail": "The notification cannot be checked now. Try again later.",
+        "error_code": "APPLE_NOTIFICATION_UNAVAILABLE",
+    }
 
 
 def test_a2_an_invalid_notification_is_400(apple_encendido):

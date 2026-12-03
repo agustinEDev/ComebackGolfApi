@@ -5,8 +5,9 @@ Decidido por Agustín: una cuenta sin contraseña (solo Google o Apple) que vinc
 desvincula un proveedor confirma que es suya con un código de 6 cifras que llega a su
 correo verificado. Es el mecanismo del código de borrado (ADR-059), en su PROPIA casilla
 (`reauth_code_*`): su bcrypt con el propósito dentro, nunca el código. Vale 10 minutos, se
-anula al quinto fallo y sirve una vez. Se guarda solo si el correo salió: si no, sigue el
-de antes. Si Apple dejó de reenviar el correo de reenvío que es el de la cuenta, no se
+anula al quinto fallo y sirve una vez. Se manda y se guarda con la fila de la cuenta
+bloqueada (el último guardado es el último enviado), y solo si el correo salió: si no, sigue
+el de antes. Si Apple dejó de reenviar el correo de reenvío que es el de la cuenta, no se
 manda (no llegaría). Lo canjea POST /auth/reauthenticate con `code`, que deja la misma
 marca que con la contraseña.
 """
@@ -101,18 +102,20 @@ class RequestReauthenticationCodeUseCase:
         async with self._uow:
             user = _comprueba(await self._uow.users.find_by_id(uid), user_id)
             await self._comprueba_que_llega(user)
-            destino, nombre = str(user.email.value), user.first_name
 
         codigo = genera_el_codigo()
         # Fuera de la transacción: bcrypt tarda (BE #283)
         guardado = await run_bcrypt(hash_del_codigo, codigo, PropositoDelCodigo.REAUTENTICAR)
 
-        # Primero el correo: si no sale, el código de antes sigue valiendo
-        await self._manda(destino, nombre, codigo)
-
         async with self._uow:
-            # Otra vez, con la fila bloqueada: un restablecimiento pudo poner contraseña
+            # Con la fila bloqueada mientras sale el correo y se guarda: dos peticiones a la
+            # vez van una tras otra, y el código guardado es el último enviado. Otra vez las
+            # comprobaciones: un restablecimiento pudo poner contraseña
             bloqueada = _comprueba(await self._uow.users.find_by_id_for_update(uid), user_id)
+            await self._comprueba_que_llega(bloqueada)
+            # Primero el correo: si no sale, la excepción deshace la transacción y el código
+            # de antes sigue valiendo
+            await self._manda(str(bloqueada.email.value), bloqueada.first_name, codigo)
             bloqueada.guarda_el_codigo_de_reautenticacion(guardado, self._reloj())
             await self._uow.users.save(bloqueada)
 

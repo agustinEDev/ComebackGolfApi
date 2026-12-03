@@ -324,13 +324,17 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
 
-    async def find_ids_with_apple_deletion_pending(self, limit: int) -> list[UserId]:
-        """Las cuentas con el borrado de Apple pendiente, las más antiguas primero (ADR-062)."""
+    async def find_ids_with_apple_deletion_pending(
+        self, limit: int, after: UserId | None = None
+    ) -> list[UserId]:
+        """Una página de las cuentas con el borrado de Apple pendiente, por id (ADR-062)."""
         statement = (
             select(users_table.c.id)
             .where(users_table.c.apple_deletion_requested_at.is_not(None))
-            .order_by(users_table.c.apple_deletion_requested_at)
+            .order_by(users_table.c.id)
             .limit(limit)
         )
+        if after is not None:
+            statement = statement.where(users_table.c.id > after)
         result = await self._session.execute(statement)
         return list(result.scalars())

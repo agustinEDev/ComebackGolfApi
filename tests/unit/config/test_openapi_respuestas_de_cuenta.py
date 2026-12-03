@@ -28,7 +28,7 @@ from main import app as fastapi_app
         # El código por correo (ADR-061) y los avisos de Apple (ADR-062)
         ("/api/v1/auth/reauthenticate", "post", {"400", "401", "409", "429"}),
         ("/api/v1/auth/reauthenticate/code", "post", {"403", "409", "429", "502"}),
-        ("/api/v1/auth/apple/notifications", "post", {"200", "400", "404", "413", "429"}),
+        ("/api/v1/auth/apple/notifications", "post", {"200", "400", "404", "413", "429", "503"}),
     ],
 )
 def test_the_account_route_documents_its_error_responses(ruta, metodo, codigos):
@@ -99,6 +99,7 @@ def test_the_documented_response_names_only_the_codes_it_carries(
             "REAUTHENTICATION_EMAIL_UNREACHABLE",
         ),
         ("/api/v1/auth/apple/notifications", "post", "400", "APPLE_NOTIFICATION_INVALID"),
+        ("/api/v1/auth/apple/notifications", "post", "503", "APPLE_NOTIFICATION_UNAVAILABLE"),
         ("/api/v1/auth/apple/unlink", "delete", "403", "REAUTHENTICATION_REQUIRED"),
         ("/api/v1/auth/apple/unlink", "delete", "409", "APPLE_ONLY_SIGN_IN_METHOD"),
     ],

@@ -6,13 +6,15 @@ de entrar de la cuenta (sin contraseña ni otro proveedor), la cuenta se borra e
 como cuando la borra su dueño desde la app (ADR-059): anonimizada, con su rastro (log,
 auditoría, correo, buzón) y las revocaciones. Si algo en juego la retiene, queda pendiente
 (`apple_deletion_requested_at`) y se borra sola cuando nada la retenga: lo repasa una vez
-al día la tarea de las revocaciones de Apple. Si entretanto vuelve a tener forma de entrar
-(se puso contraseña con «¿Olvidaste tu contraseña?», o vinculó otro proveedor), ya no se
-borra: su dueño la quiere.
+al día la tarea de las revocaciones de Apple, todas, página a página. Si entretanto vuelve a
+tener forma de entrar (se puso contraseña con «¿Olvidaste tu contraseña?», o tiene CUALQUIER
+vínculo: el Apple de antes ya se quitó, así que uno de Apple es un Apple ID nuevo con el
+que volvió a entrar), ya no se borra: su dueño la quiere.
 """
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 
 from src.modules.user.application.exceptions import AccountInActiveCompetitionError
@@ -34,8 +36,16 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
-# Cuántas pendientes se repasan en una vuelta, como mucho
-PENDIENTES_POR_VUELTA = 50
+# Cuántas pendientes se leen de una vez: el repaso las recorre todas, página a página
+PENDIENTES_POR_PAGINA = 50
+
+
+@dataclass(frozen=True)
+class RepasoDeLasPendientes:
+    """Cuántas se borraron y cuántas fallaron (esas se repiten en la vuelta siguiente)."""
+
+    borradas: int = 0
+    fallidas: int = 0
 
 
 def solo_entra_con_apple(user: User, vinculos: list[UserOAuthAccount]) -> bool:
@@ -92,50 +102,63 @@ class BorradoPorApple:
             borrada, por=PorQuien.APPLE, ip_address=ip_address, user_agent=user_agent
         )
 
-    async def borra_las_pendientes(self, uow: UserUnitOfWorkInterface) -> int:
+    async def borra_las_pendientes(self, uow: UserUnitOfWorkInterface) -> RepasoDeLasPendientes:
         """
-        Repasa las pendientes: borra las que ya nada retiene y olvida las que volvieron a
-        tener forma de entrar. Una que falla no para las demás.
+        Repasa TODAS las pendientes, página a página por id (ninguna se queda siempre fuera):
+        borra las que ya nada retiene y olvida las que volvieron a tener forma de entrar.
+        Una que falla no para las demás.
 
         Casos:
 
-        | Pendiente                               | Resultado                         |
-        |-----------------------------------------|-----------------------------------|
-        | nada la retiene, sigue sin forma de entrar | borrada (deleted_via_apple)    |
-        | algo la retiene todavía                 | sigue pendiente                   |
-        | tiene contraseña u otro proveedor       | ya no pendiente; no se borra      |
-        | ya anonimizada o sin la marca           | nada                              |
+        | Pendiente                                   | Resultado                       |
+        |---------------------------------------------|---------------------------------|
+        | nada la retiene, sin vínculos ni contraseña | borrada (deleted_via_apple)     |
+        | algo la retiene todavía                     | sigue pendiente                 |
+        | contraseña, o cualquier vínculo (también un | ya no pendiente; no se borra    |
+        | Apple ID nuevo), o administrador            |                                 |
+        | ya anonimizada o sin la marca               | nada                            |
+        | falla                                       | cuenta como fallida             |
 
         Returns:
-            Cuántas se borraron
+            Cuántas se borraron y cuántas fallaron
         """
-        async with uow:
-            ids = await uow.users.find_ids_with_apple_deletion_pending(PENDIENTES_POR_VUELTA)
-        borradas = 0
-        for user_id in ids:
-            try:
-                borrada = await self._una(uow, user_id)
-            except Exception as error:
-                logger.warning(
-                    "Pending Apple deletion of account %s failed: %s",
-                    user_id,
-                    type(error).__name__,
+        borradas = fallidas = 0
+        ultima: UserId | None = None
+        while True:
+            async with uow:
+                pagina = await uow.users.find_ids_with_apple_deletion_pending(
+                    PENDIENTES_POR_PAGINA, after=ultima
                 )
-                continue
-            if borrada is not None:
-                await self.remata(borrada)
-                borradas += 1
-        return borradas
+            for user_id in pagina:
+                try:
+                    borrada = await self._una(uow, user_id)
+                except Exception as error:
+                    logger.warning(
+                        "Pending Apple deletion of account %s failed: %s",
+                        user_id,
+                        type(error).__name__,
+                    )
+                    fallidas += 1
+                    continue
+                if borrada is not None:
+                    await self.remata(borrada)
+                    borradas += 1
+            if len(pagina) < PENDIENTES_POR_PAGINA:
+                return RepasoDeLasPendientes(borradas=borradas, fallidas=fallidas)
+            ultima = pagina[-1]
 
     async def _una(self, uow: UserUnitOfWorkInterface, user_id: UserId) -> CuentaBorrada | None:
         async with uow:
             user = await uow.users.find_by_id_for_update(user_id)
             if user is None or user.is_anonymized or user.apple_deletion_requested_at is None:
                 return None
-            if user.is_admin or not solo_entra_con_apple(
-                user, await uow.oauth_accounts.find_by_user_id(user_id)
+            # Su Apple se quitó al marcarla: cualquier vínculo que tenga ahora (también un
+            # Apple ID nuevo) o una contraseña es que volvió a entrar. Un administrador, nunca
+            if (
+                user.is_admin
+                or user.has_password
+                or await uow.oauth_accounts.find_by_user_id(user_id)
             ):
-                # Volvió a tener forma de entrar (o es administrador): no se borra
                 user.olvida_el_borrado_de_apple()
                 await uow.users.save(user)
                 logger.info("Pending Apple deletion of account %s dropped", user_id)

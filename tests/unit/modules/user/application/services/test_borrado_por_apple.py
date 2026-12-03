@@ -9,7 +9,12 @@ Los borrados que pidió Apple y esperaban (ADR-062): BorradoPorApple.borra_las_p
 | P3   | se puso contraseña                         | ya no pendiente; no se borra          |
 | P4   | vinculó otro proveedor                     | ya no pendiente; no se borra          |
 | P5   | sin la marca                               | nada                                  |
-| P6   | una falla                                  | las demás, igual                      |
+| P6   | una falla                                  | las demás, igual; cuenta como fallida |
+| P7   | la marca ya no está al bloquearla          | nada                                  |
+| P8   | volvió a entrar con un Apple ID NUEVO      | ya no pendiente; no se borra          |
+| P9   | administrador                              | ya no pendiente; no se borra          |
+| P10  | más de una página, las primeras retenidas  | se repasan todas: ninguna se queda    |
+|      |                                            | siempre fuera                         |
 """
 
 from datetime import timedelta
@@ -83,9 +88,9 @@ async def test_p1_a_pending_account_nothing_holds_is_deleted_like_by_its_owner()
     uow, email, audit = InMemoryUnitOfWork(), AsyncMock(), MagicMock()
     user = await _pendiente(uow)
 
-    borradas = await _borrado(email=email, audit=audit).borra_las_pendientes(uow)
+    repaso = await _borrado(email=email, audit=audit).borra_las_pendientes(uow)
 
-    assert borradas == 1
+    assert (repaso.borradas, repaso.fallidas) == (1, 0)
     guardada = await _guardada(uow, user)
     assert guardada.is_anonymized and guardada.apple_deletion_requested_at is None
     assert audit.log_account_deleted_by_owner.call_args.kwargs["outcome"] == "deleted_via_apple"
@@ -97,9 +102,9 @@ async def test_p2_a_pending_account_still_held_stays_pending():
     uow, email = InMemoryUnitOfWork(), AsyncMock()
     user = await _pendiente(uow)
 
-    borradas = await _borrado(retenidas=[user.id], email=email).borra_las_pendientes(uow)
+    repaso = await _borrado(retenidas=[user.id], email=email).borra_las_pendientes(uow)
 
-    assert borradas == 0
+    assert repaso.borradas == 0
     guardada = await _guardada(uow, user)
     assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is not None
     email.send_account_deleted_notice.assert_not_awaited()
@@ -114,7 +119,7 @@ async def test_p3_a_pending_account_that_set_a_password_is_kept():
         guardada.change_password("SecureP@ssw0rd123!")
         await uow.users.save(guardada)
 
-    assert await _borrado().borra_las_pendientes(uow) == 0
+    assert (await _borrado().borra_las_pendientes(uow)).borradas == 0
 
     guardada = await _guardada(uow, user)
     assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is None
@@ -129,7 +134,7 @@ async def test_p4_a_pending_account_that_linked_another_provider_is_kept():
             UserOAuthAccount.create(user.id, OAuthProvider.GOOGLE, "g", "ana@example.com")
         )
 
-    assert await _borrado().borra_las_pendientes(uow) == 0
+    assert (await _borrado().borra_las_pendientes(uow)).borradas == 0
 
     guardada = await _guardada(uow, user)
     assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is None
@@ -142,7 +147,7 @@ async def test_p5_accounts_without_the_mark_are_not_touched():
     async with uow:
         await uow.users.save(user)
 
-    assert await _borrado().borra_las_pendientes(uow) == 0
+    assert (await _borrado().borra_las_pendientes(uow)).borradas == 0
     assert not (await _guardada(uow, user)).is_anonymized
 
 
@@ -160,7 +165,8 @@ async def test_p6_one_failing_does_not_stop_the_others():
 
     uow.users.find_by_id_for_update = revienta_con_la_primera
 
-    assert await _borrado().borra_las_pendientes(uow) == 1
+    repaso = await _borrado().borra_las_pendientes(uow)
+    assert (repaso.borradas, repaso.fallidas) == (1, 1)
 
     uow.users.find_by_id_for_update = bloquea
     assert (await _guardada(uow, segunda)).is_anonymized
@@ -179,10 +185,69 @@ async def test_p7_a_mark_cleared_between_the_list_and_the_lock_is_not_deleted():
     async with uow:
         await uow.users.save(user)
 
-    async def listada(_limite):
-        return [user.id]
+    async def listada(_limite, after=None):
+        return [user.id] if after is None else []
 
     uow.users.find_ids_with_apple_deletion_pending = listada
 
-    assert await _borrado().borra_las_pendientes(uow) == 0
+    assert (await _borrado().borra_las_pendientes(uow)).borradas == 0
     assert not (await _guardada(uow, user)).is_anonymized
+
+
+async def test_p8_a_new_apple_id_with_the_same_email_cancels_the_pending_deletion():
+    """
+    Given: Una pendiente (su Apple de antes ya se quitó) que vuelve a entrar con un Apple ID
+           NUEVO con el mismo correo (un vínculo de Apple nuevo)
+    When: El repaso
+    Then: No se borra y deja de estar pendiente: su dueño la quiere
+    """
+    uow = InMemoryUnitOfWork()
+    user = await _pendiente(uow)
+    async with uow:
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(
+                user.id, OAuthProvider.APPLE, "apple-sub-NUEVO", "ana@example.com"
+            )
+        )
+
+    assert (await _borrado().borra_las_pendientes(uow)).borradas == 0
+
+    guardada = await _guardada(uow, user)
+    assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is None
+
+
+async def test_p9_an_administrator_is_never_deleted_and_unmarked():
+    """Given un administrador pendiente / When el repaso / Then ni se borra ni sigue pendiente."""
+    uow = InMemoryUnitOfWork()
+    user = await _pendiente(uow)
+    async with uow:
+        guardada = await uow.users.find_by_id_for_update(user.id)
+        guardada.set_is_admin(True)
+        await uow.users.save(guardada)
+
+    assert (await _borrado().borra_las_pendientes(uow)).borradas == 0
+
+    guardada = await _guardada(uow, user)
+    assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is None
+
+
+async def test_p10_every_page_is_checked_so_none_starves():
+    """
+    Given: 130 pendientes: las 60 primeras por id, retenidas; las otras 70, libres
+    When: Un repaso
+    Then: Se borran las 70 libres (más de una página detrás de las retenidas); las 60
+          siguen pendientes
+    """
+    uow = InMemoryUnitOfWork()
+    pendientes = [await _pendiente(uow, f"p{n}@example.com") for n in range(130)]
+    por_id = sorted(pendientes, key=lambda u: str(u.id.value))
+    retenidas, libres = por_id[:60], por_id[60:]
+
+    repaso = await _borrado(retenidas=[u.id for u in retenidas]).borra_las_pendientes(uow)
+
+    assert (repaso.borradas, repaso.fallidas) == (70, 0)
+    for user in libres:
+        assert (await _guardada(uow, user)).is_anonymized
+    for user in retenidas:
+        guardada = await _guardada(uow, user)
+        assert not guardada.is_anonymized and guardada.apple_deletion_requested_at is not None

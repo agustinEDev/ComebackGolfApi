@@ -13,7 +13,9 @@ id_token; guardadas 24 horas y pedidas otra vez, una vez, ante un `kid` desconoc
   cuenta el `iat` del aviso: siempre hay una hora con la que decidir qué llega tarde.
 - Las claves: el MISMO cliente del JWKS que el inicio de sesión (uno por proceso, 24 horas),
   que solo vuelve a pedirlas ante un `kid` desconocido una vez cada 5 minutos: un aviso
-  inventado no hace que la API llame a Apple cada vez (entretanto, 400).
+  inventado no hace que la API llame a Apple cada vez. Lo que es pasajero (no se pudieron
+  pedir las claves, o el `kid` no está y aún no se pueden volver a pedir) es
+  AvisoDeAppleNoComprobableError (503: Apple lo reenvía); firma o claims malas, 400.
 
 Nunca va al log el aviso, el `sub` ni el correo.
 """
@@ -29,6 +31,7 @@ import jwt
 from src.modules.user.application.ports.notificaciones_de_apple_port import (
     AvisoDeApple,
     AvisoDeAppleInvalidoError,
+    AvisoDeAppleNoComprobableError,
     ILectorDeAvisosDeApple,
     TipoDeAvisoDeApple,
 )
@@ -66,8 +69,8 @@ class LectorDeAvisosDeApple(ILectorDeAvisosDeApple):
         return _el_aviso(claims.get("events"), emitido=_cuando(claims.get("iat")))
 
     async def _claims(self, payload: str) -> dict[str, Any]:
+        clave = await self._clave_de(payload)
         try:
-            clave = await asyncio.to_thread(self._claves.get_signing_key_from_jwt, payload)
             return jwt.decode(
                 payload,
                 clave.key,
@@ -77,10 +80,33 @@ class LectorDeAvisosDeApple(ILectorDeAvisosDeApple):
                 leeway=MARGEN_DEL_RELOJ,
                 options={"require": ["iss", "aud", "iat", "events"]},
             )
-        except (jwt.PyJWTError, jwt.PyJWKClientError) as error:
+        except jwt.PyJWTError as error:
             # El tipo dice qué falló; nunca el aviso
             logger.warning("Apple notification rejected: %s", type(error).__name__)
             raise AvisoDeAppleInvalidoError("Invalid Apple notification") from None
+
+    async def _clave_de(self, payload: str) -> jwt.PyJWK:
+        """
+        La clave de Apple del `kid` del aviso.
+
+        Raises:
+            AvisoDeAppleInvalidoError: Un aviso que no es un JWT, o sin `kid` (400)
+            AvisoDeAppleNoComprobableError: Las claves no se pudieron pedir (red, tiempo de
+                espera, respuesta rota), o el `kid` no está y no se pueden volver a pedir
+                todavía (la espera de 5 minutos): Apple lo reenvía más tarde (503)
+        """
+        try:
+            kid = jwt.get_unverified_header(payload).get("kid")
+        except jwt.PyJWTError as error:
+            logger.warning("Apple notification rejected: %s", type(error).__name__)
+            raise AvisoDeAppleInvalidoError("Invalid Apple notification") from None
+        if not isinstance(kid, str) or not kid:
+            raise _invalido("no key id")
+        try:
+            return await asyncio.to_thread(self._claves.get_signing_key, kid)
+        except (jwt.PyJWKClientError, jwt.PyJWKSetError) as error:
+            logger.warning("Apple notification not checkable now: %s", type(error).__name__)
+            raise AvisoDeAppleNoComprobableError("Apple keys unavailable") from None
 
 
 def _el_aviso(events: object, *, emitido: datetime | None) -> AvisoDeApple:

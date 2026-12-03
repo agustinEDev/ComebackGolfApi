@@ -240,12 +240,14 @@ class InMemoryUserRepository(UserRepositoryInterface):
                 return user
         return None
 
-    async def find_ids_with_apple_deletion_pending(self, limit: int) -> list[UserId]:
-        """Las cuentas con el borrado de Apple pendiente, las más antiguas primero (ADR-062)."""
-        pendientes = [
-            (u.apple_deletion_requested_at, u.id)
-            for u in self._users.values()
-            if u.apple_deletion_requested_at is not None
-        ]
-        pendientes.sort(key=lambda par: par[0])
-        return [user_id for _, user_id in pendientes[:limit]]
+    async def find_ids_with_apple_deletion_pending(
+        self, limit: int, after: UserId | None = None
+    ) -> list[UserId]:
+        """Una página de las cuentas con el borrado de Apple pendiente, por id (ADR-062)."""
+        pendientes = sorted(
+            (u.id for u in self._users.values() if u.apple_deletion_requested_at is not None),
+            key=lambda user_id: str(user_id.value),
+        )
+        if after is not None:
+            pendientes = [i for i in pendientes if str(i.value) > str(after.value)]
+        return pendientes[:limit]

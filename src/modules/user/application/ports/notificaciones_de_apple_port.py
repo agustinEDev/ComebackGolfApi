@@ -27,6 +27,11 @@ class AvisoDeAppleInvalidoError(ValueError):
     `events` sin la forma esperada. El mensaje nunca lleva el aviso ni sus datos."""
 
 
+class AvisoDeAppleNoComprobableError(Exception):
+    """El aviso no se puede comprobar AHORA: las claves de Apple no se pudieron pedir, o el
+    `kid` no está y aún no se pueden volver a pedir. Pasajero: Apple lo reenvía (503)."""
+
+
 @dataclass(frozen=True)
 class AvisoDeApple:
     """
@@ -62,4 +67,5 @@ class ILectorDeAvisosDeApple(ABC):
 
         Raises:
             AvisoDeAppleInvalidoError: Si no es de Apple o no vale
+            AvisoDeAppleNoComprobableError: Si ahora no se puede comprobar (pasajero)
         """

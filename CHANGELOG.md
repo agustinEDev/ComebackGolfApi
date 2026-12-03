@@ -92,7 +92,11 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   retiene, queda pendiente y se borra sola cuando nada la retenga (lo mira una vez al día
   la tarea de las revocaciones de Apple). Desactivar o activar el reenvío del correo se
   apunta en el vínculo, por la hora del evento. Migración `b8e4f2a6c9d1`. Idempotente;
-  siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si no. **Tras la release**, dar de alta en el portal de Apple
+  siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si no, y 503
+  `APPLE_NOTIFICATION_UNAVAILABLE` si ahora no se puede comprobar (las claves de Apple), para
+  que Apple lo reenvíe. Una cuenta pendiente que vuelve a entrar (contraseña o cualquier
+  vínculo, también un Apple ID nuevo) ya no se borra; el repaso diario las recorre todas y
+  se repite si alguna falla. **Tras la release**, dar de alta en el portal de Apple
   `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
 - **Vincular con un proveedor a la vez desde dos peticiones** ya no da un 500: la
   restricción que salta se traduce (con Apple, `APPLE_ALREADY_LINKED` o

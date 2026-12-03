@@ -21,6 +21,7 @@ from src.config.reintento_de_revocaciones import (
     ReintentoDeRevocaciones,
     reintento_activado,
 )
+from src.modules.user.application.services.borrado_por_apple import RepasoDeLasPendientes
 
 RAIZ = Path(__file__).resolve().parents[3]
 
@@ -418,7 +419,7 @@ async def test_pending_apple_deletions_run_once_a_day_and_a_failure_is_retried(m
         repasos.append(estado["con_candado"])
         if len(repasos) == 1:
             raise RuntimeError("se cayó la base")
-        return 1
+        return RepasoDeLasPendientes(borradas=1)
 
     monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
     monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio([]))
@@ -442,7 +443,7 @@ async def test_pending_apple_deletions_are_skipped_with_apple_off_or_the_lock_ta
 
     async def borra():
         repasos.append(1)
-        return 0
+        return RepasoDeLasPendientes()
 
     async def ocupado(motor, clave, trabajo):
         return None
@@ -455,3 +456,34 @@ async def test_pending_apple_deletions_are_skipped_with_apple_off_or_the_lock_ta
     await ReintentoDeRevocaciones(_FabricaDeSesiones(), _encendido, borra_pendientes=borra).vuelta()
 
     assert repasos == []
+
+
+@pytest.mark.asyncio
+async def test_a_pending_account_that_failed_is_retried_the_next_round(monkeypatch):
+    """
+    Given: Un repaso del día en que una cuenta pendiente falla, y el siguiente sin fallos
+    When: Tres vueltas el mismo día
+    Then: Se repasa en la segunda (el día no se dio por repasado); en la tercera ya no
+    """
+    from datetime import datetime
+
+    resultados = [RepasoDeLasPendientes(borradas=2, fallidas=1), RepasoDeLasPendientes()]
+    repasos: list[int] = []
+
+    async def borra():
+        repasos.append(1)
+        return resultados[len(repasos) - 1]
+
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio([]))
+    tarea = ReintentoDeRevocaciones(
+        _FabricaDeSesiones(),
+        _encendido,
+        reloj=lambda: datetime(2026, 12, 3, 10),
+        borra_pendientes=borra,
+    )
+
+    for _ in range(3):
+        await tarea.vuelta()
+
+    assert len(repasos) == 2

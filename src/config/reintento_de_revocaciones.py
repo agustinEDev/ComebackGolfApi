@@ -31,6 +31,7 @@ from src.modules.user.application.ports.apple_sign_in_service_interface import (
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
+from src.modules.user.application.services.borrado_por_apple import RepasoDeLasPendientes
 from src.modules.user.application.services.reintenta_las_revocaciones import (
     ReintentaLasRevocaciones,
     ResumenDeLaVuelta,
@@ -49,7 +50,7 @@ CANDADO_DEL_REINTENTO = 3012_2026
 INTERVALO_SEGUNDOS = 60
 
 Piezas = tuple[IAppleSignInService | None, ICifradoDeSecretos | None]
-BorraLasPendientes = Callable[[], Awaitable[int]]
+BorraLasPendientes = Callable[[], Awaitable[RepasoDeLasPendientes]]
 
 
 def reintento_activado(entorno: Mapping[str, str], apple_habilitado: bool) -> bool:
@@ -72,7 +73,7 @@ def borradora_de_las_pendientes(
 ) -> BorraLasPendientes:
     """Los borrados pendientes de Apple, con las piezas del borrado en sesiones propias."""
 
-    async def borra() -> int:
+    async def borra() -> RepasoDeLasPendientes:
         from src.config.dependencies import (  # noqa: PLC0415 - la composition root, al usarse
             borrado_por_apple_en_sesiones_propias,
         )
@@ -171,19 +172,24 @@ class ReintentoDeRevocaciones:
 
     async def _repaso_diario(self) -> None:
         """
-        Una vez al día por proceso, los borrados pendientes de Apple (ADR-062). Si falla, el
-        día no se da por repasado y se repite en la vuelta siguiente.
+        Una vez al día por proceso, los borrados pendientes de Apple (ADR-062). Si el repaso
+        falla, o falla alguna cuenta, el día no se da por repasado y se repite en la vuelta
+        siguiente.
         """
         hoy = self._reloj().date()
         if self._ultimo_repaso == hoy:
             return
         try:
-            borradas = await self._borra_pendientes()
+            repaso = await self._borra_pendientes()
         except Exception as error:
             logger.warning("Pending Apple deletions failed: %s", type(error).__name__)
             return
-        if borradas:
-            logger.info("Pending Apple deletions done: %s", borradas)
+        if repaso.borradas:
+            logger.info("Pending Apple deletions done: %s", repaso.borradas)
+        if repaso.fallidas:
+            # Alguna falló: el día no se da por repasado, se repite en la vuelta siguiente
+            logger.warning("Pending Apple deletions failed for %s accounts", repaso.fallidas)
+            return
         self._ultimo_repaso = hoy
 
     async def _purga(self, servicio: ReintentaLasRevocaciones) -> None:

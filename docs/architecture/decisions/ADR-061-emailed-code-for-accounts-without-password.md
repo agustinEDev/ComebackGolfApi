@@ -32,8 +32,11 @@ Owner decisions (3 Dec 2026):
   lasts **10 minutes**. Asking for, failing or spending one never touches a pending
   deletion code, and vice versa; what is hashed also carries its purpose
   (`reauthenticate:123456`; the deletion one stays the bare code, as in 2.85.0).
-- **The email goes first**: the new code is stored only once the provider accepted it; if
-  sending fails (`REAUTHENTICATION_CODE_NOT_SENT`, 502) the previous code keeps working.
+- **The email goes first, with the row locked**: the new code is sent and stored in one
+  transaction holding the account row (concurrent requests queue: the last code stored is
+  the last one sent), and only once the provider accepted it; if sending fails
+  (`REAUTHENTICATION_CODE_NOT_SENT`, 502) the transaction rolls back and the previous code
+  keeps working.
 - Refusals: a password (`ACCOUNT_HAS_PASSWORD`, 409); an unverified email
   (`REAUTHENTICATION_NEEDS_VERIFIED_EMAIL`, 403); an account email that is the Apple relay
   address of a link whose forwarding Apple reported disabled (ADR-062): the code would never

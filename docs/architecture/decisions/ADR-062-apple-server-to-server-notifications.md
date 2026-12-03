@@ -29,6 +29,8 @@ audience the bundle id (primary App ID) or the Services ID (also ours; Apple's d
 is not explicit), `iat` required and not in the future, `exp` if present, 60 s margin.
 `events` must carry a `sub` (≤ 255) and a `type`. The event time is `event_time` (seconds,
 or ms above 10^11), or the JWT's `iat` without a valid one. Else 400 `APPLE_NOTIFICATION_INVALID`.
+What is temporary (the keys cannot be fetched, or the `kid` is unknown and they cannot be
+fetched again yet) is 503 `APPLE_NOTIFICATION_UNAVAILABLE`, so Apple resends it.
 
 **What it does** (owner decisions, 3 Dec 2026), in one transaction with the account then the
 link locked (ADR-059 order), the link read again after the locks:
@@ -44,9 +46,10 @@ link locked (ADR-059 order), the link read again after the locks:
   (ADR-059: anonymized, `deleted_via_apple` in the security log, «Hemos eliminado tu
   cuenta», the mailbox notice, revocations), without the email above. If something still in
   play holds it, the link is removed, sessions closed, no email, and
-  `users.apple_deletion_requested_at` set: the Apple revocation job checks those once a day
-  per process and deletes each when nothing holds it; one that regained a way in (a
-  password, another provider) is kept and unmarked.
+  `users.apple_deletion_requested_at` set: the Apple revocation job checks ALL of them
+  (paged by id) once a day per process, retrying the next round if any failed, and deletes
+  each when nothing holds it; one with a password or any link now (even a new Apple ID:
+  the old link was removed) or an administrator is kept and unmarked.
 - `email-disabled` / `email-enabled`: recorded on the link (`email_relay_disabled_at`,
   `email_relay_event_at`); an event older than the last recorded one changes nothing.
 - An unknown `type` or `sub`, or an event older than the link (`event_time < created_at`:

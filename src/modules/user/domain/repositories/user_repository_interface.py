@@ -306,8 +306,12 @@ class UserRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def find_ids_with_apple_deletion_pending(self, limit: int) -> list[UserId]:
+    async def find_ids_with_apple_deletion_pending(
+        self, limit: int, after: UserId | None = None
+    ) -> list[UserId]:
         """
-        Las cuentas que Apple pidió borrar y esperan a que nada las retenga (ADR-062), las
-        más antiguas primero, como mucho `limit`. Sin bloquear: quien borra bloquea cada una.
+        Las cuentas que Apple pidió borrar y esperan a que nada las retenga (ADR-062), por su
+        id, las que van detrás de `after`, como mucho `limit`: una página. Quien repasa las
+        recorre todas página a página, así ninguna se queda siempre fuera. Sin bloquear:
+        quien borra bloquea cada una.
         """

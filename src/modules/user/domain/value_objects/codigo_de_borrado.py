@@ -9,8 +9,9 @@ fuera de la transacción (BE #283), y la entidad solo recibe el hash.
 
 Sirve para dos cosas (ADR-061), y un código de una no vale para la otra: lo que se cifra
 lleva delante su propósito, salvo el de borrar la cuenta, que se queda como salió en la
-2.85.0 (el código tal cual: los que ya se mandaron siguen valiendo). Las dos comparten la
-casilla de la cuenta: pedir uno anula el otro.
+2.85.0 (el código tal cual: los que ya se mandaron siguen valiendo). Cada uno tiene además
+su propia casilla en la cuenta (`deletion_code_*` y `reauth_code_*`): pedir, fallar o gastar
+uno no toca el otro.
 """
 
 import secrets

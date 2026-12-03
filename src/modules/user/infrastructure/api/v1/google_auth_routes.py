@@ -305,9 +305,10 @@ async def reauthenticate(
     description=(
         "Solo para cuentas sin contraseña (solo Google o Apple) con el correo verificado "
         "(ADR-061): manda al correo de la cuenta un código de 6 cifras que vale 10 minutos, "
-        "se anula al quinto fallo y sirve una vez. Pedir otro anula el anterior (y un código "
-        "de borrar la cuenta pendiente). Se canjea en POST /auth/reauthenticate con `code`. "
-        "Límite: 3 por hora y usuario."
+        "se anula al quinto fallo y sirve una vez. Pedir otro anula el anterior, pero solo si "
+        "el correo sale (si no, sigue valiendo el de antes). Es independiente del código de "
+        "borrar la cuenta: ni lo anula ni lo gasta. Se canjea en POST /auth/reauthenticate con "
+        "`code`. Límite: 3 por hora y usuario."
     ),
     tags=["Authentication"],
     responses={

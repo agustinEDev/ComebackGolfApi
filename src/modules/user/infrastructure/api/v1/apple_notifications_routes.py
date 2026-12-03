@@ -9,6 +9,9 @@ cuerpo, con su tope (8 KB el campo; 256 KB todo, el tope general).
 - 200 `{"status": "ok"}` con cualquier aviso válido, haya hecho algo o no (un `sub` que
   no conocemos también): Apple no tiene que reintentar, y nadie aprende qué `sub` existe.
 - 400 `APPLE_NOTIFICATION_INVALID` con una firma o unas claims que no valen.
+- 503 `APPLE_NOTIFICATION_UNAVAILABLE` si ahora no se puede comprobar (las claves de Apple
+  no se pudieron pedir, o el `kid` no está y aún no se pueden volver a pedir): pasajero,
+  Apple lo reenvía.
 - 404 con Apple apagado, como el resto de sus rutas.
 
 La URL que se da de alta en el portal de Apple, tras la release:
@@ -27,6 +30,7 @@ from src.modules.user.application.dto.apple_dto import (
 )
 from src.modules.user.application.ports.notificaciones_de_apple_port import (
     AvisoDeAppleInvalidoError,
+    AvisoDeAppleNoComprobableError,
 )
 from src.modules.user.application.use_cases.handle_apple_notification_use_case import (
     HandleAppleNotificationUseCase,
@@ -39,7 +43,11 @@ from src.shared.infrastructure.http.http_context_validator import (
 )
 
 APPLE_NOTIFICATION_INVALID = "APPLE_NOTIFICATION_INVALID"
-_TEXTOS = {APPLE_NOTIFICATION_INVALID: "Invalid Apple notification."}
+APPLE_NOTIFICATION_UNAVAILABLE = "APPLE_NOTIFICATION_UNAVAILABLE"
+_TEXTOS = {
+    APPLE_NOTIFICATION_INVALID: "Invalid Apple notification.",
+    APPLE_NOTIFICATION_UNAVAILABLE: "The notification cannot be checked now. Try again later.",
+}
 _RECIBIDO = {"status": "ok"}
 
 router = APIRouter(dependencies=[Depends(apple_activado)])
@@ -52,8 +60,11 @@ router = APIRouter(dependencies=[Depends(apple_activado)])
     description=(
         "Los manda Apple: `email-disabled`, `email-enabled`, `consent-revoked` y "
         "`account-delete` en un JWT firmado por Apple (ADR-062). Sin sesión ni CSRF. Retirar "
-        "el permiso o borrar el Apple ID quita ese vínculo de Apple y cierra las sesiones de "
-        "la cuenta, que no se borra; el reenvío del correo se apunta. Idempotente."
+        "el permiso quita ese vínculo de Apple, cierra las sesiones de la cuenta y le avisa "
+        "por correo; la cuenta sigue. Borrar el Apple ID hace lo mismo, salvo si Apple era su "
+        "única forma de entrar: entonces la cuenta se borra como cuando la borra su dueño o, "
+        "si algo en juego la retiene, queda pendiente y se borra sola cuando nada la retenga. "
+        "El reenvío del correo se apunta. Idempotente."
     ),
     tags=["Authentication"],
     responses={
@@ -65,6 +76,10 @@ router = APIRouter(dependencies=[Depends(apple_activado)])
         404: {"description": "Apple no está configurado"},
         413: {"description": "Cuerpo demasiado grande"},
         429: {"description": "Demasiados avisos desde esta red"},
+        503: {
+            "description": "`error_code` APPLE_NOTIFICATION_UNAVAILABLE: ahora no se puede "
+            "comprobar (las claves de Apple); pasajero, Apple lo reenvía"
+        },
     },
 )
 @limiter.limit(APPLE_NOTIFICATIONS_LIMIT, key_func=get_client_identifier)
@@ -87,5 +102,9 @@ async def apple_notifications(
     except AvisoDeAppleInvalidoError:
         return respuesta_con_codigo(
             status.HTTP_400_BAD_REQUEST, _TEXTOS, APPLE_NOTIFICATION_INVALID
+        )
+    except AvisoDeAppleNoComprobableError:
+        return respuesta_con_codigo(
+            status.HTTP_503_SERVICE_UNAVAILABLE, _TEXTOS, APPLE_NOTIFICATION_UNAVAILABLE
         )
     return JSONResponse(status_code=status.HTTP_200_OK, content=_RECIBIDO)

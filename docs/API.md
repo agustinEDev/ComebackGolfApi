@@ -194,7 +194,8 @@ password can only link or unlink Google or Apple through the code.
 
 - `POST /auth/reauthenticate/code` (session, CSRF, no body): accounts **without a password**
   and with a verified email only. Emails a 6-digit code to the account email, valid **10
-  minutes**, voided after 5 wrong attempts, single use. It is stored only once the email
+  minutes**, voided after 5 wrong attempts, single use. It is sent and stored with the
+  account row locked (the last code stored is the last one sent), and only once the email
   was accepted: asking again replaces the previous code, but if the email fails the
   previous one keeps working. It never touches a pending account-deletion code (separate
   slot). Answers **202**
@@ -344,15 +345,18 @@ not in the future, `exp` if present, 60 s margin. Its `events` claim (JSON text)
   provider, not an administrator): the account is **deleted like `POST /users/me/delete`**
   (anonymized, «Hemos eliminado tu cuenta», revocations). If something still in play holds
   it (the `ACCOUNT_IN_ACTIVE_COMPETITION` rule), the link is removed and sessions closed,
-  no email, and it is deleted automatically (checked daily) once nothing holds it, unless
-  it got a password or another provider meanwhile.
+  no email, and it is deleted automatically (all pending accounts checked daily; a failure
+  is retried on the next round) once nothing holds it, unless it got a password or any
+  link meanwhile (also a new Apple ID: the old one was already removed).
 - `email-disabled`, `email-enabled`: recorded on the link (`email_relay_disabled_at`) with
   the event time; an older event than the last recorded one changes nothing; no email.
 - An unknown `type`, an unknown `sub`, or an event older than the link: nothing changes.
 
 Any valid notification answers **200** `{"status": "ok"}` (the same whatever was done);
 the same one twice leaves the same result. 400 `APPLE_NOTIFICATION_INVALID` for a bad
-signature or claims; 422 for a missing `payload` or one over 8192 characters (the whole body
+signature or claims (or no `kid`); **503** `APPLE_NOTIFICATION_UNAVAILABLE` when it cannot
+be checked now (Apple's keys could not be fetched, or its `kid` is unknown and the keys
+cannot be fetched again yet): temporary, Apple resends it; 422 for a missing `payload` or one over 8192 characters (the whole body
 is capped at 256 KB); 404 while Apple is off; 429 over 60 a minute per network. Neither the
 `sub` nor the email are logged.
 

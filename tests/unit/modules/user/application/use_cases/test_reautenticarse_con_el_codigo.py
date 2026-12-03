@@ -480,3 +480,75 @@ async def test_the_deletion_body_takes_only_ascii_digits_too(codigo):
     else:
         with pytest.raises(ValidationError):
             DeleteOwnAccountBodyDTO(code=codigo)
+
+
+async def test_q10_the_code_is_sent_and_saved_with_the_account_locked():
+    """
+    Given: Una cuenta sin contraseña
+    When: Pide el código
+    Then: Se bloquea la fila, sale el correo, se guarda y se confirma, en ese orden y en la
+          misma transacción: dos peticiones a la vez van una tras otra, y el último código
+          guardado es el último enviado
+    """
+    uow = InMemoryUnitOfWork()
+    user = await _con(uow, cuenta(con_contrasena=False))
+    caso, correo = _pide(uow)
+    orden: list[str] = []
+    bloquea, guarda, confirma = uow.users.find_by_id_for_update, uow.users.save, uow.commit
+
+    async def espia_bloqueo(user_id):
+        orden.append("bloqueo")
+        return await bloquea(user_id)
+
+    async def espia_guardado(usuario):
+        orden.append("guarda")
+        return await guarda(usuario)
+
+    async def espia_commit():
+        orden.append("commit")
+        return await confirma()
+
+    async def espia_correo(*_):
+        orden.append("correo")
+        return True
+
+    uow.users.find_by_id_for_update = espia_bloqueo
+    uow.users.save = espia_guardado
+    uow.commit = espia_commit
+    correo.send_reauthentication_code.side_effect = espia_correo
+
+    await caso.execute(str(user.id))
+
+    assert orden[orden.index("bloqueo") :] == ["bloqueo", "correo", "guarda", "commit"]
+
+
+async def test_q11_relay_disabled_while_hashing_is_caught_under_the_lock():
+    """
+    Given: Una cuenta con el correo de reenvío de su Apple, y un email-disabled que llega
+           mientras bcrypt calcula el hash
+    When: Se bloquea la fila
+    Then: ReauthenticationEmailUnreachableError; ni correo ni código
+    """
+    uow = InMemoryUnitOfWork()
+    user = cuenta("abc@privaterelay.appleid.com", con_contrasena=False)
+    apple = UserOAuthAccount.create(
+        user.id, OAuthProvider.APPLE, "s", "abc@privaterelay.appleid.com", is_private_email=True
+    )
+    await _con(uow, user)
+    async with uow:
+        await uow.oauth_accounts.save(apple)
+    caso, correo = _pide(uow)
+    bloquea = uow.users.find_by_id_for_update
+
+    async def con_el_reenvio_desactivado(user_id):
+        apple.apunta_el_reenvio(desactivado=True, cuando=AHORA)
+        return await bloquea(user_id)
+
+    uow.users.find_by_id_for_update = con_el_reenvio_desactivado
+
+    with pytest.raises(ReauthenticationEmailUnreachableError):
+        await caso.execute(str(user.id))
+
+    uow.users.find_by_id_for_update = bloquea
+    correo.send_reauthentication_code.assert_not_awaited()
+    assert (await _guardada(uow, user)).reauth_code_hash is None
