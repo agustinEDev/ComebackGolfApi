@@ -7,7 +7,8 @@ rápidas en juego, las solicitudes de amistad (una si hay alguna, como la tarjet
 hándicap que falta. Con tope de 99.
 
 Algo pendiente cuenta UNA vez: su aviso en Actividad (una invitación por contestar, una
-solicitud de amistad recibida) no suma otra. Y cuesta un número fijo de consultas, tenga
+solicitud de amistad recibida, una plaza de la lista de espera sin ver, unos hándicaps sin
+actualizar con la RFEG) no suma otra mientras el pendiente se cuente. Y cuesta un número fijo de consultas, tenga
 el jugador las competiciones que tenga.
 """
 
@@ -66,30 +67,36 @@ class GetMyBadgeUseCase:
         """Cuenta cada cosa una vez y se queda en 99 como mucho."""
         yo = UserId(user_id_raw)
         # Las unidades de trabajo, en serie: comparten sesión (ver resolve_feed_scope)
-        scope = await resolve_feed_scope(self._social_uow, self._user_uow, yo, self._reloj)
-        async with self._social_uow:
-            solicitudes = await pending_requests(self._social_uow.friendships, yo)
-            # Lo nuevo de Actividad sin las solicitudes ni las invitaciones por contestar:
-            # esas cuentan abajo, como pendientes
-            novedades = await count_unseen(
-                self._social_uow.activity_events,
-                scope,
-                skip_types=YA_CUENTAN_COMO_PENDIENTES,
-            )
         async with self._user_uow:
             user = await self._user_uow.users.find_by_id(yo)
         if user is None:
             return BadgeResponseDTO(count=0)
+        # Primero lo pendiente: dice qué avisos de Actividad ya cuentan como tal
+        competiciones = await self._competiciones.count(
+            yo, str(user.email.value) if user.email else None, user.is_email_verified()
+        )
+        rapidas = await self._partidas_rapidas.count_in_play(yo)
+
+        # Las unidades de trabajo, en serie: comparten sesión (ver resolve_feed_scope)
+        scope = await resolve_feed_scope(self._social_uow, self._user_uow, yo, self._reloj)
+        async with self._social_uow:
+            solicitudes = await pending_requests(self._social_uow.friendships, yo)
+            # Lo nuevo de Actividad sin las solicitudes, las invitaciones por contestar ni
+            # los avisos de las plazas y los hándicaps que se cuentan como pendientes: esos
+            # cuentan una vez, como pendientes. Si el pendiente ya no está (una plaza vista,
+            # un hándicap resuelto), su aviso cuenta como cualquier otro
+            novedades = await count_unseen(
+                self._social_uow.activity_events,
+                scope,
+                skip_types=YA_CUENTAN_COMO_PENDIENTES,
+                skip_own_notices=competiciones.notices,
+            )
 
         # Como la tarjeta de la web: las solicitudes de amistad son UNA fila, haya las
         # que haya
         amistad = 1 if solicitudes else 0
         # Sin hándicap, una: se lo pide el panel
         handicap = 1 if user.handicap is None else 0
-        competiciones = await self._competiciones.count(
-            yo, str(user.email.value) if user.email else None, user.is_email_verified()
-        )
-        rapidas = await self._partidas_rapidas.count_in_play(yo)
 
-        total = novedades + amistad + handicap + competiciones + rapidas
+        total = novedades + amistad + handicap + competiciones.total + rapidas
         return BadgeResponseDTO(count=min(total, BADGE_CAP))

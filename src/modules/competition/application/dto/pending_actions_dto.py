@@ -24,6 +24,11 @@ class MyPendingActionsCountDTO(BaseModel):
     envelopes: int = Field(0, ge=0)
     assigned_places: int = Field(0, ge=0)
     handicaps_not_updated: int = Field(0, ge=0)
+    # De qué son las plazas y los hándicaps contados: sus avisos en Actividad (por la
+    # franja y por la competición) no cuentan otra vez en el número del icono (ADR-063)
+    assigned_place_round_ids: list[str] = Field(default_factory=list)
+    handicaps_competition_ids_as_organizer: list[str] = Field(default_factory=list)
+    handicaps_competition_ids_as_player: list[str] = Field(default_factory=list)
 
     @property
     def total(self) -> int:

@@ -93,11 +93,15 @@ class CountMyPendingActionsUseCase:
 
         # Los casos de uso de la web abren su propia unidad de trabajo: después, en serie
         sobres = len(await self._sobres.execute(user_id)) if pistas.sobres else 0
-        handicaps = 0
+        como_organizador: list[str] = []
+        como_jugador: list[str] = []
         if pistas.handicaps:
             sin_actualizar = await self._handicaps.execute(user_id)
-            handicaps = len(sin_actualizar.as_organizer) + len(sin_actualizar.as_player)
-        plazas = len(await self._plazas.execute(user_id)) if pistas.plazas else 0
+            como_organizador = [str(h.competition_id) for h in sin_actualizar.as_organizer]
+            como_jugador = [str(h.competition_id) for h in sin_actualizar.as_player]
+        plazas = (
+            [str(p.round_id) for p in await self._plazas.execute(user_id)] if pistas.plazas else []
+        )
 
         return MyPendingActionsCountDTO(
             invitations=invitaciones,
@@ -105,8 +109,11 @@ class CountMyPendingActionsUseCase:
             sessions_without_matches=sesiones,
             matches=partidos,
             envelopes=sobres,
-            assigned_places=plazas,
-            handicaps_not_updated=handicaps,
+            assigned_places=len(plazas),
+            handicaps_not_updated=len(como_organizador) + len(como_jugador),
+            assigned_place_round_ids=plazas,
+            handicaps_competition_ids_as_organizer=como_organizador,
+            handicaps_competition_ids_as_player=como_jugador,
         )
 
     async def _partidos(self, user_id: UserId, ahora: datetime, hoy: date) -> int:

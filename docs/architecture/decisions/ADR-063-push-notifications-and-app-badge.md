@@ -27,9 +27,11 @@ course's time and past its opening hour) or with rival holes to validate, counte
 per match**, quick matches in progress, enrollment requests to approve as creator,
 envelopes to deliver, sessions without matches, places assigned from the waiting list,
 handicaps not updated with the RFEG, pending friend requests (one in all, like the card)
-and a missing handicap. Something pending is counted
-**once**: its unseen Activity entry (an invitation, a friend request) does not add another.
-It goes down by itself when each is resolved. A fixed number of queries, no N+1.
+and a missing handicap. Something pending is counted **once**: its unseen Activity entry
+(an invitation, a friend request, a place from the waiting list, handicaps not updated or
+not found) does not add another while the pending item is counted; once it is not (the
+place seen, the handicap resolved), the entry counts like any other. It goes down by
+itself when each is resolved. A fixed number of queries, no N+1.
 
 **The tokens.** Table `push_tokens`: one per `user_devices` row (FK, cascade), `platform`
 `IOS`|`ANDROID`, the token (≤ 4096), and for iOS the APNs environment. `PUT

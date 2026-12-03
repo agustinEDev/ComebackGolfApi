@@ -17,7 +17,9 @@ Lo que espera a un jugador en las competiciones (ADR-063, casos 11, 12, 14 y 15)
 """
 
 from datetime import UTC, date, datetime, time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -170,17 +172,24 @@ async def test_with_hints_counts_like_the_web_card():
     C3. Given las tres pistas; 2 sobres, 1 competición como organizador y 2 como jugador
         sin actualizar, y 1 plaza
     When: Se cuenta
-    Then: 2 sobres, 3 hándicaps (organizador + jugador, una por competición) y 1 plaza
+    Then: 2 sobres, 3 hándicaps (organizador + jugador, una por competición) y 1 plaza; y
+          de qué franja es la plaza y de qué competiciones los hándicaps (sus avisos en
+          Actividad no cuentan otra vez, ADR-063)
     """
+    org, j1, j2, franja = uuid4(), uuid4(), uuid4(), uuid4()
     handicaps = MyHandicapsNotUpdatedDTO.model_construct(
-        as_organizer=[object()], as_player=[object(), object()]
+        as_organizer=[SimpleNamespace(competition_id=org)],
+        as_player=[SimpleNamespace(competition_id=j1), SimpleNamespace(competition_id=j2)],
     )
-    web = _web(sobres=["s1", "s2"], handicaps=handicaps, plazas=["p1"])
+    web = _web(sobres=["s1", "s2"], handicaps=handicaps, plazas=[SimpleNamespace(round_id=franja)])
     caso, _ = _caso(_Consulta(pistas=PistasDeLoPendiente(True, True, True)), web=web)
 
     r = await caso.execute(_pide())
 
     assert (r.envelopes, r.handicaps_not_updated, r.assigned_places) == (2, 3, 1)
+    assert r.assigned_place_round_ids == [str(franja)]
+    assert r.handicaps_competition_ids_as_organizer == [str(org)]
+    assert r.handicaps_competition_ids_as_player == [str(j1), str(j2)]
     for usado in web:
         usado.execute.assert_awaited_once_with(YO)
 

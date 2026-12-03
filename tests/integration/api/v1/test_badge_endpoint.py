@@ -9,6 +9,9 @@ GET /api/v1/users/me/badge, el número del icono (ADR-063, casos 10-16 de la tab
     N4  tres solicitudes de amistad recibidas                        | 1, como la tarjeta
     N5  una competición con de todo / tres                           | 6 / 16, con las
                                                                      |   MISMAS consultas
+    N6  una plaza de la lista de espera sin ver y su aviso nuevo     | 1, no 2; vista la
+                                                                     |   plaza, su aviso
+                                                                     |   cuenta: 1, no 0
 """
 
 from datetime import time, timedelta
@@ -40,6 +43,7 @@ from tests.conftest import (
     set_auth_cookies,
     sql_en_la_bd_de_test,
 )
+from tests.integration.api.v1.helpers.feed_helper import insertar_eventos
 from tests.integration.modules.competition.infrastructure.persistence.sqlalchemy.test_lo_que_espera_al_jugador_en_postgres import (
     _campo,
     _competicion,
@@ -221,3 +225,56 @@ async def test_badge_costs_the_same_queries_with_one_or_three_competitions(clien
 
     assert (numero_ana, numero_eva) == (6, 16)
     assert consultas_eva == consultas_ana
+
+
+async def test_badge_place_notice_counts_once_and_again_when_place_is_seen(client: AsyncClient):
+    """
+    N6. Given una plaza asignada desde la lista de espera, sin ver, y su aviso nuevo en
+        Actividad
+    When: Ana pide el número, y otra vez tras marcar la plaza como vista
+    Then: 1 (la plaza, no también su aviso); vista, 1 (ahora cuenta el aviso)
+    """
+    ana = await _persona(client, "badge_n6a@example.com")
+    org = await _persona(client, "badge_n6o@example.com")
+    franja: dict[str, str] = {}
+
+    async def _plaza(s: AsyncSession) -> None:
+        campo = await _campo(s, UserId(org["user"]["id"]))
+        cerrada = await _competicion(s, UserId(org["user"]["id"]), "CLOSED")
+        ronda = await _ronda(
+            s,
+            cerrada,
+            campo,
+            dia=ahora_utc_sin_zona().date() + timedelta(days=5),
+            hoja=HojaDeSalidas(time(9), time(10), 5, 4),
+        )
+        franja["id"] = str(ronda.id.value)
+        await s.execute(
+            text(
+                "INSERT INTO tee_window_places (id, competition_id, round_id, user_id,"
+                " created_at, from_waiting_list_at) VALUES (:id, :c, :r, :u, now(), now())"
+            ),
+            {
+                "id": str(uuid4()),
+                "c": str(cerrada.id.value),
+                "r": franja["id"],
+                "u": ana["user"]["id"],
+            },
+        )
+
+    await _en_la_bd(_plaza)
+    await insertar_eventos(
+        ana["user"]["id"],
+        [ahora_utc_sin_zona()],
+        tipo="PLACE_FROM_WAITING_LIST",
+        visible_to_friends=False,
+        source_match_id=franja["id"],
+    )
+
+    sin_ver = await _numero(client, ana)
+    await sql_en_la_bd_de_test(
+        "update tee_window_places set acknowledged_at = now() where round_id = :r", r=franja["id"]
+    )
+    vista = await _numero(client, ana)
+
+    assert (sin_ver, vista) == (1, 1)

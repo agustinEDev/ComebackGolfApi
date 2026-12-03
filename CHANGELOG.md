@@ -34,7 +34,9 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   rápidas en juego, solicitudes de inscripción por aprobar, sobres, sesiones sin partidos,
   plazas de la lista de espera, hándicaps sin actualizar con la RFEG, las solicitudes de
   amistad (una en total) y la falta de hándicap. Lo pendiente cuenta una vez: su aviso en
-  Actividad no suma otra. Cuesta las mismas consultas tenga el jugador una competición o
+  Actividad (una invitación, una solicitud de amistad, una plaza de la lista de espera, unos
+  hándicaps sin actualizar o sin encontrar en la RFEG) no suma otra mientras el pendiente se
+  cuente; vista la plaza o resuelto el hándicap, el aviso cuenta como cualquier otro. Cuesta las mismas consultas tenga el jugador una competición o
   varias.
 
 ### Changed

@@ -16,6 +16,7 @@ from src.modules.social.domain.entities.friendship import Friendship
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
     ActivityEventRepositoryInterface,
     ActivitySlice,
+    OwnNotices,
 )
 from src.modules.social.domain.repositories.friendship_repository_interface import (
     FriendshipRepositoryInterface,
@@ -153,6 +154,7 @@ async def count_unseen(
     scope: FeedScope,
     requests: Sequence[Friendship] = (),
     skip_types: Collection[ActivityEventType] = (),
+    skip_own_notices: frozenset[tuple[ActivityEventType, str]] = frozenset(),
 ) -> int:
     """
     Cuanto de lo que veria en el feed ha llegado desde mi ultima visita, con el
@@ -167,7 +169,8 @@ async def count_unseen(
     misma que ya tenga abierta quien llama.
 
     `skip_types` deja fuera esos tipos: el número del icono (ADR-063) no cuenta aquí
-    lo que ya cuenta como pendiente.
+    lo que ya cuenta como pendiente, y `skip_own_notices` los avisos propios (por tipo y
+    origen) de lo pendiente que ese número ya cuenta.
     """
     # Sin los apuntados a torneos que ahora son privados: el feed no los enseña
     # (regla E), y el numero tiene que decir lo mismo que la pantalla
@@ -183,6 +186,9 @@ async def count_unseen(
         # lo mio (22 oct 2026)
         hide_trashed_quick_matches_from=scope.viewer_id,
         skip_types=skip_types,
+        skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices)
+        if skip_own_notices
+        else None,
     )
     solicitudes = sum(
         1
