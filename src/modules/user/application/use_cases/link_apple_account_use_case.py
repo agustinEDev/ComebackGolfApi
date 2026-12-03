@@ -113,7 +113,7 @@ class LinkAppleAccountUseCase:
         codigo = codigo_de_la_peticion(request, self._sello)
         identidad = await canjea(self._apple, codigo, request.nonce)
         try:
-            cuenta = await self._vincula(uid, identidad)
+            cuenta = await self._vincula(uid, identidad, reautenticado=reautenticado)
         except Exception:
             # Rechazado tras el canje: el token que dio Apple no se guarda. Se revoca lo
             # mejor posible, en su propia sesión, y el rechazo sale igual
@@ -139,12 +139,15 @@ class LinkAppleAccountUseCase:
             provider_email=email,
         )
 
-    async def _vincula(self, uid: UserId, identidad: IdentidadExterna) -> User:
+    async def _vincula(
+        self, uid: UserId, identidad: IdentidadExterna, *, reautenticado: bool
+    ) -> User:
         """
         El vínculo, en una transacción con la fila bloqueada.
 
         Raises:
             AppleEmailMissingError, AppleLinkNeedsVerifiedEmailError,
+            ReauthenticationRequiredError (se puso contraseña durante el canje),
             AppleAlreadyLinkedError, AppleAlreadyLinkedToAnotherAccountError (también
             si otra petición vincula a la vez: lo dice la restricción que salta)
         """
@@ -162,6 +165,10 @@ class LinkAppleAccountUseCase:
                 cuenta = await self._uow.users.find_by_id_for_update(uid)
                 if cuenta is None or not cuenta.email_verified:
                     raise AppleLinkNeedsVerifiedEmailError("Verify your email before linking Apple")
+                # Y la contraseña, otra vez: un restablecimiento confirmado durante el canje
+                # la pone, y entonces este vínculo también pide la marca
+                if cuenta.has_password and not reautenticado:
+                    raise ReauthenticationRequiredError("Enter your current password first")
                 ya = await self._uow.oauth_accounts.find_by_provider_and_provider_user_id(
                     OAuthProvider.APPLE, identidad.subject
                 )

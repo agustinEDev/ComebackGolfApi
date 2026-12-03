@@ -146,14 +146,13 @@ def test_callback_with_apple_error_maps_to_allowlist(error_de_apple, esperado):
 )
 def test_callback_with_bad_field_redirects_generic_error(datos):
     """
-    Given: Un campo que falta, no tiene la forma o pasa de su tope
+    Given: Un state válido y otro campo que falta, no tiene la forma o pasa de su tope
     When: Apple vuelve
-    Then: 303 con error=generic, sin ticket
+    Then: 303 con error=generic y el state (ya comprobado), sin ticket
     """
     _, consulta = _destino(_vuelve(datos))
 
-    assert consulta["error"] == ["generic"]
-    assert "ticket" not in consulta
+    assert consulta == {"error": ["generic"], "state": [STATE]}
 
 
 def test_callback_with_code_at_the_cap_is_sealed():
@@ -200,7 +199,12 @@ def test_callback_with_a_file_redirects_generic_error():
         files={"code": ("a.txt", b"c1")},
     )
 
-    assert _destino(respuesta)[1] == {"error": ["generic"]}
+    # Sin ticket y con error=generic. El state puede volver o no: según cómo lo parta
+    # Starlette, el fichero se rechaza al leer el formulario (sin state) o al leer el
+    # código (con el state ya comprobado)
+    consulta = _destino(respuesta)[1]
+    assert consulta["error"] == ["generic"]
+    assert "ticket" not in consulta
 
 
 def test_callback_never_logs_what_apple_sends(caplog):
@@ -233,3 +237,14 @@ def test_callback_with_apple_disabled_answers_404(monkeypatch, ruta):
 
     assert respuesta.status_code == 404
     assert "location" not in respuesta.headers
+
+
+def test_callback_with_state_over_cap_redirects_without_state():
+    """
+    Given: Un state que pasa de su tope
+    When: Apple vuelve
+    Then: error=generic sin state: el que falló es él
+    """
+    _, consulta = _destino(_vuelve({"state": "login:" + "a" * 60, "code": "c1"}))
+
+    assert consulta == {"error": ["generic"]}

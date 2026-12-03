@@ -346,7 +346,8 @@ async def link_apple_account_native(
     summary="Desvincular Apple",
     description=(
         "Desvincula Apple (con contraseña, con la marca de /auth/reauthenticate), si queda "
-        "otra forma de entrar, y revoca su token en Apple (lo que falle se reintenta)."
+        "otra forma de entrar, y revoca su token en Apple. Si Apple falla, la revocación "
+        "queda en la cola (aún sin reintento automático)."
     ),
     tags=["Authentication"],
     responses={

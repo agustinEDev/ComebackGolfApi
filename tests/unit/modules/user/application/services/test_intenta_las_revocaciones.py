@@ -163,24 +163,6 @@ async def test_fresh_token_missing_does_nothing(identidad):
     assert apple.revocados == [] and await _cola(uow) == []
 
 
-async def test_fresh_token_with_broken_db_never_raises():
-    """
-    Given: La base de datos de la revocación rota
-    When: Se revoca un token fresco
-    Then: False, sin lanzar ni llamar a Apple
-    """
-    from unittest.mock import AsyncMock, MagicMock
-
-    rota = MagicMock()
-    rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
-    apple = AppleFalso()
-
-    assert not await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(
-        _identidad()
-    )
-    assert apple.revocados == []
-
-
 async def test_fresh_token_with_apple_disabled_does_nothing():
     """
     Given: Apple apagado
@@ -191,3 +173,39 @@ async def test_fresh_token_with_apple_disabled_does_nothing():
 
     assert not await IntentaLasRevocaciones(uow, None, None).revoca_el_token_fresco(_identidad())
     assert await _cola(uow) == []
+
+
+async def test_fresh_token_when_queueing_fails_is_revoked_directly():
+    """
+    Given: La base de datos de la cola rota (no se puede encolar)
+    When: Se revoca un token fresco
+    Then: Se intenta igual directamente en Apple, sin lanzar
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    rota = MagicMock()
+    rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
+    apple = AppleFalso()
+
+    assert await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(_identidad())
+    assert apple.revocados == [("rt-fresco", SERVICES_ID)]
+
+
+async def test_fresh_token_when_queueing_and_apple_both_fail_never_raises(caplog):
+    """
+    Given: Ni cola (el cifrado falla) ni Apple
+    When: Se revoca un token fresco
+    Then: False, sin lanzar, y el token no va al log
+    """
+    from unittest.mock import MagicMock
+
+    roto = MagicMock()
+    roto.cifra.side_effect = RuntimeError("bad key")
+    caplog.set_level(logging.WARNING)
+
+    hecho = await IntentaLasRevocaciones(
+        InMemoryUnitOfWork(), AppleFalso(falla_la_revocacion=True), roto
+    ).revoca_el_token_fresco(_identidad())
+
+    assert hecho is False
+    assert "rt-fresco" not in caplog.text

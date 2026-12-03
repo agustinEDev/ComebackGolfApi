@@ -29,6 +29,19 @@ from tests.unit.modules.user.apple_de_prueba import SERVICES_ID, AppleFalso, cif
 pytestmark = pytest.mark.asyncio
 
 
+class _AppleQueMiraElCommit(AppleFalso):
+    """Apunta, en cada revocación, si la transacción del borrado ya se confirmó."""
+
+    def __init__(self, uow, **kwargs):
+        super().__init__(**kwargs)
+        self._uow_del_borrado = uow
+        self.confirmado_al_revocar: list[bool] = []
+
+    async def revoca(self, refresh_token, client_id):
+        self.confirmado_al_revocar.append(self._uow_del_borrado.committed)
+        await super().revoca(refresh_token, client_id)
+
+
 class _NadaLaRetiene:
     async def lo_que_la_retiene(self, user_id):
         return []
@@ -83,15 +96,34 @@ async def test_delete_account_with_apple_revokes_after_commit_and_dequeues():
     """
     Given: Una cuenta con Apple (con token) que nada retiene
     When: El administrador la borra
-    Then: Apple revoca ese token y la cola queda vacía
+    Then: Apple revoca ese token con el borrado ya confirmado, y la cola queda vacía
     """
-    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    uow = InMemoryUnitOfWork()
+    apple = _AppleQueMiraElCommit(uow)
     user = await _con_apple(uow)
 
     await _borrado(uow, apple).execute(str(user.id), actor_user_id="admin")
 
     assert apple.revocados == [("rt-1", SERVICES_ID)]
+    assert apple.confirmado_al_revocar == [True]
     assert await _cola(uow) == []
+
+
+async def test_delete_account_when_the_commit_fails_raises_and_revokes_nothing():
+    """
+    Given: Una cuenta con Apple y el commit del borrado que falla
+    When: El administrador la borra
+    Then: El error sube y Apple no se llama (nada se borró)
+    """
+    uow = InMemoryUnitOfWork()
+    apple = _AppleQueMiraElCommit(uow)
+    user = await _con_apple(uow)
+    uow.commit = AsyncMock(side_effect=RuntimeError("commit failed"))
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await _borrado(uow, apple).execute(str(user.id), actor_user_id="admin")
+
+    assert apple.revocados == []
 
 
 async def test_delete_account_when_apple_fails_keeps_it_queued():

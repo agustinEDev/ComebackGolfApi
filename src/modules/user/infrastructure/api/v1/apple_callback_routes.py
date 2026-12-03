@@ -8,8 +8,10 @@ código (y el nombre, la primera vez) en un ticket de 5 minutos y responden SIEM
 al front del sitio por el que llegó la petición (ADR-055):
 
     <front>/auth/apple/callback?ticket=…&state=…        (o /auth/apple/app-callback)
-    <front>/auth/apple/callback?error=…&state=…          (Apple dio un error)
-    <front>/auth/apple/callback?error=generic            (state que no vale: sin state)
+    <front>/auth/apple/callback?error=…&state=…          (Apple dio un error, o un campo
+                                                          falta o no cabe)
+    <front>/auth/apple/callback?error=generic            (state que no vale, o formulario
+                                                          ilegible: sin state)
 
 `error` es solo `user_cancelled_authorize` o `generic`. El front comprueba el `state`
 contra el que guardó y manda el ticket con su nonce a POST /auth/apple (o /apple/link).
@@ -154,32 +156,47 @@ def _redirige(from_app: bool, **parametros: str) -> RedirectResponse:
     )
 
 
+def _ticket_o_error(
+    formulario: FormData, sello: ISelloDeVuelta, *, from_app: bool
+) -> dict[str, str]:
+    """
+    Con el state ya comprobado: el ticket, o el error que va al front.
+
+    Raises:
+        ValueError: Un campo que no es texto o no cabe
+    """
+    error = _texto(formulario, "error", TOPE_DEL_ERROR)
+    if error is not None:
+        return {"error": USUARIO_CANCELO if error == USUARIO_CANCELO else ERROR_GENERICO}
+    code = _texto(formulario, "code", TOPE_DEL_CODIGO)
+    _texto(formulario, "id_token", TOPE_DEL_ID_TOKEN)
+    usuario = _texto(formulario, "user", TOPE_DEL_USUARIO)
+    if code is None or PATRON_DEL_CODIGO.fullmatch(code) is None:
+        return {"error": ERROR_GENERICO}
+    first_name, last_name = _nombre(usuario)
+    return {
+        "ticket": sello.sella(code, from_app=from_app, first_name=first_name, last_name=last_name)
+    }
+
+
 async def _vuelta(request: Request, sello: ISelloDeVuelta | None, *, from_app: bool):
     """Lo común de las dos vueltas: siempre un 303."""
     try:
         formulario = await request.form(max_files=0, max_fields=CAMPOS_ADMITIDOS)
         state = _state_valido(_texto(formulario, "state", TOPE_DEL_STATE), from_app=from_app)
-        if state is None or sello is None:
-            return _redirige(from_app, error=ERROR_GENERICO)
-        error = _texto(formulario, "error", TOPE_DEL_ERROR)
-        if error is not None:
-            motivo = USUARIO_CANCELO if error == USUARIO_CANCELO else ERROR_GENERICO
-            return _redirige(from_app, error=motivo, state=state)
-        code = _texto(formulario, "code", TOPE_DEL_CODIGO)
-        _texto(formulario, "id_token", TOPE_DEL_ID_TOKEN)
-        usuario = _texto(formulario, "user", TOPE_DEL_USUARIO)
     except Exception:
-        # Un formulario que no se deja leer (o con ficheros, o un campo de más): sin
-        # state, que no se pudo comprobar
+        # Un formulario que no se deja leer (con ficheros, un campo de más) o un state que
+        # no es texto o no cabe: sin state, que no se pudo comprobar
         return _redirige(from_app, error=ERROR_GENERICO)
-    if code is None or PATRON_DEL_CODIGO.fullmatch(code) is None:
-        return _redirige(from_app, error=ERROR_GENERICO, state=state)
-    first_name, last_name = _nombre(usuario)
+    if state is None or sello is None:
+        return _redirige(from_app, error=ERROR_GENERICO)
+    # Con el state ya comprobado, cualquier otro fallo lo lleva: el front sabe de qué
+    # intento es y lo cierra
     try:
-        ticket = sello.sella(code, from_app=from_app, first_name=first_name, last_name=last_name)
+        resultado = _ticket_o_error(formulario, sello, from_app=from_app)
     except ValueError:
-        return _redirige(from_app, error=ERROR_GENERICO, state=state)
-    return _redirige(from_app, ticket=ticket, state=state)
+        resultado = {"error": ERROR_GENERICO}
+    return _redirige(from_app, **resultado, state=state)
 
 
 @router.post(

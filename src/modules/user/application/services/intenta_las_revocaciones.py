@@ -5,7 +5,8 @@ Intenta revocar al momento los refresh tokens de Apple (ADR-060), lo mejor posib
   se intenta revocar; revocado, sale de la cola; si Apple falla, se apunta el fallo y queda
   para el reintento.
 - El token recién canjeado de un acceso o un vínculo rechazado (correo sin verificar, otro
-  Apple, cuenta desactivada...): nadie lo va a guardar, así que se encola y se intenta igual.
+  Apple, cuenta desactivada...): nadie lo va a guardar, así que se encola y se intenta igual;
+  si no se puede encolar, se intenta directamente.
 
 Trabaja con su PROPIA unidad de trabajo, sobre otra sesión: un fallo aquí nunca deshace ni
 caduca lo que la petición tiene cargado. Nunca lanza: lo hecho ya está hecho y la cola lo
@@ -90,9 +91,21 @@ class IntentaLasRevocaciones:
             async with self._uow:
                 await self._uow.apple_revocations.save(revocacion)
         except Exception as error:
+            # Sin cola (cifrado o base de datos): al menos se intenta directamente
             logger.warning("Apple revocation not queued: %s", type(error).__name__)
-            return False
+            return await self._revoca_sin_cola(apple, identidad.refresh_token, identidad.client_id)
         return await self._revoca(revocacion, apple, cifrado)
+
+    async def _revoca_sin_cola(
+        self, apple: IAppleSignInService, refresh_token: str, client_id: str
+    ) -> bool:
+        """El último intento, sin fila que apuntar: si falla, solo queda en el log."""
+        try:
+            await apple.revoca(refresh_token, client_id)
+        except Exception as error:
+            logger.warning("Apple revocation failed, not queued: %s", type(error).__name__)
+            return False
+        return True
 
     async def _revoca(
         self,

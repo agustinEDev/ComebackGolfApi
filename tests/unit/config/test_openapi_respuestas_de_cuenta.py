@@ -102,3 +102,17 @@ def test_apple_callbacks_document_the_form_body():
     campos = cuerpo["content"]["application/x-www-form-urlencoded"]["schema"]["properties"]
 
     assert {"code", "id_token", "state", "user", "error"} == set(campos)
+
+
+def test_apple_unlink_does_not_promise_a_retry_that_does_not_exist_yet():
+    """
+    Given: El esquema OpenAPI de desvincular Apple
+    When: Se lee su descripción
+    Then: Dice que lo que falla queda en la cola, sin prometer un reintento
+    """
+    descripcion = fastapi_app.openapi()["paths"]["/api/v1/auth/apple/unlink"]["delete"][
+        "description"
+    ]
+
+    assert "queda en la cola" in descripcion
+    assert "se reintenta" not in descripcion

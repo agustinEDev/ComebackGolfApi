@@ -299,3 +299,55 @@ async def test_link_concurrent_race_maps_the_constraint_and_revokes(choque, espe
     with pytest.raises(esperado):
         await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
     assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+class _AppleQueCoincideConUnRestablecimiento(AppleFalso):
+    """Apple que tarda en canjear, y mientras se confirma un restablecimiento de
+    contraseña en la cuenta (otra petición)."""
+
+    def __init__(self, uow, user_id, **kwargs):
+        super().__init__(**kwargs)
+        self._uow_de_la_cuenta = uow
+        self._user_id = user_id
+
+    async def canjea(self, code, *, cliente, raw_nonce, from_app=False):
+        async with self._uow_de_la_cuenta:
+            cuenta_ = await self._uow_de_la_cuenta.users.find_by_id(self._user_id)
+            cuenta_.change_password("OtraClave@Segura2026!")
+            await self._uow_de_la_cuenta.users.save(cuenta_)
+        return await super().canjea(code, cliente=cliente, raw_nonce=raw_nonce, from_app=from_app)
+
+
+async def test_link_when_a_password_is_set_during_the_exchange_is_refused_and_revokes():
+    """
+    Given: Una cuenta sin contraseña que empieza a vincular sin marca, y un restablecimiento
+          de contraseña que se confirma mientras Apple canjea
+    When: Se guarda el vínculo
+    Then: ReauthenticationRequiredError (bajo el bloqueo, ya tiene contraseña), sin vínculo,
+          y el token nuevo se revoca
+    """
+    uow = InMemoryUnitOfWork()
+    user = await _con(uow, cuenta(con_contrasena=False))
+    apple = _AppleQueCoincideConUnRestablecimiento(uow, user.id)
+
+    with pytest.raises(ReauthenticationRequiredError):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=False)
+
+    assert await _apple_de(uow, user) is None
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+async def test_link_with_mark_and_password_set_during_the_exchange_still_links():
+    """
+    Given: La misma carrera, pero con la marca
+    When: Se guarda el vínculo
+    Then: Se vincula: la contraseña ya se confirmó
+    """
+    uow = InMemoryUnitOfWork()
+    user = await _con(uow, cuenta(con_contrasena=False))
+
+    await _caso(uow, _AppleQueCoincideConUnRestablecimiento(uow, user.id)).execute(
+        _ticket(), str(user.id), reautenticado=True
+    )
+
+    assert await _apple_de(uow, user) is not None

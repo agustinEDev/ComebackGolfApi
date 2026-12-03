@@ -207,9 +207,11 @@ Every Apple route answers **404** for a well-formed request while Apple is not c
 `error`). Always **303**, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, to the
 front of the site the request came through (`FRONTEND_URL`, ADR-055):
 `/auth/apple/callback` (or `/auth/apple/app-callback`) with `?ticket=…&state=…`;
-`?error=user_cancelled_authorize|generic&state=…` when Apple sends an error or a field is
-missing or too long; `?error=generic` with **no state** when the state is not exactly
-`(login|link):<32 lowercase hex>`, with `.app` at the end on the app return and only there.
+`?error=user_cancelled_authorize|generic&state=…` when Apple sends an error or another
+field is missing, malformed or too long (the state, once valid, always comes back);
+`?error=generic` with **no state** only when the state itself fails (not exactly
+`(login|link):<32 lowercase hex>`, with `.app` at the end on the app return and only there)
+or the form cannot be read (files, too many fields).
 Field caps: code 512 (printable ASCII), state 64, user 1024, id_token 4096, error 64;
 no files. The `user` JSON is read only for `name.firstName`/`name.lastName` (up to 100
 characters each; its email is ignored). The ticket lasts 5 minutes and is sealed for the
@@ -246,7 +248,8 @@ Errors with an `error_code` and a fixed English `detail`:
 
 Unlinking queues the revocation of the stored Apple token in the same transaction and, as
 the very last step (after the notices), revokes it right away in its own database session;
-if Apple fails, it stays queued for the retry. Deleting the account does the same. A sign-in
+if Apple fails, it stays queued (there is no automatic retry yet). Deleting the account does
+the same. A sign-in
 or link rejected after Apple exchanged the code (any error above except the ticket ones)
 also queues and revokes that fresh token. None of this ever changes the response.
 
