@@ -31,11 +31,12 @@ from tests.unit.modules.user.apple_de_prueba import SERVICES_ID, AppleFalso, cif
 pytestmark = pytest.mark.asyncio
 
 
-def _caso(uow, apple, *, audit=None) -> UnlinkAppleAccountUseCase:
+def _caso(uow, apple, *, audit=None, email=None, propia=None) -> UnlinkAppleAccountUseCase:
+    # La propia de la revocación, por defecto sobre el mismo almacén: la misma base de datos
     return UnlinkAppleAccountUseCase(
         uow,
-        IntentaLasRevocaciones(uow, apple, cifrado()),
-        email_service=AsyncMock(),
+        IntentaLasRevocaciones(propia or uow, apple, cifrado()),
+        email_service=email or AsyncMock(),
         security_audit=audit or MagicMock(),
     )
 
@@ -155,8 +156,9 @@ async def test_unlink_without_apple_raises_not_linked():
 
 async def test_unlink_apple_only_account_is_refused():
     """
-    Given: Una cuenta solo de Apple (sin contraseña ni otro proveedor)
-    When: Desvincula Apple, con la marca
+    Given: Una cuenta solo de Apple (sin contraseña ni otro proveedor), sin marca (no
+          tiene contraseña que confirmar)
+    When: Desvincula Apple
     Then: AppleOnlySignInMethodError; el vínculo sigue y nada se encola
     """
     uow = InMemoryUnitOfWork()
@@ -164,7 +166,7 @@ async def test_unlink_apple_only_account_is_refused():
     await _con(uow, user, _apple(user))
 
     with pytest.raises(AppleOnlySignInMethodError):
-        await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=True)
+        await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=False)
 
     vinculo, cola = await _estado(uow, user)
     assert vinculo is not None and cola == []
@@ -172,8 +174,9 @@ async def test_unlink_apple_only_account_is_refused():
 
 async def test_unlink_without_password_but_with_google_is_allowed():
     """
-    Given: Una cuenta sin contraseña, con Apple y Google
-    When: Desvincula Apple, con la marca
+    Given: Una cuenta sin contraseña, con Apple y Google, sin marca (no hay contraseña
+          que confirmar, como al vincular)
+    When: Desvincula Apple
     Then: Se desvincula: Google sigue siendo una forma de entrar
     """
     uow = InMemoryUnitOfWork()
@@ -181,7 +184,7 @@ async def test_unlink_without_password_but_with_google_is_allowed():
     google = UserOAuthAccount.create(user.id, OAuthProvider.GOOGLE, "g-1", "ana@example.com")
     await _con(uow, user, _apple(user), google)
 
-    await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=True)
+    await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=False)
 
     vinculo, _ = await _estado(uow, user)
     assert vinculo is None
@@ -201,3 +204,55 @@ async def test_unlink_link_without_token_enqueues_nothing():
 
     assert await _estado(uow, user) == (None, [])
     assert apple.revocados == []
+
+
+def _rota() -> MagicMock:
+    """Una unidad de trabajo cuya base de datos falla al entrar."""
+    rota = MagicMock()
+    rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
+    rota.__aexit__ = AsyncMock(return_value=False)
+    return rota
+
+
+async def test_unlink_when_revocation_db_fails_still_succeeds_and_notifies():
+    """
+    Given: La base de datos de la revocación falla, y Apple no revoca
+    When: Desvincula Apple
+    Then: Responde bien, el vínculo no está, y el aviso por correo sale igual
+    """
+    uow, email = InMemoryUnitOfWork(), AsyncMock()
+    user = cuenta()
+    await _con(uow, user, _apple(user))
+
+    respuesta = await _caso(
+        uow, AppleFalso(falla_la_revocacion=True), email=email, propia=_rota()
+    ).execute(_peticion(user), reautenticado=True)
+
+    assert respuesta.provider == "apple"
+    vinculo, cola = await _estado(uow, user)
+    assert vinculo is None and len(cola) == 1
+    email.send_apple_account_notice.assert_awaited_once()
+
+
+async def test_unlink_revokes_after_the_notice():
+    """
+    Given: Una cuenta con Apple
+    When: Desvincula Apple
+    Then: El aviso sale ANTES de intentar la revocación (es lo último)
+    """
+    uow, email, orden = InMemoryUnitOfWork(), AsyncMock(), []
+    user = cuenta()
+    await _con(uow, user, _apple(user))
+    email.send_apple_account_notice.side_effect = lambda **_: orden.append("aviso") or True
+    apple = AppleFalso()
+    revoca = apple.revoca
+
+    async def _revoca(token, client_id):
+        orden.append("revoca")
+        await revoca(token, client_id)
+
+    apple.revoca = _revoca
+
+    await _caso(uow, apple, email=email).execute(_peticion(user), reautenticado=True)
+
+    assert orden == ["aviso", "revoca"]

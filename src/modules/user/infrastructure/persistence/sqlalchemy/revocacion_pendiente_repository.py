@@ -1,5 +1,7 @@
 """La cola de revocaciones de Apple con SQLAlchemy (async), en la sesión del UoW."""
 
+import uuid
+
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +23,9 @@ class SQLAlchemyRevocacionPendienteRepository(RevocacionPendienteRepositoryInter
     async def save(self, revocacion: RevocacionPendiente) -> None:
         self._session.add(revocacion)
         await self._session.flush()
+
+    async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
+        return await self._session.get(RevocacionPendiente, id)
 
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
         stmt = (

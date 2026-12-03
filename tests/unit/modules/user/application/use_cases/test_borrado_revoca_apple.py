@@ -54,15 +54,24 @@ async def _con_apple(uow):
     return user
 
 
-def _borrado(uow, apple) -> AdminDeleteUserUseCase:
+def _borrado(uow, apple, *, propia=None, purga=None) -> AdminDeleteUserUseCase:
+    # La propia de la revocación, por defecto sobre el mismo almacén: la misma base de datos
     return AdminDeleteUserUseCase(
         uow,
         AnonimizaLaCuenta(_NadaLaRetiene(), []),
         security_audit=MagicMock(),
-        quick_match_purge=AsyncMock(),
-        revocaciones=IntentaLasRevocaciones(uow, apple, cifrado()),
+        quick_match_purge=purga or AsyncMock(),
+        revocaciones=IntentaLasRevocaciones(propia or uow, apple, cifrado()),
         reloj=lambda: datetime(2026, 12, 3),
     )
+
+
+def _rota() -> MagicMock:
+    """Una unidad de trabajo cuya base de datos falla al entrar."""
+    rota = MagicMock()
+    rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
+    rota.__aexit__ = AsyncMock(return_value=False)
+    return rota
 
 
 async def _cola(uow):
@@ -102,3 +111,90 @@ async def test_delete_account_when_apple_fails_keeps_it_queued():
         borrada = await uow.users.find_by_id(user.id)
     assert borrada.is_anonymized
     assert len(await _cola(uow)) == 1
+
+
+async def test_admin_delete_when_revocation_db_fails_still_deletes_and_purges():
+    """
+    Given: La base de datos de la revocación rota y Apple que no revoca
+    When: El administrador borra la cuenta
+    Then: Borrada, con la purga hecha, y la revocación sigue en la cola
+    """
+    uow, purga = InMemoryUnitOfWork(), AsyncMock()
+    user = await _con_apple(uow)
+
+    await _borrado(uow, AppleFalso(falla_la_revocacion=True), propia=_rota(), purga=purga).execute(
+        str(user.id), actor_user_id="admin"
+    )
+
+    async with uow:
+        assert (await uow.users.find_by_id(user.id)).is_anonymized
+    purga.execute.assert_awaited_once()
+    assert len(await _cola(uow)) == 1
+
+
+async def test_admin_delete_revokes_after_the_purge():
+    """
+    Given: Una cuenta con Apple
+    When: Se borra
+    Then: La purga va antes que la revocación (es lo último)
+    """
+    uow, orden, apple = InMemoryUnitOfWork(), [], AppleFalso()
+    user = await _con_apple(uow)
+    purga = AsyncMock()
+    purga.execute.side_effect = lambda *_: orden.append("purga") or 0
+    revoca = apple.revoca
+
+    async def _revoca(token, client_id):
+        orden.append("revoca")
+        await revoca(token, client_id)
+
+    apple.revoca = _revoca
+
+    await _borrado(uow, apple, purga=purga).execute(str(user.id), actor_user_id="admin")
+
+    assert orden == ["purga", "revoca"]
+
+
+async def test_own_delete_when_revocation_db_fails_still_deletes_and_emails():
+    """
+    Given: Su dueño borra una cuenta con Apple, con la base de datos de la revocación rota
+    When: Confirma con su contraseña
+    Then: deleted, el correo de cuenta eliminada sale, y lo último es la revocación
+    """
+    from src.modules.user.application.dto.account_deletion_dto import (
+        DeleteOwnAccountRequestDTO,
+    )
+    from src.modules.user.application.use_cases.delete_own_account_use_case import (
+        DeleteOwnAccountUseCase,
+    )
+
+    uow, orden = InMemoryUnitOfWork(), []
+    user = await _con_apple(uow)
+    correo = AsyncMock()
+    correo.send_account_deleted_notice.side_effect = lambda *_: orden.append("correo") or True
+    buzon = AsyncMock()
+    buzon.send.side_effect = lambda **_: orden.append("buzon") or True
+    propia = _rota()
+
+    def _apunta_y_falla(*_):
+        orden.append("revocacion")
+        raise RuntimeError("db down")
+
+    propia.__aenter__.side_effect = _apunta_y_falla
+    apple = AppleFalso(falla_la_revocacion=True)
+    caso = DeleteOwnAccountUseCase(
+        uow,
+        AnonimizaLaCuenta(_NadaLaRetiene(), []),
+        email_service=correo,
+        buzon=buzon,
+        security_audit=MagicMock(),
+        quick_match_purge=AsyncMock(),
+        revocaciones=IntentaLasRevocaciones(propia, apple, cifrado()),
+    )
+
+    respuesta = await caso.execute(
+        DeleteOwnAccountRequestDTO(user_id=str(user.id.value), password="SecureP@ssw0rd123!")
+    )
+
+    assert respuesta.result == "deleted"
+    assert orden == ["correo", "buzon", "revocacion"]

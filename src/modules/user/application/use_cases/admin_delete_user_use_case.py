@@ -105,8 +105,8 @@ class AdminDeleteUserUseCase:
             ),
         )
 
-        # Ya confirmado el borrado: Apple, lo mejor posible (lo que falle sigue en la cola)
+        await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
+
+        # Lo último: Apple, en su propia sesión y lo mejor posible (lo que falle, a la cola)
         if self._revocaciones is not None:
             await self._revocaciones.intenta(encoladas)
-
-        await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)

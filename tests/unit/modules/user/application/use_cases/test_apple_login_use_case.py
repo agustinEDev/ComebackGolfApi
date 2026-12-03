@@ -4,7 +4,7 @@ nonce; las reglas de Google (vínculo, correo verificado, alta); el nombre solo 
 alta, y `name_missing` cuando la cuenta no lo tiene.
 """
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -17,6 +17,9 @@ from src.modules.user.application.ports.apple_sign_in_service_interface import C
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
 )
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.use_cases.apple_login_use_case import (
     AppleAccountLinkedToAnotherAppleError,
     AppleAuthFailedError,
@@ -25,6 +28,7 @@ from src.modules.user.application.use_cases.apple_login_use_case import (
     AppleLoginUseCase,
 )
 from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+from src.modules.user.domain.errors.user_errors import IdentidadYaVinculadaError
 from src.modules.user.domain.exceptions import AccountDeactivatedException
 from src.modules.user.domain.value_objects.email import Email
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
@@ -46,7 +50,9 @@ from tests.unit.modules.user.apple_de_prueba import (
 pytestmark = pytest.mark.asyncio
 
 
-def _caso(uow: InMemoryUnitOfWork, apple: AppleFalso) -> AppleLoginUseCase:
+def _caso(
+    uow: InMemoryUnitOfWork, apple: AppleFalso, propia: InMemoryUnitOfWork | None = None
+) -> AppleLoginUseCase:
     dispositivo = AsyncMock()
     dispositivo.execute.return_value = RegisterDeviceResponseDTO(
         device_id="550e8400-e29b-41d4-a716-446655440099",
@@ -63,6 +69,8 @@ def _caso(uow: InMemoryUnitOfWork, apple: AppleFalso) -> AppleLoginUseCase:
         security_audit=SecurityAuditLogger(),
         email_service=AsyncMock(),
         cifrado=cifrado(),
+        # La revocación, con su propia unidad de trabajo (otra sesión)
+        revocaciones=IntentaLasRevocaciones(propia or InMemoryUnitOfWork(), apple, cifrado()),
     )
 
 
@@ -291,3 +299,141 @@ async def test_login_deactivated_account_is_rejected():
 
     with pytest.raises(AccountDeactivatedException):
         await _caso(uow, AppleFalso()).execute(_con_ticket())
+
+
+async def _rechazo(uow, apple, request=None):
+    """Entra esperando un rechazo; devuelve la cola propia de la revocación."""
+    propia = InMemoryUnitOfWork()
+    with pytest.raises(Exception) as rechazo:
+        await _caso(uow, apple, propia).execute(request or _con_ticket())
+    async with propia:
+        cola = await propia.apple_revocations.find_pendientes(10)
+    return rechazo.value, cola
+
+
+@pytest.mark.parametrize(
+    ("apple", "esperado"),
+    [
+        (AppleFalso(email=None), AppleEmailMissingError),
+        (AppleFalso(email_verified=False), AppleEmailNotVerifiedError),
+    ],
+)
+async def test_login_rejected_after_exchange_revokes_the_fresh_token(apple, esperado):
+    """
+    Given: Un acceso que Apple canjea pero se rechaza (sin correo, o sin verificar)
+    When: Se entra
+    Then: El mismo rechazo, y el token recién dado se revoca y no queda en la cola
+    """
+    error, cola = await _rechazo(InMemoryUnitOfWork(), apple)
+
+    assert isinstance(error, esperado)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+    assert cola == []
+
+
+async def test_login_with_another_apple_revokes_the_fresh_token():
+    """
+    Given: La cuenta de ese correo ya tiene otro Apple
+    When: Se entra
+    Then: AppleAccountLinkedToAnotherAppleError, y el token nuevo se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = cuenta()
+    async with uow:
+        await uow.users.save(user)
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(user.id, OAuthProvider.APPLE, "otro-sub", "ana@example.com")
+        )
+
+    error, _ = await _rechazo(uow, apple)
+
+    assert isinstance(error, AppleAccountLinkedToAnotherAppleError)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+async def test_login_deactivated_revokes_the_fresh_token():
+    """
+    Given: La cuenta vinculada, desactivada
+    When: Se entra
+    Then: AccountDeactivatedException, y el token nuevo se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = cuenta()
+    user.deactivate()
+    async with uow:
+        await uow.users.save(user)
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(user.id, OAuthProvider.APPLE, "apple-sub-1", "ana@example.com")
+        )
+
+    error, _ = await _rechazo(uow, apple)
+
+    assert isinstance(error, AccountDeactivatedException)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+async def test_login_rejected_when_apple_cannot_revoke_keeps_it_queued_and_same_error():
+    """
+    Given: Un acceso rechazado tras el canje y Apple que no revoca
+    When: Se entra
+    Then: El mismo rechazo; el token queda en la cola propia, cifrado, con un fallo
+    """
+    apple = AppleFalso(email_verified=False, falla_la_revocacion=True)
+
+    error, cola = await _rechazo(InMemoryUnitOfWork(), apple)
+
+    assert isinstance(error, AppleEmailNotVerifiedError)
+    assert [(r.client_id, r.attempts) for r in cola] == [(SERVICES_ID, 1)]
+    assert "apple-refresh-1" not in cola[0].token_cifrado
+
+
+async def test_login_rejected_when_the_queue_fails_still_raises_the_same_error():
+    """
+    Given: Un acceso rechazado y la unidad de trabajo de la revocación rota
+    When: Se entra
+    Then: El mismo rechazo (la revocación nunca lo cambia)
+    """
+    apple = AppleFalso(email_verified=False)
+    rota = MagicMock()
+    rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
+    caso = _caso(InMemoryUnitOfWork(), apple)
+    caso._revocaciones = IntentaLasRevocaciones(rota, apple, cifrado())
+
+    with pytest.raises(AppleEmailNotVerifiedError):
+        await caso.execute(_con_ticket())
+
+
+async def test_login_ok_revokes_nothing():
+    """
+    Given: Un alta que sale bien
+    When: Se entra
+    Then: Nada se revoca
+    """
+    apple = AppleFalso()
+    await _caso(InMemoryUnitOfWork(), apple).execute(_con_ticket())
+
+    assert apple.revocados == []
+
+
+async def test_login_auto_link_race_maps_to_auth_failed_and_revokes():
+    """
+    Given: Una cuenta con ese correo y otra petición que vincula su Apple a la vez (la
+          restricción salta al guardar)
+    When: Se entra
+    Then: AppleAuthFailedError, y el token nuevo se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    await _con_cuenta(uow)
+    uow.oauth_accounts.save = AsyncMock(side_effect=IdentidadYaVinculadaError("race"))
+
+    error, _ = await _rechazo(uow, apple)
+
+    assert isinstance(error, AppleAuthFailedError)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+async def _con_cuenta(uow):
+    user = cuenta()
+    async with uow:
+        await uow.users.save(user)
+    return user

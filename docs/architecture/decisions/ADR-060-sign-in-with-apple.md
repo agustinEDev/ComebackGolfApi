@@ -30,11 +30,12 @@ caps every field, seals the code (and the name, first time) in a **return ticket
 always answers 303 (no-store, no-referrer) to the front of that site, with the ticket or an
 `error` (`user_cancelled_authorize` or `generic`). The front posts the ticket and its raw
 nonce to `/apple` or `/apple/link`; the iOS sheet posts its code to `/apple/native` or
-`/apple/native/link` (bundle id as client). Unlink is `DELETE /apple/unlink`. Link and unlink
-spend the password mark of `/auth/reauthenticate` (path widened to `/api/v1/auth`), and
-unlink needs another way in (password or another provider). Without Apple configured, all
-answer 404. The name only counts at sign-up and only if valid (never the email); without
-one the answer says `name_missing` and the front asks for it.
+`/apple/native/link` (bundle id as client). Unlink is `DELETE /apple/unlink`. With a
+password, link and unlink spend the mark of `/auth/reauthenticate` (path `/api/v1/auth`);
+unlink needs another way in (password or another provider). Without Apple configured, a
+well-formed request gets 404 (a malformed body may get 422 first). The name only counts at
+sign-up and only if valid; without one the answer says `name_missing`. The return is a
+public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
 
 **Exchange and checks** (`AppleSignInService`):
 
@@ -55,9 +56,10 @@ stores the encrypted refresh token on sign-up, auto-link and every login (the la
 one to revoke); with a token and no cipher configured it fails before writing. Every link
 removed with a token (account claim, reset of a verified account, deletion) is enqueued in
 `apple_revocations_pending` (encrypted token, client id, attempts, last error) **in the same
-transaction**; after the commit, unlink and account deletion revoke it at once
-(`POST /auth/revoke`) and dequeue it; failures stay queued with their attempt, for the retry
-(owner decision), rows taken with `FOR UPDATE SKIP LOCKED`. No foreign key to `users`.
+transaction**; as their last step, unlink and account deletion revoke it at once
+(`POST /auth/revoke`, own DB session) and dequeue it; failures stay queued for the retry,
+rows taken with `FOR UPDATE SKIP LOCKED`. A sign-in or link rejected after the exchange
+queues and revokes its fresh token too. No foreign key to `users`.
 
 **Encryption.** AES-256-GCM (`cryptography`) with `APPLE_TOKEN_KEY` (base64 of 32 bytes).
 Output `<key id>.<base64url(nonce‖ciphertext‖tag)>`; the key id is 8 hex of the key's
@@ -80,10 +82,9 @@ lists the providers a reset removed.
 
 ## Security
 
-- The code never travels in clear through the front: only inside the ticket.
-- The nonce binds the `id_token` to the browser or app that started the sign-in.
-- The refresh token is never stored in clear; losing `APPLE_TOKEN_KEY` only loses the
-  ability to revoke, not access to accounts.
+- The code never travels in clear through the front; the nonce binds the `id_token` to the
+  browser or app that started the sign-in.
+- The refresh token is never stored in clear; losing `APPLE_TOKEN_KEY` only loses revoking.
 
 ## Alternatives Considered
 
@@ -94,6 +95,5 @@ lists the providers a reset removed.
 ## Consequences
 
 - One additive migration (`e3a9c7b5d1f2`); rolling back once Apple links exist breaks them.
-- Apple portal set-up (App ID, Services ID with both API domains and both return paths,
-  key) and the email relay for `comebackgolf.com` senders must be done before release.
-- Server-to-server notifications and the retry job for the queue come in a later PR.
+- Before release: Apple portal set-up (App ID, Services ID, key) and the email relay.
+- Notifications and the queue's retry job come in a later PR; no release before it.

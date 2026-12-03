@@ -23,3 +23,11 @@ class AccountInActiveCompetitionError(Exception):
     def __init__(self, blocking: Sequence[AccountBlocker]):
         self.blocking = tuple(blocking)
         super().__init__(f"The account is in {len(self.blocking)} thing(s) still in play")
+
+
+class ReauthenticationRequiredError(PermissionError):
+    """
+    Vincular o desvincular un proveedor (Google, Apple) pide la contraseña actual a una
+    cuenta que la tiene (BE #753, ADR-060): con solo la sesión, una robada podía añadir
+    un proveedor que sobrevive al restablecimiento, o quitar el del dueño.
+    """

@@ -133,6 +133,7 @@ def get_apple_login_use_case(
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
     email_service: IEmailService = Depends(get_email_service),
     cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
 ) -> AppleLoginUseCase:
     """Proveedor de entrar con Apple (ADR-060)."""
     servicio, sello_, cifrado_ = _apple_encendido(apple, sello, cifrado)
@@ -146,6 +147,7 @@ def get_apple_login_use_case(
         security_audit=security_audit,
         email_service=email_service,
         cifrado=cifrado_,
+        revocaciones=revocaciones,
     )
 
 
@@ -156,6 +158,7 @@ def get_link_apple_account_use_case(
     cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
     email_service: IEmailService = Depends(get_email_service),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
 ) -> LinkAppleAccountUseCase:
     """Proveedor de vincular Apple (ADR-060)."""
     servicio, sello_, cifrado_ = _apple_encendido(apple, sello, cifrado)
@@ -164,6 +167,7 @@ def get_link_apple_account_use_case(
         servicio,
         sello_,
         cifrado_,
+        revocaciones,
         security_audit=security_audit,
         email_service=email_service,
     )

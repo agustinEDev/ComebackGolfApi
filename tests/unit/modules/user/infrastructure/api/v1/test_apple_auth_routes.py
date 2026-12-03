@@ -336,3 +336,28 @@ def test_every_apple_route_with_apple_disabled_answers_404(monkeypatch, metodo, 
 
     assert respuesta.status_code == 404
     assert caso.llamadas == []
+
+
+@pytest.mark.parametrize(
+    ("contenido", "estado"),
+    [('{"ticket": ', 422), ('{"ticket": "t"}', 404)],
+    ids=["json roto: 422 antes", "json valido sin nonce: 404"],
+)
+def test_malformed_body_with_apple_disabled_pins_current_order(monkeypatch, contenido, estado):
+    """
+    Given: Apple apagado y un cuerpo mal formado
+    When: POST /apple
+    Then: Un cuerpo que no es JSON da 422 (FastAPI lo lee antes de la guarda del router);
+          uno JSON que no cumple el esquema, el 404 de la guarda. Fijado tal cual
+    """
+    monkeypatch.setattr(
+        type(modulo_settings.settings), "apple_habilitado", property(lambda s: False)
+    )
+    caso = _Caso(_sesion())
+
+    respuesta = _cliente(login=caso).post(
+        "/api/v1/auth/apple", content=contenido, headers={"Content-Type": "application/json"}
+    )
+
+    assert respuesta.status_code == estado
+    assert caso.llamadas == []

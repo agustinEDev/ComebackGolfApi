@@ -1,16 +1,18 @@
 """
 Unlink Apple Account Use Case - Application Layer (ADR-060)
 
-Desvincular Apple, con las reglas de desvincular Google: la contraseña recién confirmada
-(la marca de /auth/reauthenticate) antes que nada, y otra forma de entrar (contraseña u
-otro proveedor). En la misma transacción que quita el vínculo se encola la revocación de
-su refresh token; ya confirmada, se intenta revocar al momento (lo que falle, a la cola).
+Desvincular Apple: con contraseña, la recién confirmada (la marca de
+/auth/reauthenticate) antes que nada, como vincular; sin contraseña no hay qué confirmar.
+Y otra forma de entrar (contraseña u otro proveedor). En la misma transacción que quita el
+vínculo se encola la revocación de su refresh token; lo último de todo, tras el log y el
+aviso, se intenta revocar al momento (lo que falle, a la cola).
 """
 
 from src.modules.user.application.dto.apple_dto import (
     UnlinkAppleAccountRequestDTO,
     UnlinkAppleAccountResponseDTO,
 )
+from src.modules.user.application.exceptions import ReauthenticationRequiredError
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.services.cierra_lo_que_no_se_probo import avisa_de_apple
@@ -19,9 +21,6 @@ from src.modules.user.application.services.intenta_las_revocaciones import (
     IntentaLasRevocaciones,
 )
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
-from src.modules.user.application.use_cases.link_google_account_use_case import (
-    ReauthenticationRequiredError,
-)
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -66,14 +65,12 @@ class UnlinkAppleAccountUseCase:
     ) -> UnlinkAppleAccountResponseDTO:
         """
         Raises:
-            ReauthenticationRequiredError: Sin la marca (antes que nada: el 403 no dice
-                si hay Apple vinculado)
+            ReauthenticationRequiredError: Con contraseña y sin la marca (antes de mirar
+                los vínculos: el 403 no dice si hay Apple vinculado)
             AppleNotLinkedError: No tiene Apple
             AppleOnlySignInMethodError: Sin contraseña ni otro proveedor
             ValueError: La cuenta no existe
         """
-        if not reautenticado:
-            raise ReauthenticationRequiredError("Enter your current password first")
         uid = UserId(request.user_id)
 
         async with self._uow:
@@ -82,6 +79,10 @@ class UnlinkAppleAccountUseCase:
             user = await self._uow.users.find_by_id_for_update(uid)
             if user is None:
                 raise ValueError("User not found")
+            # Con contraseña, la marca, antes de mirar los vínculos: el 403 no dice si hay
+            # Apple. Sin contraseña no hay qué confirmar (como al vincular)
+            if user.has_password and not reautenticado:
+                raise ReauthenticationRequiredError("Enter your current password first")
             vinculos = await self._uow.oauth_accounts.find_by_user_id(uid)
             apple = next((v for v in vinculos if v.provider == OAuthProvider.APPLE), None)
             if apple is None:
@@ -96,9 +97,6 @@ class UnlinkAppleAccountUseCase:
             await self._uow.oauth_accounts.delete(apple)
             await self._uow.users.save(user)
 
-        # Ya confirmado: revocar al momento, sin cambiar la respuesta
-        await self._revocaciones.intenta([encolada])
-
         registra_sin_romper(
             "Apple unlink",
             lambda: self._security_audit.log_oauth_account_unlinked(
@@ -109,6 +107,8 @@ class UnlinkAppleAccountUseCase:
             ),
         )
         await avisa_de_apple(self._email_service, user, linked=False)
+        # Lo último: revocar al momento, en su propia sesión y sin cambiar la respuesta
+        await self._revocaciones.intenta([encolada])
 
         return UnlinkAppleAccountResponseDTO(
             message="Apple account unlinked successfully",

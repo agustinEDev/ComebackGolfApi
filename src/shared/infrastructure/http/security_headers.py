@@ -48,6 +48,10 @@ CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'"
 _PAGINAS_DE_LA_DOCUMENTACION = frozenset({"/docs", "/redoc"})
 
 
+# El único Referrer-Policy propio de una ruta que se respeta: el más estricto
+REFERRER_POLICY_MAS_ESTRICTA = "no-referrer"
+
+
 def apply_security_headers(response: Response, path: str | None = None) -> None:
     """
     Añade las cabeceras de seguridad a la respuesta.
@@ -55,7 +59,8 @@ def apply_security_headers(response: Response, path: str | None = None) -> None:
     Algunas rutas (p. ej. las imágenes de preset de avatar, assets inmutables)
     fijan su propio Cache-Control antes de llegar aquí; sin esto, el
     Cache-Control: no-store de la política lo pisaría siempre. Lo mismo con un
-    Referrer-Policy propio, más estricto (la vuelta de Apple, ADR-060: no-referrer).
+    Referrer-Policy propio, pero solo si es `no-referrer` (la vuelta de Apple, ADR-060):
+    uno más laxo nunca sustituye al general.
 
     Args:
         response: La respuesta
@@ -66,7 +71,7 @@ def apply_security_headers(response: Response, path: str | None = None) -> None:
     _secure_headers.set_headers(response)
     if route_cache_control is not None:
         response.headers["cache-control"] = route_cache_control
-    if route_referrer_policy is not None:
+    if route_referrer_policy == REFERRER_POLICY_MAS_ESTRICTA:
         response.headers["referrer-policy"] = route_referrer_policy
     if path is not None and (path.rstrip("/") or "/") in _PAGINAS_DE_LA_DOCUMENTACION:
         response.headers["content-security-policy"] = CSP_DE_LA_DOCUMENTACION

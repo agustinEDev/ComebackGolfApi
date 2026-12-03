@@ -827,10 +827,23 @@ def get_sello_de_vuelta(
     return SelloDeVuelta(cifrado) if cifrado is not None else None
 
 
+async def get_sesion_de_las_revocaciones(
+    session: AsyncSession = Depends(get_db_session),
+) -> AsyncGenerator[AsyncSession, None]:
+    """
+    Una sesión propia para revocar los tokens de Apple, aparte de la de la petición
+    (ADR-060), como la de Actividad: un fallo al revocar o al tocar la cola no puede
+    deshacer ni caducar lo que la petición tiene cargado. Del mismo motor que la de la
+    petición (también en los tests).
+    """
+    async with AsyncSession(bind=session.bind, expire_on_commit=False) as propia:
+        yield propia
+
+
 def get_intenta_las_revocaciones(
-    uow: UserUnitOfWorkInterface = Depends(get_uow),
+    sesion: AsyncSession = Depends(get_sesion_de_las_revocaciones),
     apple: IAppleSignInService | None = Depends(get_apple_sign_in_service),
     cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
 ) -> IntentaLasRevocaciones:
-    """La revocación al momento de los tokens de Apple encolados (ADR-060)."""
-    return IntentaLasRevocaciones(uow, apple, cifrado)
+    """La revocación al momento de los tokens de Apple, en su propia sesión (ADR-060)."""
+    return IntentaLasRevocaciones(SQLAlchemyUnitOfWork(sesion), apple, cifrado)

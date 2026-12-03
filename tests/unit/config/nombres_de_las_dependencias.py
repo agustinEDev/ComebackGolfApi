@@ -25,6 +25,7 @@ NOMBRES_DE_ANTES = (
     "get_apple_sign_in_service",
     "get_sello_de_vuelta",
     "get_intenta_las_revocaciones",
+    "get_sesion_de_las_revocaciones",
     "get_apple_login_use_case",
     "get_link_apple_account_use_case",
     "get_unlink_apple_account_use_case",

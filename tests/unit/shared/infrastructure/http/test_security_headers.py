@@ -98,6 +98,19 @@ class TestSecurityHeaders:
         apply_security_headers(response)
         assert response.headers["referrer-policy"] == "no-referrer"
 
+    @pytest.mark.parametrize("propia", ["unsafe-url", "origin", "no-referrer, unsafe-url"])
+    def test_a_looser_route_referrer_policy_gets_the_global_one(self, propia):
+        """
+        Given: una ruta que fija un Referrer-Policy que no es exactamente no-referrer
+        When: se aplica la política
+        Then: se pisa con la general: una ruta nunca afloja el Referer
+        """
+        general = Response("x")
+        apply_security_headers(general)
+        response = Response("x", headers={"Referrer-Policy": propia})
+        apply_security_headers(response)
+        assert response.headers["referrer-policy"] == general.headers["referrer-policy"]
+
     @pytest.mark.parametrize("ruta", ["/docs", "/redoc", "/docs/", "/redoc/"])
     def test_the_docs_pages_get_their_own_csp(self, ruta):
         """

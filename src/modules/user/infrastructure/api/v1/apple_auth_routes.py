@@ -20,7 +20,12 @@ from src.config.dependencies import (
     get_link_apple_account_use_case,
     get_unlink_apple_account_use_case,
 )
-from src.config.rate_limit import APPLE_LOGIN_LIMIT, get_client_identifier, limiter
+from src.config.rate_limit import (
+    APPLE_LINK_LIMIT,
+    APPLE_LOGIN_LIMIT,
+    get_client_identifier,
+    limiter,
+)
 from src.config.settings import settings
 from src.modules.user.application.dto.apple_dto import (
     AppleLoginResponseDTO,
@@ -31,6 +36,7 @@ from src.modules.user.application.dto.apple_dto import (
     UnlinkAppleAccountResponseDTO,
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.exceptions import ReauthenticationRequiredError
 from src.modules.user.application.use_cases.apple_login_use_case import (
     AppleAccountLinkedToAnotherAppleError,
     AppleAuthFailedError,
@@ -43,7 +49,6 @@ from src.modules.user.application.use_cases.link_apple_account_use_case import (
     AppleAlreadyLinkedToAnotherAccountError,
     AppleLinkNeedsVerifiedEmailError,
     LinkAppleAccountUseCase,
-    ReauthenticationRequiredError,
 )
 from src.modules.user.application.use_cases.unlink_apple_account_use_case import (
     AppleOnlySignInMethodError,
@@ -51,6 +56,10 @@ from src.modules.user.application.use_cases.unlink_apple_account_use_case import
 )
 from src.modules.user.domain.exceptions import AccountDeactivatedException
 from src.modules.user.infrastructure.api.v1.apple_activado import apple_activado
+from src.modules.user.infrastructure.api.v1.codigos_de_reautenticacion import (
+    REAUTHENTICATION_REQUIRED,
+    TEXTOS_DE_LA_REAUTENTICACION,
+)
 from src.modules.user.infrastructure.api.v1.cookie_de_dispositivo import (
     es_la_app_instalada,
     ids_validos_de_la_cookie,
@@ -59,10 +68,6 @@ from src.modules.user.infrastructure.api.v1.cookie_de_dispositivo import (
 from src.modules.user.infrastructure.api.v1.cuenta_desactivada import (
     ACCOUNT_DEACTIVATED,
     TEXTO as TEXTO_DE_CUENTA_DESACTIVADA,
-)
-from src.modules.user.infrastructure.api.v1.google_auth_routes import (
-    REAUTHENTICATION_REQUIRED,
-    TEXTOS_DE_LA_REAUTENTICACION,
 )
 from src.modules.user.infrastructure.security import reautenticacion
 from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
@@ -150,6 +155,7 @@ _RESPUESTAS_DEL_VINCULO: dict[int | str, dict] = {
             "APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT (ese Apple es de otra cuenta)"
         )
     },
+    429: {"description": "Demasiados intentos de este usuario (10 por hora)"},
 }
 
 
@@ -300,6 +306,7 @@ async def _vincula(
     tags=["Authentication"],
     responses=_RESPUESTAS_DEL_VINCULO,
 )
+@limiter.limit(APPLE_LINK_LIMIT)  # por usuario
 async def link_apple_account(
     request: Request,
     response: Response,
@@ -320,6 +327,7 @@ async def link_apple_account(
     tags=["Authentication"],
     responses=_RESPUESTAS_DEL_VINCULO,
 )
+@limiter.limit(APPLE_LINK_LIMIT)  # por usuario
 async def link_apple_account_native(
     request: Request,
     response: Response,
@@ -337,16 +345,16 @@ async def link_apple_account_native(
     status_code=status.HTTP_200_OK,
     summary="Desvincular Apple",
     description=(
-        "Desvincula Apple con la marca de /auth/reauthenticate, si queda otra forma de "
-        "entrar, y revoca su token en Apple (lo que falle se reintenta)."
+        "Desvincula Apple (con contraseña, con la marca de /auth/reauthenticate), si queda "
+        "otra forma de entrar, y revoca su token en Apple (lo que falle se reintenta)."
     ),
     tags=["Authentication"],
     responses={
         400: {"description": "`error_code` APPLE_NOT_LINKED"},
         403: {
             "description": (
-                "`error_code` REAUTHENTICATION_REQUIRED (falta la marca, ya usada o "
-                "caducada); o el CSRF"
+                "`error_code` REAUTHENTICATION_REQUIRED (una cuenta con contraseña sin la "
+                "marca, o ya usada o caducada); o el CSRF"
             )
         },
         404: {"description": "Apple no está configurado"},

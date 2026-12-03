@@ -97,3 +97,29 @@ def test_account_deletion_gets_the_immediate_revocation(proveedor):
     )
 
     assert caso._revocaciones is revocaciones
+
+
+@pytest.mark.asyncio
+async def test_revocations_use_their_own_session_not_the_request_one():
+    """
+    Given: La sesión de la petición
+    When: Se piden la sesión de las revocaciones y su servicio
+    Then: Es otra sesión, del mismo motor, y la unidad de trabajo del servicio va sobre ella
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    motor = create_async_engine("postgresql+asyncpg://u:p@localhost/db")
+    peticion = AsyncSession(bind=motor)
+    generador = dependencies.get_sesion_de_las_revocaciones(peticion)
+    propia = await anext(generador)
+    try:
+        assert propia is not peticion
+        assert propia.bind is peticion.bind
+        servicio = dependencies.get_intenta_las_revocaciones(
+            sesion=propia, apple=None, cifrado=None
+        )
+        assert servicio._uow._session is propia
+    finally:
+        await generador.aclose()
+        await peticion.close()
+        await motor.dispose()

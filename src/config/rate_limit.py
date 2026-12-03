@@ -62,6 +62,8 @@ GOOGLE_LOGIN_LIMIT = "30/minute"
 # la hoja nativa, cada uno con su cuenta por red
 APPLE_CALLBACK_LIMIT = "30/minute"
 APPLE_LOGIN_LIMIT = "30/minute"
+# Vincular Apple, por usuario (la clave por defecto): cada intento canjea un código en Apple
+APPLE_LINK_LIMIT = "10/hour"
 REGISTER_LIMIT = "30/hour"
 EMAIL_SENDING_LIMIT = "30/hour"  # forgot-password y resend-verification
 RESET_PASSWORD_LIMIT = "20/hour"  # nosec B105 - a rate limit, not a password

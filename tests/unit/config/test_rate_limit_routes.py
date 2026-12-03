@@ -9,6 +9,7 @@ propio en, por ejemplo, el login de otra cuenta: este test lo impide.
 
 from collections.abc import Iterator
 
+import pytest
 from fastapi.routing import APIRoute
 
 from main import app
@@ -327,3 +328,33 @@ def test_every_route_without_own_limit_requires_a_session():
             sin_limite_y_anonimas.append(_label(route))
 
     assert sin_limite_y_anonimas == []
+
+
+@pytest.mark.parametrize(
+    "ruta", ["link_apple_account", "link_apple_account_native"], ids=["ticket", "nativo"]
+)
+def test_apple_link_has_its_own_limit_per_user(ruta):
+    """
+    Given: Vincular Apple (ADR-060), que canjea un código en Apple cada vez
+    When: Se miran sus límites
+    Then: Uno propio de 10/hora por usuario
+    """
+    limites = _limites_de(ruta)
+
+    assert [str(lim.limit) for lim in limites] == ["10 per 1 hour"]
+    assert all(_clave(lim) is get_rate_limit_key for lim in limites)
+
+
+@pytest.mark.parametrize(
+    "ruta", ["apple_callback", "apple_app_callback", "apple_login", "apple_native_login"]
+)
+def test_apple_public_routes_have_their_own_limit_per_network(ruta):
+    """
+    Given: Las rutas públicas de Apple (las vueltas y entrar)
+    When: Se miran sus límites
+    Then: Uno propio de 30/minuto por red
+    """
+    limites = _limites_de(ruta)
+
+    assert [str(lim.limit) for lim in limites] == ["30 per 1 minute"]
+    assert all(_clave(lim) is get_client_identifier for lim in limites)

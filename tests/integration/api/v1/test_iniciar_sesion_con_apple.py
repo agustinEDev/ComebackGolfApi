@@ -9,6 +9,7 @@ y vincular (con CSRF y la marca), desvincular (revoca y saca de la cola), y Appl
 (404 en todas sus rutas).
 """
 
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -18,9 +19,11 @@ from main import app
 from src.config.dependencies import (
     get_apple_sign_in_service,
     get_cifrado_de_secretos,
+    get_google_oauth_service,
 )
 from src.config.rate_limit import limiter
 from src.config.settings import settings
+from src.modules.user.application.ports.google_oauth_service_interface import GoogleUserInfo
 from tests.conftest import create_authenticated_user, set_auth_cookies, sql_en_la_bd_de_test
 from tests.unit.modules.user.apple_de_prueba import NONCE, SERVICES_ID, AppleFalso, cifrado
 
@@ -244,6 +247,49 @@ async def test_unlink_when_apple_fails_keeps_the_revocation_queued(
     assert r.status_code == 200, r.text
     assert await _vinculos(email) == []
     assert await _cola() == 1
+
+
+async def test_passwordless_google_account_unlinks_apple_without_the_mark(
+    client: AsyncClient, apple: AppleFalso
+):
+    """
+    Given: Una cuenta creada con Google (sin contraseña) que vincula Apple
+    When: Desvincula Apple sin la marca (no tiene contraseña que confirmar)
+    Then: 200; le queda Google, Apple se revoca y la cola queda vacía
+    """
+    email = "solo.google@example.com"
+    google = AsyncMock()
+    google.exchange_code_for_user_info.return_value = GoogleUserInfo(
+        google_user_id="g-1",
+        email=email,
+        first_name="Ana",
+        last_name="Lopez",
+        email_verified=True,
+        picture_url=None,
+    )
+    app.dependency_overrides[get_google_oauth_service] = lambda: google
+    try:
+        entra = await client.post(
+            "/api/v1/auth/google", json={"authorization_code": "c", "code_verifier": "v" * 43}
+        )
+        assert entra.status_code == 200, entra.text
+        csrf = {"X-CSRF-Token": client.cookies.get("csrf_token", "")}
+        consulta = await _vuelta(client, state="link:" + "a" * 32)
+        vinculo = await client.post(
+            "/api/v1/auth/apple/link",
+            json={"ticket": consulta["ticket"][0], "nonce": NONCE},
+            headers=csrf,
+        )
+        assert vinculo.status_code == 200, vinculo.text
+
+        r = await client.delete("/api/v1/auth/apple/unlink", headers=csrf)
+    finally:
+        app.dependency_overrides.pop(get_google_oauth_service, None)
+
+    assert r.status_code == 200, r.text
+    assert [p for p, _, _, _ in await _vinculos(email)] == ["google"]
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+    assert await _cola() == 0
 
 
 @pytest.mark.parametrize(

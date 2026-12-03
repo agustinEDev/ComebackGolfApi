@@ -16,6 +16,9 @@ from src.modules.user.application.ports.apple_sign_in_service_interface import C
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
 )
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.use_cases.link_apple_account_use_case import (
     AppleAlreadyLinkedError,
     AppleAlreadyLinkedToAnotherAccountError,
@@ -25,6 +28,10 @@ from src.modules.user.application.use_cases.link_apple_account_use_case import (
     ReauthenticationRequiredError,
 )
 from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+from src.modules.user.domain.errors.user_errors import (
+    IdentidadYaVinculadaError,
+    ProveedorYaVinculadoError,
+)
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
@@ -42,12 +49,13 @@ from tests.unit.modules.user.apple_de_prueba import (
 pytestmark = pytest.mark.asyncio
 
 
-def _caso(uow, apple, *, audit=None, email=None) -> LinkAppleAccountUseCase:
+def _caso(uow, apple, *, audit=None, email=None, propia=None) -> LinkAppleAccountUseCase:
     return LinkAppleAccountUseCase(
         uow,
         apple,
         sello(),
         cifrado(),
+        IntentaLasRevocaciones(propia or InMemoryUnitOfWork(), apple, cifrado()),
         security_audit=audit or MagicMock(),
         email_service=email or AsyncMock(),
     )
@@ -207,3 +215,87 @@ async def test_link_without_apple_email_is_refused():
         await _caso(uow, AppleFalso(email=None)).execute(
             _ticket(), str(user.id), reautenticado=True
         )
+
+
+async def test_link_apple_of_another_account_revokes_the_fresh_token():
+    """
+    Given: Ese Apple ya vinculado a otra cuenta
+    When: Vincula Apple (tras el canje)
+    Then: El rechazo de siempre, y el token nuevo se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    otra = cuenta("otra@example.com")
+    await _con(
+        uow,
+        otra,
+        UserOAuthAccount.create(otra.id, OAuthProvider.APPLE, "apple-sub-1", "x@example.com"),
+    )
+    user = await _con(uow, cuenta())
+
+    with pytest.raises(AppleAlreadyLinkedToAnotherAccountError):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+async def test_link_without_apple_email_revokes_the_fresh_token():
+    """
+    Given: Apple sin correo
+    When: Vincula Apple
+    Then: AppleEmailMissingError, y el token nuevo se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso(email=None)
+    user = await _con(uow, cuenta())
+
+    with pytest.raises(AppleEmailMissingError):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+
+
+async def test_link_refused_before_exchange_revokes_nothing():
+    """
+    Given: Una cuenta con contraseña sin la marca (rechazo ANTES del canje)
+    When: Vincula Apple
+    Then: No hay token que revocar
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = await _con(uow, cuenta())
+
+    with pytest.raises(ReauthenticationRequiredError):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=False)
+    assert apple.revocados == []
+
+
+async def test_link_ok_revokes_nothing():
+    """
+    Given: Un vínculo que sale bien
+    When: Vincula Apple
+    Then: Nada se revoca (el token se guarda en el vínculo)
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = await _con(uow, cuenta())
+
+    await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
+
+    assert apple.revocados == []
+
+
+@pytest.mark.parametrize(
+    ("choque", "esperado"),
+    [
+        (IdentidadYaVinculadaError("race"), AppleAlreadyLinkedToAnotherAccountError),
+        (ProveedorYaVinculadoError("race"), AppleAlreadyLinkedError),
+    ],
+)
+async def test_link_concurrent_race_maps_the_constraint_and_revokes(choque, esperado):
+    """
+    Given: Otra petición vincula a la vez (la restricción salta al guardar)
+    When: Vincula Apple
+    Then: El rechazo de esa restricción, y el token nuevo se revoca
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = await _con(uow, cuenta())
+    uow.oauth_accounts.save = AsyncMock(side_effect=choque)
+
+    with pytest.raises(esperado):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
+    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]

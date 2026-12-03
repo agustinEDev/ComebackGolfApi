@@ -121,6 +121,7 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/google` | 30/minute | network |
 | `POST /auth/apple/callback`, `/auth/apple/app-callback` | 30/minute each | network |
 | `POST /auth/apple`, `/auth/apple/native` | 30/minute each | network |
+| `POST /auth/apple/link`, `/auth/apple/native/link` | 10/hour each | user |
 | `POST /auth/register` | 30/hour | network |
 | `POST /auth/verify-email` | 60/hour | network |
 | `POST /auth/forgot-password`, `/auth/resend-verification`, `/auth/resend-verification-link` | 30/hour + 3/hour per email | network + email |
@@ -188,8 +189,8 @@ The 409 tells that the email has an account with a Google account linked only to
 
 #### Sign in with Apple (ADR-060)
 
-All these routes answer **404** while Apple is not configured (any `APPLE_*` variable
-missing). The reauthentication mark of `POST /auth/reauthenticate` (cookie `reauth_token`,
+Every Apple route answers **404** for a well-formed request while Apple is not configured
+(any `APPLE_*` variable missing); a malformed body may get 422 first. The reauthentication mark of `POST /auth/reauthenticate` (cookie `reauth_token`,
 `Path=/api/v1/auth`, 5 minutes, one use) is the one Google uses.
 
 | Method | Path | Description | Session | CSRF |
@@ -236,16 +237,18 @@ Errors with an `error_code` and a fixed English `detail`:
 | 400 | `APPLE_EMAIL_NOT_VERIFIED` | sign-in | No link and Apple did not verify the email |
 | 403 | `ACCOUNT_DEACTIVATED` | sign-in | The account is deactivated |
 | 409 | `APPLE_ACCOUNT_LINKED_TO_ANOTHER_APPLE` | sign-in | The verified account with that email already has another Apple linked |
-| 403 | `REAUTHENTICATION_REQUIRED` | link, unlink | Missing, used or expired mark (link: only for accounts with a password; unlink: always, checked first) |
+| 403 | `REAUTHENTICATION_REQUIRED` | link, unlink | Missing, used or expired mark; only accounts with a password need it (on unlink it is checked before looking at the links) |
 | 403 | `APPLE_LINK_NEEDS_VERIFIED_EMAIL` | link | The account email is not verified |
-| 409 | `APPLE_ALREADY_LINKED` | link | The account already has an Apple linked |
-| 409 | `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT` | link | That Apple is linked to another account |
+| 409 | `APPLE_ALREADY_LINKED` | link | The account already has an Apple linked (also when another request links one at the same time) |
+| 409 | `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT` | link | That Apple is linked to another account (also when it is linked at the same time) |
 | 400 | `APPLE_NOT_LINKED` | unlink | No Apple linked |
 | 409 | `APPLE_ONLY_SIGN_IN_METHOD` | unlink | No password and no other provider |
 
-Unlinking queues the revocation of the stored Apple token in the same transaction, then
-revokes it right away; if Apple fails, it stays queued for the retry. Deleting the account
-does the same after the deletion is committed.
+Unlinking queues the revocation of the stored Apple token in the same transaction and, as
+the very last step (after the notices), revokes it right away in its own database session;
+if Apple fails, it stays queued for the retry. Deleting the account does the same. A sign-in
+or link rejected after Apple exchanged the code (any error above except the ticket ones)
+also queues and revokes that fresh token. None of this ever changes the response.
 
 ### Users
 

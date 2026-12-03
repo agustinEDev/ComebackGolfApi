@@ -97,3 +97,97 @@ async def test_intenta_without_apple_configured_does_nothing():
 
     assert await IntentaLasRevocaciones(uow, None, None).intenta([revocacion]) == 0
     assert [r.attempts for r in await _cola(uow)] == [0]
+
+
+def _identidad(**cambios):
+    from src.modules.user.application.ports.identidad_externa import IdentidadExterna
+    from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+
+    datos = {
+        "provider": OAuthProvider.APPLE,
+        "subject": "s",
+        "email": None,
+        "email_verified": False,
+        "first_name": "",
+        "last_name": "",
+        "refresh_token": "rt-fresco",
+        "client_id": SERVICES_ID,
+    }
+    datos.update(cambios)
+    return IdentidadExterna(**datos)
+
+
+async def test_fresh_token_is_queued_then_revoked_and_dequeued():
+    """
+    Given: El token recién canjeado de un acceso rechazado
+    When: Se revoca
+    Then: Apple lo revoca con su client id y la cola queda vacía
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+
+    assert await IntentaLasRevocaciones(uow, apple, cifrado()).revoca_el_token_fresco(_identidad())
+    assert apple.revocados == [("rt-fresco", SERVICES_ID)]
+    assert await _cola(uow) == []
+
+
+async def test_fresh_token_when_apple_fails_stays_queued_encrypted():
+    """
+    Given: Apple que no revoca
+    When: Se revoca un token fresco
+    Then: Queda en la cola, cifrado, con un intento
+    """
+    uow = InMemoryUnitOfWork()
+
+    await IntentaLasRevocaciones(
+        uow, AppleFalso(falla_la_revocacion=True), cifrado()
+    ).revoca_el_token_fresco(_identidad())
+
+    (fila,) = await _cola(uow)
+    assert fila.attempts == 1 and "rt-fresco" not in fila.token_cifrado
+
+
+@pytest.mark.parametrize(
+    "identidad", [{"refresh_token": None}, {"client_id": None}], ids=["sin token", "sin client"]
+)
+async def test_fresh_token_missing_does_nothing(identidad):
+    """
+    Given: Una identidad sin token o sin client id
+    When: Se revoca
+    Then: Nada: ni cola ni Apple
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+
+    assert not await IntentaLasRevocaciones(uow, apple, cifrado()).revoca_el_token_fresco(
+        _identidad(**identidad)
+    )
+    assert apple.revocados == [] and await _cola(uow) == []
+
+
+async def test_fresh_token_with_broken_db_never_raises():
+    """
+    Given: La base de datos de la revocación rota
+    When: Se revoca un token fresco
+    Then: False, sin lanzar ni llamar a Apple
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    rota = MagicMock()
+    rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
+    apple = AppleFalso()
+
+    assert not await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(
+        _identidad()
+    )
+    assert apple.revocados == []
+
+
+async def test_fresh_token_with_apple_disabled_does_nothing():
+    """
+    Given: Apple apagado
+    When: Se revoca un token fresco
+    Then: False y la cola, vacía
+    """
+    uow = InMemoryUnitOfWork()
+
+    assert not await IntentaLasRevocaciones(uow, None, None).revoca_el_token_fresco(_identidad())
+    assert await _cola(uow) == []
