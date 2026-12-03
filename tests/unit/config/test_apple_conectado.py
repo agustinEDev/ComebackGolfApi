@@ -36,12 +36,16 @@ def test_apple_service_is_one_per_process(monkeypatch):
     monkeypatch.setattr(type(comun.settings), "apple_habilitado", property(lambda s: True))
     monkeypatch.setattr(comun, "_servicio_de_apple", {})
     monkeypatch.setattr(comun.ConfiguracionDeApple, "desde_settings", lambda _s: "config")
-    monkeypatch.setattr(comun, "AppleSignInService", lambda config: MagicMock(config=config))
+    monkeypatch.setattr(
+        comun, "AppleSignInService", lambda config, claves: MagicMock(config=config, claves=claves)
+    )
 
     primero = dependencies.get_apple_sign_in_service()
 
     assert primero is dependencies.get_apple_sign_in_service()
     assert primero.config == "config"
+    # Con el cliente del JWKS del proceso, el mismo que leen los avisos (ADR-062)
+    assert primero.claves is comun.get_claves_de_apple()
 
 
 @pytest.mark.parametrize(
@@ -96,7 +100,8 @@ def test_account_deletion_gets_the_immediate_revocation(proveedor):
         **otros,
     )
 
-    assert caso._revocaciones is revocaciones
+    # El borrado propio la tiene en lo que remata el borrado (común con Apple, ADR-062)
+    assert getattr(caso, "_remata", caso)._revocaciones is revocaciones
 
 
 @pytest.mark.asyncio

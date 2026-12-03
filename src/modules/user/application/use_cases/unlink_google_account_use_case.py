@@ -26,8 +26,8 @@ class UnlinkGoogleAccountUseCase:
     """
     Desvincula la cuenta de Google de un usuario autenticado.
 
-    Guard: No se permite desvincular si el usuario no tiene password,
-    ya que sería su único método de autenticación.
+    Guard: No se permite desvincular si sería su única forma de entrar: sin contraseña ni
+    otro proveedor (Apple, ADR-061).
     """
 
     def __init__(
@@ -51,20 +51,22 @@ class UnlinkGoogleAccountUseCase:
 
         Args:
             request: El usuario autenticado (de JWT) y la red de la petición, para el log
-            reautenticado: Si la ruta gastó una marca de contraseña confirmada (BE #753)
+            reautenticado: Si la ruta gastó una marca de /auth/reauthenticate (BE #753; con
+                la contraseña o con el código del correo, ADR-061)
 
         Returns:
             UnlinkGoogleAccountResponseDTO con confirmación
 
         Raises:
-            ReauthenticationRequiredError: Sin la marca de contraseña confirmada
+            ReauthenticationRequiredError: Sin la marca de /auth/reauthenticate
             ValueError: Si no tiene cuenta Google vinculada o si es su único método de auth
+                (ni contraseña ni otro proveedor)
         """
-        # Pide la contraseña, como vincular (tabla D, Agustín, 8 nov 2026): con solo una
-        # sesión robada se quitaba el Google del dueño. Antes que nada: el 403 no dice si
-        # hay Google vinculado (D4)
+        # Pide la marca, como vincular (tabla D, Agustín, 8 nov 2026; sin contraseña, la del
+        # código del correo, ADR-061): con solo una sesión robada se quitaba el Google del
+        # dueño. Antes que nada: el 403 no dice si hay Google vinculado (D4)
         if not reautenticado:
-            raise ReauthenticationRequiredError("Enter your current password first")
+            raise ReauthenticationRequiredError("Reauthenticate first")
         user_id = request.user_id
         uid = UserId(user_id)
 
@@ -77,16 +79,16 @@ class UnlinkGoogleAccountUseCase:
             if not user:
                 raise ValueError("User not found")
 
-            # Buscar OAuth account, ya con la fila bloqueada
-            oauth_account = await self._uow.oauth_accounts.find_by_user_id_and_provider(
-                uid, OAuthProvider.GOOGLE
-            )
+            # Sus vínculos, ya con la fila bloqueada
+            vinculos = await self._uow.oauth_accounts.find_by_user_id(uid)
+            oauth_account = next((v for v in vinculos if v.provider == OAuthProvider.GOOGLE), None)
             if not oauth_account:
                 raise ValueError("No Google account linked to this user")
 
-            # Guard: verificar que el usuario tiene password
-
-            if not user.has_password:
+            # Que le quede otra forma de entrar: la contraseña u otro proveedor (Apple). Sin
+            # contraseña llega aquí con la marca del código del correo (ADR-061)
+            otro_proveedor = any(v.provider != OAuthProvider.GOOGLE for v in vinculos)
+            if not user.has_password and not otro_proveedor:
                 raise ValueError(
                     "Cannot unlink Google account: it is your only authentication method. "
                     "Set a password first."

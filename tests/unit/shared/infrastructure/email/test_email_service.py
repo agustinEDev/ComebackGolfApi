@@ -119,9 +119,15 @@ async def _todos_los_correos(servicio, guarda=None):
         "cambio_pedido": servicio.send_email_change_requested_notice("a@b.com", "Ana", "n@b.com"),
         "google": servicio.send_google_account_notice("a@b.com", "Ana", True),
         "apple": servicio.send_apple_account_notice("a@b.com", "Ana", True),
+        "apple_quitado": servicio.send_apple_sign_in_stopped_notice(
+            "a@b.com", "Ana", has_password=False, has_google=True
+        ),
         "intento_de_registro": servicio.send_register_attempt_notice("a@b.com", "Ana"),
         "cuenta_asegurada": servicio.send_account_secured_notice("a@b.com", "Ana", "google"),
         "codigo_de_borrado": servicio.send_account_deletion_code("a@b.com", "Ana", "042137"),
+        "codigo_de_reautenticacion": servicio.send_reauthentication_code(
+            "a@b.com", "Ana", "042137"
+        ),
         "cuenta_borrada": servicio.send_account_deleted_notice("a@b.com", "Ana"),
         "correo_cambiado": servicio.send_email_changed_notice("a@b.com", "Ana", "n@b.com"),
         "nuevo_inicio": servicio.send_new_login_notification(
@@ -420,6 +426,10 @@ DIBUJOS = {
     "apple": "gorra",
     # El borrado de la propia cuenta (1 dic 2026): gestiones pedidas por su dueño
     "codigo_de_borrado": "gorra",
+    # El código para reautenticarse sin contraseña (ADR-061), también pedido por su dueño
+    "codigo_de_reautenticacion": "gorra",
+    # Apple quitado por un aviso de Apple (ADR-062): un aviso de seguridad
+    "apple_quitado": "bunker",
     "cuenta_borrada": "gorra",
     "cambiada": "bunker",
     "cambio_pedido": "bunker",
@@ -1218,6 +1228,60 @@ class TestTheAccountDeletionEmails:
         assert "15 minutos" in texto and "15 minutes" in texto
         assert "042137" not in asunto
         assert "¿No lo has pedido tú?" in cuerpo
+
+    @pytest.mark.asyncio
+    async def test_send_the_reauthentication_code_carries_the_code_and_its_10_minutes(self, correo):
+        """
+        Given: Un código para reautenticarse sin contraseña (ADR-061)
+        When: Sale su correo
+        Then: Va a la cuenta, con el código en el texto y en el HTML (nunca en el asunto),
+              los 10 minutos en los dos idiomas, para qué es y qué hacer si no lo pidió
+        """
+        await correo.send_reauthentication_code("ana@gmail.com", "Ana", "042137")
+
+        destinatario, asunto, texto, cuerpo = _enviado(correo)
+        assert destinatario == "ana@gmail.com"
+        assert "042137" in texto and "042137" in cuerpo
+        assert "042137" not in asunto
+        assert "10 minutos" in texto and "10 minutes" in texto
+        assert "10 minutos" in cuerpo and "10 minutes" in cuerpo
+        assert "vincular o desvincular" in texto and "linking or unlinking" in texto
+        assert "¿No lo has pedido tú?" in cuerpo
+        assert "15 minutos" not in texto
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("contrasena", "google", "como", "how", "destino"),
+        [
+            (True, False, "tu correo y tu contraseña", "your email and your password", "/login"),
+            (False, True, "Continuar con Google", "Continue with Google", "/login"),
+            (
+                False,
+                False,
+                "¿Olvidaste tu contraseña?",
+                "Forgot your password?",
+                "/forgot-password",
+            ),
+        ],
+    )
+    async def test_send_apple_stopped_tells_how_to_get_back_in(
+        self, correo, contrasena, google, como, how, destino
+    ):
+        """
+        Given: Apple avisó de que su dueño retiró el permiso o borró su Apple ID (ADR-062)
+        When: Sale el aviso
+        Then: Dice en los dos idiomas que dejó de usar Apple y cómo volver a entrar: con su
+              contraseña, con Google o creando una con «¿Olvidaste tu contraseña?»
+        """
+        await correo.send_apple_sign_in_stopped_notice(
+            "ana@gmail.com", "Ana", has_password=contrasena, has_google=google
+        )
+
+        destinatario, asunto, texto, cuerpo = _enviado(correo)
+        assert destinatario == "ana@gmail.com"
+        assert asunto.startswith("Has dejado de usar Apple para entrar en Comeback Golf")
+        assert como in texto and how in texto
+        assert destino in texto and destino in cuerpo
 
     @pytest.mark.asyncio
     async def test_send_the_deleted_notice_says_the_account_is_gone(self, correo):

@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyCookie
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -159,6 +160,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.external.apple_sign_in_service import (
     AppleSignInService,
     ConfiguracionDeApple,
+    cliente_de_las_claves,
 )
 from src.modules.user.infrastructure.external.pillow_image_processor import (
     PillowImageProcessor,
@@ -807,6 +809,16 @@ def get_cifrado_de_secretos() -> ICifradoDeSecretos | None:
 
 # Uno por proceso: guarda las claves públicas de Apple (24 h) y el client secret (1 h)
 _servicio_de_apple: dict[str, IAppleSignInService] = {}
+# Las claves públicas de Apple, UN cliente por proceso: lo comparten el inicio de sesión y
+# los avisos de Apple (ADR-062), con una sola caché y una sola espera entre recargas
+_claves_de_apple: dict[str, jwt.PyJWKClient] = {}
+
+
+def get_claves_de_apple() -> jwt.PyJWKClient:
+    """El cliente del JWKS de Apple, uno por proceso."""
+    if "uno" not in _claves_de_apple:
+        _claves_de_apple["uno"] = cliente_de_las_claves()
+    return _claves_de_apple["uno"]
 
 
 def get_apple_sign_in_service() -> IAppleSignInService | None:
@@ -815,7 +827,7 @@ def get_apple_sign_in_service() -> IAppleSignInService | None:
         return None
     if "uno" not in _servicio_de_apple:
         _servicio_de_apple["uno"] = AppleSignInService(
-            ConfiguracionDeApple.desde_settings(settings)
+            ConfiguracionDeApple.desde_settings(settings), claves=get_claves_de_apple()
         )
     return _servicio_de_apple["uno"]
 

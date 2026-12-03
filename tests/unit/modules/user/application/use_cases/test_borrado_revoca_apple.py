@@ -243,3 +243,62 @@ async def test_own_delete_when_revocation_db_fails_still_deletes_and_emails():
 
     assert respuesta.result == "deleted"
     assert orden == ["correo", "buzon", "revocacion"]
+
+
+async def test_apple_only_account_deletes_with_the_emailed_code_and_revokes():
+    """
+    Given: Una cuenta solo de Apple (sin contraseña ni otro proveedor, ADR-061 decisión 2)
+    When: Pide el código de borrado y confirma con él
+    Then: deleted; el correo lleva el código; Apple revoca su token tras el borrado y la
+          cola queda vacía
+    """
+    from src.modules.user.application.dto.account_deletion_dto import (
+        DeleteOwnAccountRequestDTO,
+        RequestDeletionCodeRequestDTO,
+    )
+    from src.modules.user.application.use_cases.delete_own_account_use_case import (
+        DeleteOwnAccountUseCase,
+    )
+    from src.modules.user.application.use_cases.request_account_deletion_code_use_case import (
+        RequestAccountDeletionCodeUseCase,
+    )
+
+    uow = InMemoryUnitOfWork()
+    user = cuenta(con_contrasena=False)
+    async with uow:
+        await uow.users.save(user)
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(
+                user.id,
+                OAuthProvider.APPLE,
+                "apple-sub-1",
+                "abc@privaterelay.appleid.com",
+                refresh_token_cifrado=cifrado().cifra(
+                    "rt-1", contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
+                ),
+                client_id=SERVICES_ID,
+                is_private_email=True,
+            )
+        )
+    correo = AsyncMock()
+    correo.send_account_deletion_code.return_value = True
+    await RequestAccountDeletionCodeUseCase(uow, correo).execute(
+        RequestDeletionCodeRequestDTO(user_id=str(user.id))
+    )
+    (_, _, codigo) = correo.send_account_deletion_code.call_args.args
+    apple = _AppleQueMiraElCommit(uow)
+
+    respuesta = await DeleteOwnAccountUseCase(
+        uow,
+        AnonimizaLaCuenta(_NadaLaRetiene(), [_BorraLosVinculos(uow)]),
+        email_service=correo,
+        buzon=AsyncMock(),
+        security_audit=MagicMock(),
+        quick_match_purge=AsyncMock(),
+        revocaciones=IntentaLasRevocaciones(uow, apple, cifrado()),
+    ).execute(DeleteOwnAccountRequestDTO(user_id=str(user.id), code=codigo))
+
+    assert respuesta.result == "deleted"
+    assert apple.revocados == [("rt-1", SERVICES_ID)]
+    assert apple.confirmado_al_revocar == [True]
+    assert await _cola(uow) == []

@@ -61,6 +61,14 @@ CORREOS = [
         False,
         lambda s: s.send_apple_account_notice("a@b.com", "Ana", True),
     ),
+    # Apple quitado por un aviso de Apple (ADR-062): un aviso de seguridad, no por Brevo
+    (
+        "apple_quitado",
+        False,
+        lambda s: s.send_apple_sign_in_stopped_notice(
+            "a@b.com", "Ana", has_password=False, has_google=False
+        ),
+    ),
     (
         "nuevo_inicio",
         False,
@@ -86,6 +94,12 @@ CORREOS = [
         lambda s: s.send_account_deletion_code("a@b.com", "Ana", "042137"),
     ),
     ("cuenta_borrada", False, lambda s: s.send_account_deleted_notice("a@b.com", "Ana")),
+    # El código para reautenticarse sin contraseña (ADR-061): un secreto, nunca por Brevo
+    (
+        "codigo_de_reautenticacion",
+        False,
+        lambda s: s.send_reauthentication_code("a@b.com", "Ana", "042137"),
+    ),
     (
         "invitacion",
         True,
@@ -151,8 +165,10 @@ def test_e13b_every_email_of_the_app_is_in_the_list():
         "send_account_secured_notice",
         "send_google_account_notice",
         "send_apple_account_notice",
+        "send_apple_sign_in_stopped_notice",
         "send_register_attempt_notice",
         "send_account_deletion_code",
+        "send_reauthentication_code",
         "send_account_deleted_notice",
         "send_new_login_notification",
         "send_failed_logins_notification",

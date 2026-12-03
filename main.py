@@ -117,6 +117,7 @@ from src.modules.user.infrastructure.api.v1 import (  # noqa: E402
     admin_routes,
     apple_auth_routes,
     apple_callback_routes,
+    apple_notifications_routes,
     auth_routes,
     avatar_routes,
     device_routes,
@@ -554,6 +555,13 @@ app.include_router(
 
 app.include_router(
     apple_auth_routes.router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
+
+# Los avisos de servidor a servidor de Apple (ADR-062)
+app.include_router(
+    apple_notifications_routes.router,
     prefix="/api/v1/auth",
     tags=["Authentication"],
 )

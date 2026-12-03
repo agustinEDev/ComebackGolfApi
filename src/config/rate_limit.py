@@ -66,6 +66,11 @@ APPLE_LOGIN_LIMIT = "30/minute"
 APPLE_LINK_LIMIT = "10/hour"
 # Desvincular Apple, por usuario: cada uno intenta una revocación en Apple (revisor L5)
 APPLE_UNLINK_LIMIT = "10/hour"
+# Los avisos de servidor a servidor de Apple (ADR-062), por red: Apple manda uno por
+# evento de cada usuario, y puede mandar ráfagas desde pocas IPs (sus reintentos incluidos);
+# cada uno cuesta comprobar una firma RS256, y uno inventado no llama a Apple (la espera de
+# 5 minutos de las claves)
+APPLE_NOTIFICATIONS_LIMIT = "300/minute"
 REGISTER_LIMIT = "30/hour"
 EMAIL_SENDING_LIMIT = "30/hour"  # forgot-password y resend-verification
 RESET_PASSWORD_LIMIT = "20/hour"  # nosec B105 - a rate limit, not a password
@@ -122,6 +127,9 @@ INVITATIONS_PER_USER_LIMIT = "100/hour"
 # minutos, además del contador de seguridad, SECURITY_CHANGES_LIMIT, que comparte con
 # PATCH /users/security y /auth/reauthenticate)
 DELETION_CODE_LIMIT = "3/hour"
+# Pedir el código para reautenticarse sin contraseña (ADR-061), por usuario: manda un correo,
+# como el de borrar. Canjearlo cuenta en SECURITY_CHANGES_LIMIT, con /auth/reauthenticate
+REAUTHENTICATION_CODE_LIMIT = "3/hour"
 ACCOUNT_DELETION_LIMIT = "5/15minutes"
 # Denunciar a un jugador, por usuario: la base de datos ya corta en 10 al día por quien
 # denuncia (REPORT_LIMIT_REACHED); esto frena las ráfagas antes de llegar a ella

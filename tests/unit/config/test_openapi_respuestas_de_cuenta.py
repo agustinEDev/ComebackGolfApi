@@ -25,6 +25,10 @@ from main import app as fastapi_app
         ("/api/v1/auth/apple/link", "post", {"400", "403", "404", "409"}),
         ("/api/v1/auth/apple/native/link", "post", {"400", "403", "404", "409"}),
         ("/api/v1/auth/apple/unlink", "delete", {"400", "403", "404", "409"}),
+        # El código por correo (ADR-061) y los avisos de Apple (ADR-062)
+        ("/api/v1/auth/reauthenticate", "post", {"400", "401", "409", "429"}),
+        ("/api/v1/auth/reauthenticate/code", "post", {"403", "409", "429", "502"}),
+        ("/api/v1/auth/apple/notifications", "post", {"200", "400", "404", "413", "429", "503"}),
     ],
 )
 def test_the_account_route_documents_its_error_responses(ruta, metodo, codigos):
@@ -77,6 +81,25 @@ def test_the_documented_response_names_only_the_codes_it_carries(
         ("/api/v1/auth/apple/link", "post", "409", "APPLE_ALREADY_LINKED"),
         ("/api/v1/auth/apple/link", "post", "409", "APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT"),
         ("/api/v1/auth/apple/unlink", "delete", "400", "APPLE_NOT_LINKED"),
+        ("/api/v1/auth/reauthenticate", "post", "400", "INVALID_REAUTHENTICATION_CODE"),
+        ("/api/v1/auth/reauthenticate", "post", "409", "ACCOUNT_WITHOUT_PASSWORD"),
+        ("/api/v1/auth/reauthenticate", "post", "409", "ACCOUNT_HAS_PASSWORD"),
+        ("/api/v1/auth/reauthenticate/code", "post", "409", "ACCOUNT_HAS_PASSWORD"),
+        (
+            "/api/v1/auth/reauthenticate/code",
+            "post",
+            "403",
+            "REAUTHENTICATION_NEEDS_VERIFIED_EMAIL",
+        ),
+        ("/api/v1/auth/reauthenticate/code", "post", "502", "REAUTHENTICATION_CODE_NOT_SENT"),
+        (
+            "/api/v1/auth/reauthenticate/code",
+            "post",
+            "409",
+            "REAUTHENTICATION_EMAIL_UNREACHABLE",
+        ),
+        ("/api/v1/auth/apple/notifications", "post", "400", "APPLE_NOTIFICATION_INVALID"),
+        ("/api/v1/auth/apple/notifications", "post", "503", "APPLE_NOTIFICATION_UNAVAILABLE"),
         ("/api/v1/auth/apple/unlink", "delete", "403", "REAUTHENTICATION_REQUIRED"),
         ("/api/v1/auth/apple/unlink", "delete", "409", "APPLE_ONLY_SIGN_IN_METHOD"),
     ],

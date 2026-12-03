@@ -135,16 +135,33 @@ async def test_link_without_mark_and_with_password_is_refused_before_exchanging(
     assert apple.canjes == []
 
 
-async def test_link_without_password_needs_no_mark():
+async def test_link_without_password_and_without_mark_is_refused_before_exchanging():
     """
-    Given: Una cuenta solo de Google (sin contraseña), verificada
-    When: Vincula Apple sin marca
-    Then: Se vincula (no tiene contraseña que confirmar, como con Google)
+    Given: Una cuenta solo de Google (sin contraseña), verificada, sin la marca
+    When: Vincula Apple
+    Then: ReauthenticationRequiredError antes de canjear: sin contraseña también pide la
+          marca, la del código del correo (ADR-061)
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = await _con(uow, cuenta(con_contrasena=False))
+
+    with pytest.raises(ReauthenticationRequiredError):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=False)
+
+    assert apple.canjes == []
+    assert await _apple_de(uow, user) is None
+
+
+async def test_link_without_password_with_the_code_mark_links():
+    """
+    Given: Una cuenta sin contraseña con la marca del código del correo (ADR-061)
+    When: Vincula Apple
+    Then: Se vincula
     """
     uow = InMemoryUnitOfWork()
     user = await _con(uow, cuenta(con_contrasena=False))
 
-    await _caso(uow, AppleFalso()).execute(_ticket(), str(user.id), reautenticado=False)
+    await _caso(uow, AppleFalso()).execute(_ticket(), str(user.id), reautenticado=True)
 
     assert await _apple_de(uow, user) is not None
 
@@ -323,25 +340,6 @@ class _AppleQueCoincideConUnRestablecimiento(AppleFalso):
             from_app=from_app,
             identity_token=identity_token,
         )
-
-
-async def test_link_when_a_password_is_set_during_the_exchange_is_refused_and_revokes():
-    """
-    Given: Una cuenta sin contraseña que empieza a vincular sin marca, y un restablecimiento
-          de contraseña que se confirma mientras Apple canjea
-    When: Se guarda el vínculo
-    Then: ReauthenticationRequiredError (bajo el bloqueo, ya tiene contraseña), sin vínculo,
-          y el token nuevo se revoca
-    """
-    uow = InMemoryUnitOfWork()
-    user = await _con(uow, cuenta(con_contrasena=False))
-    apple = _AppleQueCoincideConUnRestablecimiento(uow, user.id)
-
-    with pytest.raises(ReauthenticationRequiredError):
-        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=False)
-
-    assert await _apple_de(uow, user) is None
-    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
 
 
 async def test_link_with_mark_and_password_set_during_the_exchange_still_links():

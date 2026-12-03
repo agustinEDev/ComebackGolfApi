@@ -4,7 +4,7 @@ Apple Auth Routes - Infrastructure Layer (ADR-060)
 - POST /apple: entrar o darse de alta con el ticket de la vuelta (público, sin CSRF)
 - POST /apple/native: lo mismo desde la hoja nativa de iOS (público, sin CSRF)
 - POST /apple/link y /apple/native/link: vincular Apple (sesión, CSRF y la marca de
-  /auth/reauthenticate si la cuenta tiene contraseña)
+  /auth/reauthenticate: con la contraseña o, sin ella, con el código del correo, ADR-061)
 - DELETE /apple/unlink: desvincular Apple (sesión, CSRF y la marca), y revocar su token
 
 Los errores, con su `error_code` y un texto fijo en inglés, como los de Google. Con Apple
@@ -145,8 +145,9 @@ _RESPUESTAS_DEL_VINCULO: dict[int | str, dict] = {
     400: {"description": "`error_code` APPLE_AUTH_FAILED o APPLE_EMAIL_MISSING"},
     403: {
         "description": (
-            "`error_code` REAUTHENTICATION_REQUIRED (falta la marca de /auth/reauthenticate "
-            "en una cuenta con contraseña) o APPLE_LINK_NEEDS_VERIFIED_EMAIL; o el CSRF"
+            "`error_code` REAUTHENTICATION_REQUIRED (falta la marca de /auth/reauthenticate: "
+            "con la contraseña o, sin ella, con el código del correo) o "
+            "APPLE_LINK_NEEDS_VERIFIED_EMAIL; o el CSRF"
         )
     },
     404: {"description": "Apple no está configurado"},
@@ -347,7 +348,8 @@ async def link_apple_account_native(
     status_code=status.HTTP_200_OK,
     summary="Desvincular Apple",
     description=(
-        "Desvincula Apple (con contraseña, con la marca de /auth/reauthenticate), si queda "
+        "Desvincula Apple (con la marca de /auth/reauthenticate: la contraseña o, sin ella, "
+        "el código del correo), si queda "
         "otra forma de entrar, y revoca sus tokens en Apple. Si Apple falla, quedan en la "
         "cola y se reintentan, cada vez más espaciado (unos 20 intentos, algo más de una "
         "semana)."
@@ -357,8 +359,8 @@ async def link_apple_account_native(
         400: {"description": "`error_code` APPLE_NOT_LINKED"},
         403: {
             "description": (
-                "`error_code` REAUTHENTICATION_REQUIRED (una cuenta con contraseña sin la "
-                "marca, o ya usada o caducada); o el CSRF"
+                "`error_code` REAUTHENTICATION_REQUIRED (sin la marca, o ya usada o "
+                "caducada); o el CSRF"
             )
         },
         404: {"description": "Apple no está configurado"},

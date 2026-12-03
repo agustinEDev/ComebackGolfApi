@@ -560,6 +560,91 @@ If it wasn't you, change your password: {restablecer}
             )
         return await self._aviso_del_vinculo(to_email, user_name, "Apple", textos)
 
+    async def send_apple_sign_in_stopped_notice(
+        self, to_email: str, user_name: str, *, has_password: bool, has_google: bool
+    ) -> bool:
+        """
+        Apple avisó de que su dueño retiró el permiso a la app o borró su Apple ID (ADR-062):
+        Apple ya no está en la cuenta y sus sesiones se cerraron. Dice cómo volver a entrar
+        (la contraseña, Google o «¿Olvidaste tu contraseña?»). Un aviso de seguridad: nunca
+        por Brevo.
+        """
+        safe_user_name = self._sanitize_name(user_name)
+        entrar = f"{_web()}/login"
+        restablecer = f"{_web()}/forgot-password"
+        titulo = "Has dejado de usar Apple para entrar en Comeback Golf"
+        title = "You stopped using Apple to sign in to Comeback Golf"
+        hecho = (
+            "Apple nos ha avisado de que retiraste el permiso a Comeback Golf o borraste tu "
+            "Apple ID, así que hemos quitado Apple de tu cuenta y cerrado tus sesiones. Tu "
+            "cuenta y tus resultados siguen ahí."
+        )
+        done = (
+            "Apple told us you revoked Comeback Golf's access or deleted your Apple ID, so we "
+            "removed Apple from your account and signed you out. Your account and your "
+            "results are still there."
+        )
+        if has_password:
+            volver = "Para volver a entrar, usa tu correo y tu contraseña."
+            back = "To sign in again, use your email and your password."
+            boton, button, destino = "Entrar", "Sign in", entrar
+        elif has_google:
+            volver = (
+                "Para volver a entrar, usa «Continuar con Google», o crea una contraseña con "
+                "«¿Olvidaste tu contraseña?»."
+            )
+            back = (
+                'To sign in again, use "Continue with Google", or create a password with '
+                '"Forgot your password?".'
+            )
+            boton, button, destino = "Entrar", "Sign in", entrar
+        else:
+            volver = (
+                "Para volver a entrar, crea una contraseña con «¿Olvidaste tu contraseña?»: "
+                "te mandaremos un enlace a este correo."
+            )
+            back = (
+                'To sign in again, create a password with "Forgot your password?": we will '
+                "send a link to this email."
+            )
+            boton, button, destino = (
+                "¿Olvidaste tu contraseña?",
+                "Forgot your password?",
+                restablecer,
+            )
+        subject = f"{titulo} | {title}"
+        text_body = f"""
+Hola {safe_user_name},
+
+{hecho}
+
+{volver} {destino}
+
+---
+
+Hello {safe_user_name},
+
+{done}
+
+{back} {destino}
+        """
+        html_body = correo(
+            web=_web(),
+            resumen=f"{titulo} · {title}",
+            etiqueta="Seguridad",
+            dibujo=Dibujo.BUNKER,
+            titulo=titulo,
+            cuerpo=[
+                parrafo("Hola ", negrita(safe_user_name), f". {hecho}"),
+                aviso(negrita("Cómo volver a entrar. "), volver),
+            ],
+            boton=Boton(boton, destino),
+            ingles=Ingles(frase(negrita(title), f". {done} {back}"), Boton(button, destino)),
+            pie="Este aviso se envía cuando Apple nos dice que ya no entras con él. "
+            "We send this when Apple tells us you no longer sign in with it.",
+        )
+        return await self._send_email(to_email, subject, text_body, html_body)
+
     async def _aviso_del_vinculo(
         self, to_email: str, user_name: str, proveedor: str, textos: "_TextosDelAviso"
     ) -> bool:
@@ -813,6 +898,81 @@ It is valid for 15 minutes.
             ),
             pie="Este correo se envía solo cuando se pide borrar la cuenta. "
             "We only send this when someone asks to delete the account.",
+        )
+        return await self._send_email(to_email, subject, text_body, html_body)
+
+    async def send_reauthentication_code(self, to_email: str, user_name: str, code: str) -> bool:
+        """
+        El código de 6 cifras con el que una cuenta sin contraseña confirma que es suya
+        antes de vincular o desvincular Google o Apple (ADR-061). Vale 10 minutos. Como el
+        de borrar la cuenta: el código va en el cuerpo, nunca en el asunto, y no sale por
+        Brevo (es un secreto).
+        """
+        safe_user_name = self._sanitize_name(user_name)
+        perfil = f"{_web()}/profile"
+        subject = "Tu código de confirmación - Comeback Golf | Your confirmation code"
+        que_es = (
+            "Este es tu código para confirmar que eres tú antes de vincular o desvincular "
+            "Google o Apple en tu cuenta de Comeback Golf."
+        )
+        que_es_en = (
+            "This is your code to confirm it is you before linking or unlinking Google or "
+            "Apple on your Comeback Golf account."
+        )
+        no_fuiste = (
+            "Si no lo has pedido tú, no lo uses ni se lo des a nadie, y cierra las sesiones "
+            "que no reconozcas en tu perfil."
+        )
+        no_fuiste_en = (
+            "If you didn't ask for it, don't use it or share it, and close any sessions you "
+            "don't recognise in your profile."
+        )
+        text_body = f"""
+Hola {safe_user_name},
+
+{que_es}
+
+Código: {code}
+
+Vale durante 10 minutos.
+
+{no_fuiste}
+
+---
+
+Hello {safe_user_name},
+
+{que_es_en}
+
+Code: {code}
+
+It is valid for 10 minutes.
+
+{no_fuiste_en}
+        """
+        html_body = correo(
+            web=_web(),
+            resumen="Tu código de confirmación · Your confirmation code",
+            etiqueta="Tu cuenta",
+            # Una gestión pedida por su dueño, como el código de borrar la cuenta
+            dibujo=Dibujo.GORRA,
+            titulo="Tu código de confirmación",
+            cuerpo=[
+                parrafo("Hola ", negrita(safe_user_name), f". {que_es}"),
+                recuadro(code, "Vale durante 10 minutos."),
+                aviso(
+                    negrita("¿No lo has pedido tú? "),
+                    "No lo uses ni se lo des a nadie, y cierra las sesiones que no "
+                    "reconozcas en tu perfil.",
+                ),
+            ],
+            boton=Boton("Volver a la aplicación", perfil),
+            ingles=Ingles(
+                frase(negrita(f"Your code: {code}."), f" {que_es_en} It is valid for 10 minutes."),
+                Boton("Back to the app", perfil),
+            ),
+            pie="Este correo se envía solo cuando se pide un código de confirmación. "
+            "We only send this when someone asks for a confirmation code.",
         )
         return await self._send_email(to_email, subject, text_body, html_body)
 

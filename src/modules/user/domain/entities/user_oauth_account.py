@@ -36,6 +36,11 @@ class UserOAuthAccount:
         otro_refresh_token_cifrado, otro_client_id: El último token del OTRO cliente
             (Apple tiene dos: la web y la app de iOS). Se guarda para revocarlo también
             al desvincular o borrar la cuenta; mientras, nunca se revoca nada
+        email_relay_disabled_at: Desde cuándo el usuario tiene desactivado en Apple el
+            reenvío de su correo de reenvío (aviso `email-disabled`, ADR-062): lo que se le
+            mande a ese correo no le llega. None: activo (o no es de reenvío, o Google)
+        email_relay_event_at: La hora del último aviso de reenvío apuntado: uno anterior
+            llega tarde y no cambia nada
     """
 
     def __init__(
@@ -51,6 +56,8 @@ class UserOAuthAccount:
         is_private_email: bool | None = None,
         otro_refresh_token_cifrado: str | None = None,
         otro_client_id: str | None = None,
+        email_relay_disabled_at: datetime | None = None,
+        email_relay_event_at: datetime | None = None,
     ):
         self._id = id or OAuthAccountId.generate()
         self._user_id = user_id
@@ -63,6 +70,8 @@ class UserOAuthAccount:
         self._is_private_email: bool | None = is_private_email
         self._otro_refresh_token_cifrado = otro_refresh_token_cifrado
         self._otro_client_id = otro_client_id
+        self._email_relay_disabled_at = email_relay_disabled_at
+        self._email_relay_event_at = email_relay_event_at
 
     # === Read-only Properties ===
 
@@ -102,6 +111,35 @@ class UserOAuthAccount:
     def is_private_email(self) -> bool | None:
         # None (NULL) en los proveedores que no lo dicen, como Google
         return self._is_private_email
+
+    @property
+    def email_relay_disabled_at(self) -> datetime | None:
+        return self._email_relay_disabled_at
+
+    @property
+    def email_relay_event_at(self) -> datetime | None:
+        return self._email_relay_event_at
+
+    def apunta_el_reenvio(self, *, desactivado: bool, cuando: datetime) -> bool:
+        """
+        Apunta si Apple reenvía su correo de reenvío (avisos `email-disabled` /
+        `email-enabled`, ADR-062). Solo cuenta uno posterior al último apuntado: uno anterior
+        o del mismo segundo no cambia nada (el mismo otra vez, tampoco). Desactivado, se queda desde la primera vez.
+
+        Returns:
+            True si ha cambiado algo
+        """
+        # Solo uno ESTRICTAMENTE posterior: Apple da la hora en segundos, y dos avisos del
+        # mismo segundo no dicen cuál fue antes; se queda el que ya se apuntó
+        if self._email_relay_event_at is not None and cuando <= self._email_relay_event_at:
+            return False
+        antes = (self._email_relay_disabled_at, self._email_relay_event_at)
+        if desactivado:
+            self._email_relay_disabled_at = self._email_relay_disabled_at or cuando
+        else:
+            self._email_relay_disabled_at = None
+        self._email_relay_event_at = cuando
+        return antes != (self._email_relay_disabled_at, self._email_relay_event_at)
 
     def actualiza_el_token(self, refresh_token_cifrado: str, client_id: str) -> None:
         """

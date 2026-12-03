@@ -22,12 +22,16 @@ def _migracion():
     return modulo
 
 
-def test_migration_hangs_from_the_retry_one_and_is_the_only_head():
-    """Given las migraciones / Then va tras f6c2a8d4b1e3 y es el único head."""
+def test_migration_hangs_from_the_retry_one_and_stays_in_the_only_chain():
+    """Given las migraciones / Then va tras f6c2a8d4b1e3, en la única cadena."""
     scripts = ScriptDirectory.from_config(Config(str(RAIZ / "alembic.ini")))
 
     assert scripts.get_revision(REVISION).down_revision == "f6c2a8d4b1e3"
-    assert scripts.get_heads() == [REVISION]
+    heads = scripts.get_heads()
+    # Ya no es el head (los avisos de Apple, b8e4f2a6c9d1, cuelgan de ella), pero sigue en
+    # la única cadena
+    assert len(heads) == 1
+    assert REVISION in {r.revision for r in scripts.iterate_revisions(heads[0], "base")}
 
 
 def test_migration_adds_one_nullable_column_and_drops_it(monkeypatch):

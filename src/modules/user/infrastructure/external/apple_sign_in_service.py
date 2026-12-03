@@ -7,7 +7,8 @@ El canje del código y la revocación del refresh token con appleid.apple.com:
   APPLE_TEAM_ID, aud = appleid.apple.com, sub = el client id), de una hora como mucho y
   reutilizado mientras le queden más de 5 minutos.
 - El id_token se comprueba con las claves públicas de Apple (JWKS, guardadas 24 horas;
-  un `kid` desconocido las vuelve a pedir, una vez): solo RS256, emisor Apple, audiencia
+  un `kid` desconocido las vuelve a pedir, una vez, y no más de una vez cada 5 minutos;
+  el mismo cliente que los avisos de Apple, uno por proceso): solo RS256, emisor Apple, audiencia
   el client id del canje, caducidad con 60 s de margen y el nonce == SHA-256 del que
   guardó el front.
 - `email_verified` e `is_private_email` cuentan solo si son `true` o "true".
@@ -59,6 +60,9 @@ TIEMPO_DE_ESPERA = 10.0  # segundos, para Apple
 VIGENCIA_DEL_SECRETO = 3600  # el client secret: una hora como mucho
 RENUEVA_EL_SECRETO_ANTES = 300  # se rehace si le quedan menos de 5 minutos
 VIGENCIA_DE_LAS_CLAVES = 86400  # las claves públicas de Apple, 24 horas
+# Ante un `kid` desconocido se vuelven a pedir, pero como mucho una vez cada 5 minutos: un
+# token o un aviso inventados no hacen que la API llame a Apple cada vez (ADR-062)
+ESPERA_ENTRE_RECARGAS = 300
 MARGEN_DEL_RELOJ = 60  # segundos de margen en exp e iat del id_token
 # El identity token de la hoja nativa, cuando hace falta: emitido hace 10 minutos como mucho,
 # más el margen del reloj (MARGEN_DEL_RELOJ, 60 s): hasta 660 s de edad vale; 661, no
@@ -91,9 +95,16 @@ class ConfiguracionDeApple:
 
 
 def cliente_de_las_claves() -> jwt.PyJWKClient:
-    """El cliente de las claves públicas de Apple: el juego entero, 24 horas."""
+    """
+    Un cliente de las claves públicas de Apple: el juego entero, 24 horas, y como mucho
+    una recarga cada 5 minutos por un `kid` desconocido.
+    """
     return jwt.PyJWKClient(
-        APPLE_KEYS_URL, cache_jwk_set=True, lifespan=VIGENCIA_DE_LAS_CLAVES, timeout=10
+        APPLE_KEYS_URL,
+        cache_jwk_set=True,
+        lifespan=VIGENCIA_DE_LAS_CLAVES,
+        timeout=10,
+        cooldown_duration=ESPERA_ENTRE_RECARGAS,
     )
 
 
