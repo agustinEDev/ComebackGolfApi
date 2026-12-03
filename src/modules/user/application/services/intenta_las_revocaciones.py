@@ -18,6 +18,7 @@ import logging
 from collections.abc import Iterable
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleTokenYaInvalidoError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
@@ -83,6 +84,10 @@ class IntentaLasRevocaciones:
             return False
         if not identidad.refresh_token or not identidad.client_id:
             return False
+        if await self._esta_vinculada(identidad):
+            # Ese Apple ya está vinculado (a esta cuenta o a otra): revocar su token nuevo
+            # podría cortar la autorización que usa ese vínculo (revisor L1). Se deja
+            return False
         try:
             revocacion = RevocacionPendiente.encola(
                 cifrado.cifra(identidad.refresh_token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE),
@@ -95,6 +100,19 @@ class IntentaLasRevocaciones:
             logger.warning("Apple revocation not queued: %s", type(error).__name__)
             return await self._revoca_sin_cola(apple, identidad.refresh_token, identidad.client_id)
         return await self._revoca(revocacion, apple, cifrado)
+
+    async def _esta_vinculada(self, identidad: IdentidadExterna) -> bool:
+        """Si ese `sub` está vinculado a alguna cuenta. Si no se puede mirar, se supone que
+        sí: no revocar es lo que no rompe nada."""
+        try:
+            async with self._uow:
+                vinculo = await self._uow.oauth_accounts.find_by_provider_and_provider_user_id(
+                    identidad.provider, identidad.subject
+                )
+        except Exception as error:
+            logger.warning("Apple link lookup failed: %s", type(error).__name__)
+            return True
+        return vinculo is not None
 
     async def _revoca_sin_cola(
         self, apple: IAppleSignInService, refresh_token: str, client_id: str
@@ -118,6 +136,9 @@ class IntentaLasRevocaciones:
                 revocacion.token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
             )
             await apple.revoca(token, revocacion.client_id)
+        except AppleTokenYaInvalidoError:
+            # Ya no vale: para la cola, revocado
+            pass
         except Exception as error:
             logger.warning("Apple revocation failed, left queued: %s", type(error).__name__)
             await self._apunta_el_fallo(revocacion)

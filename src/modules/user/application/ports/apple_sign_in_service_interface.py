@@ -28,6 +28,11 @@ class AppleSignInError(ValueError):
     Apple sin responder. El mensaje nunca lleva el código, el token ni el correo."""
 
 
+class AppleTokenYaInvalidoError(AppleSignInError):
+    """Apple no revoca el token porque ya no vale (`invalid_grant`, `invalid_token`): ya
+    revocado o caducado. Para la cola es lo mismo que revocarlo: se quita."""
+
+
 class IAppleSignInService(ABC):
     """Puerto de «Iniciar sesión con Apple»."""
 
@@ -39,6 +44,7 @@ class IAppleSignInService(ABC):
         cliente: ClienteDeApple,
         raw_nonce: str,
         from_app: bool = False,
+        identity_token: str | None = None,
     ) -> IdentidadExterna:
         """
         Canjea el código y comprueba el id_token que devuelve Apple.
@@ -50,6 +56,8 @@ class IAppleSignInService(ABC):
                 traer su SHA-256 en hexadecimal
             from_app: Solo con WEB: el código se pidió desde la app de Android, con la
                 vuelta `/apple/app-callback` (Apple exige la misma en el canje)
+            identity_token: Solo con NATIVO: el identityToken de la hoja. Si el id_token
+                del canje no trae nonce, el nonce se comprueba en este (mismo `sub`)
 
         Returns:
             La identidad, con `provider=APPLE`, el `sub`, el correo si lo trae (None si no:
@@ -72,5 +80,6 @@ class IAppleSignInService(ABC):
             client_id: El client id con el que se emitió (uno de los dos configurados)
 
         Raises:
+            AppleTokenYaInvalidoError: Apple dice que el token ya no vale (ya revocado)
             AppleSignInError: Apple no lo revocó, no respondió o el client id no es nuestro
         """

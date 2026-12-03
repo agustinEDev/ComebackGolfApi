@@ -8,6 +8,7 @@ borra la cuenta, y así no se pierde si Apple falla después.
 
 import uuid
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 from ..entities.revocacion_pendiente import RevocacionPendiente
 
@@ -22,6 +23,14 @@ class RevocacionPendienteRepositoryInterface(ABC):
     @abstractmethod
     async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
         """La de ese id, si sigue en la cola."""
+
+    @abstractmethod
+    async def find_vencidas(self, ahora: datetime, limite: int) -> list[RevocacionPendiente]:
+        """
+        Las que toca intentar ya (sin agotar y pasada su espera), las más antiguas
+        primero, como mucho `limite`, bloqueadas para esta transacción: dos reintentos a
+        la vez no toman la misma.
+        """
 
     @abstractmethod
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:

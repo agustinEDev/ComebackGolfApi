@@ -331,11 +331,14 @@ def test_every_route_without_own_limit_requires_a_session():
 
 
 @pytest.mark.parametrize(
-    "ruta", ["link_apple_account", "link_apple_account_native"], ids=["ticket", "nativo"]
+    "ruta",
+    ["link_apple_account", "link_apple_account_native", "unlink_apple_account"],
+    ids=["ticket", "nativo", "desvincular"],
 )
 def test_apple_link_has_its_own_limit_per_user(ruta):
     """
-    Given: Vincular Apple (ADR-060), que canjea un código en Apple cada vez
+    Given: Vincular Apple (ADR-060), que canjea un código en Apple cada vez, o
+           desvincularlo, que intenta una revocación (revisor L5)
     When: Se miran sus límites
     Then: Uno propio de 10/hora por usuario
     """

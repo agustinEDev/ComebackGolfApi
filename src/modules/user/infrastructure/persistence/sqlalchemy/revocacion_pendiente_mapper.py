@@ -21,6 +21,8 @@ apple_revocations_pending_table = Table(
     Column("attempts", Integer, nullable=False, server_default="0"),
     Column("last_error_at", DateTime, nullable=True),
     Column("created_at", DateTime, nullable=False),
+    # Cuándo toca el siguiente intento; NULL: ya (migración f6c2a8d4b1e3)
+    Column("next_attempt_at", DateTime, nullable=True),
 )
 
 
@@ -39,5 +41,6 @@ def start_revocacion_pendiente_mappers() -> None:
                 "_attempts": apple_revocations_pending_table.c.attempts,
                 "_last_error_at": apple_revocations_pending_table.c.last_error_at,
                 "_created_at": apple_revocations_pending_table.c.created_at,
+                "_next_attempt_at": apple_revocations_pending_table.c.next_attempt_at,
             },
         )

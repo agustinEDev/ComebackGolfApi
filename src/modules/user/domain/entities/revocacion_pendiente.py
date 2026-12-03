@@ -10,9 +10,27 @@ No apunta a ninguna cuenta: se encola cuando la cuenta ya está desvinculada o b
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+# Las esperas tras cada fallo (el primero, el segundo...): luego, cada 12 horas
+ESPERAS_TRAS_FALLAR = (
+    timedelta(minutes=1),
+    timedelta(minutes=5),
+    timedelta(minutes=30),
+    timedelta(hours=2),
+)
+ESPERA_DESPUES = timedelta(hours=12)
+# Unos 20 intentos: algo más de una semana. Después se deja la fila, sin reintentar
+MAXIMO_DE_INTENTOS = 20
+
+
+def espera_tras(fallos: int) -> timedelta:
+    """Lo que se espera tras el fallo número `fallos` (desde 1)."""
+    if 1 <= fallos <= len(ESPERAS_TRAS_FALLAR):
+        return ESPERAS_TRAS_FALLAR[fallos - 1]
+    return ESPERA_DESPUES
 
 
 class RevocacionPendiente:
@@ -26,6 +44,7 @@ class RevocacionPendiente:
         attempts: Intentos fallidos hasta ahora
         last_error_at: Cuándo falló el último, o None si aún no se reintentó
         created_at: Cuándo se encoló
+        next_attempt_at: Cuándo toca el siguiente intento; None: ya
     """
 
     def __init__(
@@ -36,6 +55,7 @@ class RevocacionPendiente:
         attempts: int = 0,
         last_error_at: datetime | None = None,
         created_at: datetime | None = None,
+        next_attempt_at: datetime | None = None,
     ):
         self._id = id
         self._token_cifrado = token_cifrado
@@ -43,6 +63,7 @@ class RevocacionPendiente:
         self._attempts = attempts
         self._last_error_at = last_error_at
         self._created_at = created_at or ahora_utc_sin_zona()
+        self._next_attempt_at = next_attempt_at
 
     @classmethod
     def encola(cls, token_cifrado: str, client_id: str) -> "RevocacionPendiente":
@@ -80,10 +101,26 @@ class RevocacionPendiente:
     def created_at(self) -> datetime:
         return self._created_at
 
+    @property
+    def next_attempt_at(self) -> datetime | None:
+        return self._next_attempt_at
+
+    @property
+    def agotada(self) -> bool:
+        """Ya no se reintenta: falló MAXIMO_DE_INTENTOS veces."""
+        return self._attempts >= MAXIMO_DE_INTENTOS
+
+    def toca(self, ahora: datetime) -> bool:
+        """Si toca intentarla ya: no agotada y pasada su espera."""
+        if self.agotada:
+            return False
+        return self._next_attempt_at is None or self._next_attempt_at <= ahora
+
     def anota_un_fallo(self, cuando: datetime | None = None) -> None:
-        """Otro intento fallido: suma uno y apunta cuándo."""
+        """Otro intento fallido: suma uno, apunta cuándo y cuándo toca el siguiente."""
         self._attempts += 1
         self._last_error_at = cuando or ahora_utc_sin_zona()
+        self._next_attempt_at = self._last_error_at + espera_tras(self._attempts)
 
     def __repr__(self) -> str:
         # Sin el token, ni cifrado

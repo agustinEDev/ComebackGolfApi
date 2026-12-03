@@ -7,13 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Una migración (`e3a9c7b5d1f2`), aditiva: la release anterior no lee ni escribe lo nuevo.
+Dos migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`), aditivas: la release anterior no lee ni escribe lo nuevo.
 **Para las notas de la release:** volver a una versión anterior a esta cuando ya haya cuentas
 vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 `provider = 'apple'`); y en el log de seguridad la clave `google_unlinked` pasa a ser
 `links_removed`.
-**No publicar esta release sin el reintento de la cola de revocaciones de Apple** (el
-siguiente PR de Apple): sin él, una revocación que falle se queda en la cola para siempre.
 
 ### Added
 
@@ -42,6 +40,16 @@ siguiente PR de Apple): sin él, una revocación que falle se queda en la cola p
   para el alta y solo si es un nombre de verdad; sin él la respuesta trae `name_missing` para
   completar el perfil. Con Apple sin configurar, todas responden 404 a una petición bien
   formada. Vincular, 10 por hora y usuario.
+- **El reintento de las revocaciones de Apple**: una tarea de la API (como la limpieza de
+  sesiones, con su candado) repasa la cola cada minuto con esperas crecientes (1 min, 5 min,
+  30 min, 2 h y luego cada 12 h) y deja de intentarlo a los 20 intentos, con un error en
+  Sentry. Si Apple dice que el token ya no vale, cuenta como revocado.
+- **Un token de Apple por cliente**: entrar desde la web y desde la app de iOS ya no pisa el
+  token del otro; al desvincular, borrar la cuenta, restablecer la contraseña o tomar una
+  cuenta sin verificar se revocan todos. Restablecer y la toma también los intentan revocar
+  al momento.
+- **La hoja nativa de iOS manda su `identity_token`**: si el canje no trae el nonce, se
+  comprueba en él (del mismo usuario). Desvincular Apple, 10 por hora y usuario.
 - **Revocar el token de Apple al momento**: al desvincular Apple y al borrar la cuenta, como
   último paso (tras los avisos) y en su propia sesión de base de datos; si Apple falla, se
   queda en la cola para reintentarlo. También el token recién canjeado de un acceso o un

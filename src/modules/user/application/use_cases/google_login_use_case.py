@@ -27,6 +27,9 @@ from src.modules.user.application.services.emite_la_sesion import (
     DatosDeLaPeticion,
     EmiteLaSesion,
 )
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.services.resuelve_la_cuenta_externa import (
     CorreoExternoSinVerificarError,
     CuentaYaVinculadaConOtraIdentidadError,
@@ -80,12 +83,19 @@ class GoogleLoginUseCase:
         security_audit: ISecurityAuditLogger,
         email_service: IEmailService,
         cifrado: ICifradoDeSecretos | None = None,
+        revocaciones: IntentaLasRevocaciones | None = None,
     ):
         self._google_oauth_service = google_oauth_service
         # El cifrado es para los proveedores con refresh token (Apple, ADR-060); Google no
         # trae y funciona sin él (Apple apagado)
+        # Y la revocación: tomar una cuenta sin verificar quita sus vínculos (un Apple
+        # con su token, quizá), que se revocan al final (ADR-060)
         self._resuelve = ResuelveLaCuentaExterna(
-            uow, security_audit=security_audit, email_service=email_service, cifrado=cifrado
+            uow,
+            security_audit=security_audit,
+            email_service=email_service,
+            cifrado=cifrado,
+            revocaciones=revocaciones,
         )
         self._emite = EmiteLaSesion(
             uow,

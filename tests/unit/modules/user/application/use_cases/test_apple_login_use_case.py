@@ -70,7 +70,7 @@ def _caso(
         email_service=AsyncMock(),
         cifrado=cifrado(),
         # La revocación, con su propia unidad de trabajo (otra sesión)
-        revocaciones=IntentaLasRevocaciones(propia or InMemoryUnitOfWork(), apple, cifrado()),
+        revocaciones=IntentaLasRevocaciones(propia or uow, apple, cifrado()),
     )
 
 
@@ -302,8 +302,9 @@ async def test_login_deactivated_account_is_rejected():
 
 
 async def _rechazo(uow, apple, request=None):
-    """Entra esperando un rechazo; devuelve la cola propia de la revocación."""
-    propia = InMemoryUnitOfWork()
+    """Entra esperando un rechazo; devuelve la cola de la revocación (la misma base de
+    datos: la unidad de trabajo propia va sobre el mismo almacén)."""
+    propia = uow
     with pytest.raises(Exception) as rechazo:
         await _caso(uow, apple, propia).execute(request or _con_ticket())
     async with propia:
@@ -353,9 +354,10 @@ async def test_login_with_another_apple_revokes_the_fresh_token():
 
 async def test_login_deactivated_revokes_the_fresh_token():
     """
-    Given: La cuenta vinculada, desactivada
+    Given: La cuenta vinculada a ese Apple, desactivada
     When: Se entra
-    Then: AccountDeactivatedException, y el token nuevo se revoca
+    Then: AccountDeactivatedException; el token nuevo NI se guarda en el vínculo NI se
+          revoca (ese Apple está vinculado: revocarlo cortaría su autorización; L1 y L2)
     """
     uow, apple = InMemoryUnitOfWork(), AppleFalso()
     user = cuenta()
@@ -366,10 +368,15 @@ async def test_login_deactivated_revokes_the_fresh_token():
             UserOAuthAccount.create(user.id, OAuthProvider.APPLE, "apple-sub-1", "ana@example.com")
         )
 
-    error, _ = await _rechazo(uow, apple)
+    error, cola = await _rechazo(uow, apple)
 
     assert isinstance(error, AccountDeactivatedException)
-    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+    assert apple.revocados == [] and cola == []
+    async with uow:
+        vinculo = await uow.oauth_accounts.find_by_user_id_and_provider(
+            user.id, OAuthProvider.APPLE
+        )
+    assert vinculo.refresh_token_cifrado is None
 
 
 async def test_login_rejected_when_apple_cannot_revoke_keeps_it_queued_and_same_error():
@@ -437,3 +444,17 @@ async def _con_cuenta(uow):
     async with uow:
         await uow.users.save(user)
     return user
+
+
+async def test_login_native_passes_the_identity_token_to_the_exchange():
+    """
+    Given: La hoja nativa con su identityToken
+    When: Se entra
+    Then: El canje lo recibe (por si el id_token del canje no trae el nonce)
+    """
+    apple = AppleFalso()
+    await _caso(InMemoryUnitOfWork(), apple).execute(
+        AppleNativeRequestDTO(authorization_code="n-1", nonce=NONCE, identity_token="hoja.jwt")
+    )
+
+    assert apple.canjes[0].identity_token == "hoja.jwt"

@@ -361,3 +361,47 @@ def test_malformed_body_with_apple_disabled_pins_current_order(monkeypatch, cont
 
     assert respuesta.status_code == estado
     assert caso.llamadas == []
+
+
+@pytest.mark.parametrize(
+    ("token", "estado"),
+    [("t" * 4096, 200), ("t" * 4097, 422), ("", 422)],
+    ids=["tope", "+1", "vacio"],
+)
+def test_native_identity_token_is_optional_and_capped(token, estado):
+    """
+    Given: El identity_token de la hoja nativa (opcional, hasta 4096)
+    When: POST /apple/native
+    Then: En el tope pasa al caso de uso; por encima o vacío, 422
+    """
+    caso = _Caso(_sesion())
+
+    respuesta = _cliente(login=caso).post(
+        "/api/v1/auth/apple/native", json={**NATIVO, "identity_token": token}
+    )
+
+    assert respuesta.status_code == estado
+    if estado == 200:
+        assert caso.llamadas[0][0][0].identity_token == token
+
+
+def test_link_with_old_spent_mark_and_new_valid_mark_is_reauthenticated():
+    """
+    Given: La cabecera Cookie con la marca de la ruta de antes (ya gastada) y la nueva
+    When: POST /apple/link
+    Then: El caso de uso recibe reautenticado=True: la vieja no tapa la nueva (revisor L4)
+    """
+    vieja = reautenticacion.emite(str(USUARIO.id))
+    reautenticacion.gasta_si_vale(vieja, str(USUARIO.id))
+    nueva = reautenticacion.emite(str(USUARIO.id))
+    caso = _Caso(
+        LinkAppleAccountResponseDTO(message="ok", provider="apple", provider_email="a@b.c")
+    )
+
+    _cliente(link=caso).post(
+        "/api/v1/auth/apple/link",
+        json=TICKET,
+        headers={"Cookie": f"{reautenticacion.COOKIE}={vieja}; {reautenticacion.COOKIE}={nueva}"},
+    )
+
+    assert caso.llamadas[0][1] == {"reautenticado": True}

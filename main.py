@@ -65,6 +65,10 @@ from src.config.refresco_de_handicaps import (  # noqa: E402
     LanzadorEnSegundoPlano,
     VigilanteDeActualizaciones,
 )
+from src.config.reintento_de_revocaciones import (  # noqa: E402
+    ReintentoDeRevocaciones,
+    piezas_de_apple,
+)
 from src.config.sentry_config import init_sentry  # noqa: E402
 from src.config.settings import settings  # noqa: E402
 from src.config.terms_guard import (  # noqa: E402
@@ -231,6 +235,12 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
         tareas.append(asyncio.create_task(CierreDePartidasRapidas(async_session_maker).vigilar()))
         # Y la limpieza de dispositivos y refrescos viejos, también cada hora (BE #737)
         tareas.append(asyncio.create_task(LimpiezaDeSesiones(async_session_maker).vigilar()))
+        # Y el reintento de las revocaciones de Apple, cada minuto (ADR-060)
+        tareas.append(
+            asyncio.create_task(
+                ReintentoDeRevocaciones(async_session_maker, piezas_de_apple).vigilar()
+            )
+        )
     # Las inscripciones cierran solas a las 12:00 del día anterior al torneo; se mira
     # cada hora (15 nov 2026). En PRO y en el Kind; en los tests no
     if cierre_de_inscripciones_activado(os.environ):

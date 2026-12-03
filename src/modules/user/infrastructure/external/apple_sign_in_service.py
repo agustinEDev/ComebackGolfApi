@@ -37,6 +37,7 @@ from src.config.configuracion_de_apple import (
 )
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     AppleSignInError,
+    AppleTokenYaInvalidoError,
     ClienteDeApple,
     IAppleSignInService,
 )
@@ -54,11 +55,16 @@ APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke"
 APPLE_KEYS_URL = "https://appleid.apple.com/auth/keys"
 
 HTTP_OK = 200
+HTTP_BAD_REQUEST = 400
+# Lo que responde Apple al revocar un token que ya no vale: ya está revocado
+ERRORES_DE_TOKEN_YA_INVALIDO = frozenset({"invalid_grant", "invalid_token"})
 TIEMPO_DE_ESPERA = 10.0  # segundos, para Apple
 VIGENCIA_DEL_SECRETO = 3600  # el client secret: una hora como mucho
 RENUEVA_EL_SECRETO_ANTES = 300  # se rehace si le quedan menos de 5 minutos
 VIGENCIA_DE_LAS_CLAVES = 86400  # las claves públicas de Apple, 24 horas
 MARGEN_DEL_RELOJ = 60  # segundos de margen en exp e iat del id_token
+# El identity token de la hoja nativa, cuando hace falta: emitido hace 10 minutos como mucho
+EDAD_MAXIMA_DEL_IDENTITY_TOKEN = 600
 
 
 @dataclass(frozen=True)
@@ -175,6 +181,7 @@ class AppleSignInService(IAppleSignInService):
         cliente: ClienteDeApple,
         raw_nonce: str,
         from_app: bool = False,
+        identity_token: str | None = None,
     ) -> IdentidadExterna:
         if not code or not raw_nonce:
             raise AppleSignInError("Apple code and nonce are required")
@@ -198,7 +205,13 @@ class AppleSignInService(IAppleSignInService):
         refresh_token = cuerpo.get("refresh_token") if isinstance(cuerpo, dict) else None
         if not isinstance(id_token, str) or not isinstance(refresh_token, str) or not refresh_token:
             raise AppleSignInError("Apple did not return the tokens")
-        claims = await self.valida_el_id_token(id_token, audiencia=client_id, raw_nonce=raw_nonce)
+        claims = await self._claims_del_canje(
+            id_token,
+            cliente=cliente,
+            client_id=client_id,
+            raw_nonce=raw_nonce,
+            identity_token=identity_token,
+        )
         # Sin correo vale para entrar con el vínculo ya hecho; sin vínculo, quien resuelve
         # la cuenta lo rechaza (APPLE_EMAIL_MISSING). Sin correo, nada está verificado
         crudo = claims.get("email")
@@ -215,11 +228,64 @@ class AppleSignInService(IAppleSignInService):
             client_id=client_id,
         )
 
+    async def _claims_del_canje(
+        self,
+        id_token: str,
+        *,
+        cliente: ClienteDeApple,
+        client_id: str,
+        raw_nonce: str,
+        identity_token: str | None,
+    ) -> dict[str, Any]:
+        """
+        Las claims del id_token del canje, con el nonce comprobado.
+
+        Con la web el id_token del canje trae el nonce, siempre. Con la hoja nativa de iOS
+        puede no traerlo: entonces el nonce se comprueba en el `identity_token` que dio la
+        hoja, que tiene que pasar lo mismo (firma, emisor, audiencia el bundle id, exp,
+        iat no futuro), ser del mismo `sub` y de hace 10 minutos como mucho. Si el del
+        canje sí lo trae, se comprueba ese y el `identity_token` no hace falta.
+        """
+        if cliente == ClienteDeApple.WEB:
+            return await self.valida_el_id_token(id_token, audiencia=client_id, raw_nonce=raw_nonce)
+        claims = await self.valida_el_id_token(
+            id_token, audiencia=client_id, raw_nonce=raw_nonce, exige_nonce=False
+        )
+        if "nonce" in claims:
+            return claims
+        if not identity_token:
+            logger.warning("Apple identity rejected: no nonce and no identity token")
+            raise AppleSignInError("Invalid Apple id_token")
+        de_la_hoja = await self.valida_el_id_token(
+            identity_token, audiencia=client_id, raw_nonce=raw_nonce
+        )
+        # La audiencia (el bundle id), la firma, el emisor, exp e iat no futuro ya los
+        # comprobó valida_el_id_token en los dos. Además: del mismo usuario (un código
+        # ajeno con el identity token propio no vale) y reciente
+        if not hmac.compare_digest(
+            str(de_la_hoja["sub"]).encode("utf-8"), str(claims["sub"]).encode("utf-8")
+        ):
+            logger.warning("Apple identity rejected: identity token of another subject")
+            raise AppleSignInError("Invalid Apple id_token")
+        iat = de_la_hoja.get("iat")
+        if (
+            not isinstance(iat, int | float)
+            or isinstance(iat, bool)
+            or time.time() - iat > EDAD_MAXIMA_DEL_IDENTITY_TOKEN + MARGEN_DEL_RELOJ
+        ):
+            logger.warning("Apple identity rejected: identity token too old")
+            raise AppleSignInError("Invalid Apple id_token")
+        return claims
+
     async def valida_el_id_token(
-        self, id_token: str, *, audiencia: str, raw_nonce: str
+        self, id_token: str, *, audiencia: str, raw_nonce: str, exige_nonce: bool = True
     ) -> dict[str, Any]:
         """
         Las claims de un id_token de Apple, ya comprobado.
+
+        Args:
+            exige_nonce: Si False, un id_token sin nonce vale (el canje nativo, que lo
+                comprueba en el identity token); uno CON nonce se comprueba igual
 
         Raises:
             AppleSignInError: Firma, algoritmo, emisor, audiencia, caducidad o nonce malos
@@ -233,18 +299,25 @@ class AppleSignInService(IAppleSignInService):
                 audience=audiencia,
                 issuer=APPLE_ISSUER,
                 leeway=MARGEN_DEL_RELOJ,
-                options={"require": ["iss", "aud", "exp", "iat", "sub", "nonce"]},
+                options={"require": ["iss", "aud", "exp", "iat", "sub"]},
             )
         except (jwt.PyJWTError, jwt.PyJWKClientError) as error:
             # El tipo dice qué falló (firma, audiencia, caducidad...); nunca el token
             logger.warning("Apple identity rejected: %s", type(error).__name__)
             raise AppleSignInError("Invalid Apple id_token") from None
         nonce = claims.get("nonce")
+        if not exige_nonce and "nonce" not in claims:
+            return self._con_sub(claims)
         if not isinstance(nonce, str) or not hmac.compare_digest(
             nonce.encode("utf-8"), hash_del_nonce(raw_nonce).encode("utf-8")
         ):
             logger.warning("Apple identity rejected: nonce mismatch")
             raise AppleSignInError("Invalid Apple id_token")
+        return self._con_sub(claims)
+
+    @staticmethod
+    def _con_sub(claims: dict[str, Any]) -> dict[str, Any]:
+        """Las claims, si traen un `sub` de verdad."""
         sub = claims.get("sub")
         if not isinstance(sub, str) or not sub:
             raise AppleSignInError("Invalid Apple id_token")
@@ -283,6 +356,9 @@ class AppleSignInService(IAppleSignInService):
         except httpx.HTTPError as error:
             logger.warning("Apple %s network error: %s", que, type(error).__name__)
             raise AppleSignInError(f"Apple {que} failed") from None
+        if que == "revoke" and _token_ya_invalido(respuesta):
+            logger.info("Apple revoke: already revoked (client=%s)", cliente.value)
+            raise AppleTokenYaInvalidoError("Apple token already invalid")
         if respuesta.status_code != HTTP_OK:
             # Con el cliente y from_app: una vuelta sin dar de alta en Apple falla solo ahí
             logger.warning(
@@ -294,3 +370,15 @@ class AppleSignInService(IAppleSignInService):
             )
             raise AppleSignInError(f"Apple {que} failed")
         return respuesta
+
+
+def _token_ya_invalido(respuesta: httpx.Response) -> bool:
+    """Un 400 con `invalid_grant` o `invalid_token`: el token ya no vale. Otro 400
+    (`invalid_client`, por ejemplo) es un fallo nuestro y se reintenta."""
+    if respuesta.status_code != HTTP_BAD_REQUEST:
+        return False
+    try:
+        cuerpo = respuesta.json()
+    except ValueError:
+        return False
+    return isinstance(cuerpo, dict) and cuerpo.get("error") in ERRORES_DE_TOKEN_YA_INVALIDO

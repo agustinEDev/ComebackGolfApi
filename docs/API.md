@@ -122,6 +122,7 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/apple/callback`, `/auth/apple/app-callback` | 30/minute each | network |
 | `POST /auth/apple`, `/auth/apple/native` | 30/minute each | network |
 | `POST /auth/apple/link`, `/auth/apple/native/link` | 10/hour each | user |
+| `DELETE /auth/apple/unlink` | 10/hour | user |
 | `POST /auth/register` | 30/hour | network |
 | `POST /auth/verify-email` | 60/hour | network |
 | `POST /auth/forgot-password`, `/auth/resend-verification`, `/auth/resend-verification-link` | 30/hour + 3/hour per email | network + email |
@@ -219,8 +220,13 @@ API only (AES-GCM): the code never travels in clear through the front.
 
 **Bodies.** `POST /apple` and `/apple/link`: `{"ticket": str (≤ 2100), "nonce": str}`.
 `POST /apple/native` and `/apple/native/link`: `{"authorization_code": str (≤ 512),
-"nonce": str, "given_name"?: str (≤ 100), "family_name"?: str (≤ 100)}` (the names only
-matter when the account is created). `nonce` is the raw nonce kept when the sign-in
+"nonce": str, "identity_token"?: str (1-4096), "given_name"?: str (≤ 100),
+"family_name"?: str (≤ 100)}` (the names only matter when the account is created). Send
+the sheet's `identityToken` as `identity_token`: if the `id_token` from the code exchange
+has no nonce, the nonce is checked in it instead (Apple's keys, RS256, issuer, audience
+the bundle id on both tokens, expiry, nonce, issued at most 10 minutes ago and not in the
+future) and its `sub` must be the exchange's. Without it, such an
+exchange answers `APPLE_AUTH_FAILED`. `nonce` is the raw nonce kept when the sign-in
 started (16-128 characters `A-Z a-z 0-9 - . _ ~`); Apple signs its SHA-256 in hex.
 Malformed bodies answer 422.
 
@@ -246,12 +252,22 @@ Errors with an `error_code` and a fixed English `detail`:
 | 400 | `APPLE_NOT_LINKED` | unlink | No Apple linked |
 | 409 | `APPLE_ONLY_SIGN_IN_METHOD` | unlink | No password and no other provider |
 
-Unlinking queues the revocation of the stored Apple token in the same transaction and, as
-the very last step (after the notices), revokes it right away in its own database session;
-if Apple fails, it stays queued (there is no automatic retry yet). Deleting the account does
-the same. A sign-in
-or link rejected after Apple exchanged the code (any error above except the ticket ones)
-also queues and revokes that fresh token. None of this ever changes the response.
+Unlinking queues the revocation of every stored Apple token (the latest of each client: the
+web Services ID and the iOS bundle id) in the same transaction and, as the very last step
+(after the notices), revokes them right away in their own database session. Deleting the
+account, a password reset and the claim of an unverified account do the same. If Apple
+fails, they stay queued and a background job retries them every minute with growing waits
+(1 min, 5 min, 30 min, 2 h, then every 12 h; it gives up after 20 attempts, about a week,
+leaving the row and an error in Sentry). Apple answering that the token is already invalid
+counts as revoked. A sign-in or link rejected after Apple exchanged the code also queues and
+revokes that fresh token, unless that Apple ID is already linked to an account (revoking it
+could cut the authorization that link uses). None of this ever changes the response.
+
+**Reauthentication mark for the front.** `POST /auth/reauthenticate` leaves a mark valid for
+5 minutes and one action: confirm the password right before linking or unlinking (the Apple
+sheet can take a while; on `REAUTHENTICATION_REQUIRED`, ask for the password again and
+retry). During the path change a browser may send two `reauth_token` cookies; any valid one
+counts.
 
 ### Users
 

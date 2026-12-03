@@ -177,9 +177,24 @@ async def test_fresh_token_with_apple_disabled_does_nothing():
 
 async def test_fresh_token_when_queueing_fails_is_revoked_directly():
     """
-    Given: La base de datos de la cola rota (no se puede encolar)
+    Given: El Apple no está vinculado, pero el insert en la cola falla
     When: Se revoca un token fresco
     Then: Se intenta igual directamente en Apple, sin lanzar
+    """
+    from unittest.mock import AsyncMock
+
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    uow.apple_revocations.save = AsyncMock(side_effect=RuntimeError("insert failed"))
+
+    assert await IntentaLasRevocaciones(uow, apple, cifrado()).revoca_el_token_fresco(_identidad())
+    assert apple.revocados == [("rt-fresco", SERVICES_ID)]
+
+
+async def test_fresh_token_when_the_db_is_down_is_not_revoked():
+    """
+    Given: La base de datos rota: no se puede saber si ese Apple está vinculado
+    When: Se revoca un token fresco
+    Then: No se revoca (podría ser el de un vínculo), sin lanzar
     """
     from unittest.mock import AsyncMock, MagicMock
 
@@ -187,8 +202,33 @@ async def test_fresh_token_when_queueing_fails_is_revoked_directly():
     rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
     apple = AppleFalso()
 
-    assert await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(_identidad())
-    assert apple.revocados == [("rt-fresco", SERVICES_ID)]
+    assert not await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(
+        _identidad()
+    )
+    assert apple.revocados == []
+
+
+@pytest.mark.parametrize("dueno", ["esta", "otra"])
+async def test_fresh_token_of_a_linked_apple_is_never_revoked(dueno):
+    """
+    Given: Ese Apple (`sub`) ya vinculado a una cuenta (esta u otra)
+    When: Se revoca su token fresco (un acceso o un vínculo rechazados)
+    Then: Ni cola ni Apple: revocarlo podría cortar la autorización de ese vínculo
+    """
+    from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+    from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    async with uow:
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(UserId.generate(), OAuthProvider.APPLE, "s", f"{dueno}@x.com")
+        )
+
+    assert not await IntentaLasRevocaciones(uow, apple, cifrado()).revoca_el_token_fresco(
+        _identidad()
+    )
+    assert apple.revocados == [] and await _cola(uow) == []
 
 
 async def test_fresh_token_when_queueing_and_apple_both_fail_never_raises(caplog):
@@ -209,3 +249,24 @@ async def test_fresh_token_when_queueing_and_apple_both_fail_never_raises(caplog
 
     assert hecho is False
     assert "rt-fresco" not in caplog.text
+
+
+async def test_intenta_token_already_invalid_counts_as_revoked():
+    """
+    Given: Apple dice que el token ya no vale (invalid_grant)
+    When: Se intenta la revocación al momento
+    Then: Cuenta como revocada: sale de la cola, sin fallo apuntado
+    """
+    from src.modules.user.application.ports.apple_sign_in_service_interface import (
+        AppleTokenYaInvalidoError,
+    )
+
+    class _YaRevocado(AppleFalso):
+        async def revoca(self, refresh_token, client_id):
+            raise AppleTokenYaInvalidoError("invalid_grant")
+
+    uow = InMemoryUnitOfWork()
+    revocacion = await _encolada(uow)
+
+    assert await IntentaLasRevocaciones(uow, _YaRevocado(), cifrado()).intenta([revocacion]) == 1
+    assert await _cola(uow) == []

@@ -93,7 +93,7 @@ class UnlinkAppleAccountUseCase:
                     "Apple is your only sign-in method. Set a password first."
                 )
             # Encolada con el vínculo: si la transacción se confirma, no se pierde
-            encolada = await encola_la_revocacion(self._uow, apple)
+            encoladas = await encola_la_revocacion(self._uow, apple)
             await self._uow.oauth_accounts.delete(apple)
             await self._uow.users.save(user)
 
@@ -108,7 +108,7 @@ class UnlinkAppleAccountUseCase:
         )
         await avisa_de_apple(self._email_service, user, linked=False)
         # Lo último: revocar al momento, en su propia sesión y sin cambiar la respuesta
-        await self._revocaciones.intenta([encolada])
+        await self._revocaciones.intenta(encoladas)
 
         return UnlinkAppleAccountResponseDTO(
             message="Apple account unlinked successfully",

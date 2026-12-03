@@ -1,0 +1,133 @@
+"""
+El reintento de las revocaciones de Apple contra la base de datos de verdad (ADR-060,
+PR 7a): `find_vencidas` con `next_attempt_at`, el tope de intentos y `SKIP LOCKED`, y una
+vuelta que revoca, apunta el fallo con su espera y deja las agotadas. Apple, falso.
+"""
+
+import contextlib
+from datetime import datetime, timedelta
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+from main import app as fastapi_app
+from src.config.dependencies import get_db_session
+from src.modules.user.application.ports.cifrado_de_secretos_port import (
+    CONTEXTO_REFRESH_TOKEN_DE_APPLE,
+)
+from src.modules.user.application.services.reintenta_las_revocaciones import (
+    ReintentaLasRevocaciones,
+)
+from src.modules.user.domain.entities.revocacion_pendiente import (
+    MAXIMO_DE_INTENTOS,
+    RevocacionPendiente,
+)
+from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
+    SQLAlchemyUnitOfWork,
+)
+from tests.unit.modules.user.apple_de_prueba import SERVICES_ID, AppleFalso, cifrado
+
+pytestmark = pytest.mark.asyncio
+
+AHORA = datetime(2026, 12, 3, 12)
+
+
+@contextlib.asynccontextmanager
+async def _sesion():
+    override = fastapi_app.dependency_overrides[get_db_session]
+    async with contextlib.aclosing(override()) as sesiones:
+        async for sesion in sesiones:
+            yield sesion
+            return
+
+
+async def _encola(token: str, *, fallos: int = 0, ultimo: datetime | None = None):
+    revocacion = RevocacionPendiente.encola(
+        cifrado().cifra(token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE), SERVICES_ID
+    )
+    for _ in range(fallos):
+        revocacion.anota_un_fallo(ultimo or AHORA - timedelta(days=1))
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            await uow.apple_revocations.save(revocacion)
+    return revocacion
+
+
+async def _cola() -> list[RevocacionPendiente]:
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            return await uow.apple_revocations.find_pendientes(100)
+
+
+async def test_a_round_revokes_due_rows_backs_off_failures_and_skips_the_rest(
+    client: AsyncClient,
+):
+    """
+    Given: Una nueva, una aún en su espera, una agotada y Apple que revoca
+    When: Una vuelta del reintento
+    Then: Solo la nueva se revoca y sale; las otras dos siguen como estaban
+    """
+    await _encola("nueva")
+    esperando = await _encola("esperando", fallos=1, ultimo=AHORA - timedelta(seconds=10))
+    agotada = await _encola("agotada", fallos=MAXIMO_DE_INTENTOS)
+    apple = AppleFalso()
+
+    async with _sesion() as sesion:
+        await ReintentaLasRevocaciones(
+            SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: AHORA
+        ).vuelta()
+
+    assert apple.revocados == [("nueva", SERVICES_ID)]
+    assert {r.id for r in await _cola()} == {esperando.id, agotada.id}
+
+
+async def test_a_failing_round_stores_the_attempt_and_next_time(client: AsyncClient):
+    """
+    Given: Una revocación nueva y Apple que falla
+    When: Una vuelta
+    Then: En la BD: un intento, la hora del fallo y el siguiente a un minuto
+    """
+    await _encola("falla")
+
+    async with _sesion() as sesion:
+        await ReintentaLasRevocaciones(
+            SQLAlchemyUnitOfWork(sesion),
+            AppleFalso(falla_la_revocacion=True),
+            cifrado(),
+            reloj=lambda: AHORA,
+        ).vuelta()
+
+    (fila,) = await _cola()
+    assert (fila.attempts, fila.last_error_at) == (1, AHORA)
+    assert fila.next_attempt_at == AHORA + timedelta(minutes=1)
+
+
+async def test_find_vencidas_skips_rows_locked_by_another_round(client: AsyncClient):
+    """
+    Given: Una vuelta que tiene bloqueada la única revocación que toca
+    When: Otra vuelta busca las que tocan, a la vez
+    Then: No la ve (SKIP LOCKED): nunca se revoca dos veces a la vez
+    """
+    await _encola("una")
+    override = fastapi_app.dependency_overrides[get_db_session]
+    async with contextlib.aclosing(override()) as sesiones:
+        async for primera in sesiones:
+            motor = create_async_engine(primera.bind.url)
+            try:
+                uow1 = SQLAlchemyUnitOfWork(primera)
+                async with uow1:
+                    tomadas = await uow1.apple_revocations.find_vencidas(AHORA, 10)
+                    async with AsyncSession(motor) as segunda:
+                        otra = await SQLAlchemyUnitOfWork(segunda).apple_revocations.find_vencidas(
+                            AHORA, 10
+                        )
+                        await segunda.rollback()
+            finally:
+                await motor.dispose()
+            break
+
+    assert len(tomadas) == 1
+    assert otra == []

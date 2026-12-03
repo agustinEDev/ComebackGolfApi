@@ -23,6 +23,7 @@ from src.config.dependencies import (
 from src.config.rate_limit import (
     APPLE_LINK_LIMIT,
     APPLE_LOGIN_LIMIT,
+    APPLE_UNLINK_LIMIT,
     get_client_identifier,
     limiter,
 )
@@ -281,11 +282,12 @@ async def _vincula(
     use_case: LinkAppleAccountUseCase,
 ) -> LinkAppleAccountResponseDTO | JSONResponse:
     """Lo común de vincular con ticket o desde la hoja nativa."""
-    marca = request.cookies.get(reautenticacion.COOKIE)
+    # Todas las que traiga: durante el cambio de ruta pueden llegar dos (ADR-060)
+    marcas = reautenticacion.marcas_de(request)
     _con_la_peticion(datos, request)
     try:
         # Gastada al empezar, de una vez, como con Google
-        reautenticado = reautenticacion.gasta_si_vale(marca, user_id)
+        reautenticado = reautenticacion.gasta_la_que_valga(marcas, user_id)
         vinculado = await use_case.execute(datos, user_id, reautenticado=reautenticado)
     except ReauthenticationRequiredError:
         return respuesta_con_codigo(
@@ -346,8 +348,9 @@ async def link_apple_account_native(
     summary="Desvincular Apple",
     description=(
         "Desvincula Apple (con contraseña, con la marca de /auth/reauthenticate), si queda "
-        "otra forma de entrar, y revoca su token en Apple. Si Apple falla, la revocación "
-        "queda en la cola (aún sin reintento automático)."
+        "otra forma de entrar, y revoca sus tokens en Apple. Si Apple falla, quedan en la "
+        "cola y se reintentan, cada vez más espaciado (unos 20 intentos, algo más de una "
+        "semana)."
     ),
     tags=["Authentication"],
     responses={
@@ -360,8 +363,10 @@ async def link_apple_account_native(
         },
         404: {"description": "Apple no está configurado"},
         409: {"description": "`error_code` APPLE_ONLY_SIGN_IN_METHOD: no hay otra forma de entrar"},
+        429: {"description": "Demasiados intentos de este usuario (10 por hora)"},
     },
 )
+@limiter.limit(APPLE_UNLINK_LIMIT)  # por usuario
 async def unlink_apple_account(
     request: Request,
     response: Response,
@@ -370,9 +375,10 @@ async def unlink_apple_account(
 ):
     """Desvincula Apple de la cuenta con sesión."""
     user_id = str(current_user.id)
-    marca = request.cookies.get(reautenticacion.COOKIE)
+    # Todas las que traiga: durante el cambio de ruta pueden llegar dos (ADR-060)
+    marcas = reautenticacion.marcas_de(request)
     try:
-        reautenticado = reautenticacion.gasta_si_vale(marca, user_id)
+        reautenticado = reautenticacion.gasta_la_que_valga(marcas, user_id)
         desvinculado = await use_case.execute(
             UnlinkAppleAccountRequestDTO(
                 user_id=user_id,

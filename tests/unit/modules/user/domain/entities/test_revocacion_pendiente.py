@@ -1,10 +1,13 @@
 """La cola de revocaciones de Apple (ADR-060): un token cifrado con sus intentos."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
-from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
+from src.modules.user.domain.entities.revocacion_pendiente import (
+    MAXIMO_DE_INTENTOS,
+    RevocacionPendiente,
+)
 
 
 def test_encola_with_token_and_client_starts_without_attempts():
@@ -58,3 +61,78 @@ def test_repr_with_token_does_not_show_it():
     revocacion = RevocacionPendiente.encola("k.secreto", "com.x.y")
 
     assert "secreto" not in repr(revocacion)
+
+
+# Reintentos (ADR-060, PR 7a). Tabla de casos:
+#   intento fallido n | espera hasta el siguiente
+#   1                 | 1 minuto
+#   2                 | 5 minutos
+#   3                 | 30 minutos
+#   4                 | 2 horas
+#   5 y siguientes    | 12 horas
+#   20                | agotada: no se vuelve a intentar (queda la fila, error a Sentry)
+
+
+@pytest.mark.parametrize(
+    ("fallos", "espera"),
+    [
+        (1, timedelta(minutes=1)),
+        (2, timedelta(minutes=5)),
+        (3, timedelta(minutes=30)),
+        (4, timedelta(hours=2)),
+        (5, timedelta(hours=12)),
+        (19, timedelta(hours=12)),
+    ],
+)
+def test_anota_un_fallo_sets_the_next_attempt_by_backoff(fallos, espera):
+    """
+    Given: Una revocación que falla n veces
+    When: Se apunta el último fallo
+    Then: El siguiente intento, a su espera desde ese fallo
+    """
+    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d")
+    cuando = datetime(2026, 12, 3, 10)
+    for _ in range(fallos):
+        revocacion.anota_un_fallo(cuando)
+
+    assert revocacion.next_attempt_at == cuando + espera
+    assert revocacion.agotada is False
+
+
+def test_a_new_revocation_is_due_at_once():
+    """
+    Given: Una revocación recién encolada
+    When: Se mira si toca
+    Then: Toca ya, y no está agotada
+    """
+    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d")
+
+    assert revocacion.next_attempt_at is None
+    assert revocacion.toca(datetime(2026, 12, 3)) is True
+
+
+def test_toca_only_after_its_wait():
+    """
+    Given: Un fallo a las 10:00 (espera de un minuto)
+    When: Se mira a las 10:00:59 y a las 10:01
+    Then: Aún no, y ya sí
+    """
+    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d")
+    revocacion.anota_un_fallo(datetime(2026, 12, 3, 10))
+
+    assert revocacion.toca(datetime(2026, 12, 3, 10, 0, 59)) is False
+    assert revocacion.toca(datetime(2026, 12, 3, 10, 1)) is True
+
+
+def test_after_the_last_attempt_it_is_exhausted_and_never_due():
+    """
+    Given: Una revocación con MAXIMO_DE_INTENTOS fallos
+    When: Se mira
+    Then: Agotada, y no toca nunca
+    """
+    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d")
+    for _ in range(MAXIMO_DE_INTENTOS):
+        revocacion.anota_un_fallo(datetime(2026, 12, 3))
+
+    assert revocacion.agotada is True
+    assert revocacion.toca(datetime(2027, 1, 1)) is False
