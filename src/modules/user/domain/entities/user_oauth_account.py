@@ -125,6 +125,10 @@ class UserOAuthAccount:
         self._refresh_token_cifrado = refresh_token_cifrado
         self._client_id = client_id
 
+    def tiene_token_de(self, client_id: str) -> bool:
+        """Si guarda ya un token de ese cliente."""
+        return any(cliente == client_id for _, cliente in self.tokens_guardados())
+
     def tokens_guardados(self) -> list[tuple[str, str]]:
         """Todos los tokens guardados (cifrados) con su client id, el último primero."""
         guardados = []

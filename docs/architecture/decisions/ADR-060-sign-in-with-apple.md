@@ -53,16 +53,18 @@ public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
 - No body, code, ticket, state, token, email, name or `sub` goes to the log or to errors.
 
 **What is stored.** `user_oauth_accounts` gains `refresh_token_cifrado`, `client_id`,
-`is_private_email` and, for the other Apple client, `otro_refresh_token_cifrado` and
-`otro_client_id`: the latest token of EACH client (web and iOS) is kept, encrypted, and
-nothing is revoked while linked (revoking one could cut the other). A deactivated account's
-login stores nothing. Every link removed (unlink, account claim, password reset, deletion)
-enqueues all its tokens in `apple_revocations_pending` **in the same transaction**; as their
-last step, in their own DB session, they revoke them at once (`POST /auth/revoke`) and
-dequeue them. A job retries the rest every minute (lock `3012_2026`, `FOR UPDATE SKIP
-LOCKED`): waits of 1 min, 5 min, 30 min, 2 h, then 12 h; after 20 attempts it gives up with
-an error in Sentry. Apple's `invalid_grant`/`invalid_token` count as revoked. A sign-in or
-link rejected after the exchange revokes its fresh token unless that `sub` is linked.
+`is_private_email`, `otro_refresh_token_cifrado` and `otro_client_id`: the latest token of
+EACH client (web and iOS), encrypted; nothing is revoked while linked. A deactivated
+account's login stores a token only for a client that has none. Removing a link (unlink,
+claim, reset, deletion) enqueues all its tokens **in the same transaction**, due 2 minutes
+later; as their last step, in their own session, they revoke them at once and dequeue.
+A job (own switch: Apple on, not tests) claims due rows every minute (advisory lock
+`3012_2026` only for the claim, `SKIP LOCKED`, a 5-minute lease, committed), calls Apple
+with nothing locked and records each outcome in a short transaction (`attempts + 1` in
+SQL). Waits 1 min, 5 min, 30 min, 2 h, then 12 h; after 20 it gives up (Sentry error),
+purges those 30 days later and sends a daily count as a warning. `invalid_grant` /
+`invalid_token` count as revoked. A rejected sign-in or link revokes its fresh token unless
+that `sub` is linked to any account (it would cut that account's grant; trade-off).
 
 **Encryption.** AES-256-GCM (`cryptography`) with `APPLE_TOKEN_KEY` (base64 of 32 bytes).
 Output `<key id>.<base64url(nonce‖ciphertext‖tag)>`; the key id is 8 hex of the key's
@@ -72,14 +74,12 @@ opened as a ticket, nor a ticket as a token. The **return ticket** is
 `{code, from_app, iat, name?}`, valid 5 minutes (60 s skew). Caps: code 512, names 100,
 sealed content 1536 bytes (ticket 2095), ciphertext 4096; strict base64url, no duplicate keys.
 
-**Configuration.** `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (PEM; literal `\n`
-normalised), `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` (one per API host)
-and `APPLE_TOKEN_KEY`: Apple is on only with all seven. Outside development a partial or
-malformed set does not start (`configuracion_de_apple.py`; the message names the variable,
-never its value); in development it leaves Apple off (`settings.apple_habilitado`).
+**Configuration.** `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (PEM),
+`APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` (one per API host) and
+`APPLE_TOKEN_KEY`: Apple is on only with all seven; outside development a partial or
+malformed set does not start, naming the variable, never its value.
 
-**Shared with Google.** Every `OAuthProvider` has its audit events and link-notice email
-(tests enforce both); the claim audit says `links_removed`.
+**Shared with Google.** Every `OAuthProvider` has its audit events and link-notice email.
 
 ## Security
 

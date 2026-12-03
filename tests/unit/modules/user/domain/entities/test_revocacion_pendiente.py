@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from src.modules.user.domain.entities.revocacion_pendiente import (
+    ESPERA_DEL_INTENTO_INMEDIATO,
     MAXIMO_DE_INTENTOS,
     RevocacionPendiente,
 )
@@ -99,16 +100,33 @@ def test_anota_un_fallo_sets_the_next_attempt_by_backoff(fallos, espera):
     assert revocacion.agotada is False
 
 
-def test_a_new_revocation_is_due_at_once():
+def test_a_new_revocation_waits_two_minutes_for_the_immediate_attempt():
     """
-    Given: Una revocación recién encolada
-    When: Se mira si toca
-    Then: Toca ya, y no está agotada
+    Given: Una revocación recién encolada a las 10:00
+    When: Se mira si toca para el reintento
+    Then: No hasta las 10:02: mientras, solo la intenta quien la encoló (al momento)
     """
-    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d")
+    creada = datetime(2026, 12, 3, 10)
+    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d", ahora=creada)
 
-    assert revocacion.next_attempt_at is None
-    assert revocacion.toca(datetime(2026, 12, 3)) is True
+    assert revocacion.next_attempt_at == creada + ESPERA_DEL_INTENTO_INMEDIATO
+    assert timedelta(minutes=2) == ESPERA_DEL_INTENTO_INMEDIATO
+    assert revocacion.toca(datetime(2026, 12, 3, 10, 1, 59)) is False
+    assert revocacion.toca(datetime(2026, 12, 3, 10, 2)) is True
+
+
+def test_reclamada_waits_until_its_lease_ends():
+    """
+    Given: Una revocación que el reintento reclama hasta las 10:05
+    When: Se mira si toca a las 10:04 y a las 10:05
+    Then: Aún no (otra vuelta no la toma), y ya sí si nadie la resolvió
+    """
+    revocacion = RevocacionPendiente.encola("k.cifrado", "c.d", ahora=datetime(2026, 12, 3, 9))
+
+    revocacion.reclamada_hasta(datetime(2026, 12, 3, 10, 5))
+
+    assert revocacion.toca(datetime(2026, 12, 3, 10, 4)) is False
+    assert revocacion.toca(datetime(2026, 12, 3, 10, 5)) is True
 
 
 def test_toca_only_after_its_wait():

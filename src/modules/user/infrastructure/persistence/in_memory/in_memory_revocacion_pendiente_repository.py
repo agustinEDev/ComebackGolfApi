@@ -25,6 +25,34 @@ class InMemoryRevocacionPendienteRepository(RevocacionPendienteRepositoryInterfa
         vencidas = [r for r in self._filas.values() if r.toca(ahora)]
         return sorted(vencidas, key=lambda r: r.created_at)[: max(limite, 0)]
 
+    async def reclama(
+        self, ahora: datetime, limite: int, hasta: datetime
+    ) -> list[RevocacionPendiente]:
+        reclamadas = await self.find_vencidas(ahora, limite)
+        for revocacion in reclamadas:
+            revocacion.reclamada_hasta(hasta)
+        return reclamadas
+
+    async def registra_un_fallo(self, id: uuid.UUID, cuando: datetime) -> int | None:
+        revocacion = self._filas.get(id)
+        if revocacion is None:
+            return None
+        revocacion.anota_un_fallo(cuando)
+        return revocacion.attempts
+
+    async def cuenta_agotadas(self) -> int:
+        return sum(1 for r in self._filas.values() if r.agotada)
+
+    async def purga_agotadas(self, antes_de: datetime) -> int:
+        viejas = [
+            r.id
+            for r in self._filas.values()
+            if r.agotada and r.last_error_at is not None and r.last_error_at < antes_de
+        ]
+        for id_ in viejas:
+            del self._filas[id_]
+        return len(viejas)
+
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
         return sorted(self._filas.values(), key=lambda r: r.created_at)[: max(limite, 0)]
 

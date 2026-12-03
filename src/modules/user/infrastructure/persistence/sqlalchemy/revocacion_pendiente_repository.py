@@ -3,12 +3,13 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.user.domain.entities.revocacion_pendiente import (
     MAXIMO_DE_INTENTOS,
     RevocacionPendiente,
+    espera_tras,
 )
 from src.modules.user.domain.repositories.revocacion_pendiente_repository_interface import (
     RevocacionPendienteRepositoryInterface,
@@ -44,6 +45,50 @@ class SQLAlchemyRevocacionPendienteRepository(RevocacionPendienteRepositoryInter
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def reclama(
+        self, ahora: datetime, limite: int, hasta: datetime
+    ) -> list[RevocacionPendiente]:
+        reclamadas = await self.find_vencidas(ahora, limite)
+        for revocacion in reclamadas:
+            revocacion.reclamada_hasta(hasta)
+        await self._session.flush()
+        return reclamadas
+
+    async def registra_un_fallo(self, id: uuid.UUID, cuando: datetime) -> int | None:
+        tabla = apple_revocations_pending_table
+        # Sumado en la base de datos: dos fallos a la vez cuentan los dos
+        intentos = (
+            await self._session.execute(
+                update(tabla)
+                .where(tabla.c.id == id)
+                .values(attempts=tabla.c.attempts + 1, last_error_at=cuando)
+                .returning(tabla.c.attempts)
+            )
+        ).scalar_one_or_none()
+        if intentos is None:
+            return None
+        await self._session.execute(
+            update(tabla)
+            .where(tabla.c.id == id)
+            .values(next_attempt_at=cuando + espera_tras(intentos))
+        )
+        return int(intentos)
+
+    async def cuenta_agotadas(self) -> int:
+        tabla = apple_revocations_pending_table
+        stmt = select(func.count()).select_from(tabla).where(tabla.c.attempts >= MAXIMO_DE_INTENTOS)
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def purga_agotadas(self, antes_de: datetime) -> int:
+        tabla = apple_revocations_pending_table
+        resultado = await self._session.execute(
+            delete(tabla)
+            .where(tabla.c.attempts >= MAXIMO_DE_INTENTOS)
+            .where(tabla.c.last_error_at < antes_de)
+            .returning(tabla.c.id)
+        )
+        return len(resultado.all())
 
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
         stmt = (

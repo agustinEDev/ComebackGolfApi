@@ -352,20 +352,42 @@ async def test_login_with_another_apple_revokes_the_fresh_token():
     assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
 
 
-async def test_login_deactivated_revokes_the_fresh_token():
+@pytest.mark.parametrize(
+    ("guardado", "queda"),
+    [
+        (None, "nuevo"),  # sin token de ese cliente: se guarda, para revocarlo al borrar
+        ("viejo", "viejo"),  # ya tiene uno de ese cliente: no se toca
+    ],
+    ids=["cliente sin token", "cliente con token"],
+)
+async def test_login_deactivated_stores_only_a_missing_client_token_and_revokes_nothing(
+    guardado, queda
+):
     """
-    Given: La cuenta vinculada a ese Apple, desactivada
-    When: Se entra
-    Then: AccountDeactivatedException; el token nuevo NI se guarda en el vínculo NI se
-          revoca (ese Apple está vinculado: revocarlo cortaría su autorización; L1 y L2)
+    Given: La cuenta vinculada a ese Apple, desactivada, con o sin token de la web
+    When: Entra desde la web
+    Then: AccountDeactivatedException; nada se revoca (ese Apple está vinculado, L1); el
+          token nuevo se guarda solo si no había ninguno de ese cliente (L2)
     """
     uow, apple = InMemoryUnitOfWork(), AppleFalso()
     user = cuenta()
     user.deactivate()
+    cifrado_ = cifrado()
     async with uow:
         await uow.users.save(user)
         await uow.oauth_accounts.save(
-            UserOAuthAccount.create(user.id, OAuthProvider.APPLE, "apple-sub-1", "ana@example.com")
+            UserOAuthAccount.create(
+                user.id,
+                OAuthProvider.APPLE,
+                "apple-sub-1",
+                "ana@example.com",
+                refresh_token_cifrado=(
+                    cifrado_.cifra(guardado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE)
+                    if guardado
+                    else None
+                ),
+                client_id=SERVICES_ID if guardado else None,
+            )
         )
 
     error, cola = await _rechazo(uow, apple)
@@ -376,7 +398,10 @@ async def test_login_deactivated_revokes_the_fresh_token():
         vinculo = await uow.oauth_accounts.find_by_user_id_and_provider(
             user.id, OAuthProvider.APPLE
         )
-    assert vinculo.refresh_token_cifrado is None
+    texto = cifrado_.descifra(
+        vinculo.refresh_token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
+    )
+    assert texto == ("apple-refresh-1" if queda == "nuevo" else "viejo")
 
 
 async def test_login_rejected_when_apple_cannot_revoke_keeps_it_queued_and_same_error():

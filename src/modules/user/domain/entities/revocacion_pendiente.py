@@ -22,6 +22,9 @@ ESPERAS_TRAS_FALLAR = (
     timedelta(hours=2),
 )
 ESPERA_DESPUES = timedelta(hours=12)
+# Una recién encolada la intenta al momento quien la encoló; el reintento no la toca hasta
+# pasado este rato, para no revocarla dos veces a la vez
+ESPERA_DEL_INTENTO_INMEDIATO = timedelta(minutes=2)
 # Unos 20 intentos: algo más de una semana. Después se deja la fila, sin reintentar
 MAXIMO_DE_INTENTOS = 20
 
@@ -66,16 +69,26 @@ class RevocacionPendiente:
         self._next_attempt_at = next_attempt_at
 
     @classmethod
-    def encola(cls, token_cifrado: str, client_id: str) -> "RevocacionPendiente":
+    def encola(
+        cls, token_cifrado: str, client_id: str, *, ahora: datetime | None = None
+    ) -> "RevocacionPendiente":
         """
-        Una revocación nueva, sin intentos.
+        Una revocación nueva, sin intentos. El reintento no la toma hasta pasado
+        ESPERA_DEL_INTENTO_INMEDIATO: hasta entonces es de quien la encoló.
 
         Raises:
             ValueError: Si falta el token o el client id
         """
         if not token_cifrado or not client_id:
             raise ValueError("Encrypted token and client id are both required")
-        return cls(id=uuid.uuid4(), token_cifrado=token_cifrado, client_id=client_id)
+        creada = ahora or ahora_utc_sin_zona()
+        return cls(
+            id=uuid.uuid4(),
+            token_cifrado=token_cifrado,
+            client_id=client_id,
+            created_at=creada,
+            next_attempt_at=creada + ESPERA_DEL_INTENTO_INMEDIATO,
+        )
 
     @property
     def id(self) -> uuid.UUID:
@@ -115,6 +128,10 @@ class RevocacionPendiente:
         if self.agotada:
             return False
         return self._next_attempt_at is None or self._next_attempt_at <= ahora
+
+    def reclamada_hasta(self, hasta: datetime) -> None:
+        """La toma una vuelta del reintento hasta `hasta`: mientras, ninguna otra."""
+        self._next_attempt_at = hasta
 
     def anota_un_fallo(self, cuando: datetime | None = None) -> None:
         """Otro intento fallido: suma uno, apunta cuándo y cuándo toca el siguiente."""

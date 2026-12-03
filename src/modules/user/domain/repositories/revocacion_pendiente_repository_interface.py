@@ -33,6 +33,33 @@ class RevocacionPendienteRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def reclama(
+        self, ahora: datetime, limite: int, hasta: datetime
+    ) -> list[RevocacionPendiente]:
+        """
+        Las que toca ya (como `find_vencidas`), marcadas como reclamadas hasta `hasta`: al
+        confirmar la transacción, ninguna otra vuelta las toma mientras tanto.
+        """
+
+    @abstractmethod
+    async def registra_un_fallo(self, id: uuid.UUID, cuando: datetime) -> int | None:
+        """
+        Un intento fallido más, sumado en la base de datos (no sobre lo leído), con su
+        hora y la hora del siguiente.
+
+        Returns:
+            Los intentos que lleva ahora; None si la fila ya no está
+        """
+
+    @abstractmethod
+    async def cuenta_agotadas(self) -> int:
+        """Cuántas se dejaron de intentar (MAXIMO_DE_INTENTOS)."""
+
+    @abstractmethod
+    async def purga_agotadas(self, antes_de: datetime) -> int:
+        """Borra las agotadas cuyo último intento fue antes de `antes_de`; cuántas."""
+
+    @abstractmethod
     async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
         """Las más antiguas primero, como mucho `limite`."""
 

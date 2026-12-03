@@ -68,6 +68,7 @@ from src.config.refresco_de_handicaps import (  # noqa: E402
 from src.config.reintento_de_revocaciones import (  # noqa: E402
     ReintentoDeRevocaciones,
     piezas_de_apple,
+    reintento_activado,
 )
 from src.config.sentry_config import init_sentry  # noqa: E402
 from src.config.settings import settings  # noqa: E402
@@ -235,7 +236,9 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
         tareas.append(asyncio.create_task(CierreDePartidasRapidas(async_session_maker).vigilar()))
         # Y la limpieza de dispositivos y refrescos viejos, también cada hora (BE #737)
         tareas.append(asyncio.create_task(LimpiezaDeSesiones(async_session_maker).vigilar()))
-        # Y el reintento de las revocaciones de Apple, cada minuto (ADR-060)
+    # El reintento de las revocaciones de Apple, cada minuto (ADR-060): con su propia
+    # condición, fuera de los tests y con Apple configurado
+    if reintento_activado(os.environ, settings.apple_habilitado):
         tareas.append(
             asyncio.create_task(
                 ReintentoDeRevocaciones(async_session_maker, piezas_de_apple).vigilar()

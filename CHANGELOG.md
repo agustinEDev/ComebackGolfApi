@@ -43,7 +43,10 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 - **El reintento de las revocaciones de Apple**: una tarea de la API (como la limpieza de
   sesiones, con su candado) repasa la cola cada minuto con esperas crecientes (1 min, 5 min,
   30 min, 2 h y luego cada 12 h) y deja de intentarlo a los 20 intentos, con un error en
-  Sentry. Si Apple dice que el token ya no vale, cuenta como revocado.
+  Sentry; las borra 30 días después y avisa a Sentry una vez al día de cuántas hay. No llama
+  a Apple dentro de una transacción: reclama las filas, confirma y apunta cada resultado
+  aparte. Arranca solo con Apple configurado. Si Apple dice que el token ya no vale, cuenta
+  como revocado.
 - **Un token de Apple por cliente**: entrar desde la web y desde la app de iOS ya no pisa el
   token del otro; al desvincular, borrar la cuenta, restablecer la contraseña o tomar una
   cuenta sin verificar se revocan todos. Restablecer y la toma también los intentan revocar

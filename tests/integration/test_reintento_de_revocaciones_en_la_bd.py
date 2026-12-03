@@ -42,9 +42,17 @@ async def _sesion():
             return
 
 
-async def _encola(token: str, *, fallos: int = 0, ultimo: datetime | None = None):
+async def _encola(
+    token: str,
+    *,
+    fallos: int = 0,
+    ultimo: datetime | None = None,
+    creada: datetime | None = None,
+):
     revocacion = RevocacionPendiente.encola(
-        cifrado().cifra(token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE), SERVICES_ID
+        cifrado().cifra(token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE),
+        SERVICES_ID,
+        ahora=creada or AHORA - timedelta(hours=1),
     )
     for _ in range(fallos):
         revocacion.anota_un_fallo(ultimo or AHORA - timedelta(days=1))
@@ -131,3 +139,71 @@ async def test_find_vencidas_skips_rows_locked_by_another_round(client: AsyncCli
 
     assert len(tomadas) == 1
     assert otra == []
+
+
+async def test_failures_are_counted_in_the_database_and_rows_leased(client: AsyncClient):
+    """
+    Given: Una revocación que toca y Apple que falla
+    When: Una vuelta la reclama y, antes de procesarla, otra intenta reclamar
+    Then: La segunda no ve nada (plazo de 5 min guardado); el fallo queda sumado en la BD
+    """
+    await _encola("falla")
+    apple = AppleFalso(falla_la_revocacion=True)
+
+    async with _sesion() as sesion:
+        servicio = ReintentaLasRevocaciones(
+            SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: AHORA
+        )
+        reclamadas = await servicio.reclama()
+    async with _sesion() as otra:
+        assert (
+            await ReintentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(otra), apple, cifrado(), reloj=lambda: AHORA
+            ).reclama()
+            == []
+        )
+    async with _sesion() as sesion:
+        await ReintentaLasRevocaciones(
+            SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: AHORA
+        ).procesa(reclamadas)
+
+    (fila,) = await _cola()
+    assert fila.attempts == 1
+    assert fila.next_attempt_at == AHORA + timedelta(minutes=1)
+
+
+async def test_immediate_attempt_and_a_retry_round_on_a_new_row_revoke_it_once(
+    client: AsyncClient,
+):
+    """
+    Given: Una revocación recién encolada (la de un desvincular, por ejemplo)
+    When: A la vez, el intento inmediato y una vuelta del reintento
+    Then: Sin esperas de bloqueo (< 5 s), una sola revocación en Apple y la fila fuera
+    """
+    import asyncio
+
+    from src.modules.user.application.services.intenta_las_revocaciones import (
+        IntentaLasRevocaciones,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ahora = ahora_utc_sin_zona()
+    nueva = await _encola("nueva", creada=ahora)
+    apple = AppleFalso()
+
+    async def _inmediato():
+        async with _sesion() as sesion:
+            return await IntentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(sesion), apple, cifrado()
+            ).intenta([nueva])
+
+    async def _reintento():
+        async with _sesion() as sesion:
+            return await ReintentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: ahora
+            ).vuelta()
+
+    await asyncio.wait_for(asyncio.gather(_inmediato(), _reintento()), timeout=5)
+
+    assert apple.revocados == [("nueva", SERVICES_ID)]
+    assert await _cola() == []

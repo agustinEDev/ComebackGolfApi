@@ -270,10 +270,13 @@ class ResuelveLaCuentaExterna:
         """
         En un login con el vínculo ya hecho, el token de este acceso se guarda (el último
         de su cliente, ADR-060). Sin token, lo guardado no cambia. Con la cuenta
-        desactivada tampoco: el acceso se rechaza después y el vínculo no se toca, como en
-        el vínculo automático (revisor L2).
+        desactivada el acceso se rechaza después: el token de un cliente que ya tiene uno
+        no se cambia (revisor L2), pero el de un cliente sin ninguno sí se guarda, para
+        revocarlo al borrar la cuenta (nadie más lo revocaría: el Apple está vinculado).
         """
-        if token_cifrado is None or identidad.client_id is None or not user.is_active:
+        if token_cifrado is None or identidad.client_id is None:
+            return
+        if not user.is_active and vinculo.tiene_token_de(identidad.client_id):
             return
         vinculo.actualiza_el_token(token_cifrado, identidad.client_id)
         await self._uow.oauth_accounts.save(vinculo)

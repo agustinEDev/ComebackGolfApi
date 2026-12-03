@@ -258,7 +258,8 @@ web Services ID and the iOS bundle id) in the same transaction and, as the very 
 account, a password reset and the claim of an unverified account do the same. If Apple
 fails, they stay queued and a background job retries them every minute with growing waits
 (1 min, 5 min, 30 min, 2 h, then every 12 h; it gives up after 20 attempts, about a week,
-leaving the row and an error in Sentry). Apple answering that the token is already invalid
+with an error in Sentry, and purges those rows 30 days later). The job never calls Apple
+inside a transaction, and only picks up a new row 2 minutes after it was queued. Apple answering that the token is already invalid
 counts as revoked. A sign-in or link rejected after Apple exchanged the code also queues and
 revokes that fresh token, unless that Apple ID is already linked to an account (revoking it
 could cut the authorization that link uses). None of this ever changes the response.

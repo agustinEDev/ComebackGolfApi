@@ -1,21 +1,27 @@
 """
-El reintento de la cola de revocaciones de Apple (ADR-060), una tanda por vuelta.
+El reintento de la cola de revocaciones de Apple (ADR-060), sin llamar a Apple dentro de
+una transacción ni con una fila bloqueada.
 
-Toma las que toca (sin agotar y pasada su espera), bloqueadas para esta transacción, y
-las intenta una a una:
-- Apple la revoca, o dice que el token ya no vale → sale de la cola.
-- Falla (Apple, la red, un token que no se abre) → se apunta el fallo y la siguiente
-  espera (1 min, 5 min, 30 min, 2 h y luego cada 12 h).
-- Al llegar al máximo de intentos se deja de intentar: la fila se queda, con un ERROR en
-  el log (llega a Sentry) con su id y sus intentos; nunca el token ni el client id.
-Un fallo de una no para las demás.
+Una vuelta tiene tres pasos:
+1. `reclama`: en una transacción corta, toma las que toca (sin agotar y pasada su espera,
+   `SKIP LOCKED`) y las marca como suyas durante un plazo (5 minutos). Al confirmarla,
+   ninguna otra vuelta las toma mientras tanto; si esta se cae, vuelven a tocar al acabar
+   el plazo.
+2. `procesa`: llama a Apple con cada una, sin transacción abierta, y apunta el resultado
+   en una transacción corta por fila: revocada (o el token ya no valía) → sale de la
+   cola; si no → un intento más, sumado en la base de datos, y la siguiente espera.
+3. Las que llegan al máximo de intentos se dejan de intentar: ERROR en el log (llega a
+   Sentry) con su id; nunca el token ni el client id. Solo si el fallo quedó guardado.
+
+Las recién encoladas no tocan hasta pasados 2 minutos: hasta entonces las intenta quien
+las encoló (IntentaLasRevocaciones), y así no se revocan dos veces a la vez.
 """
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     AppleTokenYaInvalidoError,
@@ -25,7 +31,10 @@ from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
     ICifradoDeSecretos,
 )
-from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
+from src.modules.user.domain.entities.revocacion_pendiente import (
+    MAXIMO_DE_INTENTOS,
+    RevocacionPendiente,
+)
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -34,6 +43,10 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 logger = logging.getLogger(__name__)
 
 TANDA = 25
+# Lo que una vuelta se queda con las que reclama: de sobra para 25 llamadas a Apple
+PLAZO_DE_LA_RECLAMACION = timedelta(minutes=5)
+# Las agotadas se borran pasado este tiempo desde su último intento
+CONSERVA_LAS_AGOTADAS = timedelta(days=30)
 
 
 @dataclass
@@ -46,7 +59,7 @@ class ResumenDeLaVuelta:
 
 
 class ReintentaLasRevocaciones:
-    """Una vuelta del reintento, en la transacción de su unidad de trabajo."""
+    """El reintento, en transacciones cortas de su unidad de trabajo."""
 
     def __init__(
         self,
@@ -64,27 +77,47 @@ class ReintentaLasRevocaciones:
         self._tanda = tanda
 
     async def vuelta(self) -> ResumenDeLaVuelta:
-        """Una tanda: las que tocan, intentadas y apuntadas en una transacción."""
-        resumen = ResumenDeLaVuelta()
+        """Reclama una tanda y la procesa."""
+        return await self.procesa(await self.reclama())
+
+    async def reclama(self) -> list[RevocacionPendiente]:
+        """Las que toca, marcadas como de esta vuelta, en una transacción corta."""
         ahora = self._reloj()
         async with self._uow:
-            for revocacion in await self._uow.apple_revocations.find_vencidas(ahora, self._tanda):
-                if await self._intenta(revocacion):
-                    await self._uow.apple_revocations.delete(revocacion)
-                    resumen.revocadas += 1
-                    continue
-                revocacion.anota_un_fallo(ahora)
-                await self._uow.apple_revocations.save(revocacion)
-                resumen.fallidas += 1
-                if revocacion.agotada:
-                    resumen.agotadas.append(revocacion.id)
-        for agotada in resumen.agotadas:
-            # Ya guardado: a Sentry, sin datos de nadie (el id es de la cola)
-            logger.error(
-                "Apple revocation %s gave up after the last attempt; left in the queue",
-                agotada,
+            return await self._uow.apple_revocations.reclama(
+                ahora, self._tanda, ahora + PLAZO_DE_LA_RECLAMACION
             )
+
+    async def procesa(self, revocaciones: Sequence[RevocacionPendiente]) -> ResumenDeLaVuelta:
+        """Apple, sin transacción; cada resultado, en la suya."""
+        resumen = ResumenDeLaVuelta()
+        for revocacion in revocaciones:
+            if await self._intenta(revocacion):
+                if await self._quita(revocacion):
+                    resumen.revocadas += 1
+                continue
+            intentos = await self._apunta_el_fallo(revocacion)
+            resumen.fallidas += 1
+            if intentos is not None and intentos >= MAXIMO_DE_INTENTOS:
+                resumen.agotadas.append(revocacion.id)
+                # Ya guardado: a Sentry, sin datos de nadie (el id es de la cola)
+                logger.error(
+                    "Apple revocation %s gave up after the last attempt; left in the queue",
+                    revocacion.id,
+                )
         return resumen
+
+    async def purga_las_agotadas(self) -> int:
+        """Borra las agotadas hace más de CONSERVA_LAS_AGOTADAS; cuántas."""
+        async with self._uow:
+            return await self._uow.apple_revocations.purga_agotadas(
+                self._reloj() - CONSERVA_LAS_AGOTADAS
+            )
+
+    async def cuenta_las_agotadas(self) -> int:
+        """Cuántas hay agotadas en la cola."""
+        async with self._uow:
+            return await self._uow.apple_revocations.cuenta_agotadas()
 
     async def _intenta(self, revocacion: RevocacionPendiente) -> bool:
         """Si salió (revocado, o el token ya no valía). Nunca lanza."""
@@ -99,3 +132,24 @@ class ReintentaLasRevocaciones:
             logger.warning("Apple revocation retry failed: %s", type(error).__name__)
             return False
         return True
+
+    async def _quita(self, revocacion: RevocacionPendiente) -> bool:
+        try:
+            async with self._uow:
+                await self._uow.apple_revocations.delete(revocacion)
+        except Exception as error:
+            # Revocada en Apple: al acabar el plazo se revoca otra vez, que no hace daño
+            logger.warning("Apple revocation done but not dequeued: %s", type(error).__name__)
+            return False
+        return True
+
+    async def _apunta_el_fallo(self, revocacion: RevocacionPendiente) -> int | None:
+        """Los intentos que lleva, ya guardados; None si no se pudo guardar."""
+        try:
+            async with self._uow:
+                return await self._uow.apple_revocations.registra_un_fallo(
+                    revocacion.id, self._reloj()
+                )
+        except Exception as error:
+            logger.warning("Apple revocation failure not recorded: %s", type(error).__name__)
+            return None

@@ -19,6 +19,7 @@ from src.config.reintento_de_revocaciones import (
     CANDADO_DEL_REINTENTO,
     INTERVALO_SEGUNDOS,
     ReintentoDeRevocaciones,
+    reintento_activado,
 )
 
 RAIZ = Path(__file__).resolve().parents[3]
@@ -130,14 +131,141 @@ def test_its_lock_is_its_own():
     )
 
 
-def test_the_lifespan_starts_it_with_the_other_periodic_tasks():
+@pytest.mark.parametrize(
+    ("entorno", "apple", "encendido"),
+    [
+        ({}, True, True),
+        ({"TESTING": "false"}, True, True),
+        ({"TESTING": "true"}, True, False),
+        ({}, False, False),
+    ],
+)
+def test_reintento_activado_needs_apple_and_not_tests(entorno, apple, encendido):
+    """Given el entorno y Apple / Then encendido solo con Apple y fuera de los tests (L3)."""
+    assert reintento_activado(entorno, apple) is encendido
+
+
+def test_the_lifespan_starts_it_with_its_own_condition():
     """
     Given: main.py
     When: Se mira el lifespan
-    Then: Arranca el reintento junto a la limpieza de sesiones (PRO y Kind, no en los tests)
+    Then: El reintento arranca bajo `reintento_activado`, no dentro del cierre de partidas
     """
     texto = (RAIZ / "main.py").read_text()
-    limpieza = texto.index("LimpiezaDeSesiones(async_session_maker).vigilar()")
-    reintento = texto.index("ReintentoDeRevocaciones(async_session_maker, piezas_de_apple)")
+    condicion = texto.index("if reintento_activado(os.environ, settings.apple_habilitado):")
+    arranque = texto.index("ReintentoDeRevocaciones(async_session_maker, piezas_de_apple)")
+    # Lo que va entre su condición y su arranque es solo eso: ningún otro `if` lo envuelve
+    assert 0 < arranque - condicion < 300
+    assert "if " not in texto[condicion + 3 : arranque]
 
-    assert 0 < reintento - limpieza < 400
+
+class _Servicio:
+    """El servicio del reintento, simulado: apunta en qué orden y con qué candado."""
+
+    def __init__(self, registro, agotadas=0):
+        self.registro = registro
+        self.agotadas = agotadas
+
+    async def reclama(self):
+        self.registro.append(("reclama", estado["con_candado"]))
+        return ["r1"]
+
+    async def purga_las_agotadas(self):
+        self.registro.append(("purga", estado["con_candado"]))
+        return 0
+
+    async def cuenta_las_agotadas(self):
+        return self.agotadas
+
+    async def procesa(self, reclamadas):
+        self.registro.append(("procesa", estado["con_candado"]))
+        return modulo.ResumenDeLaVuelta(revocadas=len(reclamadas))
+
+
+estado = {"con_candado": False}
+
+
+class _FabricaDeSesiones(_Fabrica):
+    def __call__(self):
+        return _SesionFalsa()
+
+
+class _SesionFalsa:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+
+def _con_candado_falso():
+    async def con_candado(motor, clave, trabajo):
+        estado["con_candado"] = True
+        try:
+            return await trabajo()
+        finally:
+            estado["con_candado"] = False
+
+    return con_candado
+
+
+@pytest.mark.asyncio
+async def test_apple_is_called_after_releasing_the_lock(monkeypatch):
+    """
+    Given: Una vuelta con Apple encendido
+    When: Se hace
+    Then: Reclama y purga con el candado; procesa (llama a Apple) ya sin él (revisor M3)
+    """
+    registro: list = []
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio(registro))
+
+    resumen = await ReintentoDeRevocaciones(_FabricaDeSesiones(), _encendido).vuelta()
+
+    assert registro == [("reclama", True), ("purga", True), ("procesa", False)]
+    assert resumen.revocadas == 1
+
+
+@pytest.mark.asyncio
+async def test_the_exhausted_count_goes_to_sentry_once_a_day_and_only_if_any(monkeypatch):
+    """
+    Given: Tres vueltas el mismo día y una al día siguiente, con 4 agotadas
+    When: Se hacen
+    Then: Un aviso con el número el primer día y otro el segundo; con 0, ninguno (L2)
+    """
+    from datetime import datetime
+
+    avisos: list[int] = []
+    agotadas = {"n": 4}
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(
+        modulo,
+        "ReintentaLasRevocaciones",
+        lambda *a, **k: _Servicio([], agotadas=agotadas["n"]),
+    )
+    dia = {"hoy": datetime(2026, 12, 3, 10)}
+    tarea = ReintentoDeRevocaciones(
+        _FabricaDeSesiones(), _encendido, avisa=avisos.append, reloj=lambda: dia["hoy"]
+    )
+
+    for _ in range(3):
+        await tarea.vuelta()
+    dia["hoy"] = datetime(2026, 12, 4, 10)
+    await tarea.vuelta()
+    agotadas["n"] = 0
+    dia["hoy"] = datetime(2026, 12, 5, 10)
+    await tarea.vuelta()
+
+    assert avisos == [4, 4]
+
+
+def test_the_sentry_warning_carries_only_the_count(monkeypatch):
+    """Given 3 agotadas / When se avisa / Then un aviso (warning) con el número y nada más."""
+    llamadas = []
+    monkeypatch.setattr(
+        modulo.sentry_sdk, "capture_message", lambda texto, level: llamadas.append((texto, level))
+    )
+
+    modulo.avisa_a_sentry(3)
+
+    assert llamadas == [("Apple revocations given up and still queued: 3", "warning")]

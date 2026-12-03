@@ -1,16 +1,24 @@
 """
 El reintento de las revocaciones de Apple, cada minuto (ADR-060).
 
-Como la limpieza de sesiones: una tarea del propio proceso de la API con candado de
-Postgres, para que con varios procesos solo reintente uno. Cada vuelta, una tanda en su
-propia sesión. Con Apple apagado no hace nada. Se arranca en el `lifespan` en PRO y en el
-Kind; en los tests nunca.
+Como la limpieza de sesiones, una tarea del propio proceso de la API, pero sin llamar a
+Apple con nada bloqueado:
+1. Con el candado de Postgres y en una sesión corta: reclama una tanda (las marca suyas
+   5 minutos y confirma), borra las agotadas hace más de 30 días y, una vez al día, avisa
+   a Sentry de cuántas hay agotadas (un aviso, sin datos de nadie). Suelta el candado.
+2. Sin candado ni transacción abierta: llama a Apple con cada una y apunta cada resultado
+   en su transacción corta (otra sesión).
+
+Se arranca en el `lifespan` con su propia condición: fuera de los tests y con Apple
+configurado (`reintento_activado`).
 """
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import date, datetime
 
+import sentry_sdk
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.config.candado_de_postgres import con_candado
@@ -22,9 +30,11 @@ from src.modules.user.application.services.reintenta_las_revocaciones import (
     ReintentaLasRevocaciones,
     ResumenDeLaVuelta,
 )
+from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
     SQLAlchemyUnitOfWork,
 )
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +43,15 @@ CANDADO_DEL_REINTENTO = 3012_2026
 # Cada minuto: la espera más corta tras un fallo
 INTERVALO_SEGUNDOS = 60
 
+Piezas = tuple[IAppleSignInService | None, ICifradoDeSecretos | None]
 
-def piezas_de_apple() -> tuple[IAppleSignInService | None, ICifradoDeSecretos | None]:
+
+def reintento_activado(entorno: Mapping[str, str], apple_habilitado: bool) -> bool:
+    """Con Apple configurado y fuera de los tests (la regla de las demás tareas)."""
+    return apple_habilitado and entorno.get("TESTING", "").lower() != "true"
+
+
+def piezas_de_apple() -> Piezas:
     """El servicio de Apple (el del proceso) y el cifrado, o None con Apple apagado."""
     from src.config.dependencies import (  # noqa: PLC0415 - la composition root, al usarse
         get_apple_sign_in_service,
@@ -44,25 +61,39 @@ def piezas_de_apple() -> tuple[IAppleSignInService | None, ICifradoDeSecretos | 
     return get_apple_sign_in_service(), get_cifrado_de_secretos()
 
 
+def avisa_a_sentry(agotadas: int) -> None:
+    """El aviso diario de las agotadas: un número, sin datos de nadie."""
+    sentry_sdk.capture_message(
+        f"Apple revocations given up and still queued: {agotadas}", level="warning"
+    )
+
+
 class ReintentoDeRevocaciones:
     """Una vuelta por minuto sobre la cola de revocaciones de Apple."""
 
     def __init__(
         self,
         fabrica: async_sessionmaker[AsyncSession],
-        piezas: Callable[[], tuple[IAppleSignInService | None, ICifradoDeSecretos | None]],
+        piezas: Callable[[], Piezas],
         esperar: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        *,
+        avisa: Callable[[int], None] = avisa_a_sentry,
+        reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
         """
         Args:
             fabrica: Las sesiones de BD fuera de una petición
-            piezas: El servicio de Apple y el cifrado, o None con Apple apagado (se piden
-                en cada vuelta: la configuración manda)
+            piezas: El servicio de Apple y el cifrado, o None con Apple apagado
             esperar: La espera entre vueltas (los tests la cambian)
+            avisa: El aviso diario de cuántas hay agotadas (si hay alguna)
+            reloj: La hora de ahora, sin zona
         """
         self._fabrica = fabrica
         self._piezas = piezas
         self._esperar = esperar
+        self._avisa = avisa
+        self._reloj = reloj
+        self._ultimo_aviso: date | None = None
 
     async def vigilar(self) -> None:
         """Hasta que la app se apague. Una vuelta que falla no para las siguientes."""
@@ -85,10 +116,34 @@ class ReintentoDeRevocaciones:
         if apple is None or cifrado is None:
             return None
 
-        async def _tanda() -> ResumenDeLaVuelta:
-            async with self._fabrica() as sesion:
-                return await ReintentaLasRevocaciones(
-                    SQLAlchemyUnitOfWork(sesion), apple, cifrado
-                ).vuelta()
+        def _servicio(sesion: AsyncSession) -> ReintentaLasRevocaciones:
+            return ReintentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(sesion), apple, cifrado, reloj=self._reloj
+            )
 
-        return await con_candado(self._fabrica.kw["bind"], CANDADO_DEL_REINTENTO, _tanda)
+        async def _con_el_candado() -> list[RevocacionPendiente]:
+            async with self._fabrica() as sesion:
+                servicio = _servicio(sesion)
+                reclamadas = await servicio.reclama()
+                await servicio.purga_las_agotadas()
+                await self._aviso_diario(servicio)
+                return reclamadas
+
+        reclamadas = await con_candado(
+            self._fabrica.kw["bind"], CANDADO_DEL_REINTENTO, _con_el_candado
+        )
+        if reclamadas is None:
+            return None
+        # Ya sin candado ni transacción: Apple, y cada resultado en la suya
+        async with self._fabrica() as sesion:
+            return await _servicio(sesion).procesa(reclamadas)
+
+    async def _aviso_diario(self, servicio: ReintentaLasRevocaciones) -> None:
+        """Una vez al día, cuántas hay agotadas, si hay alguna."""
+        hoy = self._reloj().date()
+        if self._ultimo_aviso == hoy:
+            return
+        self._ultimo_aviso = hoy
+        agotadas = await servicio.cuenta_las_agotadas()
+        if agotadas:
+            self._avisa(agotadas)

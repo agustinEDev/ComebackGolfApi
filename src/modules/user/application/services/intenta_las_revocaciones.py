@@ -30,6 +30,7 @@ from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPend
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
@@ -153,12 +154,11 @@ class IntentaLasRevocaciones:
         return True
 
     async def _apunta_el_fallo(self, revocacion: RevocacionPendiente) -> None:
-        """El fallo, sobre la fila de SU sesión (la que llega es de la de la petición)."""
+        """Un intento más, sumado en la base de datos (no sobre lo leído)."""
         try:
             async with self._uow:
-                fila = await self._uow.apple_revocations.find_by_id(revocacion.id)
-                if fila is not None:
-                    fila.anota_un_fallo()
-                    await self._uow.apple_revocations.save(fila)
+                await self._uow.apple_revocations.registra_un_fallo(
+                    revocacion.id, ahora_utc_sin_zona()
+                )
         except Exception as error:
             logger.warning("Apple revocation failure not recorded: %s", type(error).__name__)
