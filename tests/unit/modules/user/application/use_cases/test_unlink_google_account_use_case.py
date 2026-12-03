@@ -192,7 +192,7 @@ async def test_the_google_link_is_looked_up_after_locking_the_account():
     orden = []
     bloqueo, busca = (
         uow.users.find_by_id_for_update,
-        uow.oauth_accounts.find_by_user_id_and_provider,
+        uow.oauth_accounts.find_by_user_id,
     )
 
     async def espia_bloqueo(user_id):
@@ -204,7 +204,7 @@ async def test_the_google_link_is_looked_up_after_locking_the_account():
         return await busca(*a)
 
     uow.users.find_by_id_for_update = espia_bloqueo
-    uow.oauth_accounts.find_by_user_id_and_provider = espia_busca
+    uow.oauth_accounts.find_by_user_id = espia_busca
 
     await UnlinkGoogleAccountUseCase(
         uow, email_service=AsyncMock(), security_audit=MagicMock()
@@ -234,7 +234,8 @@ class TestUnlinkGoesToTheSecurityLog:
             reautenticado=True,
         )
 
-        auditoria.log_google_account_unlinked.assert_called_once_with(
+        auditoria.log_oauth_account_unlinked.assert_called_once_with(
+            provider=OAuthProvider.GOOGLE,
             user_id=str(user_with_password.id.value),
             ip_address="203.0.113.7",
             user_agent="Safari",
@@ -256,7 +257,7 @@ class TestUnlinkGoesToTheSecurityLog:
                 )
 
         estados = []
-        auditoria.log_google_account_unlinked.side_effect = lambda **_kw: estados.append("log")
+        auditoria.log_oauth_account_unlinked.side_effect = lambda **_kw: estados.append("log")
         borrar = uow.oauth_accounts.delete
         confirmar = uow.commit
 
@@ -294,7 +295,8 @@ class TestUnlinkGoesToTheSecurityLog:
             reautenticado=True,
         )
 
-        auditoria.log_google_account_unlinked.assert_called_once_with(
+        auditoria.log_oauth_account_unlinked.assert_called_once_with(
+            provider=OAuthProvider.GOOGLE,
             user_id=str(user_with_password.id.value),
             ip_address="unknown",
             user_agent="unknown",
@@ -321,7 +323,7 @@ class TestUnlinkGoesToTheSecurityLog:
                 reautenticado=True,
             )
 
-        auditoria.log_google_account_unlinked.assert_not_called()
+        auditoria.log_oauth_account_unlinked.assert_not_called()
 
     async def test_unlink_with_google_as_only_login_logs_nothing(
         self, use_case, oauth_only_user, auditoria
@@ -337,7 +339,7 @@ class TestUnlinkGoesToTheSecurityLog:
                 reautenticado=True,
             )
 
-        auditoria.log_google_account_unlinked.assert_not_called()
+        auditoria.log_oauth_account_unlinked.assert_not_called()
 
     async def test_unlink_with_broken_log_still_unlinks_and_notifies(
         self, use_case, uow, user_with_password, auditoria, correos
@@ -350,7 +352,7 @@ class TestUnlinkGoesToTheSecurityLog:
         user_with_password.confirm_email_ownership()
         async with uow:
             await uow.users.save(user_with_password)
-        auditoria.log_google_account_unlinked.side_effect = RuntimeError("log caído")
+        auditoria.log_oauth_account_unlinked.side_effect = RuntimeError("log caído")
 
         respuesta = await use_case.execute(
             UnlinkGoogleAccountRequestDTO(user_id=str(user_with_password.id.value)),
@@ -443,5 +445,5 @@ async def test_unlink_without_reauthentication_is_refused_before_reading_anythin
             )
             is not None
         )
-    auditoria.log_google_account_unlinked.assert_not_called()
+    auditoria.log_oauth_account_unlinked.assert_not_called()
     correos.send_google_account_notice.assert_not_awaited()

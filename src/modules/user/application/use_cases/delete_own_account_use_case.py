@@ -12,8 +12,7 @@ Un administrador no puede borrarse: la app se quedaría sin dueño.
 Los correos salen después de la base de datos; si fallan, el borrado vale igual.
 """
 
-import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -24,12 +23,18 @@ from src.modules.user.application.dto.account_deletion_dto import (
 from src.modules.user.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
-from src.modules.user.application.services.actividad_de_la_cuenta import (
-    QuickMatchPurge,
-    purga_sus_partidas_rapidas,
-)
+from src.modules.user.application.services.actividad_de_la_cuenta import QuickMatchPurge
 from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
+from src.modules.user.application.services.remata_el_borrado import (
+    CuentaBorrada,
+    PorQuien,
+    RemataElBorrado,
+)
+from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.user_errors import (
     InvalidCredentialsError,
@@ -48,8 +53,6 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
-logger = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class _Comprobado:
@@ -57,15 +60,6 @@ class _Comprobado:
 
     contrasena_leida: str | None
     codigo_leido: str | None
-
-
-@dataclass(frozen=True)
-class _Borrada:
-    """Lo que hace falta para los avisos, leído antes de anonimizarla."""
-
-    destino: str
-    nombre: str
-    borradas: Mapping[str, int]
 
 
 class DeleteOwnAccountUseCase:
@@ -80,6 +74,7 @@ class DeleteOwnAccountUseCase:
         buzon: IBuzonDeLaApp,
         security_audit: ISecurityAuditLogger,
         quick_match_purge: QuickMatchPurge | None = None,
+        revocaciones: IntentaLasRevocaciones | None = None,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
         """
@@ -90,15 +85,21 @@ class DeleteOwnAccountUseCase:
             buzon: El buzón de la app, para el aviso al dueño de la app
             security_audit: El log de seguridad
             quick_match_purge: La limpieza de sus partidas rápidas tras borrarla
+            revocaciones: Revoca ya, tras el borrado, los tokens de Apple encolados
             reloj: La hora de ahora, sin zona (los tests la fijan)
         """
         self._uow = uow
         self._anonimiza = anonimiza
-        self._email_service = email_service
-        self._buzon = buzon
         self._security_audit = security_audit
-        self._quick_match_purge = quick_match_purge
         self._reloj = reloj
+        # Lo de después, común con el borrado que pide Apple (ADR-062)
+        self._remata = RemataElBorrado(
+            email_service=email_service,
+            buzon=buzon,
+            security_audit=security_audit,
+            quick_match_purge=quick_match_purge,
+            revocaciones=revocaciones,
+        )
 
     async def execute(self, request: DeleteOwnAccountRequestDTO) -> DeleteOwnAccountResponseDTO:
         """
@@ -122,10 +123,12 @@ class DeleteOwnAccountUseCase:
         comprobado = await self._comprueba(user, request)
         borrada = await self._borra(user_id, comprobado)
 
-        self._apunta(user_id, borrada, request)
-        await purga_sus_partidas_rapidas(self._quick_match_purge, user_id)
-        await self._avisa_al_usuario(borrada)
-        await self._avisa_al_buzon(user_id)
+        await self._remata.remata(
+            borrada,
+            por=PorQuien.DUENO,
+            ip_address=request.ip_address,
+            user_agent=request.user_agent,
+        )
         return DeleteOwnAccountResponseDTO(result="deleted")
 
     async def _comprueba(self, user: User, request: DeleteOwnAccountRequestDTO) -> _Comprobado:
@@ -165,7 +168,7 @@ class DeleteOwnAccountUseCase:
                 bloqueada.apunta_un_fallo_del_codigo(comprobado)
                 await self._uow.users.save(bloqueada)
 
-    async def _borra(self, user_id: UserId, comprobado: _Comprobado) -> _Borrada:
+    async def _borra(self, user_id: UserId, comprobado: _Comprobado) -> CuentaBorrada:
         """
         Con la fila bloqueada: vuelve a mirar lo comprobado (la contraseña no cambió, el
         código sigue siendo ese, y se gasta), lee lo que la retiene en la misma transacción
@@ -191,61 +194,8 @@ class DeleteOwnAccountUseCase:
 
             # Lo que hace falta para el correo, antes de que deje de estar
             destino, nombre = str(user.email.value), user.first_name
+            encoladas: list[RevocacionPendiente] = []
             borradas = await self._anonimiza.en_la_transaccion_abierta(
-                self._uow, user, self._reloj()
+                self._uow, user, self._reloj(), encoladas=encoladas
             )
-            return _Borrada(destino, nombre, borradas)
-
-    def _apunta(
-        self, user_id: UserId, borrada: _Borrada, request: DeleteOwnAccountRequestDTO
-    ) -> None:
-        """Al log de seguridad, ya hecho: si el log falla, el borrado vale igual."""
-        logger.info(
-            "Account %s anonymized by its owner; rows removed: %s",
-            user_id,
-            dict(borrada.borradas),
-        )
-        registra_sin_romper(
-            "Account deletion by owner",
-            lambda: self._security_audit.log_account_deleted_by_owner(
-                user_id=str(user_id),
-                outcome="deleted",
-                ip_address=request.ip_address or "unknown",
-                user_agent=request.user_agent or "unknown",
-                devices_revoked=borrada.borradas.get("user_devices", 0),
-                tokens_revoked=borrada.borradas.get("refresh_tokens", 0),
-            ),
-        )
-
-    async def _avisa_al_usuario(self, borrada: _Borrada) -> None:
-        """El correo de cuenta eliminada; si no sale, solo un aviso sin datos."""
-        try:
-            enviado = await self._email_service.send_account_deleted_notice(
-                borrada.destino, borrada.nombre
-            )
-        except Exception as error:
-            logger.warning("Account deletion email failed: %s", type(error).__name__)
-            return
-        if not enviado:
-            logger.warning("Account deletion email could not be sent")
-
-    async def _avisa_al_buzon(self, user_id: UserId) -> None:
-        """
-        El aviso al buzón de la app: el id y «anonimizada», sin «Responder a» (su correo
-        ya no está). Si no sale, ERROR (Sentry) con el id, que no es un dato personal a la
-        vista, y nunca su correo ni su nombre.
-        """
-        texto = (
-            f"Cuenta: {user_id}\nResultado: anonimizada por su dueño. No queda nada que hacer.\n"
-        )
-        try:
-            enviado = await self._buzon.send(
-                subject="[Cuenta] Account deleted by its owner", text=texto, reply_to=None
-            )
-        except Exception as error:
-            logger.error(
-                "Account deletion notice for account %s failed: %s", user_id, type(error).__name__
-            )
-            return
-        if not enviado:
-            logger.error("Account deletion notice for account %s could not be sent", user_id)
+            return CuentaBorrada(user_id, destino, nombre, borradas, tuple(encoladas))

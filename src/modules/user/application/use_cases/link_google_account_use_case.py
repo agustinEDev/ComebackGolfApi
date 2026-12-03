@@ -8,6 +8,7 @@ from src.modules.user.application.dto.oauth_dto import (
     LinkGoogleAccountRequestDTO,
     LinkGoogleAccountResponseDTO,
 )
+from src.modules.user.application.exceptions import ReauthenticationRequiredError
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.google_oauth_service_interface import (
     IGoogleOAuthService,
@@ -22,6 +23,12 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
 
+__all__ = [
+    "GoogleLinkNeedsVerifiedEmailError",
+    "LinkGoogleAccountUseCase",
+    "ReauthenticationRequiredError",
+]
+
 
 class GoogleLinkNeedsVerifiedEmailError(ValueError):
     """Vincular Google pide el correo de la cuenta verificado.
@@ -30,13 +37,6 @@ class GoogleLinkNeedsVerifiedEmailError(ValueError):
     verificarlo, metía su propio Google y lo conservaba aunque el dueño del correo
     la recuperara (revisión de la pre-captura, #749). La ruta responde 403 con
     GOOGLE_LINK_NEEDS_VERIFIED_EMAIL.
-    """
-
-
-class ReauthenticationRequiredError(PermissionError):
-    """
-    Vincular Google pide la contraseña actual a una cuenta que la tiene (BE #753): con
-    solo la sesión, una robada podía añadir un Google que sobrevive al restablecimiento.
     """
 
 
@@ -87,10 +87,10 @@ class LinkGoogleAccountUseCase:
             cuenta = await self._uow.users.find_by_id(uid)
         if cuenta is None or not cuenta.email_verified:
             raise GoogleLinkNeedsVerifiedEmailError("Verify your email before linking Google")
-        # Con contraseña, la marca de haberla escrito hace poco; también antes de gastar
-        # el código de Google
-        if cuenta.has_password and not reautenticado:
-            raise ReauthenticationRequiredError("Enter your current password first")
+        # La marca de haberse confirmado hace poco, con la contraseña o, sin ella, con el
+        # código del correo (ADR-061); también antes de gastar el código de Google
+        if not reautenticado:
+            raise ReauthenticationRequiredError("Reauthenticate first")
 
         google_info = await self._google_oauth_service.exchange_code_for_user_info(
             request.authorization_code,
@@ -133,7 +133,8 @@ class LinkGoogleAccountUseCase:
         # cualquier uso del caso de uso quede auditado, como el vínculo automático
         registra_sin_romper(
             "Google link",
-            lambda: self._security_audit.log_google_account_linked(
+            lambda: self._security_audit.log_oauth_account_linked(
+                provider=OAuthProvider.GOOGLE,
                 user_id=user_id,
                 automatic=False,
                 ip_address=request.ip_address or "unknown",

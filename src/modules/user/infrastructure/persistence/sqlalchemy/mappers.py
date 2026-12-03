@@ -226,6 +226,14 @@ users_table = Table(
     # Cuándo se anonimizó al borrarla (2 dic 2026): «Jugador eliminado», sin datos personales
     # y sin vuelta atrás. NULL en las demás
     Column("anonymized_at", DateTime, nullable=True),
+    # El código para reautenticarse sin contraseña (ADR-061), en su casilla: su bcrypt,
+    # 10 minutos, 5 fallos (migración b8e4f2a6c9d1)
+    Column("reauth_code_hash", String(255), nullable=True),
+    Column("reauth_code_expires_at", DateTime, nullable=True),
+    Column("reauth_code_attempts", Integer, nullable=False, default=0, server_default="0"),
+    # Apple avisó de que borró su Apple ID y algo en juego la retiene: se borra sola cuando
+    # nada la retenga (ADR-062). NULL en las demás
+    Column("apple_deletion_requested_at", DateTime, nullable=True),
 )
 
 
@@ -304,6 +312,10 @@ def start_mappers():
                 "_deletion_code_expires_at": users_table.c.deletion_code_expires_at,
                 "_deletion_code_attempts": users_table.c.deletion_code_attempts,
                 "_anonymized_at": users_table.c.anonymized_at,
+                "_reauth_code_hash": users_table.c.reauth_code_hash,
+                "_reauth_code_expires_at": users_table.c.reauth_code_expires_at,
+                "_reauth_code_attempts": users_table.c.reauth_code_attempts,
+                "_apple_deletion_requested_at": users_table.c.apple_deletion_requested_at,
                 # Value Objects de una columna (Email, Password) → mapeamos la columna
                 # cruda a un atributo "_value" y componemos el VO real sobre el
                 # atributo privado "_email"/"_password" que respalda la @property
@@ -322,6 +334,9 @@ def start_mappers():
     )
     from src.modules.user.infrastructure.persistence.sqlalchemy.refresh_token_mapper import (  # noqa: PLC0415
         start_mappers as start_refresh_token_mappers,
+    )
+    from src.modules.user.infrastructure.persistence.sqlalchemy.revocacion_pendiente_mapper import (  # noqa: PLC0415
+        start_revocacion_pendiente_mappers,
     )
     from src.modules.user.infrastructure.persistence.sqlalchemy.terms_acceptance_mapper import (  # noqa: PLC0415
         start_mappers as start_terms_acceptance_mappers,
@@ -342,3 +357,4 @@ def start_mappers():
     start_oauth_account_mappers()
     start_user_avatar_upload_mappers()
     start_terms_acceptance_mappers()
+    start_revocacion_pendiente_mappers()

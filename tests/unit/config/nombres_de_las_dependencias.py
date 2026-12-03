@@ -16,6 +16,30 @@ NOMBRES_DE_ANTES = (
     # Actividad para la pasada de hándicaps en segundo plano (15 nov 2026)
     "actividad_en_sesion_propia",
     "get_accept_terms_use_case",
+    # El cifrado de los secretos de Apple (ADR-060, 3 dic 2026)
+    "get_cifrado_de_secretos",
+    # Iniciar sesión con Apple: servicio, sello, revocación al momento y casos de uso
+    # (ADR-060, 3 dic 2026)
+    "_servicio_de_apple",
+    "_apple_encendido",
+    "get_apple_sign_in_service",
+    "get_sello_de_vuelta",
+    "get_intenta_las_revocaciones",
+    "get_sesion_de_las_revocaciones",
+    "get_apple_login_use_case",
+    "get_link_apple_account_use_case",
+    "get_unlink_apple_account_use_case",
+    # El código por correo para reautenticarse sin contraseña (ADR-061) y los avisos de
+    # servidor a servidor de Apple (ADR-062), 3 dic 2026
+    "get_request_reauthentication_code_use_case",
+    "_lector_de_avisos",
+    "get_lector_de_avisos_de_apple",
+    "get_handle_apple_notification_use_case",
+    # El borrado que pide Apple y el JWKS compartido (ADR-062)
+    "get_borrado_por_apple",
+    "borrado_por_apple_en_sesiones_propias",
+    "_claves_de_apple",
+    "get_claves_de_apple",
     "get_activate_competition_use_case",
     "get_activate_uploaded_avatar_use_case",
     "get_activity_db_session",

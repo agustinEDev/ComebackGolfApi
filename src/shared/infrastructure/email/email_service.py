@@ -6,6 +6,8 @@ Los correos de la app: su texto y su HTML. El envío lo hace `envio_de_correo`
 """
 
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from src.config.settings import settings
@@ -35,6 +37,52 @@ from src.shared.infrastructure.http.dominio_de_las_cookies import (
 logger = logging.getLogger(__name__)
 
 MINUTOS_POR_HORA = 60
+
+
+_CAMBIALA_YA = "Cambia tu contraseña ahora: alguien puede estar usando tu cuenta."
+_CHANGE_IT_NOW = "Change your password now: someone may be using your account."
+
+
+@dataclass(frozen=True)
+class _TextosDelAviso:
+    """Los textos del aviso de un proveedor vinculado o desvinculado, ES y EN."""
+
+    titulo: str
+    title: str
+    hecho: str
+    done: str
+    que_hacer: str
+    what_to_do: str
+
+
+def _enumera(nombres: Sequence[str], y: str) -> str:
+    """«Google», «Google y Apple», «A, B y C» (con «and» en inglés)."""
+    if len(nombres) == 1:
+        return nombres[0]
+    return f"{', '.join(nombres[:-1])} {y} {nombres[-1]}"
+
+
+def _frase_de_desvinculados(proveedores: Sequence[str]) -> tuple[str, str]:
+    """
+    La frase de los proveedores quitados al restablecer, en español y en inglés; vacías
+    si no se quitó ninguno. Con uno, la de siempre («tu cuenta de Google»).
+    """
+    nombres = [p for p in dict.fromkeys(proveedores) if p]
+    if not nombres:
+        return "", ""
+    if len(nombres) == 1:
+        return (
+            f"También hemos desvinculado tu cuenta de {nombres[0]}. Si la usabas para entrar, "
+            "vuelve a vincularla desde tu perfil.",
+            f"We also unlinked your {nombres[0]} account. If you used it to sign in, link it "
+            "again from your profile.",
+        )
+    return (
+        f"También hemos desvinculado tus cuentas de {_enumera(nombres, 'y')}. Si las usabas "
+        "para entrar, vuelve a vincularlas desde tu perfil.",
+        f"We also unlinked your {_enumera(nombres, 'and')} accounts. If you used them to sign "
+        "in, link them again from your profile.",
+    )
 
 
 def _web() -> str:
@@ -262,27 +310,21 @@ The Comeback Golf Team
         return await self._send_email(to_email, subject, text_body, html_body)
 
     async def send_password_changed_notification(
-        self, to_email: str, user_name: str, google_unlinked: bool = False
+        self, to_email: str, user_name: str, providers_unlinked: Sequence[str] = ()
     ) -> bool:
         """
         Envía un email notificando que la contraseña fue cambiada exitosamente.
 
         Bilingüe (ES/EN), con la plantilla común de los correos (BE #389). Con
-        `google_unlinked`, una frase más: restablecer una cuenta verificada le quita el
-        Google, y el aviso aparte de «Google desvinculado» parecía una intrusión (Agustín,
-        8 nov 2026).
+        `providers_unlinked` (los nombres, «Google», «Apple»), una frase más: restablecer
+        una cuenta verificada le quita sus proveedores, y el aviso aparte de «Google
+        desvinculado» parecía una intrusión (Agustín, 8 nov 2026).
         """
         safe_user_name = self._sanitize_name(user_name)
-        google_es = (
-            "También hemos desvinculado tu cuenta de Google. Si la usabas para entrar, "
-            "vuelve a vincularla desde tu perfil."
-        )
-        google_en = (
-            "We also unlinked your Google account. If you used it to sign in, link it "
-            "again from your profile."
-        )
-        google_texto_es = f"\n\n{google_es}" if google_unlinked else ""
-        google_texto_en = f"\n\n{google_en}" if google_unlinked else ""
+        google_es, google_en = _frase_de_desvinculados(providers_unlinked)
+        hay_desvinculados = bool(google_es)
+        google_texto_es = f"\n\n{google_es}" if hay_desvinculados else ""
+        google_texto_en = f"\n\n{google_en}" if hay_desvinculados else ""
 
         subject = "Tu contraseña ha sido cambiada - Comeback Golf | Your password has been changed"
 
@@ -326,7 +368,7 @@ The Comeback Golf Team
                     ", la contraseña de tu cuenta acaba de cambiar. Por seguridad hemos "
                     "cerrado todas tus sesiones: vuelve a entrar con la nueva.",
                 ),
-                *([parrafo(google_es)] if google_unlinked else []),
+                *([parrafo(google_es)] if hay_desvinculados else []),
                 aviso(
                     negrita("¿No has sido tú? "),
                     "Restablece la contraseña ahora: alguien puede estar usando tu cuenta.",
@@ -337,7 +379,7 @@ The Comeback Golf Team
                 frase(
                     negrita("Your password was changed"),
                     " and all your sessions were closed. "
-                    + (f"{google_en} " if google_unlinked else "")
+                    + (f"{google_en} " if hay_desvinculados else "")
                     + "If it wasn't you, reset it now.",
                 ),
                 Boton("Reset my password", restablecer),
@@ -474,21 +516,144 @@ If it wasn't you, change your password: {restablecer}
 
     async def send_google_account_notice(self, to_email: str, user_name: str, linked: bool) -> bool:
         """El aviso de un Google vinculado o desvinculado (BE #753)."""
+        if linked:
+            textos = _TextosDelAviso(
+                titulo="Google vinculado a tu cuenta",
+                title="Google linked to your account",
+                hecho="se ha vinculado una cuenta de Google a tu cuenta: con ella se puede entrar.",
+                done="a Google account was linked to your account: it can be used to sign in.",
+                # Restablecer la contraseña también quita ese Google (BE #753)
+                que_hacer="Restablece tu contraseña: también quitará ese Google.",
+                what_to_do="Reset your password: it will also remove that Google.",
+            )
+        else:
+            textos = _TextosDelAviso(
+                titulo="Google desvinculado de tu cuenta",
+                title="Google unlinked from your account",
+                hecho="se ha desvinculado la cuenta de Google de tu cuenta.",
+                done="the Google account was unlinked from your account.",
+                que_hacer=_CAMBIALA_YA,
+                what_to_do=_CHANGE_IT_NOW,
+            )
+        return await self._aviso_del_vinculo(to_email, user_name, "Google", textos)
+
+    async def send_apple_account_notice(self, to_email: str, user_name: str, linked: bool) -> bool:
+        """El aviso de un ID de Apple vinculado o desvinculado (BE #753, ADR-060)."""
+        if linked:
+            textos = _TextosDelAviso(
+                titulo="Apple vinculado a tu cuenta",
+                title="Apple linked to your account",
+                hecho="se ha vinculado un ID de Apple a tu cuenta: con él se puede entrar.",
+                done="an Apple ID was linked to your account: it can be used to sign in.",
+                # Restablecer la contraseña quita todos los proveedores (#749)
+                que_hacer="Restablece tu contraseña: también quitará ese ID de Apple.",
+                what_to_do="Reset your password: it will also remove that Apple ID.",
+            )
+        else:
+            textos = _TextosDelAviso(
+                titulo="Apple desvinculado de tu cuenta",
+                title="Apple unlinked from your account",
+                hecho="se ha desvinculado el ID de Apple de tu cuenta.",
+                done="the Apple ID was unlinked from your account.",
+                que_hacer=_CAMBIALA_YA,
+                what_to_do=_CHANGE_IT_NOW,
+            )
+        return await self._aviso_del_vinculo(to_email, user_name, "Apple", textos)
+
+    async def send_apple_sign_in_stopped_notice(
+        self, to_email: str, user_name: str, *, has_password: bool, has_google: bool
+    ) -> bool:
+        """
+        Apple avisó de que su dueño retiró el permiso a la app o borró su Apple ID (ADR-062):
+        Apple ya no está en la cuenta y sus sesiones se cerraron. Dice cómo volver a entrar
+        (la contraseña, Google o «¿Olvidaste tu contraseña?»). Un aviso de seguridad: nunca
+        por Brevo.
+        """
+        safe_user_name = self._sanitize_name(user_name)
+        entrar = f"{_web()}/login"
+        restablecer = f"{_web()}/forgot-password"
+        titulo = "Has dejado de usar Apple para entrar en Comeback Golf"
+        title = "You stopped using Apple to sign in to Comeback Golf"
+        hecho = (
+            "Apple nos ha avisado de que retiraste el permiso a Comeback Golf o borraste tu "
+            "Apple ID, así que hemos quitado Apple de tu cuenta y cerrado tus sesiones. Tu "
+            "cuenta y tus resultados siguen ahí."
+        )
+        done = (
+            "Apple told us you revoked Comeback Golf's access or deleted your Apple ID, so we "
+            "removed Apple from your account and signed you out. Your account and your "
+            "results are still there."
+        )
+        if has_password:
+            volver = "Para volver a entrar, usa tu correo y tu contraseña."
+            back = "To sign in again, use your email and your password."
+            boton, button, destino = "Entrar", "Sign in", entrar
+        elif has_google:
+            volver = (
+                "Para volver a entrar, usa «Continuar con Google», o crea una contraseña con "
+                "«¿Olvidaste tu contraseña?»."
+            )
+            back = (
+                'To sign in again, use "Continue with Google", or create a password with '
+                '"Forgot your password?".'
+            )
+            boton, button, destino = "Entrar", "Sign in", entrar
+        else:
+            volver = (
+                "Para volver a entrar, crea una contraseña con «¿Olvidaste tu contraseña?»: "
+                "te mandaremos un enlace a este correo."
+            )
+            back = (
+                'To sign in again, create a password with "Forgot your password?": we will '
+                "send a link to this email."
+            )
+            boton, button, destino = (
+                "¿Olvidaste tu contraseña?",
+                "Forgot your password?",
+                restablecer,
+            )
+        subject = f"{titulo} | {title}"
+        text_body = f"""
+Hola {safe_user_name},
+
+{hecho}
+
+{volver} {destino}
+
+---
+
+Hello {safe_user_name},
+
+{done}
+
+{back} {destino}
+        """
+        html_body = correo(
+            web=_web(),
+            resumen=f"{titulo} · {title}",
+            etiqueta="Seguridad",
+            dibujo=Dibujo.BUNKER,
+            titulo=titulo,
+            cuerpo=[
+                parrafo("Hola ", negrita(safe_user_name), f". {hecho}"),
+                aviso(negrita("Cómo volver a entrar. "), volver),
+            ],
+            boton=Boton(boton, destino),
+            ingles=Ingles(frase(negrita(title), f". {done} {back}"), Boton(button, destino)),
+            pie="Este aviso se envía cuando Apple nos dice que ya no entras con él. "
+            "We send this when Apple tells us you no longer sign in with it.",
+        )
+        return await self._send_email(to_email, subject, text_body, html_body)
+
+    async def _aviso_del_vinculo(
+        self, to_email: str, user_name: str, proveedor: str, textos: "_TextosDelAviso"
+    ) -> bool:
+        """El correo de un proveedor vinculado o desvinculado, con sus textos (BE #753)."""
         safe_user_name = self._sanitize_name(user_name)
         restablecer = f"{_web()}/forgot-password"
-        if linked:
-            titulo, title = "Google vinculado a tu cuenta", "Google linked to your account"
-            hecho = "se ha vinculado una cuenta de Google a tu cuenta: con ella se puede entrar."
-            done = "a Google account was linked to your account: it can be used to sign in."
-            # Restablecer la contraseña también quita ese Google (BE #753)
-            que_hacer = "Restablece tu contraseña: también quitará ese Google."
-            what_to_do = "Reset your password: it will also remove that Google."
-        else:
-            titulo, title = "Google desvinculado de tu cuenta", "Google unlinked from your account"
-            hecho = "se ha desvinculado la cuenta de Google de tu cuenta."
-            done = "the Google account was unlinked from your account."
-            que_hacer = "Cambia tu contraseña ahora: alguien puede estar usando tu cuenta."
-            what_to_do = "Change your password now: someone may be using your account."
+        titulo, title = textos.titulo, textos.title
+        hecho, done = textos.hecho, textos.done
+        que_hacer, what_to_do = textos.que_hacer, textos.what_to_do
         subject = f"{titulo} - Comeback Golf | {title}"
         text_body = f"""
 Hola {safe_user_name},
@@ -520,8 +685,8 @@ If it wasn't you: {what_to_do} {restablecer}
                 frase(negrita(title), f": {done} If it wasn't you: {what_to_do}"),
                 Boton("Reset my password", restablecer),
             ),
-            pie="Este aviso se envía siempre que se vincula o desvincula Google. "
-            "We always send this when Google is linked or unlinked.",
+            pie=f"Este aviso se envía siempre que se vincula o desvincula {proveedor}. "
+            f"We always send this when {proveedor} is linked or unlinked.",
         )
         return await self._send_email(to_email, subject, text_body, html_body)
 
@@ -609,13 +774,14 @@ The Comeback Golf Team
 
     async def send_account_secured_notice(self, to_email: str, user_name: str, via: str) -> bool:
         """
-        El aviso de que se ha asegurado una cuenta sin verificar (BE #753). Con Google
-        se quitó la contraseña; al restablecer, la que vale es la que acaba de elegir.
+        El aviso de que se ha asegurado una cuenta sin verificar (BE #753). Con un
+        proveedor (Google, Apple) se quitó la contraseña; al restablecer («reset»), la que
+        vale es la que acaba de elegir.
         """
         safe_user_name = self._sanitize_name(user_name)
         restablecer = f"{_web()}/forgot-password"
-        por_google = via == "google"
-        if por_google:
+        por_un_proveedor = via != "reset"
+        if por_un_proveedor:
             que_es = (
                 "Como no estaba verificada, quitamos la contraseña y cerramos sus sesiones. "
                 'Si quieres contraseña, usa "Olvidé mi contraseña".'
@@ -656,12 +822,12 @@ We have secured your Comeback Golf account. {que_es_en}
                 aviso(que_es),
             ],
             boton=Boton("Olvidé mi contraseña", restablecer)
-            if por_google
+            if por_un_proveedor
             else Boton("Abrir la aplicación", _web()),
             ingles=Ingles(
                 frase(negrita("We have secured your account."), f" {que_es_en}"),
                 Boton("Forgot password", restablecer)
-                if por_google
+                if por_un_proveedor
                 else Boton("Open the app", _web()),
             ),
             pie="Este aviso se envía cuando se asegura una cuenta sin verificar. "
@@ -732,6 +898,81 @@ It is valid for 15 minutes.
             ),
             pie="Este correo se envía solo cuando se pide borrar la cuenta. "
             "We only send this when someone asks to delete the account.",
+        )
+        return await self._send_email(to_email, subject, text_body, html_body)
+
+    async def send_reauthentication_code(self, to_email: str, user_name: str, code: str) -> bool:
+        """
+        El código de 6 cifras con el que una cuenta sin contraseña confirma que es suya
+        antes de vincular o desvincular Google o Apple (ADR-061). Vale 10 minutos. Como el
+        de borrar la cuenta: el código va en el cuerpo, nunca en el asunto, y no sale por
+        Brevo (es un secreto).
+        """
+        safe_user_name = self._sanitize_name(user_name)
+        perfil = f"{_web()}/profile"
+        subject = "Tu código de confirmación - Comeback Golf | Your confirmation code"
+        que_es = (
+            "Este es tu código para confirmar que eres tú antes de vincular o desvincular "
+            "Google o Apple en tu cuenta de Comeback Golf."
+        )
+        que_es_en = (
+            "This is your code to confirm it is you before linking or unlinking Google or "
+            "Apple on your Comeback Golf account."
+        )
+        no_fuiste = (
+            "Si no lo has pedido tú, no lo uses ni se lo des a nadie, y cierra las sesiones "
+            "que no reconozcas en tu perfil."
+        )
+        no_fuiste_en = (
+            "If you didn't ask for it, don't use it or share it, and close any sessions you "
+            "don't recognise in your profile."
+        )
+        text_body = f"""
+Hola {safe_user_name},
+
+{que_es}
+
+Código: {code}
+
+Vale durante 10 minutos.
+
+{no_fuiste}
+
+---
+
+Hello {safe_user_name},
+
+{que_es_en}
+
+Code: {code}
+
+It is valid for 10 minutes.
+
+{no_fuiste_en}
+        """
+        html_body = correo(
+            web=_web(),
+            resumen="Tu código de confirmación · Your confirmation code",
+            etiqueta="Tu cuenta",
+            # Una gestión pedida por su dueño, como el código de borrar la cuenta
+            dibujo=Dibujo.GORRA,
+            titulo="Tu código de confirmación",
+            cuerpo=[
+                parrafo("Hola ", negrita(safe_user_name), f". {que_es}"),
+                recuadro(code, "Vale durante 10 minutos."),
+                aviso(
+                    negrita("¿No lo has pedido tú? "),
+                    "No lo uses ni se lo des a nadie, y cierra las sesiones que no "
+                    "reconozcas en tu perfil.",
+                ),
+            ],
+            boton=Boton("Volver a la aplicación", perfil),
+            ingles=Ingles(
+                frase(negrita(f"Your code: {code}."), f" {que_es_en} It is valid for 10 minutes."),
+                Boton("Back to the app", perfil),
+            ),
+            pie="Este correo se envía solo cuando se pide un código de confirmación. "
+            "We only send this when someone asks for a confirmation code.",
         )
         return await self._send_email(to_email, subject, text_body, html_body)
 

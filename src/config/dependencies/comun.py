@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyCookie
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,6 +23,7 @@ from src.config.refresco_de_handicaps import (
     LanzadorEnSegundoPlano,
     refresco_activado,
 )
+from src.config.settings import settings
 from src.config.terms_guard import require_current_terms
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
@@ -124,6 +126,10 @@ from src.modules.social.infrastructure.persistence.sqlalchemy.social_unit_of_wor
 )
 from src.modules.support.infrastructure.services.contact_mailer import ContactMailer
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    IAppleSignInService,
+)
+from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
 )
@@ -132,9 +138,13 @@ from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.ports.image_processor_interface import IImageProcessor
+from src.modules.user.application.ports.sello_de_vuelta_port import ISelloDeVuelta
 from src.modules.user.application.services.actividad_de_la_cuenta import ActividadDeLaCuenta
 from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
 from src.modules.user.application.services.datos_del_acceso import CLAIM_DEL_DISPOSITIVO
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.use_cases.get_current_user_use_case import (
     GetCurrentUserUseCase,
 )
@@ -147,6 +157,11 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.user_device_id import UserDeviceId
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.modules.user.infrastructure.external.apple_sign_in_service import (
+    AppleSignInService,
+    ConfiguracionDeApple,
+    cliente_de_las_claves,
+)
 from src.modules.user.infrastructure.external.pillow_image_processor import (
     PillowImageProcessor,
 )
@@ -159,6 +174,8 @@ from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_
 from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
     SQLAlchemyUnitOfWork,
 )
+from src.modules.user.infrastructure.security.cifrado_de_secretos import CifradoDeSecretos
+from src.modules.user.infrastructure.security.sello_de_vuelta import SelloDeVuelta
 from src.shared.domain.repositories.country_repository_interface import (
     CountryRepositoryInterface,
 )
@@ -781,3 +798,64 @@ def get_purge_trashed_quick_matches_use_case(
 ) -> PurgeTrashedQuickMatchesUseCase:
     """Proveedor de la limpieza de partidas rapidas tras borrar una cuenta."""
     return PurgeTrashedQuickMatchesUseCase(uow, user_uow, activity)
+
+
+def get_cifrado_de_secretos() -> ICifradoDeSecretos | None:
+    """El cifrado de los secretos de Apple (ADR-060); None con Apple apagado."""
+    if not settings.apple_habilitado:
+        return None
+    return CifradoDeSecretos.desde_la_configuracion(settings.APPLE_TOKEN_KEY)
+
+
+# Uno por proceso: guarda las claves públicas de Apple (24 h) y el client secret (1 h)
+_servicio_de_apple: dict[str, IAppleSignInService] = {}
+# Las claves públicas de Apple, UN cliente por proceso: lo comparten el inicio de sesión y
+# los avisos de Apple (ADR-062), con una sola caché y una sola espera entre recargas
+_claves_de_apple: dict[str, jwt.PyJWKClient] = {}
+
+
+def get_claves_de_apple() -> jwt.PyJWKClient:
+    """El cliente del JWKS de Apple, uno por proceso."""
+    if "uno" not in _claves_de_apple:
+        _claves_de_apple["uno"] = cliente_de_las_claves()
+    return _claves_de_apple["uno"]
+
+
+def get_apple_sign_in_service() -> IAppleSignInService | None:
+    """El servicio de Apple (ADR-060), uno por proceso; None con Apple apagado."""
+    if not settings.apple_habilitado:
+        return None
+    if "uno" not in _servicio_de_apple:
+        _servicio_de_apple["uno"] = AppleSignInService(
+            ConfiguracionDeApple.desde_settings(settings), claves=get_claves_de_apple()
+        )
+    return _servicio_de_apple["uno"]
+
+
+def get_sello_de_vuelta(
+    cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
+) -> ISelloDeVuelta | None:
+    """El sello del ticket de vuelta de Apple (ADR-060); None con Apple apagado."""
+    return SelloDeVuelta(cifrado) if cifrado is not None else None
+
+
+async def get_sesion_de_las_revocaciones(
+    session: AsyncSession = Depends(get_db_session),
+) -> AsyncGenerator[AsyncSession, None]:
+    """
+    Una sesión propia para revocar los tokens de Apple, aparte de la de la petición
+    (ADR-060), como la de Actividad: un fallo al revocar o al tocar la cola no puede
+    deshacer ni caducar lo que la petición tiene cargado. Del mismo motor que la de la
+    petición (también en los tests).
+    """
+    async with AsyncSession(bind=session.bind, expire_on_commit=False) as propia:
+        yield propia
+
+
+def get_intenta_las_revocaciones(
+    sesion: AsyncSession = Depends(get_sesion_de_las_revocaciones),
+    apple: IAppleSignInService | None = Depends(get_apple_sign_in_service),
+    cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
+) -> IntentaLasRevocaciones:
+    """La revocación al momento de los tokens de Apple, en su propia sesión (ADR-060)."""
+    return IntentaLasRevocaciones(SQLAlchemyUnitOfWork(sesion), apple, cifrado)

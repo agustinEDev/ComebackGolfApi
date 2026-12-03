@@ -3,6 +3,8 @@ Google Auth Routes - Infrastructure Layer
 
 Endpoints para autenticación con Google OAuth:
 - POST /google: Login/registro con Google (público)
+- POST /reauthenticate: la marca de 5 minutos, con la contraseña o el código del correo
+- POST /reauthenticate/code: el código por correo de las cuentas sin contraseña (ADR-061)
 - POST /google/link: Vincular cuenta Google (auth requerida)
 - DELETE /google/unlink: Desvincular cuenta Google (auth requerida)
 """
@@ -17,9 +19,15 @@ from src.config.dependencies import (
     get_google_login_use_case,
     get_link_google_account_use_case,
     get_reauthenticate_use_case,
+    get_request_reauthentication_code_use_case,
     get_unlink_google_account_use_case,
 )
-from src.config.rate_limit import GOOGLE_LOGIN_LIMIT, get_client_identifier, limiter
+from src.config.rate_limit import (
+    GOOGLE_LOGIN_LIMIT,
+    REAUTHENTICATION_CODE_LIMIT,
+    get_client_identifier,
+    limiter,
+)
 from src.config.settings import settings
 from src.modules.user.application.dto.oauth_dto import (
     GoogleLoginRequestDTO,
@@ -28,11 +36,13 @@ from src.modules.user.application.dto.oauth_dto import (
     LinkGoogleAccountResponseDTO,
     ReauthenticateRequestDTO,
     ReauthenticateResponseDTO,
+    RequestReauthenticationCodeResponseDTO,
     UnlinkGoogleAccountRequestDTO,
     UnlinkGoogleAccountResponseDTO,
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.use_cases.google_login_use_case import (
+    GoogleAccountLinkedToAnotherGoogleError,
     GoogleEmailNotVerifiedError,
     GoogleLoginUseCase,
 )
@@ -43,16 +53,35 @@ from src.modules.user.application.use_cases.link_google_account_use_case import 
 )
 from src.modules.user.application.use_cases.reauthenticate_use_case import (
     AccountWithoutPasswordError,
+    InvalidReauthenticationCodeError,
     ReauthenticateUseCase,
+)
+from src.modules.user.application.use_cases.request_reauthentication_code_use_case import (
+    ReauthenticationCodeNotSentError,
+    ReauthenticationEmailUnreachableError,
+    ReauthenticationNeedsVerifiedEmailError,
+    RequestReauthenticationCodeUseCase,
 )
 from src.modules.user.application.use_cases.unlink_google_account_use_case import (
     UnlinkGoogleAccountUseCase,
 )
-from src.modules.user.domain.errors.user_errors import InvalidCredentialsError
-from src.modules.user.domain.exceptions import AccountDeactivatedException
+from src.modules.user.domain.errors.user_errors import InvalidCredentialsError, UserNotFoundError
+from src.modules.user.domain.exceptions import (
+    AccountDeactivatedException,
+    AccountHasPasswordError,
+)
 from src.modules.user.infrastructure.api.v1.codigos_de_cuenta import (
     CURRENT_PASSWORD_INCORRECT,
-    TEXTOS as TEXTOS_DE_CUENTA,
+)
+from src.modules.user.infrastructure.api.v1.codigos_de_reautenticacion import (
+    ACCOUNT_HAS_PASSWORD,
+    ACCOUNT_WITHOUT_PASSWORD,
+    INVALID_REAUTHENTICATION_CODE,
+    REAUTHENTICATION_CODE_NOT_SENT,
+    REAUTHENTICATION_EMAIL_UNREACHABLE,
+    REAUTHENTICATION_NEEDS_VERIFIED_EMAIL,
+    REAUTHENTICATION_REQUIRED,
+    TEXTOS_DE_LA_REAUTENTICACION,
 )
 from src.modules.user.infrastructure.api.v1.cookie_de_dispositivo import (
     es_la_app_instalada,
@@ -85,12 +114,18 @@ from src.shared.infrastructure.security.cookie_handler import (
 logger = logging.getLogger(__name__)
 GOOGLE_EMAIL_NOT_VERIFIED = "GOOGLE_EMAIL_NOT_VERIFIED"
 GOOGLE_LINK_NEEDS_VERIFIED_EMAIL = "GOOGLE_LINK_NEEDS_VERIFIED_EMAIL"
+GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE = "GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE"
 _TEXTOS_DE_GOOGLE = {
     GOOGLE_LINK_NEEDS_VERIFIED_EMAIL: "Verify your email before linking a Google account.",
     ACCOUNT_DEACTIVATED: TEXTO_DE_CUENTA_DESACTIVADA,
     GOOGLE_EMAIL_NOT_VERIFIED: (
         "Your Google account email is not verified. Verify it with Google, or sign up "
         "with your email and a password."
+    ),
+    GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE: (
+        "This account is already linked to another Google account. Sign in with your "
+        "email and password, unlink the old Google account from your profile, then link "
+        'this one. If you have no password, create one with "Forgot password".'
     ),
 }
 
@@ -108,6 +143,12 @@ router = APIRouter()
     responses={
         400: {"description": "error_code GOOGLE_EMAIL_NOT_VERIFIED: Google no verificó el correo"},
         403: {"description": "error_code ACCOUNT_DEACTIVATED: cuenta desactivada"},
+        409: {
+            "description": (
+                "error_code GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE: la cuenta de ese correo "
+                "ya tiene otro Google vinculado"
+            )
+        },
     },
 )
 @limiter.limit(GOOGLE_LOGIN_LIMIT, key_func=get_client_identifier)
@@ -142,6 +183,14 @@ async def google_login(
             _TEXTOS_DE_GOOGLE,
             GOOGLE_EMAIL_NOT_VERIFIED,
         )
+    except GoogleAccountLinkedToAnotherGoogleError:
+        # Ya tiene otro Google: nunca se cambia en silencio. Con su código, para que la
+        # app explique cómo cambiarlo (contraseña, quitar el de antes, vincular el nuevo)
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT,
+            _TEXTOS_DE_GOOGLE,
+            GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE,
+        )
     except AccountDeactivatedException:
         # El mismo texto que el login con contraseña (BE #744), con su código: la app
         # dice que está desactivada en vez de invitar a reintentar
@@ -174,30 +223,29 @@ async def google_login(
     return login_response
 
 
-# Los errores de la marca de reautenticación (BE #753), con su código para traducirlos
-ACCOUNT_WITHOUT_PASSWORD = "ACCOUNT_WITHOUT_PASSWORD"  # nosec B105 - an error code, not a password
-REAUTHENTICATION_REQUIRED = "REAUTHENTICATION_REQUIRED"
-_TEXTOS_DE_LA_REAUTENTICACION = {
-    CURRENT_PASSWORD_INCORRECT: TEXTOS_DE_CUENTA[CURRENT_PASSWORD_INCORRECT],
-    ACCOUNT_WITHOUT_PASSWORD: "This account has no password.",
-    REAUTHENTICATION_REQUIRED: "Enter your current password first.",
-}
-
-
 @router.post(
     "/reauthenticate",
     response_model=ReauthenticateResponseDTO,
     status_code=status.HTTP_200_OK,
-    summary="Confirmar la contraseña actual",
+    summary="Confirmar que es el dueño (contraseña o código del correo)",
     description=(
-        "Con la contraseña actual, deja una marca de 5 minutos (cookie httpOnly) que pide "
-        "/auth/google/link (BE #753). Los intentos cuentan en el límite de seguridad del "
-        "usuario (429 TOO_MANY_SECURITY_CHANGES)."
+        "Con `password` (cuentas con contraseña) o con `code` (sin contraseña: el de POST "
+        "/auth/reauthenticate/code, ADR-061), exactamente uno (422 si no), deja una marca de "
+        "5 minutos (cookie httpOnly, Path /api/v1/auth) que piden vincular y desvincular "
+        "Google y Apple (BE #753, ADR-060). El código vale una vez. Los intentos cuentan en "
+        "el límite de seguridad del usuario (429 TOO_MANY_SECURITY_CHANGES)."
     ),
     tags=["Authentication"],
     responses={
-        401: {"description": "`error_code` CURRENT_PASSWORD_INCORRECT."},
-        409: {"description": "`error_code` ACCOUNT_WITHOUT_PASSWORD: la cuenta es solo Google."},
+        400: {"description": "`error_code` INVALID_REAUTHENTICATION_CODE."},
+        401: {
+            "description": "`error_code` CURRENT_PASSWORD_INCORRECT; sin código, la sesión "
+            "no es válida (o la cuenta ya no está)."
+        },
+        409: {
+            "description": "`error_code` ACCOUNT_WITHOUT_PASSWORD (llegó `password` a una "
+            "cuenta sin ella) o ACCOUNT_HAS_PASSWORD (llegó `code` a una con ella)."
+        },
         429: {"description": "`error_code` TOO_MANY_SECURITY_CHANGES."},
     },
 )
@@ -208,7 +256,7 @@ async def reauthenticate(
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: ReauthenticateUseCase = Depends(get_reauthenticate_use_case),
 ):
-    """Comprueba la contraseña actual y deja la marca para vincular Google."""
+    """Comprueba la contraseña actual o el código, y deja la marca para vincular."""
     user_id = str(current_user.id)
     # Cada intento prueba una contraseña: el mismo límite que Seguridad
     if not cabe_otro_cambio(user_id):
@@ -223,15 +271,98 @@ async def reauthenticate(
     except InvalidCredentialsError:
         return respuesta_con_codigo(
             status.HTTP_401_UNAUTHORIZED,
-            _TEXTOS_DE_LA_REAUTENTICACION,
+            TEXTOS_DE_LA_REAUTENTICACION,
             CURRENT_PASSWORD_INCORRECT,
         )
     except AccountWithoutPasswordError:
         return respuesta_con_codigo(
-            status.HTTP_409_CONFLICT, _TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_WITHOUT_PASSWORD
+            status.HTTP_409_CONFLICT, TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_WITHOUT_PASSWORD
         )
+    except AccountHasPasswordError:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT, TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_HAS_PASSWORD
+        )
+    except InvalidReauthenticationCodeError:
+        return respuesta_con_codigo(
+            status.HTTP_400_BAD_REQUEST,
+            TEXTOS_DE_LA_REAUTENTICACION,
+            INVALID_REAUTHENTICATION_CODE,
+        )
+    except UserNotFoundError as error:
+        # La sesión es de una cuenta que ya no está: como sin sesión
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+        ) from error
     reautenticacion.pon_la_cookie(response, reautenticacion.emite(user_id))
     return ReauthenticateResponseDTO(expires_in=int(reautenticacion.DURACION.total_seconds()))
+
+
+@router.post(
+    "/reauthenticate/code",
+    response_model=RequestReauthenticationCodeResponseDTO,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Pedir el código para confirmar sin contraseña",
+    description=(
+        "Solo para cuentas sin contraseña (solo Google o Apple) con el correo verificado "
+        "(ADR-061): manda al correo de la cuenta un código de 6 cifras que vale 10 minutos, "
+        "se anula al quinto fallo y sirve una vez. Pedir otro anula el anterior, pero solo si "
+        "el correo sale (si no, sigue valiendo el de antes). Es independiente del código de "
+        "borrar la cuenta: ni lo anula ni lo gasta. Se canjea en POST /auth/reauthenticate con "
+        "`code`. Límite: 3 por hora y usuario."
+    ),
+    tags=["Authentication"],
+    responses={
+        403: {
+            "description": "`error_code` REAUTHENTICATION_NEEDS_VERIFIED_EMAIL (el correo de "
+            "la cuenta sin verificar) o TERMS_NOT_ACCEPTED; o el CSRF."
+        },
+        409: {
+            "description": "`error_code` ACCOUNT_HAS_PASSWORD (se confirma con ella) o "
+            "REAUTHENTICATION_EMAIL_UNREACHABLE (su correo es un reenvío de Apple con el "
+            "reenvío desactivado: no llegaría)."
+        },
+        429: {"description": "Demasiadas peticiones (3 por hora y usuario)."},
+        502: {"description": "`error_code` REAUTHENTICATION_CODE_NOT_SENT: el correo no salió."},
+    },
+)
+@limiter.limit(REAUTHENTICATION_CODE_LIMIT)  # por usuario
+async def request_reauthentication_code(
+    request: Request,  # noqa: ARG001 - Required by SlowAPI for rate limiting
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: RequestReauthenticationCodeUseCase = Depends(
+        get_request_reauthentication_code_use_case
+    ),
+):
+    """Manda el código a la cuenta con sesión, si no tiene contraseña."""
+    try:
+        return await use_case.execute(str(current_user.id))
+    except AccountHasPasswordError:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT, TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_HAS_PASSWORD
+        )
+    except ReauthenticationEmailUnreachableError:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT,
+            TEXTOS_DE_LA_REAUTENTICACION,
+            REAUTHENTICATION_EMAIL_UNREACHABLE,
+        )
+    except ReauthenticationNeedsVerifiedEmailError:
+        return respuesta_con_codigo(
+            status.HTTP_403_FORBIDDEN,
+            TEXTOS_DE_LA_REAUTENTICACION,
+            REAUTHENTICATION_NEEDS_VERIFIED_EMAIL,
+        )
+    except ReauthenticationCodeNotSentError:
+        return respuesta_con_codigo(
+            status.HTTP_502_BAD_GATEWAY,
+            TEXTOS_DE_LA_REAUTENTICACION,
+            REAUTHENTICATION_CODE_NOT_SENT,
+        )
+    except UserNotFoundError as error:
+        # La sesión es de una cuenta que ya no está: como sin sesión
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+        ) from error
 
 
 @router.post(
@@ -246,8 +377,8 @@ async def reauthenticate(
         403: {
             "description": (
                 "`error_code` REAUTHENTICATION_REQUIRED (falta la marca de "
-                "/auth/reauthenticate en una cuenta con contraseña) o "
-                "GOOGLE_LINK_NEEDS_VERIFIED_EMAIL (el correo de la cuenta sin verificar)."
+                "/auth/reauthenticate: con la contraseña o, sin ella, con el código del "
+                "correo) o GOOGLE_LINK_NEEDS_VERIFIED_EMAIL (el correo de la cuenta sin verificar)."
             )
         },
     },
@@ -261,7 +392,8 @@ async def link_google_account(
 ):
     """Vincula cuenta Google a usuario autenticado."""
     user_id = str(current_user.id)
-    marca = request.cookies.get(reautenticacion.COOKIE)
+    # Todas las que traiga: durante el cambio de ruta pueden llegar dos (ADR-060)
+    marcas = reautenticacion.marcas_de(request)
     try:
         # El caso de uso lo deja en el log de seguridad, con la red (#750 punto 3).
         # Siempre desde la petición: lo que mande el cliente no cuenta
@@ -271,13 +403,13 @@ async def link_google_account(
         link_data.user_agent = get_user_agent(request)
         # Gastada al empezar, de una vez: una sola vez, aunque el navegador no borrara
         # la cookie, y sin que dos vínculos a la vez pasen los dos
-        reautenticado = reautenticacion.gasta_si_vale(marca, user_id)
+        reautenticado = reautenticacion.gasta_la_que_valga(marcas, user_id)
         vinculado = await use_case.execute(link_data, user_id, reautenticado=reautenticado)
         reautenticacion.borra_la_cookie(response)
         return vinculado
     except ReauthenticationRequiredError:
         return respuesta_con_codigo(
-            status.HTTP_403_FORBIDDEN, _TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
+            status.HTTP_403_FORBIDDEN, TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
         )
     except GoogleLinkNeedsVerifiedEmailError:
         # Sin el correo verificado, sin Google: con su código, para que la app diga
@@ -309,7 +441,7 @@ async def link_google_account(
     responses={
         400: {
             "description": "No hay Google vinculado, o es el único método para entrar "
-            "(antes hay que poner una contraseña), u otro fallo."
+            "(ni contraseña ni Apple: antes hay que poner una contraseña), u otro fallo."
         },
         403: {
             "description": "`error_code` REAUTHENTICATION_REQUIRED (falta la marca de "
@@ -326,11 +458,12 @@ async def unlink_google_account(
 ) -> UnlinkGoogleAccountResponseDTO | JSONResponse:
     """Desvincula cuenta Google de usuario autenticado."""
     user_id = str(current_user.id)
-    marca = request.cookies.get(reautenticacion.COOKIE)
+    # Todas las que traiga: durante el cambio de ruta pueden llegar dos (ADR-060)
+    marcas = reautenticacion.marcas_de(request)
     try:
         # La marca se gasta al empezar, como al vincular: una sola vez, aunque luego falle
         # (D3, tabla aprobada el 8 nov 2026)
-        reautenticado = reautenticacion.gasta_si_vale(marca, user_id)
+        reautenticado = reautenticacion.gasta_la_que_valga(marcas, user_id)
         # Al log de seguridad con la red de la petición, como al vincular
         desvinculado = await use_case.execute(
             UnlinkGoogleAccountRequestDTO(
@@ -348,7 +481,7 @@ async def unlink_google_account(
         return desvinculado
     except ReauthenticationRequiredError:
         return respuesta_con_codigo(
-            status.HTTP_403_FORBIDDEN, _TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
+            status.HTTP_403_FORBIDDEN, TEXTOS_DE_LA_REAUTENTICACION, REAUTHENTICATION_REQUIRED
         )
     except ValueError as e:
         error_msg = str(e)

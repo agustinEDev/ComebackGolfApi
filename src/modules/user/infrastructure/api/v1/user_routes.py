@@ -736,7 +736,7 @@ def _rechazo_del_borrado(error: Exception) -> JSONResponse:
     status_code=status.HTTP_202_ACCEPTED,
     summary="Pedir el código para borrar una cuenta sin contraseña",
     description=(
-        "Solo para cuentas sin contraseña (solo Google): manda al correo de la cuenta un "
+        "Solo para cuentas sin contraseña (solo Google o Apple): manda al correo de la cuenta un "
         "código de 6 cifras que vale 15 minutos y se anula al quinto fallo. Pedir otro "
         "anula el anterior. Límite: 3 por hora y usuario."
     ),

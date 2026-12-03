@@ -9,6 +9,7 @@ no arranca con:
   elegir su red con `X-Test-Client-ID`.
 - `SECRET_KEY` vacía, de ejemplo (las que vienen en settings.py, `.env.example`,
   docker y k8s) o de menos de 32 bytes: firma los JWT, el CSRF y los contadores.
+- Apple a medias o mal escrito (ADR-060, `configuracion_de_apple.py`).
 
 Como en `contrasenas.py` y `rate_limit.py`, un ENVIRONMENT ausente o desconocido
 cuenta como producción. Y `development` con `RENDER` definida (Render la pone) no
@@ -22,6 +23,10 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from src.config.migraciones import VARIABLE_DE_LAS_MIGRACIONES
+from src.shared.infrastructure.listas import en_lista
+
+# `en_lista` vive en shared (la usa la infraestructura); aquí se reexporta como siempre
+__all__ = ["en_lista"]
 
 # postgres://, postgresql:// y con driver (postgresql+psycopg2://), como entrypoint.sh
 _URL_DE_POSTGRES = re.compile(r"^postgres(ql)?(\+[a-zA-Z0-9_-]+)?://")
@@ -87,16 +92,6 @@ def direcciones_del_front(entorno: Mapping[str, str] = os.environ) -> list[str]:
     return en_lista(entorno.get("FRONTEND_URL"))
 
 
-def en_lista(valor: str | None) -> list[str]:
-    """Un valor separado por comas, sin huecos ni repetidos y en su orden."""
-    vistos: list[str] = []
-    for trozo in (valor or "").split(","):
-        limpio = trozo.strip()
-        if limpio and limpio not in vistos:
-            vistos.append(limpio)
-    return vistos
-
-
 def _es_una_url_de_front(url: str) -> bool:
     """http(s), con host, sin usuario ni contraseña y sin espacios ni otros separadores."""
     if any(c.isspace() or c == ";" for c in url):
@@ -140,8 +135,9 @@ def _es_una_direccion_del_front(url: str) -> bool:
 
 def comprueba_la_configuracion_de_seguridad(entorno: Mapping[str, str] = os.environ) -> None:
     """
-    No deja arrancar fuera de desarrollo con TESTING, con una SECRET_KEY mala ni con
-    COOKIE_DOMAIN, GOOGLE_REDIRECT_URI o FRONTEND_URL mal escritos.
+    No deja arrancar fuera de desarrollo con TESTING, con una SECRET_KEY mala, con
+    COOKIE_DOMAIN, GOOGLE_REDIRECT_URI o FRONTEND_URL mal escritos ni con Apple a medias
+    o mal escrito.
 
     El mensaje dice el motivo, nunca la clave.
 
@@ -185,6 +181,13 @@ def comprueba_la_configuracion_de_seguridad(entorno: Mapping[str, str] = os.envi
             "FRONTEND_URL lleva una entrada que no es una dirección https sin ruta; van"
             " separadas por comas, como https://www.ejemplo.com; no se arranca"
         )
+    # Apple: ninguna variable, o todas y bien escritas (ADR-060). Aquí dentro: ese
+    # módulo importa `en_lista` de este
+    from src.config.configuracion_de_apple import (  # noqa: PLC0415
+        comprueba_la_configuracion_de_apple,
+    )
+
+    comprueba_la_configuracion_de_apple(entorno)
     if testing_activado(entorno):
         raise RuntimeError("TESTING=true fuera de desarrollo: apaga el CSRF; no se arranca")
     clave = (entorno.get("SECRET_KEY") or "").strip()

@@ -5,6 +5,7 @@ Define el contrato para servicios de envío de emails.
 La capa de aplicación depende de esta abstracción, no de implementaciones concretas.
 """
 
+from collections.abc import Sequence
 from typing import Protocol
 
 
@@ -114,7 +115,7 @@ class IEmailService(Protocol):
         """
 
     async def send_password_changed_notification(
-        self, to_email: str, user_name: str, google_unlinked: bool = False
+        self, to_email: str, user_name: str, providers_unlinked: Sequence[str] = ()
     ) -> bool:
         """
         Envía un email notificando que la contraseña fue cambiada exitosamente.
@@ -122,8 +123,9 @@ class IEmailService(Protocol):
         Args:
             to_email: Email del destinatario
             user_name: Nombre del usuario para personalizar
-            google_unlinked: Si al cambiarla se le quitó el Google (restablecer una cuenta
-                verificada): el correo lo dice y cómo volver a vincularlo
+            providers_unlinked: Los proveedores («Google», «Apple») que se le quitaron al
+                cambiarla (restablecer una cuenta verificada): el correo lo dice y cómo
+                volver a vincularlos
 
         Returns:
             True si se envió correctamente, False en caso contrario
@@ -150,6 +152,15 @@ class IEmailService(Protocol):
         """
         Avisa a la cuenta de que se ha vinculado (o desvinculado) un Google (BE #753): un
         Google vinculado da acceso a la cuenta.
+
+        Returns:
+            True si se envió correctamente
+        """
+
+    async def send_apple_account_notice(self, to_email: str, user_name: str, linked: bool) -> bool:
+        """
+        Avisa a la cuenta de que se ha vinculado (o desvinculado) un ID de Apple, como el
+        de Google (BE #753, ADR-060): un Apple vinculado da acceso a la cuenta.
 
         Returns:
             True si se envió correctamente
@@ -202,6 +213,26 @@ class IEmailService(Protocol):
         """
         Manda el código de 6 cifras que confirma el borrado de una cuenta sin contraseña
         (1 dic 2026). Vale 15 minutos.
+
+        Returns:
+            True si se envió correctamente
+        """
+
+    async def send_reauthentication_code(self, to_email: str, user_name: str, code: str) -> bool:
+        """
+        Manda el código de 6 cifras con el que una cuenta sin contraseña confirma que es
+        suya antes de vincular o desvincular Google o Apple (ADR-061). Vale 10 minutos.
+
+        Returns:
+            True si se envió correctamente
+        """
+
+    async def send_apple_sign_in_stopped_notice(
+        self, to_email: str, user_name: str, *, has_password: bool, has_google: bool
+    ) -> bool:
+        """
+        Avisa de que Apple ya no está en la cuenta porque su dueño retiró el permiso a la
+        app o borró su Apple ID (ADR-062), y de cómo volver a entrar.
 
         Returns:
             True si se envió correctamente

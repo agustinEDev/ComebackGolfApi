@@ -303,7 +303,7 @@ class TestElVinculoManualAlLog:
         def apunta(**kw):
             guardado_al_registrar.append(kw)
 
-        auditoria.log_google_account_linked.side_effect = apunta
+        auditoria.log_oauth_account_linked.side_effect = apunta
 
         await use_case.execute(
             LinkGoogleAccountRequestDTO(
@@ -318,6 +318,7 @@ class TestElVinculoManualAlLog:
 
         assert guardado_al_registrar == [
             {
+                "provider": OAuthProvider.GOOGLE,
                 "user_id": str(existing_user.id.value),
                 "automatic": False,
                 "ip_address": "203.0.113.7",
@@ -350,7 +351,7 @@ class TestElVinculoManualAlLog:
                 reautenticado=True,
             )
 
-        auditoria.log_google_account_linked.assert_not_called()
+        auditoria.log_oauth_account_linked.assert_not_called()
 
     async def test_v1_a_broken_log_does_not_undo_the_link(
         self, use_case, existing_user, google_oauth_service, google_user_info, auditoria
@@ -361,7 +362,7 @@ class TestElVinculoManualAlLog:
         Then: El vínculo sale bien igual (G1: el log nunca cambia la respuesta)
         """
         google_oauth_service.exchange_code_for_user_info.return_value = google_user_info
-        auditoria.log_google_account_linked.side_effect = RuntimeError("log caído")
+        auditoria.log_oauth_account_linked.side_effect = RuntimeError("log caído")
 
         respuesta = await use_case.execute(
             LinkGoogleAccountRequestDTO(authorization_code="code", code_verifier="v" * 43),

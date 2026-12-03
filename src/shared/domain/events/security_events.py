@@ -15,7 +15,7 @@ Características:
 from abc import ABC
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, ClassVar
 
 from .domain_event import DomainEvent
 
@@ -660,11 +660,16 @@ class AccountDeletedByAdminAuditEvent(SecurityAuditEvent):
         return base
 
 
+# Borrada por su dueño desde la app, o porque borró su Apple ID y Apple lo avisó (ADR-062)
+OWNER_DELETION_OUTCOMES = frozenset({"deleted", "deleted_via_apple"})
+
+
 @dataclass(frozen=True)
 class AccountDeletedByOwnerAuditEvent(SecurityAuditEvent):
     """
     El dueño borró su propia cuenta (1 dic 2026; anonimizada desde el 2 dic 2026):
-    `outcome` es `deleted`. Cualquier otro valor se registra con severidad HIGH.
+    `outcome` es `deleted`, o `deleted_via_apple` si borró su Apple ID y era su única forma
+    de entrar (ADR-062). Cualquier otro valor se registra con severidad HIGH.
 
     `user_id` es la cuenta, la suya. Sin correo ni nombre.
     """
@@ -677,7 +682,9 @@ class AccountDeletedByOwnerAuditEvent(SecurityAuditEvent):
         """Validación y severidad: borrada, CRITICAL; desactivada, HIGH (como la del admin)."""
         super().__post_init__()
         severidad = (
-            SecuritySeverity.CRITICAL if self.outcome == "deleted" else SecuritySeverity.HIGH
+            SecuritySeverity.CRITICAL
+            if self.outcome in OWNER_DELETION_OUTCOMES
+            else SecuritySeverity.HIGH
         )
         object.__setattr__(self, "severity", severidad)
 
@@ -735,18 +742,22 @@ class AdminEmailChangeRequestedAuditEvent(SecurityAuditEvent):
 class UnverifiedAccountClaimedAuditEvent(SecurityAuditEvent):
     """Quien demostró el correo se quedó una cuenta sin verificar (pre-captura, #749).
 
-    `via`: «google» (entró con un Google que lo verificó) o «password_reset» (usó el
-    enlace de restablecer que llegó a su buzón).
+    `via`: el proveedor que lo verificó («google», «apple») o «password_reset» (usó el
+    enlace de restablecer que llegó a su buzón). Obligatorio: sin él, el log atribuía la
+    toma a Google. `links_removed`: los vínculos con proveedores que dejó quien la creó
+    y se quitaron (de cualquier proveedor).
     """
 
-    via: str = "google"
+    via: str = ""
     devices_revoked: int = 0
     tokens_revoked: int = 0
-    google_unlinked: int = 0
+    links_removed: int = 0
 
     def __post_init__(self) -> None:
         """Validación y severidad: una cuenta que cambia de manos es HIGH."""
         super().__post_init__()
+        if not self.via:
+            raise ValueError("via is required in UnverifiedAccountClaimedAuditEvent")
         object.__setattr__(self, "severity", SecuritySeverity.HIGH)
 
     def resumen(self, user_info: str) -> str:
@@ -754,7 +765,7 @@ class UnverifiedAccountClaimedAuditEvent(SecurityAuditEvent):
         return (
             f"UNVERIFIED ACCOUNT CLAIMED VIA {self.via.upper()} | {user_info} | "
             f"devices revoked: {self.devices_revoked} | tokens revoked: {self.tokens_revoked} | "
-            f"earlier Google unlinked: {self.google_unlinked}"
+            f"earlier links removed: {self.links_removed}"
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -765,16 +776,21 @@ class UnverifiedAccountClaimedAuditEvent(SecurityAuditEvent):
                 "via": self.via,
                 "devices_revoked": self.devices_revoked,
                 "tokens_revoked": self.tokens_revoked,
-                "google_unlinked": self.google_unlinked,
+                "links_removed": self.links_removed,
             }
         )
         return base
 
 
 @dataclass(frozen=True)
-class GoogleAccountLinkedAuditEvent(SecurityAuditEvent):
-    """Un Google quedó vinculado a una cuenta: da acceso a ella (revisión del registro)."""
+class OAuthAccountLinkedAuditEvent(SecurityAuditEvent):
+    """
+    Un proveedor quedó vinculado a una cuenta: da acceso a ella (revisión del registro).
+    La base de cada proveedor, que pone su nombre en `PROVEEDOR` (la línea y la clase
+    del evento siguen siendo las suyas: GOOGLE LINKED, GoogleAccountLinkedAuditEvent).
+    """
 
+    PROVEEDOR: ClassVar[str] = ""
     automatic: bool = False
 
     def __post_init__(self) -> None:
@@ -785,7 +801,7 @@ class GoogleAccountLinkedAuditEvent(SecurityAuditEvent):
     def resumen(self, user_info: str) -> str:
         """La línea del log."""
         como = "automatically, by email" if self.automatic else "by the user"
-        return f"GOOGLE LINKED | {user_info} | {como}"
+        return f"{self.PROVEEDOR.upper()} LINKED | {user_info} | {como}"
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa con cómo se vinculó."""
@@ -794,40 +810,75 @@ class GoogleAccountLinkedAuditEvent(SecurityAuditEvent):
         return base
 
 
-# Cómo se quitó un Google: desde el perfil o al restablecer la contraseña
-GOOGLE_UNLINK_VIAS = frozenset({"profile", "password_reset"})
+@dataclass(frozen=True)
+class GoogleAccountLinkedAuditEvent(OAuthAccountLinkedAuditEvent):
+    """Un Google vinculado a una cuenta."""
+
+    PROVEEDOR: ClassVar[str] = "Google"
 
 
 @dataclass(frozen=True)
-class GoogleAccountUnlinkedAuditEvent(SecurityAuditEvent):
+class AppleAccountLinkedAuditEvent(OAuthAccountLinkedAuditEvent):
+    """Un Apple vinculado a una cuenta (ADR-060)."""
+
+    PROVEEDOR: ClassVar[str] = "Apple"
+
+
+# Cómo se quitó un proveedor: desde el perfil, al restablecer la contraseña o por un aviso
+# de Apple (el usuario retiró el permiso o borró su Apple ID, ADR-062)
+OAUTH_UNLINK_VIAS = frozenset({"profile", "password_reset", "apple_notification"})
+_COMO_SE_DESVINCULO = {
+    "profile": "by the user",
+    "password_reset": "on password reset",  # nosec B105 - a log phrase, not a password
+    "apple_notification": "by an Apple notification",
+}
+
+
+@dataclass(frozen=True)
+class OAuthAccountUnlinkedAuditEvent(SecurityAuditEvent):
     """
-    Un Google desvinculado: quita una forma de entrar, y con una sesión robada es el paso
-    que deja fuera al dueño que entraba con Google. `via` dice cómo: desde el perfil
-    («profile») o al restablecer la contraseña de una cuenta verificada
-    («password_reset»). Los que se quitan al tomar una cuenta sin verificar van en
-    `google_unlinked` de UnverifiedAccountClaimedAuditEvent, no aquí.
+    Un proveedor desvinculado: quita una forma de entrar, y con una sesión robada es el
+    paso que deja fuera al dueño que entraba con él. `via` dice cómo: desde el perfil
+    («profile»), al restablecer la contraseña de una cuenta verificada («password_reset») o
+    por un aviso de Apple («apple_notification», ADR-062). Los que se quitan al tomar una cuenta sin verificar van en
+    `links_removed` de UnverifiedAccountClaimedAuditEvent, no aquí. La base de cada
+    proveedor, que pone su nombre en `PROVEEDOR`.
     """
 
+    PROVEEDOR: ClassVar[str] = ""
     via: str = "profile"
 
     def __post_init__(self) -> None:
         """Validación y severidad: como un cambio de contraseña o de correo, HIGH."""
         super().__post_init__()
         # Solo los dos caminos conocidos: una errata se apuntaría como «by the user»
-        if self.via not in GOOGLE_UNLINK_VIAS:
-            raise ValueError(f"via must be one of {sorted(GOOGLE_UNLINK_VIAS)}")
+        if self.via not in OAUTH_UNLINK_VIAS:
+            raise ValueError(f"via must be one of {sorted(OAUTH_UNLINK_VIAS)}")
         object.__setattr__(self, "severity", SecuritySeverity.HIGH)
 
     def resumen(self, user_info: str) -> str:
         """La línea del log."""
-        como = "on password reset" if self.via == "password_reset" else "by the user"
-        return f"GOOGLE UNLINKED | {user_info} | {como}"
+        return f"{self.PROVEEDOR.upper()} UNLINKED | {user_info} | {_COMO_SE_DESVINCULO[self.via]}"
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa con cómo se desvinculó."""
         base = super().to_dict()
         base.update({"via": self.via})
         return base
+
+
+@dataclass(frozen=True)
+class GoogleAccountUnlinkedAuditEvent(OAuthAccountUnlinkedAuditEvent):
+    """Un Google desvinculado."""
+
+    PROVEEDOR: ClassVar[str] = "Google"
+
+
+@dataclass(frozen=True)
+class AppleAccountUnlinkedAuditEvent(OAuthAccountUnlinkedAuditEvent):
+    """Un Apple desvinculado (ADR-060)."""
+
+    PROVEEDOR: ClassVar[str] = "Apple"
 
 
 @dataclass(frozen=True)

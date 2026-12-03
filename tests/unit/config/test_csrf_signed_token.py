@@ -294,6 +294,23 @@ def test_csrf_signature_is_hmac_sha256_of_user_random_and_issue_time():
         # Las de Google con sesión: vincular y desvincular SÍ se validan
         ("/api/v1/auth/google/link", False),
         ("/api/v1/auth/google/unlink", False),
+        # Apple (ADR-060): las vueltas de Apple y el canje, exentos; con sesión, no
+        ("/api/v1/auth/apple/callback", True),
+        ("/api/v1/auth/apple/app-callback", True),
+        ("/api/v1/auth/apple", True),
+        ("/api/v1/auth/apple/native", True),
+        ("/api/v1/auth/apple/link", False),
+        ("/api/v1/auth/apple/native/link", False),
+        ("/api/v1/auth/apple/unlink", False),
+        ("/api/v1/auth/apple/callback-x", False),
+        # Los avisos de Apple (ADR-062): exentos, exacta; una subruta, no
+        ("/api/v1/auth/apple/notifications", True),
+        ("/api/v1/auth/apple/notifications/", True),
+        ("/api/v1/auth/apple/notifications/x", False),
+        ("/api/v1/auth/apple/notificationsx", False),
+        # El código para reautenticarse, con sesión: SÍ se valida (ADR-061)
+        ("/api/v1/auth/reauthenticate/code", False),
+        ("/api/v1/auth/reauthenticate", False),
         ("/api/v1/users/profile", False),
         # Con la barra final, lo mismo que sin ella (code-review)
         ("/api/v1/auth/login/", True),

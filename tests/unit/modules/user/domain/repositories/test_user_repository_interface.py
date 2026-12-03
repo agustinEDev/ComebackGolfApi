@@ -228,6 +228,9 @@ class TestUserRepositoryInterface:
                 # Mock implementation - returns None for test
                 return None
 
+            async def find_ids_with_apple_deletion_pending(self, limit: int, after=None):
+                return []
+
         # Debe poder instanciarse sin problemas
         mock_repo = MockUserRepository()
         assert isinstance(mock_repo, UserRepositoryInterface)

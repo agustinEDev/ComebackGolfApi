@@ -4,7 +4,18 @@ User OAuth Account Mapper - Infrastructure Layer
 Mapeo imperativo entre la entidad UserOAuthAccount y la tabla user_oauth_accounts.
 """
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Table, UniqueConstraint, inspect
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    inspect,
+)
 from sqlalchemy.exc import NoInspectionAvailable
 from sqlalchemy.types import TypeDecorator
 
@@ -61,6 +72,20 @@ user_oauth_accounts_table = Table(
     Column("provider_user_id", String(255), nullable=False),
     Column("provider_email", String(255), nullable=False),
     Column("created_at", DateTime, nullable=False),
+    # Apple (ADR-060): el refresh token cifrado, para revocarlo; con qué client id se
+    # canjeó; y si el correo es de reenvío. NULL en las de Google
+    Column("refresh_token_cifrado", Text, nullable=True),
+    Column("client_id", String(255), nullable=True),
+    Column("is_private_email", Boolean, nullable=True),
+    # El último token del otro cliente de Apple (web o app de iOS), para revocarlo también
+    # (migración f6c2a8d4b1e3)
+    Column("otro_refresh_token_cifrado", Text, nullable=True),
+    Column("otro_client_id", String(255), nullable=True),
+    # Desde cuándo Apple no reenvía su correo de reenvío (aviso email-disabled, ADR-062;
+    # migración b8e4f2a6c9d1). NULL: lo reenvía, o no es de Apple
+    Column("email_relay_disabled_at", DateTime, nullable=True),
+    # La hora del último aviso de reenvío apuntado: uno anterior no cambia nada
+    Column("email_relay_event_at", DateTime, nullable=True),
     # Unique constraint: una cuenta de proveedor solo puede vincularse una vez
     UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
     # Unique constraint: un usuario solo puede tener una cuenta por proveedor
@@ -88,5 +113,14 @@ def start_oauth_account_mappers():
                 "_provider_user_id": user_oauth_accounts_table.c.provider_user_id,
                 "_provider_email": user_oauth_accounts_table.c.provider_email,
                 "_created_at": user_oauth_accounts_table.c.created_at,
+                "_refresh_token_cifrado": user_oauth_accounts_table.c.refresh_token_cifrado,
+                "_client_id": user_oauth_accounts_table.c.client_id,
+                "_is_private_email": user_oauth_accounts_table.c.is_private_email,
+                "_otro_refresh_token_cifrado": (
+                    user_oauth_accounts_table.c.otro_refresh_token_cifrado
+                ),
+                "_otro_client_id": user_oauth_accounts_table.c.otro_client_id,
+                "_email_relay_disabled_at": user_oauth_accounts_table.c.email_relay_disabled_at,
+                "_email_relay_event_at": user_oauth_accounts_table.c.email_relay_event_at,
             },
         )

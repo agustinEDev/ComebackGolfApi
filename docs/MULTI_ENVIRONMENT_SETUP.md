@@ -30,6 +30,7 @@ complete list, commented, is in [`.env.example`](../.env.example).
 | `RESEND_API_KEY`, `BREVO_API_KEY` | Optional backups for Mailgun (see below) |
 | `CONTACT_EMAIL` | Mailbox that receives the contact form |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Sign in with Google |
+| `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI`, `APPLE_TOKEN_KEY` | Sign in with Apple (ADR-060). On only with all seven; outside development a partial or malformed set refuses to start. Production: team `K3ZB78KK3A`, key id `QC6WS3TGJV`, services id `com.comebackgolf.signin`, bundle id `com.comebackgolf.app`, redirect `https://api.comebackgolf.com/api/v1/auth/apple/callback,https://api.<dominio viejo>/api/v1/auth/apple/callback`. The `.p8` key and `APPLE_TOKEN_KEY` (base64 of 32 bytes, newest first for rotation) are secrets: Render only. **Never remove an old `APPLE_TOKEN_KEY` entry**: a stored token is only re-encrypted with the new key when its owner signs in with Apple again, so removing a key leaves what it encrypted unrevocable (those queue rows give up at once with an error in Sentry) |
 | `TRUST_CLOUDFLARE_HEADERS`, `CLOUDFLARE_ORIGIN_SECRET`, `TRUSTED_PROXIES` | How the real client IP is taken behind the proxy (ADR-038, ADR-041) |
 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILES_SAMPLE_RATE` | Error tracking and performance |
 | `HANDICAP_REFRESH_ENABLED` | Turns on the scheduled RFEG handicap refresh (set only in production) |

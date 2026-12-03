@@ -1,6 +1,7 @@
 """Adaptador del puerto de auditoría: el SecurityLogger compartido (logs/security_audit.log)."""
 
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.shared.infrastructure.logging.security_logger import get_security_logger
 
 
@@ -325,8 +326,8 @@ class SecurityAuditLogger(ISecurityAuditLogger):
         user_id: str,
         devices_revoked: int,
         tokens_revoked: int,
-        google_unlinked: int = 0,
-        via: str = "google",
+        via: str,
+        links_removed: int = 0,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
@@ -335,36 +336,54 @@ class SecurityAuditLogger(ISecurityAuditLogger):
             user_id=user_id,
             devices_revoked=devices_revoked,
             tokens_revoked=tokens_revoked,
-            google_unlinked=google_unlinked,
             via=via,
+            links_removed=links_removed,
             ip_address=ip_address,
             user_agent=user_agent,
         )
 
-    def log_google_account_linked(
+    def log_oauth_account_linked(
         self,
+        provider: OAuthProvider,
         user_id: str,
         automatic: bool,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
     ) -> None:
-        """Un Google vinculado (automático o desde el perfil)."""
-        get_security_logger().log_google_account_linked(
+        """Un proveedor vinculado: el evento de ese proveedor (GOOGLE LINKED, APPLE LINKED)."""
+        compartido = get_security_logger()
+        eventos = {
+            OAuthProvider.GOOGLE: compartido.log_google_account_linked,
+            OAuthProvider.APPLE: compartido.log_apple_account_linked,
+        }
+        evento = eventos.get(provider)
+        if evento is None:
+            raise NotImplementedError(f"No link audit event for provider {provider.value}")
+        evento(
             user_id=user_id,
             automatic=automatic,
             ip_address=ip_address,
             user_agent=user_agent,
         )
 
-    def log_google_account_unlinked(
+    def log_oauth_account_unlinked(
         self,
+        provider: OAuthProvider,
         user_id: str,
         ip_address: str = "unknown",
         user_agent: str = "unknown",
         via: str = "profile",
     ) -> None:
-        """Un Google desvinculado: desde el perfil o al restablecer la contraseña."""
-        get_security_logger().log_google_account_unlinked(
+        """Un proveedor desvinculado: el evento de ese proveedor (GOOGLE/APPLE UNLINKED)."""
+        compartido = get_security_logger()
+        eventos = {
+            OAuthProvider.GOOGLE: compartido.log_google_account_unlinked,
+            OAuthProvider.APPLE: compartido.log_apple_account_unlinked,
+        }
+        evento = eventos.get(provider)
+        if evento is None:
+            raise NotImplementedError(f"No unlink audit event for provider {provider.value}")
+        evento(
             user_id=user_id,
             ip_address=ip_address,
             user_agent=user_agent,

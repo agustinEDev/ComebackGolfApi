@@ -7,6 +7,146 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.86.0] - 2026-12-03
+
+«Iniciar sesión con Apple» completo (ADR-060, ADR-061, ADR-062). **Sale junto con la web 2.100.0, la API primero**: desde esta versión vincular o desvincular Google o Apple pide confirmar también a las cuentas sin contraseña (el código por correo de la web). Las rutas de Apple responden 404 mientras falte su configuración en Render.
+
+Cuatro migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`, `b8e4f2a6c9d1`), aditivas: la release anterior no lee ni escribe lo nuevo.
+**Para las notas de la release:** volver a una versión anterior a esta cuando ya haya cuentas
+vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
+`provider = 'apple'`); y en el log de seguridad la clave `google_unlinked` pasa a ser
+`links_removed`.
+
+### Added
+
+- **La base de «Iniciar sesión con Apple» (ADR-060)**, aún sin rutas: `OAuthProvider.APPLE`;
+  el canje del código con appleid.apple.com (client secret ES256 firmado con la `.p8`, de una
+  hora como mucho) y la comprobación del `id_token` (claves de Apple guardadas 24 horas y
+  pedidas otra vez ante un `kid` desconocido, solo RS256, emisor, audiencia del client id,
+  caducidad con 60 s de margen y el nonce como SHA-256 del que guardó el front); la revocación
+  del refresh token; el cifrado AES-256-GCM (`APPLE_TOKEN_KEY`, con id de clave para rotarla)
+  y el ticket de vuelta de 5 minutos. En `user_oauth_accounts`, el refresh token cifrado, el
+  client id y si el correo es de reenvío (guardados al dar de alta, al vincular por el correo y
+  en cada inicio de sesión); y la tabla `apple_revocations_pending`, donde se encola el token de
+  cada vínculo que se quita sin pasar por el perfil (la toma de una cuenta sin verificar,
+  restablecer la contraseña de una verificada y borrar la cuenta), en la misma transacción,
+  para revocarlo y reintentarlo si falla. Si el id_token no trae correo, se entra igual con el
+  vínculo ya hecho; sin vínculo, sin correo no hay alta ni vínculo. Variables `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`,
+  `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI` y `APPLE_TOKEN_KEY`: Apple se
+  activa solo con todas, y fuera de desarrollo la API no arranca con ellas a medias o mal
+  escritas.
+- **Las rutas de «Iniciar sesión con Apple» (ADR-060)**, en `/api/v1/auth`: las dos vueltas de
+  Apple (`/apple/callback` y `/apple/app-callback`, exentas de CSRF, siempre 303 al front sin
+  caché ni Referer, con el código sellado en un ticket de 5 minutos), entrar o darse de alta
+  con el ticket (`/apple`) o desde la hoja nativa de iOS (`/apple/native`), vincular
+  (`/apple/link` y `/apple/native/link`) y desvincular (`DELETE /apple/unlink`), con los
+  límites y las reglas de Google y sus códigos de error `APPLE_*`. El nombre de Apple solo vale
+  para el alta y solo si es un nombre de verdad; sin él la respuesta trae `name_missing` para
+  completar el perfil. Con Apple sin configurar, todas responden 404 a una petición bien
+  formada. Vincular, 10 por hora y usuario.
+- **El reintento de las revocaciones de Apple**: una tarea de la API (como la limpieza de
+  sesiones, con su candado) repasa la cola cada minuto con esperas crecientes (1 min, 5 min,
+  30 min, 2 h y luego cada 12 h) y deja de intentarlo a los 20 intentos, con un error en
+  Sentry; las borra 30 días después y avisa a Sentry una vez al día de cuántas hay. No llama
+  a Apple dentro de una transacción: reclama las filas, confirma y apunta cada resultado
+  aparte. Arranca solo con Apple configurado. Un token cuyo Apple se ha vuelto a vincular
+  se quita de la cola sin revocarlo (cortaría el vínculo nuevo); una revocación que no puede
+  salir nunca (client id ajeno, clave que no firma, token que ninguna clave abre) se da por
+  perdida al momento, con un error en Sentry. Las claves viejas de `APPLE_TOKEN_KEY` no se
+  quitan nunca.
+- **Un token de Apple por cliente**: entrar desde la web y desde la app de iOS ya no pisa el
+  token del otro; al desvincular, borrar la cuenta, restablecer la contraseña o tomar una
+  cuenta sin verificar se revocan todos. Restablecer y la toma también los intentan revocar
+  al momento.
+- **La hoja nativa de iOS manda su `identity_token`**: si el canje no trae el nonce, se
+  comprueba en él (del mismo usuario). Desvincular Apple, 10 por hora y usuario.
+- **Revocar el token de Apple al momento**: al desvincular Apple y al borrar la cuenta, como
+  último paso (tras los avisos) y en su propia sesión de base de datos; si Apple falla, se
+  queda en la cola para reintentarlo. También el token recién canjeado de un acceso o un
+  vínculo con Apple rechazados. Nunca cambia la respuesta.
+- **El código por correo para las cuentas sin contraseña (ADR-061)**: vincular o desvincular
+  Google o Apple pide ahora a TODAS las cuentas la marca de `POST /auth/reauthenticate`; las
+  que no tienen contraseña (solo Google o Apple) piden un código de 6 cifras con `POST
+  /auth/reauthenticate/code` (3 por hora y usuario; correo verificado) y lo canjean en `POST
+  /auth/reauthenticate` con `{"code"}` en vez de `{"password"}`, que deja la misma marca. Es el
+  mecanismo del código de borrado (su bcrypt, 5 fallos, un solo uso), con 10 minutos y su
+  propósito dentro del hash, en su propia casilla (`users.reauth_code_*`): pedirlo, fallarlo o
+  gastarlo no toca el código de borrar la cuenta. Se guarda solo si el correo salió (si no,
+  sigue valiendo el de antes). El correo («Tu código de confirmación», ES/EN) nunca sale por
+  Brevo. Códigos nuevos: `ACCOUNT_HAS_PASSWORD` (409), `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL`
+  (403), `REAUTHENTICATION_EMAIL_UNREACHABLE` (409: el correo es un reenvío de Apple que
+  Apple ya no reenvía), `REAUTHENTICATION_CODE_NOT_SENT` (502) e
+  `INVALID_REAUTHENTICATION_CODE` (400). Los códigos (también el de borrar) solo admiten las
+  cifras 0-9. **Sale junto con el flujo del código de la web.**
+- **Desvincular sin contraseña**: una cuenta sin contraseña con Google y Apple puede quitar
+  cualquiera de los dos (con la marca del código); solo se rechaza quitar la única forma de
+  entrar. Antes, Google no se podía desvincular nunca sin contraseña.
+- **Borrar una cuenta solo de Apple**, con el código de borrado del correo, como las de solo
+  Google; sus tokens de Apple se revocan tras el borrado.
+- **Los avisos de servidor a servidor de Apple (ADR-062)**: `POST
+  /api/v1/auth/apple/notifications`, exenta de CSRF, 300 por minuto por red (Apple puede mandar ráfagas desde pocas IPs). Comprueba el JWT
+  con las claves de Apple (RS256, emisor, audiencia el bundle id o el Services ID, `iat`).
+  Las claves de Apple, con el mismo cliente que el inicio de sesión: un `kid` desconocido las
+  vuelve a pedir como mucho una vez cada 5 minutos. Retirar el permiso a la app quita ese
+  vínculo, revoca sus tokens, cierra todas las sesiones de la cuenta y le manda el correo
+  «Has dejado de usar Apple para entrar en Comeback Golf» con cómo volver a entrar (la
+  cuenta sigue: si Apple era su única forma de entrar, la recupera con «¿Olvidaste tu
+  contraseña?»). Borrar el Apple ID hace lo mismo, salvo si Apple era su ÚNICA forma de
+  entrar: entonces la cuenta se borra como cuando la borra su dueño, o, si algo en juego la
+  retiene, queda pendiente y se borra sola cuando nada la retenga (lo mira una vez al día
+  la tarea de las revocaciones de Apple). Desactivar o activar el reenvío del correo se
+  apunta en el vínculo, por la hora del evento (solo uno estrictamente posterior al último).
+  `account-delete` y `account-deleted` (Apple usa las dos) son el mismo evento; un evento del
+  mismo segundo en que se hizo el vínculo cuenta. Migración `b8e4f2a6c9d1`. Idempotente;
+  siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si no, y 503
+  `APPLE_NOTIFICATION_UNAVAILABLE` si ahora no se puede comprobar (las claves de Apple), para
+  que Apple lo reenvíe. Una cuenta pendiente que vuelve a entrar (contraseña o cualquier
+  vínculo, también un Apple ID nuevo) ya no se borra; el repaso diario las recorre todas y,
+  si alguna falla, se repite a los 5 y a los 30 minutos; al tercer fallo del día, un aviso
+  en Sentry con cuántas (sin datos de nadie). **Tras la release**, dar de alta en el portal de Apple
+  `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
+- **Vincular con un proveedor a la vez desde dos peticiones** ya no da un 500: la
+  restricción que salta se traduce (con Apple, `APPLE_ALREADY_LINKED` o
+  `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT`; con Google, el 400 de siempre).
+- **El aviso por correo de Apple vinculado o desvinculado**, como el de Google, y sus líneas
+  `APPLE LINKED` / `APPLE UNLINKED` en el log de seguridad. Un test exige ambas cosas a cada
+  proveedor.
+
+### Changed
+
+- **El log de una cuenta sin verificar que se queda quien demuestra el correo** dice
+  `links_removed` en vez de `google_unlinked` (cuenta los vínculos de cualquier proveedor) y
+  `via` ya no vale «google» por defecto.
+- **La marca de contraseña confirmada** (`POST /auth/reauthenticate`) vale ahora para todo
+  `/api/v1/auth` (antes solo `/auth/google`): la piden también vincular y desvincular Apple. Al
+  gastarla se borra también la de la ruta de antes.
+- **Por dentro, los proveedores de Google** salen de `dependencies/usuarios.py` (en el tope de
+  líneas) a `dependencies/identidad_externa.py`, con los de Apple.
+- **El correo de contraseña cambiada** dice qué proveedores (Google, Apple) se le quitaron al
+  restablecerla, en vez de solo Google; y el de cuenta asegurada dice que se quitó la
+  contraseña con cualquier proveedor, no solo con Google.
+
+- **Por dentro, el acceso con Google ya no depende de Google**, sin cambiar nada de lo que se
+  ve: resolver la cuenta (vínculo, vínculo automático por el correo verificado, la toma de una
+  cuenta sin verificar o el alta) y emitir la sesión son servicios comunes
+  (`ResuelveLaCuentaExterna`, `EmiteLaSesion`) sobre una `IdentidadExterna`; la toma quita los
+  vínculos de todos los proveedores, y el log de vínculos lleva el proveedor como parámetro.
+  Preparación para «Iniciar sesión con Apple».
+
+### Fixed
+
+- **Entrar con otro Google con el correo de una cuenta que ya tiene uno ya no da un 500.** Si
+  una cuenta verificada tiene un Google vinculado y alguien entra con OTRO Google (otro `sub`)
+  con el mismo correo verificado (p. ej. un administrador de Google Workspace que vuelve a crear
+  al usuario), el vínculo automático chocaba con `uq_user_provider` (un Google por cuenta).
+  Ahora `POST /api/v1/auth/google` responde 409 `GOOGLE_ACCOUNT_LINKED_TO_ANOTHER_GOOGLE`, sin vincular,
+  avisar ni abrir sesión, y queda en el log de seguridad como acceso rechazado; el vínculo nunca
+  se cambia en silencio: el dueño entra con su contraseña (si no tiene, la crea con «¿Olvidaste
+  tu contraseña?»), quita el Google de antes desde el perfil y vincula el nuevo. Una cuenta sin
+  verificar sigue como hasta ahora (la toma quita los vínculos de antes); una desactivada, el 403
+  de siempre. Los otros dos rechazos del acceso con Google (correo sin verificar por Google, y
+  ese Google vinculado a la vez a otra cuenta) también quedan ahora en el log de seguridad.
+
 ## [2.85.0] - 2026-12-02
 
 Borrar la propia cuenta y denunciar a un jugador (ADR-059). Dos migraciones (`c4d8e2f6a1b3`,

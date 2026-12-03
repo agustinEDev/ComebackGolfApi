@@ -11,7 +11,6 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from src.config.arranque_seguro import en_lista
 from src.config.settings import settings
 from src.modules.user.application.ports.google_oauth_service_interface import (
     GoogleUserInfo,
@@ -20,6 +19,7 @@ from src.modules.user.application.ports.google_oauth_service_interface import (
 from src.shared.infrastructure.http.dominio_de_las_cookies import (
     url_del_sitio_de_la_peticion,
 )
+from src.shared.infrastructure.listas import en_lista
 
 logger = logging.getLogger(__name__)
 

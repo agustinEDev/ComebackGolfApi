@@ -65,6 +65,11 @@ from src.config.refresco_de_handicaps import (  # noqa: E402
     LanzadorEnSegundoPlano,
     VigilanteDeActualizaciones,
 )
+from src.config.reintento_de_revocaciones import (  # noqa: E402
+    ReintentoDeRevocaciones,
+    piezas_de_apple,
+    reintento_activado,
+)
 from src.config.sentry_config import init_sentry  # noqa: E402
 from src.config.settings import settings  # noqa: E402
 from src.config.terms_guard import (  # noqa: E402
@@ -110,6 +115,9 @@ from src.modules.user.application.use_cases.upload_avatar_use_case import (  # n
 )
 from src.modules.user.infrastructure.api.v1 import (  # noqa: E402
     admin_routes,
+    apple_auth_routes,
+    apple_callback_routes,
+    apple_notifications_routes,
     auth_routes,
     avatar_routes,
     device_routes,
@@ -229,6 +237,14 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
         tareas.append(asyncio.create_task(CierreDePartidasRapidas(async_session_maker).vigilar()))
         # Y la limpieza de dispositivos y refrescos viejos, también cada hora (BE #737)
         tareas.append(asyncio.create_task(LimpiezaDeSesiones(async_session_maker).vigilar()))
+    # El reintento de las revocaciones de Apple, cada minuto (ADR-060): con su propia
+    # condición, fuera de los tests y con Apple configurado
+    if reintento_activado(os.environ, settings.apple_habilitado):
+        tareas.append(
+            asyncio.create_task(
+                ReintentoDeRevocaciones(async_session_maker, piezas_de_apple).vigilar()
+            )
+        )
     # Las inscripciones cierran solas a las 12:00 del día anterior al torneo; se mira
     # cada hora (15 nov 2026). En PRO y en el Kind; en los tests no
     if cierre_de_inscripciones_activado(os.environ):
@@ -526,6 +542,26 @@ app.include_router(
 
 app.include_router(
     google_auth_routes.router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
+
+# Iniciar sesión con Apple (ADR-060): la vuelta de Apple, y entrar, vincular y desvincular
+app.include_router(
+    apple_callback_routes.router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
+
+app.include_router(
+    apple_auth_routes.router,
+    prefix="/api/v1/auth",
+    tags=["Authentication"],
+)
+
+# Los avisos de servidor a servidor de Apple (ADR-062)
+app.include_router(
+    apple_notifications_routes.router,
     prefix="/api/v1/auth",
     tags=["Authentication"],
 )
