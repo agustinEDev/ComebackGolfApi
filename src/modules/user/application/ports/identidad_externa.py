@@ -18,11 +18,12 @@ class IdentidadExterna:
     Attributes:
         provider: El proveedor que lo demuestra
         subject: Su id en ese proveedor (el `sub`), estable para siempre
-        email: El correo que da el proveedor
+        email: El correo que da el proveedor; None si no lo da (solo vale con vínculo)
         email_verified: Si el proveedor ha verificado ese correo
         first_name: Nombre, si lo da
         last_name: Apellidos, si los da
-        is_private_email: Un correo de reenvío del proveedor, no el suyo de verdad
+        is_private_email: Un correo de reenvío del proveedor, no el suyo de verdad (None si
+            el proveedor no lo dice)
         refresh_token: El refresh token del proveedor, si hay que guardarlo para revocar
         client_id: El client id con el que se canjeó, si el proveedor tiene varios
     """
@@ -30,11 +31,13 @@ class IdentidadExterna:
     provider: OAuthProvider
     subject: str
     # Fuera del repr: un correo (quizá de reenvío) no va a un log ni a una traza
-    email: str = field(repr=False)
+    # None si el proveedor no lo manda (Apple, a veces): basta con el vínculo ya hecho
+    email: str | None = field(repr=False)
     email_verified: bool
     first_name: str
     last_name: str
-    is_private_email: bool = False
+    # None: el proveedor no lo dice (Google); Apple dice True o False
+    is_private_email: bool | None = None
     # Un secreto: fuera del repr
     refresh_token: str | None = field(default=None, repr=False)
     client_id: str | None = None

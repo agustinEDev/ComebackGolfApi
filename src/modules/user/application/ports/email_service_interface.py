@@ -5,6 +5,7 @@ Define el contrato para servicios de envío de emails.
 La capa de aplicación depende de esta abstracción, no de implementaciones concretas.
 """
 
+from collections.abc import Sequence
 from typing import Protocol
 
 
@@ -114,7 +115,7 @@ class IEmailService(Protocol):
         """
 
     async def send_password_changed_notification(
-        self, to_email: str, user_name: str, google_unlinked: bool = False
+        self, to_email: str, user_name: str, providers_unlinked: Sequence[str] = ()
     ) -> bool:
         """
         Envía un email notificando que la contraseña fue cambiada exitosamente.
@@ -122,8 +123,9 @@ class IEmailService(Protocol):
         Args:
             to_email: Email del destinatario
             user_name: Nombre del usuario para personalizar
-            google_unlinked: Si al cambiarla se le quitó el Google (restablecer una cuenta
-                verificada): el correo lo dice y cómo volver a vincularlo
+            providers_unlinked: Los proveedores («Google», «Apple») que se le quitaron al
+                cambiarla (restablecer una cuenta verificada): el correo lo dice y cómo
+                volver a vincularlos
 
         Returns:
             True si se envió correctamente, False en caso contrario
@@ -150,6 +152,15 @@ class IEmailService(Protocol):
         """
         Avisa a la cuenta de que se ha vinculado (o desvinculado) un Google (BE #753): un
         Google vinculado da acceso a la cuenta.
+
+        Returns:
+            True si se envió correctamente
+        """
+
+    async def send_apple_account_notice(self, to_email: str, user_name: str, linked: bool) -> bool:
+        """
+        Avisa a la cuenta de que se ha vinculado (o desvinculado) un ID de Apple, como el
+        de Google (BE #753, ADR-060): un Apple vinculado da acceso a la cuenta.
 
         Returns:
             True si se envió correctamente

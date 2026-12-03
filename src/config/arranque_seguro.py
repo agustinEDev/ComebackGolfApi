@@ -9,6 +9,7 @@ no arranca con:
   elegir su red con `X-Test-Client-ID`.
 - `SECRET_KEY` vacía, de ejemplo (las que vienen en settings.py, `.env.example`,
   docker y k8s) o de menos de 32 bytes: firma los JWT, el CSRF y los contadores.
+- Apple a medias o mal escrito (ADR-060, `configuracion_de_apple.py`).
 
 Como en `contrasenas.py` y `rate_limit.py`, un ENVIRONMENT ausente o desconocido
 cuenta como producción. Y `development` con `RENDER` definida (Render la pone) no
@@ -140,8 +141,9 @@ def _es_una_direccion_del_front(url: str) -> bool:
 
 def comprueba_la_configuracion_de_seguridad(entorno: Mapping[str, str] = os.environ) -> None:
     """
-    No deja arrancar fuera de desarrollo con TESTING, con una SECRET_KEY mala ni con
-    COOKIE_DOMAIN, GOOGLE_REDIRECT_URI o FRONTEND_URL mal escritos.
+    No deja arrancar fuera de desarrollo con TESTING, con una SECRET_KEY mala, con
+    COOKIE_DOMAIN, GOOGLE_REDIRECT_URI o FRONTEND_URL mal escritos ni con Apple a medias
+    o mal escrito.
 
     El mensaje dice el motivo, nunca la clave.
 
@@ -185,6 +187,13 @@ def comprueba_la_configuracion_de_seguridad(entorno: Mapping[str, str] = os.envi
             "FRONTEND_URL lleva una entrada que no es una dirección https sin ruta; van"
             " separadas por comas, como https://www.ejemplo.com; no se arranca"
         )
+    # Apple: ninguna variable, o todas y bien escritas (ADR-060). Aquí dentro: ese
+    # módulo importa `en_lista` de este
+    from src.config.configuracion_de_apple import (  # noqa: PLC0415
+        comprueba_la_configuracion_de_apple,
+    )
+
+    comprueba_la_configuracion_de_apple(entorno)
     if testing_activado(entorno):
         raise RuntimeError("TESTING=true fuera de desarrollo: apaga el CSRF; no se arranca")
     clave = (entorno.get("SECRET_KEY") or "").strip()

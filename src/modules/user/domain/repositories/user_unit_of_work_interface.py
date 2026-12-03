@@ -15,6 +15,9 @@ from ..repositories.password_history_repository_interface import (
 from ..repositories.refresh_token_repository_interface import (
     RefreshTokenRepositoryInterface,
 )
+from ..repositories.revocacion_pendiente_repository_interface import (
+    RevocacionPendienteRepositoryInterface,
+)
 from ..repositories.terms_acceptance_repository_interface import (
     TermsAcceptanceRepositoryInterface,
 )
@@ -158,6 +161,17 @@ class UserUnitOfWorkInterface(UnitOfWorkInterface):
 
         Returns:
             UserOAuthAccountRepositoryInterface: Repositorio de OAuth accounts transaccional
+        """
+        pass
+
+    @property
+    @abstractmethod
+    def apple_revocations(self) -> RevocacionPendienteRepositoryInterface:
+        """
+        La cola de refresh tokens de Apple por revocar, en la misma transacción (ADR-060).
+
+        Encolar al desvincular o al borrar, junto al cambio de la cuenta, hace que un fallo
+        de Apple después no pierda la revocación.
         """
         pass
 

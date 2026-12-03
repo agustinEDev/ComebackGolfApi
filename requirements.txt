@@ -99,7 +99,7 @@ jinja2==3.1.6
 # - PYSEC-2026-141, PYSEC-2026-142 (decompression bomb y unlimited decompression chain)
 urllib3==2.8.0
 
-# cryptography - Primitivas criptográficas de bajo nivel (dependencia transitiva)
+# cryptography - Primitivas criptográficas de bajo nivel (directa desde ADR-060: AES-GCM y la clave .p8 de Apple)
 # Actualizado a 48.0.1 para resolver:
 # - CVE-2026-26007 (fixed in 46.0.5)
 # - PYSEC-2026-35 (fixed in 46.0.6)

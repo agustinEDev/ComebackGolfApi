@@ -1137,9 +1137,9 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
                 "user_id": str(cuenta.id.value),
                 "devices_revoked": 1,
                 "tokens_revoked": 1,
-                "google_unlinked": 0,
                 # Por Google (el adaptador del puerto lo pasa explícito, #750)
                 "via": "google",
+                "links_removed": 0,
                 "ip_address": "203.0.113.7",
                 "user_agent": "Navegador",
             }
@@ -1215,7 +1215,7 @@ class TestGoogleSeQuedaUnaCuentaSinVerificar:
                 cuenta.id, OAuthProvider.GOOGLE
             )
             assert suyo.provider_user_id == google_user_info.google_user_id
-        assert apuntes[0]["google_unlinked"] == 1
+        assert apuntes[0]["links_removed"] == 1
 
     async def test_g3_a_verified_account_is_not_logged_as_claimed(
         self, use_case, uow, google_oauth_service, google_user_info, monkeypatch

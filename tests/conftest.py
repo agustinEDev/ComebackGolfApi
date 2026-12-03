@@ -667,6 +667,7 @@ def mock_external_services():
     mock_email.send_email_changed_notice = AsyncMock(return_value=True)
     mock_email.send_account_secured_notice = AsyncMock(return_value=True)
     mock_email.send_google_account_notice = AsyncMock(return_value=True)
+    mock_email.send_apple_account_notice = AsyncMock(return_value=True)
     # Y el aviso al dueño de un intento de registro con su correo (fase 3, B2)
     mock_email.send_register_attempt_notice = AsyncMock(return_value=True)
     # Y el de la sesión cerrada por seguridad (F-02, robo de un refresh token)

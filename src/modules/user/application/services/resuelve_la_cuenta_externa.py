@@ -10,10 +10,19 @@ Las mismas reglas para cualquier proveedor, en este orden:
      rechazo: un vínculo por proveedor, y nunca se cambia sin que lo pida su dueño
    - ninguna → una cuenta nueva
 Tras la transacción, los avisos y el log de la toma y del vínculo automático.
+
+Si el proveedor da un refresh token (Apple, ADR-060), el vínculo lo guarda cifrado con
+su client id (al crearlo y en cada login, el último). Sin cifrado configurado, una
+identidad con token falla antes de escribir nada. El correo solo hace falta sin vínculo:
+con el `sub` ya vinculado se entra aunque el proveedor no lo mande.
 """
 
 from dataclasses import dataclass
 
+from src.modules.user.application.ports.cifrado_de_secretos_port import (
+    CONTEXTO_REFRESH_TOKEN_DE_APPLE,
+    ICifradoDeSecretos,
+)
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.identidad_externa import IdentidadExterna
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
@@ -41,6 +50,11 @@ class CorreoExternoSinVerificarError(ValueError):
     verificar, entraba en la tuya (el vínculo automático por correo) o te la dejaba
     ocupada (el alta). Cada caso de uso lo traduce a su error (p. ej. el de Google).
     """
+
+
+class CorreoExternoAusenteError(ValueError):
+    """El proveedor no da correo y no hay vínculo: ni alta ni vínculo sin él (p. ej.
+    APPLE_EMAIL_MISSING). Con el vínculo ya hecho, el `sub` basta."""
 
 
 class CuentaYaVinculadaConOtraIdentidadError(ValueError):
@@ -103,10 +117,17 @@ class ResuelveLaCuentaExterna:
         *,
         security_audit: ISecurityAuditLogger,
         email_service: IEmailService,
+        cifrado: ICifradoDeSecretos | None = None,
     ):
+        """
+        Args:
+            cifrado: Para guardar el refresh token del proveedor (Apple). Opcional: sin él
+                (Apple apagado) solo se resuelven identidades sin token
+        """
         self._uow = uow
         self._security_audit = security_audit
         self._email_service = email_service
+        self._cifrado = cifrado
 
     async def resuelve(
         self, identidad: IdentidadExterna, *, ip_address: str, user_agent: str
@@ -115,16 +136,19 @@ class ResuelveLaCuentaExterna:
         La cuenta de esa identidad, en una transacción; tras ella, sus avisos y su log.
 
         Raises:
+            CorreoExternoAusenteError: Sin vínculo y sin correo
             CorreoExternoSinVerificarError: Sin vínculo y sin el correo verificado
             CuentaYaVinculadaConOtraIdentidadError: La cuenta verificada de ese correo ya
                 tiene otro id de ese proveedor
             IdentidadVinculadaAOtraCuentaError: Ese id se vinculó a otra cuenta a la vez
             ValueError: La cuenta cambió durante el acceso
+            RuntimeError: Trae refresh token y no hay cifrado configurado (nada escrito)
         Los tres rechazos (correo sin verificar, otro id, vinculado a otra) van al log.
         """
+        token_cifrado = self._cifra_el_token(identidad)
         proveedor = identidad.provider.value
         try:
-            cuenta = await self._en_la_transaccion(identidad)
+            cuenta = await self._en_la_transaccion(identidad, token_cifrado)
         except CuentaYaVinculadaConOtraIdentidadError as error:
             motivo = f"{proveedor} account linked to another {proveedor} identity"
             self._apunta_el_rechazo(identidad, error.user_id, motivo, ip_address, user_agent)
@@ -141,7 +165,22 @@ class ResuelveLaCuentaExterna:
         await self._tras_la_transaccion(identidad, cuenta, ip_address, user_agent)
         return cuenta
 
-    async def _en_la_transaccion(self, identidad: IdentidadExterna) -> CuentaResuelta:
+    def _cifra_el_token(self, identidad: IdentidadExterna) -> str | None:
+        """El refresh token, cifrado; None si no trae. Sin cifrado, falla cerrado."""
+        if not identidad.refresh_token:
+            return None
+        if self._cifrado is None:
+            raise RuntimeError(f"{identidad.nombre_del_proveedor} refresh token without a cipher")
+        if not identidad.client_id:
+            # Sin él no se podría revocar nunca
+            raise ValueError(f"{identidad.nombre_del_proveedor} refresh token without a client id")
+        return self._cifrado.cifra(
+            identidad.refresh_token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
+        )
+
+    async def _en_la_transaccion(
+        self, identidad: IdentidadExterna, token_cifrado: str | None
+    ) -> CuentaResuelta:
         """Todas las lecturas y escrituras en una sola transacción UoW."""
         nombre = identidad.nombre_del_proveedor
         async with self._uow:
@@ -153,7 +192,12 @@ class ResuelveLaCuentaExterna:
                 user = await self._uow.users.find_by_id(oauth_account.user_id)
                 if not user:
                     raise ValueError("User associated with OAuth account not found")
+                await self._guarda_el_token(oauth_account, identidad, token_cifrado)
                 return CuentaResuelta(user, False, False, None)
+
+            # Sin vínculo: un alta o un vínculo por correo, y sin correo no hay ninguno
+            if not identidad.email:
+                raise CorreoExternoAusenteError(f"{nombre} did not provide an email")
 
             # Sin cuenta vinculada: un alta o un vínculo por correo. Solo con el correo
             # verificado por el proveedor: si no, la dirección no es necesariamente suya
@@ -181,6 +225,8 @@ class ResuelveLaCuentaExterna:
                     identidad.provider, identidad.subject
                 )
                 if ya is not None and ya.user_id == user.id:
+                    # Un login: también guarda el token de este acceso
+                    await self._guarda_el_token(ya, identidad, token_cifrado)
                     return CuentaResuelta(user, False, False, None)
                 if ya is not None:
                     # Vinculada a otra cuenta a la vez: un rechazo, no un duplicado
@@ -200,12 +246,28 @@ class ResuelveLaCuentaExterna:
                     )
                 ):
                     raise CuentaYaVinculadaConOtraIdentidadError(identidad.provider, user.id)
-                cerrado = await self._vincula(user, identidad)
+                cerrado = await self._vincula(user, identidad, token_cifrado)
                 return CuentaResuelta(user, False, True, cerrado)
 
-            return CuentaResuelta(await self._da_de_alta(identidad), True, False, None)
+            return CuentaResuelta(
+                await self._da_de_alta(identidad, token_cifrado), True, False, None
+            )
 
-    async def _vincula(self, user: User, identidad: IdentidadExterna) -> LoCerrado | None:
+    async def _guarda_el_token(
+        self, vinculo: UserOAuthAccount, identidad: IdentidadExterna, token_cifrado: str | None
+    ) -> None:
+        """
+        En un login con el vínculo ya hecho, el token de este acceso sustituye al guardado:
+        el último es el que hay que revocar (ADR-060). Sin token, lo guardado no cambia.
+        """
+        if token_cifrado is None or identidad.client_id is None:
+            return
+        vinculo.actualiza_el_token(token_cifrado, identidad.client_id)
+        await self._uow.oauth_accounts.save(vinculo)
+
+    async def _vincula(
+        self, user: User, identidad: IdentidadExterna, token_cifrado: str | None
+    ) -> LoCerrado | None:
         """
         Vincula la identidad a la cuenta de su correo, dentro de la transacción.
 
@@ -218,31 +280,45 @@ class ResuelveLaCuentaExterna:
             cerrado = await cierra_lo_que_no_se_probo(
                 self._uow, user.id, salvo=(identidad.provider, identidad.subject)
             )
-        await self._uow.oauth_accounts.save(self._vinculo(user, identidad))
+        await self._uow.oauth_accounts.save(self._vinculo(user, identidad, token_cifrado))
         await self._uow.users.save(user)
         return cerrado
 
-    async def _da_de_alta(self, identidad: IdentidadExterna) -> User:
+    async def _da_de_alta(self, identidad: IdentidadExterna, token_cifrado: str | None) -> User:
         """Una cuenta nueva con los datos del proveedor, dentro de la transacción."""
         user = User.create_from_oauth(
             first_name=identidad.first_name,
             last_name=identidad.last_name,
-            email_str=identidad.email,
+            email_str=self._correo(identidad),
             email_verified=identidad.email_verified,
         )
-        vinculo = self._vinculo(user, identidad)
+        vinculo = self._vinculo(user, identidad, token_cifrado)
         await self._uow.users.save(user)
         await self._uow.oauth_accounts.save(vinculo)
         return user
 
     @staticmethod
-    def _vinculo(user: User, identidad: IdentidadExterna) -> UserOAuthAccount:
-        """El vínculo de la cuenta con esa identidad."""
+    def _correo(identidad: IdentidadExterna) -> str:
+        """El correo, que sin vínculo ya se comprobó que está."""
+        if not identidad.email:
+            raise CorreoExternoAusenteError(
+                f"{identidad.nombre_del_proveedor} did not provide an email"
+            )
+        return identidad.email
+
+    @classmethod
+    def _vinculo(
+        cls, user: User, identidad: IdentidadExterna, token_cifrado: str | None
+    ) -> UserOAuthAccount:
+        """El vínculo de la cuenta con esa identidad (con su token cifrado, si trae)."""
         return UserOAuthAccount.create(
             user_id=user.id,
             provider=identidad.provider,
             provider_user_id=identidad.subject,
-            provider_email=identidad.email,
+            provider_email=cls._correo(identidad),
+            refresh_token_cifrado=token_cifrado,
+            client_id=identidad.client_id if token_cifrado else None,
+            is_private_email=identidad.is_private_email,
         )
 
     def _apunta_el_rechazo(
@@ -259,7 +335,8 @@ class ResuelveLaCuentaExterna:
             f"{identidad.nombre_del_proveedor} login",
             lambda: self._security_audit.log_login_attempt(
                 user_id=str(user_id.value) if user_id is not None else None,
-                email=identidad.email,
+                # Sin correo del proveedor (Apple puede no darlo): vacío, el log lo enmascara
+                email=identidad.email or "",
                 success=False,
                 failure_reason=motivo,
                 ip_address=ip_address,
@@ -285,7 +362,7 @@ class ResuelveLaCuentaExterna:
                     user_id=str(user.id.value),
                     devices_revoked=cerrado.dispositivos,
                     tokens_revoked=cerrado.tokens,
-                    google_unlinked=cerrado.vinculos_quitados,
+                    links_removed=cerrado.vinculos_quitados,
                     via=identidad.provider.value,
                     ip_address=ip_address,
                     user_agent=user_agent,

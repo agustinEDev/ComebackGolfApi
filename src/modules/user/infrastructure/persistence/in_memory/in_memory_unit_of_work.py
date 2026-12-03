@@ -4,6 +4,9 @@ from src.modules.user.domain.repositories.password_history_repository_interface 
 from src.modules.user.domain.repositories.refresh_token_repository_interface import (
     RefreshTokenRepositoryInterface,
 )
+from src.modules.user.domain.repositories.revocacion_pendiente_repository_interface import (
+    RevocacionPendienteRepositoryInterface,
+)
 from src.modules.user.domain.repositories.terms_acceptance_repository_interface import (
     TermsAcceptanceRepositoryInterface,
 )
@@ -27,6 +30,9 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_password_hi
 )
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_refresh_token_repository import (
     InMemoryRefreshTokenRepository,
+)
+from src.modules.user.infrastructure.persistence.in_memory.in_memory_revocacion_pendiente_repository import (
+    InMemoryRevocacionPendienteRepository,
 )
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_terms_acceptance_repository import (
     InMemoryTermsAcceptanceRepository,
@@ -58,6 +64,7 @@ class InMemoryUnitOfWork(UserUnitOfWorkInterface):
         self._oauth_accounts = InMemoryUserOAuthAccountRepository()
         self._avatar_uploads = InMemoryUserAvatarUploadRepository()
         self._terms_acceptances = InMemoryTermsAcceptanceRepository()
+        self._apple_revocations = InMemoryRevocacionPendienteRepository()
         self.committed = False
 
     @property
@@ -94,6 +101,11 @@ class InMemoryUnitOfWork(UserUnitOfWorkInterface):
     def terms_acceptances(self) -> TermsAcceptanceRepositoryInterface:
         """Propiedad para acceder al historial de aceptaciones de los Términos."""
         return self._terms_acceptances
+
+    @property
+    def apple_revocations(self) -> RevocacionPendienteRepositoryInterface:
+        """La cola de revocaciones de Apple (ADR-060)."""
+        return self._apple_revocations
 
     async def __aenter__(self):
         self.committed = False

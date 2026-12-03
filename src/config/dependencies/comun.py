@@ -22,6 +22,7 @@ from src.config.refresco_de_handicaps import (
     LanzadorEnSegundoPlano,
     refresco_activado,
 )
+from src.config.settings import settings
 from src.config.terms_guard import require_current_terms
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
@@ -124,6 +125,7 @@ from src.modules.social.infrastructure.persistence.sqlalchemy.social_unit_of_wor
 )
 from src.modules.support.infrastructure.services.contact_mailer import ContactMailer
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
 )
@@ -159,6 +161,7 @@ from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_
 from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
     SQLAlchemyUnitOfWork,
 )
+from src.modules.user.infrastructure.security.cifrado_de_secretos import CifradoDeSecretos
 from src.shared.domain.repositories.country_repository_interface import (
     CountryRepositoryInterface,
 )
@@ -781,3 +784,10 @@ def get_purge_trashed_quick_matches_use_case(
 ) -> PurgeTrashedQuickMatchesUseCase:
     """Proveedor de la limpieza de partidas rapidas tras borrar una cuenta."""
     return PurgeTrashedQuickMatchesUseCase(uow, user_uow, activity)
+
+
+def get_cifrado_de_secretos() -> ICifradoDeSecretos | None:
+    """El cifrado de los secretos de Apple (ADR-060); None con Apple apagado."""
+    if not settings.apple_habilitado:
+        return None
+    return CifradoDeSecretos.desde_la_configuracion(settings.APPLE_TOKEN_KEY)

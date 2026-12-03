@@ -57,6 +57,11 @@ CORREOS = [
         lambda s: s.send_google_account_notice("a@b.com", "Ana", True),
     ),
     (
+        "apple",
+        False,
+        lambda s: s.send_apple_account_notice("a@b.com", "Ana", True),
+    ),
+    (
         "nuevo_inicio",
         False,
         lambda s: s.send_new_login_notification("a@b.com", "Ana", "iPhone", "hoy", "ES"),
@@ -145,6 +150,7 @@ def test_e13b_every_email_of_the_app_is_in_the_list():
         "send_email_changed_notice",
         "send_account_secured_notice",
         "send_google_account_notice",
+        "send_apple_account_notice",
         "send_register_attempt_notice",
         "send_account_deletion_code",
         "send_account_deleted_notice",

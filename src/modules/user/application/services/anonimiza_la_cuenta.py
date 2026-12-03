@@ -5,9 +5,10 @@ del propio usuario y el del administrador.
 Con la fila del usuario ya bloqueada por quien llama, y en su transacción:
 1. Lo que la retiene (ActividadDeLaCuenta). Si hay algo, AccountInActiveCompetitionError
    con la lista, y nada cambia.
-2. Las tablas con datos personales que cuelgan de ella, borradas por los adaptadores de
+2. El refresh token de sus vínculos (Apple), a la cola de revocaciones (ADR-060).
+3. Las tablas con datos personales que cuelgan de ella, borradas por los adaptadores de
    cada módulo, antes de tocar la fila: alguno busca por su correo (invitaciones).
-3. La fila, anonimizada: «Jugador eliminado», sin correo, contraseña ni datos, inactiva.
+4. La fila, anonimizada: «Jugador eliminado», sin correo, contraseña ni datos, inactiva.
    Lo jugado con los demás (golpes, partidos, torneos y partidas que creó,
    campos que pidió) sigue apuntando a la cuenta: nada de la tabla `users` se borra, así
    que ninguna clave ajena en cascada se lleva lo de otros.
@@ -21,6 +22,7 @@ from src.modules.user.application.exceptions import AccountInActiveCompetitionEr
 from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
 )
+from src.modules.user.application.services.encola_la_revocacion import encola_la_revocacion
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -63,6 +65,10 @@ class AnonimizaLaCuenta:
         if retenida:
             raise AccountInActiveCompetitionError(retenida)
 
+        # Los tokens de sus vínculos (Apple), a la cola de revocaciones ANTES de que los
+        # borradores quiten las filas que los guardan (ADR-060)
+        for vinculo in await uow.oauth_accounts.find_by_user_id(user.id):
+            await encola_la_revocacion(uow, vinculo)
         borradas: dict[str, int] = {}
         for borrador in self._borradores:
             borradas.update(await borrador.borra_los_de(user.id))
