@@ -122,3 +122,53 @@ def test_constructor_without_relay_flag_leaves_it_unknown():
     )
 
     assert vinculo.is_private_email is None
+
+
+# Un token por cliente (revisor M2, PR 7a). Tabla de casos de actualiza_el_token:
+#   guardado (último / otro)   | llega             | queda (último / otro)
+#   — / —                      | web W1            | W1 / —
+#   W1 / —                     | web W2            | W2 / —        (el mismo cliente: el último)
+#   W1 / —                     | nativo N1         | N1 / W1       (el otro cliente se guarda)
+#   N1 / W1                    | web W2            | W2 / N1       (W1, del mismo cliente que W2, sale)
+#   N1 / W1                    | nativo N2         | N2 / W1
+# Al desvincular o borrar se revocan TODOS los guardados: tokens_guardados()
+WEB, NATIVO = "com.comebackgolf.signin", "com.comebackgolf.app"
+
+
+@pytest.mark.parametrize(
+    ("antes", "llega", "despues"),
+    [
+        ((None, None), ("W1", WEB), [("W1", WEB)]),
+        (((("W1", WEB)), None), ("W2", WEB), [("W2", WEB)]),
+        ((("W1", WEB), None), ("N1", NATIVO), [("N1", NATIVO), ("W1", WEB)]),
+        ((("N1", NATIVO), ("W1", WEB)), ("W2", WEB), [("W2", WEB), ("N1", NATIVO)]),
+        ((("N1", NATIVO), ("W1", WEB)), ("N2", NATIVO), [("N2", NATIVO), ("W1", WEB)]),
+    ],
+)
+def test_actualiza_el_token_keeps_the_latest_token_per_client(antes, llega, despues):
+    """
+    Given: Un vínculo de Apple con sus tokens guardados
+    When: Llega un token nuevo de un cliente
+    Then: Queda el último de cada cliente (el último canje primero)
+    """
+    ultimo, otro = antes
+    vinculo = _apple(
+        refresh_token_cifrado=ultimo[0] if ultimo else None,
+        client_id=ultimo[1] if ultimo else None,
+    )
+    if otro:
+        vinculo._otro_refresh_token_cifrado, vinculo._otro_client_id = otro
+
+    vinculo.actualiza_el_token(*llega)
+
+    assert vinculo.tokens_guardados() == despues
+    assert (vinculo.refresh_token_cifrado, vinculo.client_id) == despues[0]
+
+
+def test_tokens_guardados_of_a_google_link_is_empty():
+    """
+    Given: Un vínculo sin tokens (Google)
+    When: Se piden sus tokens
+    Then: Ninguno
+    """
+    assert _apple().tokens_guardados() == []

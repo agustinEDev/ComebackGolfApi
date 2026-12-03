@@ -95,7 +95,11 @@ class AppleLoginUseCase:
         self._revocaciones = revocaciones
         # Con cifrado siempre: Apple da un refresh token que se guarda para revocarlo
         self._resuelve = ResuelveLaCuentaExterna(
-            uow, security_audit=security_audit, email_service=email_service, cifrado=cifrado
+            uow,
+            security_audit=security_audit,
+            email_service=email_service,
+            cifrado=cifrado,
+            revocaciones=revocaciones,
         )
         self._emite = EmiteLaSesion(
             uow,

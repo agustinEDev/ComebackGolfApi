@@ -23,6 +23,10 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from src.config.migraciones import VARIABLE_DE_LAS_MIGRACIONES
+from src.shared.infrastructure.listas import en_lista
+
+# `en_lista` vive en shared (la usa la infraestructura); aquí se reexporta como siempre
+__all__ = ["en_lista"]
 
 # postgres://, postgresql:// y con driver (postgresql+psycopg2://), como entrypoint.sh
 _URL_DE_POSTGRES = re.compile(r"^postgres(ql)?(\+[a-zA-Z0-9_-]+)?://")
@@ -86,16 +90,6 @@ def retornos_de_google(entorno: Mapping[str, str] = os.environ) -> list[str]:
 def direcciones_del_front(entorno: Mapping[str, str] = os.environ) -> list[str]:
     """Las direcciones de `FRONTEND_URL`, una por front y la principal la primera (ADR-055)."""
     return en_lista(entorno.get("FRONTEND_URL"))
-
-
-def en_lista(valor: str | None) -> list[str]:
-    """Un valor separado por comas, sin huecos ni repetidos y en su orden."""
-    vistos: list[str] = []
-    for trozo in (valor or "").split(","):
-        limpio = trozo.strip()
-        if limpio and limpio not in vistos:
-            vistos.append(limpio)
-    return vistos
 
 
 def _es_una_url_de_front(url: str) -> bool:

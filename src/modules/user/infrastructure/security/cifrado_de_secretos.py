@@ -18,10 +18,13 @@ from collections.abc import Sequence
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from src.config.configuracion_de_apple import LONGITUD_DE_LA_CLAVE_DE_CIFRADO, claves_de_cifrado
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     ICifradoDeSecretos,
     SecretoIlegibleError,
+)
+from src.modules.user.infrastructure.security.claves_de_apple import (
+    LONGITUD_DE_LA_CLAVE_DE_CIFRADO,
+    claves_de_cifrado,
 )
 
 _LONGITUD_DEL_NONCE = 12

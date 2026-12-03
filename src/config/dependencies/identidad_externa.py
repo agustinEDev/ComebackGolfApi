@@ -75,6 +75,7 @@ def get_google_login_use_case(
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
     email_service: IEmailService = Depends(get_email_service),
     cifrado: ICifradoDeSecretos | None = Depends(get_cifrado_de_secretos),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
 ) -> GoogleLoginUseCase:
     """Proveedor del caso de uso GoogleLoginUseCase."""
     return GoogleLoginUseCase(
@@ -86,6 +87,7 @@ def get_google_login_use_case(
         security_audit=security_audit,
         email_service=email_service,
         cifrado=cifrado,
+        revocaciones=revocaciones,
     )
 
 

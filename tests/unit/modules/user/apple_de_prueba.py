@@ -41,6 +41,7 @@ class Canje:
     cliente: ClienteDeApple
     raw_nonce: str
     from_app: bool
+    identity_token: str | None = None
 
 
 @dataclass
@@ -58,9 +59,15 @@ class AppleFalso(IAppleSignInService):
     revocados: list[tuple[str, str]] = field(default_factory=list)
 
     async def canjea(
-        self, code: str, *, cliente: ClienteDeApple, raw_nonce: str, from_app: bool = False
+        self,
+        code: str,
+        *,
+        cliente: ClienteDeApple,
+        raw_nonce: str,
+        from_app: bool = False,
+        identity_token: str | None = None,
     ) -> IdentidadExterna:
-        self.canjes.append(Canje(code, cliente, raw_nonce, from_app))
+        self.canjes.append(Canje(code, cliente, raw_nonce, from_app, identity_token))
         if self.falla_el_canje:
             raise AppleSignInError("Invalid Apple id_token")
         return IdentidadExterna(

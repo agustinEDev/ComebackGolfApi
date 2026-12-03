@@ -18,19 +18,44 @@ import logging
 from collections.abc import Iterable
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleRevocacionImposibleError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
     ICifradoDeSecretos,
+    SecretoIlegibleError,
 )
 from src.modules.user.application.ports.identidad_externa import IdentidadExterna
 from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
+
+
+async def vuelto_a_vincular(
+    uow: UserUnitOfWorkInterface, revocacion: RevocacionPendiente
+) -> bool | None:
+    """
+    Si el `sub` de la revocación vuelve a estar vinculado a alguna cuenta (entonces no se
+    revoca: cortaría la autorización del vínculo nuevo). False sin `sub` (filas de antes);
+    None si no se pudo mirar.
+    """
+    if not revocacion.subject:
+        return False
+    try:
+        async with uow:
+            vinculo = await uow.oauth_accounts.find_by_provider_and_provider_user_id(
+                OAuthProvider.APPLE, revocacion.subject
+            )
+    except Exception as error:
+        logger.warning("Apple relink lookup failed: %s", type(error).__name__)
+        return None
+    return vinculo is not None
 
 
 class IntentaLasRevocaciones:
@@ -83,10 +108,15 @@ class IntentaLasRevocaciones:
             return False
         if not identidad.refresh_token or not identidad.client_id:
             return False
+        if await self._esta_vinculada(identidad):
+            # Ese Apple ya está vinculado (a esta cuenta o a otra): revocar su token nuevo
+            # podría cortar la autorización que usa ese vínculo (revisor L1). Se deja
+            return False
         try:
             revocacion = RevocacionPendiente.encola(
                 cifrado.cifra(identidad.refresh_token, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE),
                 identidad.client_id,
+                subject=identidad.subject,
             )
             async with self._uow:
                 await self._uow.apple_revocations.save(revocacion)
@@ -95,6 +125,19 @@ class IntentaLasRevocaciones:
             logger.warning("Apple revocation not queued: %s", type(error).__name__)
             return await self._revoca_sin_cola(apple, identidad.refresh_token, identidad.client_id)
         return await self._revoca(revocacion, apple, cifrado)
+
+    async def _esta_vinculada(self, identidad: IdentidadExterna) -> bool:
+        """Si ese `sub` está vinculado a alguna cuenta. Si no se puede mirar, se supone que
+        sí: no revocar es lo que no rompe nada."""
+        try:
+            async with self._uow:
+                vinculo = await self._uow.oauth_accounts.find_by_provider_and_provider_user_id(
+                    identidad.provider, identidad.subject
+                )
+        except Exception as error:
+            logger.warning("Apple link lookup failed: %s", type(error).__name__)
+            return True
+        return vinculo is not None
 
     async def _revoca_sin_cola(
         self, apple: IAppleSignInService, refresh_token: str, client_id: str
@@ -113,11 +156,23 @@ class IntentaLasRevocaciones:
         apple: IAppleSignInService,
         cifrado: ICifradoDeSecretos,
     ) -> bool:
+        vinculado = await vuelto_a_vincular(self._uow, revocacion)
+        if vinculado is None:
+            # No se sabe: se deja en la cola, sin revocar ni apuntar nada
+            return False
+        if vinculado:
+            # Ese Apple se ha vuelto a vincular: revocar cortaría el vínculo nuevo
+            return await self._quita_sin_revocar(revocacion)
         try:
             token = cifrado.descifra(
                 revocacion.token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
             )
             await apple.revoca(token, revocacion.client_id)
+        except (AppleRevocacionImposibleError, SecretoIlegibleError) as error:
+            # No saldrá nunca con esta configuración: perdida ya, sin 20 reintentos
+            logger.warning("Apple revocation impossible: %s", type(error).__name__)
+            await self._la_da_por_perdida(revocacion)
+            return False
         except Exception as error:
             logger.warning("Apple revocation failed, left queued: %s", type(error).__name__)
             await self._apunta_el_fallo(revocacion)
@@ -131,13 +186,37 @@ class IntentaLasRevocaciones:
             return False
         return True
 
-    async def _apunta_el_fallo(self, revocacion: RevocacionPendiente) -> None:
-        """El fallo, sobre la fila de SU sesión (la que llega es de la de la petición)."""
+    async def _quita_sin_revocar(self, revocacion: RevocacionPendiente) -> bool:
         try:
             async with self._uow:
-                fila = await self._uow.apple_revocations.find_by_id(revocacion.id)
-                if fila is not None:
-                    fila.anota_un_fallo()
-                    await self._uow.apple_revocations.save(fila)
+                await self._uow.apple_revocations.delete(revocacion)
+        except Exception as error:
+            logger.warning("Apple revocation not dequeued: %s", type(error).__name__)
+            return False
+        return True
+
+    async def _la_da_por_perdida(self, revocacion: RevocacionPendiente) -> None:
+        """Agotada ya, con un ERROR (a Sentry) con su id y nada más."""
+        try:
+            async with self._uow:
+                agotada = await self._uow.apple_revocations.agota(
+                    revocacion.id, ahora_utc_sin_zona()
+                )
+        except Exception as error:
+            logger.warning("Apple revocation give-up not recorded: %s", type(error).__name__)
+            return
+        if agotada:
+            logger.error(
+                "Apple revocation %s gave up at once: it can never succeed; left in the queue",
+                revocacion.id,
+            )
+
+    async def _apunta_el_fallo(self, revocacion: RevocacionPendiente) -> None:
+        """Un intento más, sumado en la base de datos (no sobre lo leído)."""
+        try:
+            async with self._uow:
+                await self._uow.apple_revocations.registra_un_fallo(
+                    revocacion.id, ahora_utc_sin_zona()
+                )
         except Exception as error:
             logger.warning("Apple revocation failure not recorded: %s", type(error).__name__)

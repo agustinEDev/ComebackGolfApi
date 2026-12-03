@@ -77,6 +77,10 @@ user_oauth_accounts_table = Table(
     Column("refresh_token_cifrado", Text, nullable=True),
     Column("client_id", String(255), nullable=True),
     Column("is_private_email", Boolean, nullable=True),
+    # El último token del otro cliente de Apple (web o app de iOS), para revocarlo también
+    # (migración f6c2a8d4b1e3)
+    Column("otro_refresh_token_cifrado", Text, nullable=True),
+    Column("otro_client_id", String(255), nullable=True),
     # Unique constraint: una cuenta de proveedor solo puede vincularse una vez
     UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
     # Unique constraint: un usuario solo puede tener una cuenta por proveedor
@@ -107,5 +111,9 @@ def start_oauth_account_mappers():
                 "_refresh_token_cifrado": user_oauth_accounts_table.c.refresh_token_cifrado,
                 "_client_id": user_oauth_accounts_table.c.client_id,
                 "_is_private_email": user_oauth_accounts_table.c.is_private_email,
+                "_otro_refresh_token_cifrado": (
+                    user_oauth_accounts_table.c.otro_refresh_token_cifrado
+                ),
+                "_otro_client_id": user_oauth_accounts_table.c.otro_client_id,
             },
         )

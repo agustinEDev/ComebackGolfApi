@@ -33,7 +33,7 @@ async def _encolada(uow, token="rt-secreto", contexto=CONTEXTO_REFRESH_TOKEN_DE_
 
 async def _cola(uow):
     async with uow:
-        return await uow.apple_revocations.find_pendientes(10)
+        return uow.apple_revocations.todas()
 
 
 async def test_intenta_revoked_one_leaves_the_queue():
@@ -73,9 +73,9 @@ async def test_intenta_failure_stays_queued_with_attempt_and_no_secret_in_log(ca
 
 async def test_intenta_unreadable_token_stays_queued():
     """
-    Given: Un token cifrado con otro contexto (no se abre como refresh token)
+    Given: Un token que ninguna clave configurada abre
     When: Se intenta
-    Then: Ni se llama a Apple; sigue en la cola
+    Then: Ni se llama a Apple; sigue en la cola, ya agotada (no saldrá nunca)
     """
     uow, apple = InMemoryUnitOfWork(), AppleFalso()
     revocacion = await _encolada(uow, contexto=CONTEXTO_SELLO_DE_VUELTA)
@@ -83,7 +83,8 @@ async def test_intenta_unreadable_token_stays_queued():
     await IntentaLasRevocaciones(uow, apple, cifrado()).intenta([revocacion])
 
     assert apple.revocados == []
-    assert len(await _cola(uow)) == 1
+    (fila,) = await _cola(uow)
+    assert fila.agotada
 
 
 async def test_intenta_without_apple_configured_does_nothing():
@@ -177,9 +178,24 @@ async def test_fresh_token_with_apple_disabled_does_nothing():
 
 async def test_fresh_token_when_queueing_fails_is_revoked_directly():
     """
-    Given: La base de datos de la cola rota (no se puede encolar)
+    Given: El Apple no está vinculado, pero el insert en la cola falla
     When: Se revoca un token fresco
     Then: Se intenta igual directamente en Apple, sin lanzar
+    """
+    from unittest.mock import AsyncMock
+
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    uow.apple_revocations.save = AsyncMock(side_effect=RuntimeError("insert failed"))
+
+    assert await IntentaLasRevocaciones(uow, apple, cifrado()).revoca_el_token_fresco(_identidad())
+    assert apple.revocados == [("rt-fresco", SERVICES_ID)]
+
+
+async def test_fresh_token_when_the_db_is_down_is_not_revoked():
+    """
+    Given: La base de datos rota: no se puede saber si ese Apple está vinculado
+    When: Se revoca un token fresco
+    Then: No se revoca (podría ser el de un vínculo), sin lanzar
     """
     from unittest.mock import AsyncMock, MagicMock
 
@@ -187,8 +203,33 @@ async def test_fresh_token_when_queueing_fails_is_revoked_directly():
     rota.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
     apple = AppleFalso()
 
-    assert await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(_identidad())
-    assert apple.revocados == [("rt-fresco", SERVICES_ID)]
+    assert not await IntentaLasRevocaciones(rota, apple, cifrado()).revoca_el_token_fresco(
+        _identidad()
+    )
+    assert apple.revocados == []
+
+
+@pytest.mark.parametrize("dueno", ["esta", "otra"])
+async def test_fresh_token_of_a_linked_apple_is_never_revoked(dueno):
+    """
+    Given: Ese Apple (`sub`) ya vinculado a una cuenta (esta u otra)
+    When: Se revoca su token fresco (un acceso o un vínculo rechazados)
+    Then: Ni cola ni Apple: revocarlo podría cortar la autorización de ese vínculo
+    """
+    from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+    from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    async with uow:
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(UserId.generate(), OAuthProvider.APPLE, "s", f"{dueno}@x.com")
+        )
+
+    assert not await IntentaLasRevocaciones(uow, apple, cifrado()).revoca_el_token_fresco(
+        _identidad()
+    )
+    assert apple.revocados == [] and await _cola(uow) == []
 
 
 async def test_fresh_token_when_queueing_and_apple_both_fail_never_raises(caplog):
@@ -209,3 +250,59 @@ async def test_fresh_token_when_queueing_and_apple_both_fail_never_raises(caplog
 
     assert hecho is False
     assert "rt-fresco" not in caplog.text
+
+
+async def test_intenta_a_relinked_apple_dequeues_without_revoking():
+    """
+    Given: Una revocación encolada con su sub, y ese Apple vinculado otra vez
+    When: Se intenta al momento
+    Then: Sale de la cola sin llamar a Apple
+    """
+    from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
+    from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    revocacion = RevocacionPendiente.encola(
+        cifrado().cifra("rt", contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE),
+        SERVICES_ID,
+        subject="apple-sub-1",
+    )
+    async with uow:
+        await uow.apple_revocations.save(revocacion)
+        await uow.oauth_accounts.save(
+            UserOAuthAccount.create(
+                UserId.generate(), OAuthProvider.APPLE, "apple-sub-1", "x@x.com"
+            )
+        )
+
+    await IntentaLasRevocaciones(uow, apple, cifrado()).intenta([revocacion])
+
+    assert apple.revocados == [] and await _cola(uow) == []
+
+
+async def test_intenta_permanent_error_gives_up_at_once(caplog):
+    """
+    Given: Una revocación que no puede salir nunca (client id ajeno; revisor M4)
+    When: Se intenta al momento
+    Then: Agotada ya, en la cola, con un ERROR con su id y sin secretos
+    """
+    from src.modules.user.application.ports.apple_sign_in_service_interface import (
+        AppleRevocacionImposibleError,
+    )
+
+    class _Imposible(AppleFalso):
+        async def revoca(self, refresh_token, client_id):
+            raise AppleRevocacionImposibleError("Unknown Apple client id")
+
+    uow = InMemoryUnitOfWork()
+    revocacion = await _encolada(uow)
+    caplog.set_level(logging.WARNING)
+
+    await IntentaLasRevocaciones(uow, _Imposible(), cifrado()).intenta([revocacion])
+
+    (fila,) = await _cola(uow)
+    assert fila.agotada
+    errores = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errores) == 1 and str(revocacion.id) in errores[0].getMessage()
+    assert "rt-secreto" not in caplog.text and SERVICES_ID not in caplog.text

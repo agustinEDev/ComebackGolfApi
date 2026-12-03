@@ -28,6 +28,12 @@ class AppleSignInError(ValueError):
     Apple sin responder. El mensaje nunca lleva el código, el token ni el correo."""
 
 
+class AppleRevocacionImposibleError(AppleSignInError):
+    """La revocación no puede salir nunca con esta configuración: un client id que no es
+    ninguno de los nuestros, un token vacío o un client secret que no se puede firmar.
+    Reintentarla no sirve: la cola la da por perdida al momento."""
+
+
 class IAppleSignInService(ABC):
     """Puerto de «Iniciar sesión con Apple»."""
 
@@ -39,6 +45,7 @@ class IAppleSignInService(ABC):
         cliente: ClienteDeApple,
         raw_nonce: str,
         from_app: bool = False,
+        identity_token: str | None = None,
     ) -> IdentidadExterna:
         """
         Canjea el código y comprueba el id_token que devuelve Apple.
@@ -50,6 +57,8 @@ class IAppleSignInService(ABC):
                 traer su SHA-256 en hexadecimal
             from_app: Solo con WEB: el código se pidió desde la app de Android, con la
                 vuelta `/apple/app-callback` (Apple exige la misma en el canje)
+            identity_token: Solo con NATIVO: el identityToken de la hoja. Si el id_token
+                del canje no trae nonce, el nonce se comprueba en este (mismo `sub`)
 
         Returns:
             La identidad, con `provider=APPLE`, el `sub`, el correo si lo trae (None si no:
@@ -71,6 +80,11 @@ class IAppleSignInService(ABC):
             refresh_token: El token en claro
             client_id: El client id con el que se emitió (uno de los dos configurados)
 
+        Apple sigue el RFC 7009: un token que ya no vale responde 200, como uno revocado.
+        Cualquier otra respuesta (un 400 incluido) es un fallo que se reintenta.
+
         Raises:
-            AppleSignInError: Apple no lo revocó, no respondió o el client id no es nuestro
+            AppleRevocacionImposibleError: Nunca saldrá (client id ajeno, token vacío,
+                client secret que no se firma)
+            AppleSignInError: Apple no lo revocó o no respondió (se reintenta)
         """

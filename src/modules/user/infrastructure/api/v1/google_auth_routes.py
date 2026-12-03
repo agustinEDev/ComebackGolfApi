@@ -277,7 +277,8 @@ async def link_google_account(
 ):
     """Vincula cuenta Google a usuario autenticado."""
     user_id = str(current_user.id)
-    marca = request.cookies.get(reautenticacion.COOKIE)
+    # Todas las que traiga: durante el cambio de ruta pueden llegar dos (ADR-060)
+    marcas = reautenticacion.marcas_de(request)
     try:
         # El caso de uso lo deja en el log de seguridad, con la red (#750 punto 3).
         # Siempre desde la petición: lo que mande el cliente no cuenta
@@ -287,7 +288,7 @@ async def link_google_account(
         link_data.user_agent = get_user_agent(request)
         # Gastada al empezar, de una vez: una sola vez, aunque el navegador no borrara
         # la cookie, y sin que dos vínculos a la vez pasen los dos
-        reautenticado = reautenticacion.gasta_si_vale(marca, user_id)
+        reautenticado = reautenticacion.gasta_la_que_valga(marcas, user_id)
         vinculado = await use_case.execute(link_data, user_id, reautenticado=reautenticado)
         reautenticacion.borra_la_cookie(response)
         return vinculado
@@ -342,11 +343,12 @@ async def unlink_google_account(
 ) -> UnlinkGoogleAccountResponseDTO | JSONResponse:
     """Desvincula cuenta Google de usuario autenticado."""
     user_id = str(current_user.id)
-    marca = request.cookies.get(reautenticacion.COOKIE)
+    # Todas las que traiga: durante el cambio de ruta pueden llegar dos (ADR-060)
+    marcas = reautenticacion.marcas_de(request)
     try:
         # La marca se gasta al empezar, como al vincular: una sola vez, aunque luego falle
         # (D3, tabla aprobada el 8 nov 2026)
-        reautenticado = reautenticacion.gasta_si_vale(marca, user_id)
+        reautenticado = reautenticacion.gasta_la_que_valga(marcas, user_id)
         # Al log de seguridad con la red de la petición, como al vincular
         desvinculado = await use_case.execute(
             UnlinkGoogleAccountRequestDTO(

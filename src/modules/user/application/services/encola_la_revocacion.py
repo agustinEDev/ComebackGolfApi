@@ -16,16 +16,20 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 
 async def encola_la_revocacion(
     uow: UserUnitOfWorkInterface, vinculo: UserOAuthAccount
-) -> RevocacionPendiente | None:
+) -> list[RevocacionPendiente]:
     """
-    Encola el token del vínculo, si guarda uno (hoy, solo Apple).
+    Encola TODOS los tokens que guarda el vínculo (hoy, solo Apple: el último de cada
+    cliente, la web y la app de iOS).
 
     Returns:
-        La revocación encolada, para intentarla tras la transacción
-        (`IntentaLasRevocaciones`); None si el vínculo no guarda token
+        Las revocaciones encoladas, para intentarlas tras la transacción
+        (`IntentaLasRevocaciones`); vacía si el vínculo no guarda ninguno
     """
-    if not vinculo.refresh_token_cifrado or not vinculo.client_id:
-        return None
-    revocacion = RevocacionPendiente.encola(vinculo.refresh_token_cifrado, vinculo.client_id)
-    await uow.apple_revocations.save(revocacion)
-    return revocacion
+    encoladas = []
+    for token_cifrado, client_id in vinculo.tokens_guardados():
+        revocacion = RevocacionPendiente.encola(
+            token_cifrado, client_id, subject=vinculo.provider_user_id
+        )
+        await uow.apple_revocations.save(revocacion)
+        encoladas.append(revocacion)
+    return encoladas

@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleRevocacionImposibleError,
     AppleSignInError,
     ClienteDeApple,
 )
@@ -38,6 +39,7 @@ from src.modules.user.infrastructure.external.apple_sign_in_service import (
     APPLE_KEYS_URL,
     APPLE_REVOKE_URL,
     APPLE_TOKEN_URL,
+    EDAD_MAXIMA_DEL_IDENTITY_TOKEN,
     VIGENCIA_DE_LAS_CLAVES,
     AppleSignInService,
     ConfiguracionDeApple,
@@ -147,7 +149,8 @@ def apple(monkeypatch):
 
 @pytest.fixture
 def reloj():
-    return types.SimpleNamespace(ahora=1_800_000_000.0)
+    # La hora de ahora (los id_token de prueba van con la de verdad), que los tests mueven
+    return types.SimpleNamespace(ahora=float(int(time.time())))
 
 
 @pytest.fixture
@@ -672,11 +675,42 @@ async def test_r_revoca_with_unknown_client_refuses_without_calling(servicio, ap
     """
     Given: Un client id que no es ninguno de los nuestros
     When: Se revoca
-    Then: AppleSignInError, sin llamar a Apple
+    Then: AppleRevocacionImposibleError (no saldrá nunca), sin llamar a Apple
     """
-    with pytest.raises(AppleSignInError):
+    with pytest.raises(AppleRevocacionImposibleError):
         await servicio.revoca(REFRESH, "com.otra.app")
     assert apple.peticiones == []
+
+
+async def test_r_revoca_with_unusable_client_secret_is_impossible(servicio, apple, monkeypatch):
+    """
+    Given: Un client secret que no se puede firmar
+    When: Se revoca
+    Then: AppleRevocacionImposibleError, sin llamar a Apple
+    """
+
+    def _no_firma(client_id):
+        raise ValueError("bad key")
+
+    monkeypatch.setattr(servicio, "client_secret", _no_firma)
+
+    with pytest.raises(AppleRevocacionImposibleError):
+        await servicio.revoca(REFRESH, SERVICES_ID)
+    assert apple.peticiones == []
+
+
+@pytest.mark.parametrize("fallo", [httpx.Response(503), httpx.ConnectError("x")])
+async def test_r_revoca_transient_failures_are_not_impossible(servicio, apple, fallo):
+    """
+    Given: Apple caído o sin red
+    When: Se revoca
+    Then: AppleSignInError, NO imposible: se reintenta
+    """
+    apple.respuesta_del_revoke = fallo
+
+    with pytest.raises(AppleSignInError) as error:
+        await servicio.revoca(REFRESH, SERVICES_ID)
+    assert not isinstance(error.value, AppleRevocacionImposibleError)
 
 
 @pytest.mark.parametrize(
@@ -755,3 +789,171 @@ async def test_c_desde_settings_with_escaped_key_and_list_builds_usable_config()
     assert configuracion.redirect_uris == (VUELTA, VUELTA_VIEJA)
     assert PEM_P8.strip()[30:60] not in repr(configuracion)
     AppleSignInService(configuracion, claves=cliente_de_las_claves())
+
+
+# --- N: el nonce de la hoja nativa (PR 7a) ---
+#   cliente | id_token del canje | identity_token de la hoja           | resultado
+#   NATIVO  | con nonce bueno    | (cualquiera, o ninguno)             | vale; la hoja ni se mira
+#   NATIVO  | sin nonce          | ninguno                             | AppleSignInError
+#   NATIVO  | sin nonce          | aud bundle, nonce bueno, mismo sub  | vale
+#   NATIVO  | sin nonce          | otro sub / nonce malo / sin nonce /  | AppleSignInError
+#           |                    | aud del Services ID / mal firmado   |
+#   WEB     | sin nonce          | uno bueno                           | AppleSignInError (nunca)
+
+
+def _de_la_hoja(**cambios) -> str:
+    return _id_token(**{"aud": BUNDLE_ID, **cambios})
+
+
+async def _canje_nativo(servicio, identity_token=None):
+    return await servicio.canjea(
+        CODIGO, cliente=ClienteDeApple.NATIVO, raw_nonce=RAW_NONCE, identity_token=identity_token
+    )
+
+
+@pytest.mark.parametrize("hoja", [None, "basura"], ids=["sin hoja", "hoja basura"])
+async def test_n_native_exchange_with_nonce_ignores_the_identity_token(servicio, apple, hoja):
+    """
+    Given: El id_token del canje nativo con su nonce bueno
+    When: Se canjea con o sin identity token (aunque sea basura)
+    Then: Vale, con el sub del canje
+    """
+    _con_id_token(apple, _id_token(aud=BUNDLE_ID))
+
+    identidad = await _canje_nativo(servicio, hoja)
+
+    assert identidad.subject == SUB
+
+
+async def test_n_native_exchange_without_nonce_nor_identity_token_raises(servicio, apple):
+    """
+    Given: El id_token del canje nativo sin nonce, y sin identity token
+    When: Se canjea
+    Then: AppleSignInError
+    """
+    _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
+
+    with pytest.raises(AppleSignInError):
+        await _canje_nativo(servicio)
+
+
+async def test_n_native_exchange_without_nonce_uses_a_good_identity_token(servicio, apple):
+    """
+    Given: El id_token del canje nativo sin nonce y el de la hoja con el nonce bueno
+    When: Se canjea
+    Then: Vale, con el sub y el correo del canje
+    """
+    _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
+
+    identidad = await _canje_nativo(servicio, _de_la_hoja())
+
+    assert (identidad.subject, identidad.email) == (SUB, CORREO)
+
+
+@pytest.mark.parametrize(
+    "hoja",
+    [
+        # Un atacante junta el código de la víctima con SU identity token (su sub)
+        lambda: _de_la_hoja(sub="otro.sub.0001"),
+        lambda: _de_la_hoja(nonce=hashlib.sha256(b"otro").hexdigest()),
+        lambda: _de_la_hoja(nonce=None),
+        _id_token,  # aud del Services ID
+        lambda: _de_la_hoja(aud="com.otra.app"),
+        lambda: _de_la_hoja(clave=OTRA_CLAVE_RSA),
+        # Viejo: emitido hace 11 minutos (más el margen), aunque no haya caducado
+        lambda: _de_la_hoja(iat=int(time.time()) - 11 * 60 - 61, exp=int(time.time()) + 600),
+        lambda: _de_la_hoja(iat=int(time.time()) + 600),  # del futuro, más allá del margen
+        lambda: _de_la_hoja(exp=int(time.time()) - 61),  # caducado
+        lambda: _de_la_hoja(iat=None),
+        lambda: _de_la_hoja(exp=None),
+    ],
+    ids=[
+        "codigo ajeno con identity token propio (otro sub)",
+        "nonce malo",
+        "sin nonce",
+        "aud web",
+        "aud ajena",
+        "mal firmado",
+        "viejo",
+        "iat futuro",
+        "caducado",
+        "sin iat",
+        "sin exp",
+    ],
+)
+async def test_n_native_exchange_without_nonce_and_bad_identity_token_raises(servicio, apple, hoja):
+    """
+    Given: El canje nativo sin nonce y un identity token que no vale para él (cada uno se
+           construye al ejecutar el test, no al recogerlo)
+    When: Se canjea
+    Then: AppleSignInError
+    """
+    _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
+
+    with pytest.raises(AppleSignInError):
+        # Construido aquí, al ejecutarse: las horas (iat, exp) son las de ahora
+        await _canje_nativo(servicio, hoja())
+
+
+async def test_n_web_exchange_without_nonce_never_falls_back(servicio, apple):
+    """
+    Given: El id_token del canje WEB sin nonce
+    When: Se canjea (aunque llegara un identity token bueno)
+    Then: AppleSignInError: la web siempre trae el nonce en el canje
+    """
+    _con_id_token(apple, _id_token(nonce=None))
+
+    with pytest.raises(AppleSignInError):
+        await servicio.canjea(
+            CODIGO, cliente=ClienteDeApple.WEB, raw_nonce=RAW_NONCE, identity_token=_id_token()
+        )
+
+
+# --- R2: RFC 7009 (revisión de PR 7a) ---
+
+
+@pytest.mark.parametrize(
+    "respuesta",
+    [
+        httpx.Response(400, json={"error": "invalid_grant"}),
+        httpx.Response(400, json={"error": "invalid_token"}),
+        httpx.Response(400, json={"error": "invalid_client"}),
+    ],
+    ids=["invalid_grant", "invalid_token", "invalid_client"],
+)
+async def test_r_revoca_with_any_400_is_a_failure_to_retry(servicio, apple, respuesta):
+    """
+    Given: Apple responde 400 al revocar (un token ya inválido daría 200, RFC 7009)
+    When: Se revoca
+    Then: AppleSignInError: la cola lo reintenta (y lo agota y avisa si sigue)
+    """
+    apple.respuesta_del_revoke = respuesta
+
+    with pytest.raises(AppleSignInError):
+        await servicio.revoca(REFRESH, SERVICES_ID)
+
+
+@pytest.mark.parametrize(
+    ("segundos_despues", "vale"),
+    [(EDAD_MAXIMA_DEL_IDENTITY_TOKEN + 60, True), (EDAD_MAXIMA_DEL_IDENTITY_TOKEN + 61, False)],
+    ids=["justo en el tope", "un segundo más"],
+)
+async def test_n_identity_token_age_uses_the_injected_clock(
+    servicio, apple, reloj, segundos_despues, vale
+):
+    """
+    Given: Un identity token emitido a una hora fija y el reloj del servicio fijado justo en
+           el tope de 10 minutos (más el margen) o un segundo después (revisor M5)
+    When: Se canjea sin nonce en el canje
+    Then: En el tope vale; un segundo después, AppleSignInError
+    """
+    emitido = int(time.time()) - 30
+    _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
+    hoja = _de_la_hoja(iat=emitido, exp=emitido + 3600)
+    reloj.ahora = float(emitido + segundos_despues)
+
+    if vale:
+        assert (await _canje_nativo(servicio, hoja)).subject == SUB
+    else:
+        with pytest.raises(AppleSignInError):
+            await _canje_nativo(servicio, hoja)

@@ -19,6 +19,7 @@ LONGITUD_MAXIMA_DEL_NONCE = 128
 LONGITUD_MAXIMA_DEL_TICKET = 2100
 LONGITUD_MAXIMA_DEL_CODIGO = 512
 LONGITUD_MAXIMA_DEL_NOMBRE = 100
+LONGITUD_MAXIMA_DEL_IDENTITY_TOKEN = 4096
 
 
 class _ContextoDeLaPeticion(BaseModel):
@@ -58,6 +59,15 @@ class AppleNativeRequestDTO(_ContextoDeLaPeticion):
         min_length=1,
         max_length=LONGITUD_MAXIMA_DEL_CODIGO,
         description="El authorizationCode de ASAuthorizationAppleIDCredential",
+    )
+    identity_token: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=LONGITUD_MAXIMA_DEL_IDENTITY_TOKEN,
+        description=(
+            "El identityToken de la hoja. Si el id_token del canje no trae nonce, el nonce "
+            "se comprueba en este (que tiene que ser del mismo usuario)"
+        ),
     )
     given_name: str | None = Field(
         default=None,

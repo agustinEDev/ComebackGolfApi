@@ -78,9 +78,9 @@ class AnonimizaLaCuenta:
         # Los tokens de sus vínculos (Apple), a la cola de revocaciones ANTES de que los
         # borradores quiten las filas que los guardan (ADR-060)
         for vinculo in await uow.oauth_accounts.find_by_user_id(user.id):
-            encolada = await encola_la_revocacion(uow, vinculo)
-            if encolada is not None and encoladas is not None:
-                encoladas.append(encolada)
+            encoladas_del_vinculo = await encola_la_revocacion(uow, vinculo)
+            if encoladas is not None:
+                encoladas.extend(encoladas_del_vinculo)
         borradas: dict[str, int] = {}
         for borrador in self._borradores:
             borradas.update(await borrador.borra_los_de(user.id))

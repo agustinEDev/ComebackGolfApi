@@ -16,6 +16,7 @@ from src.modules.user.domain.errors.user_errors import (
 from src.modules.user.domain.repositories.user_oauth_account_repository_interface import (
     UserOAuthAccountRepositoryInterface,
 )
+from src.modules.user.domain.value_objects.oauth_account_id import OAuthAccountId
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.sqlalchemy.user_oauth_account_mapper import (
@@ -89,6 +90,19 @@ class SQLAlchemyUserOAuthAccountRepository(UserOAuthAccountRepositoryInterface):
             select(UserOAuthAccount)
             .where(user_oauth_accounts_table.c.user_id == str(user_id.value))
             .where(user_oauth_accounts_table.c.provider == provider.value)
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def find_by_id_for_update(
+        self, oauth_account_id: OAuthAccountId
+    ) -> UserOAuthAccount | None:
+        stmt = (
+            select(UserOAuthAccount)
+            .where(user_oauth_accounts_table.c.id == str(oauth_account_id.value))
+            .with_for_update()
+            # La fila actual, no la copia que la sesión ya tuviera de antes del bloqueo
+            .execution_options(populate_existing=True)
         )
         result = await self._session.execute(stmt)
         return result.scalars().first()

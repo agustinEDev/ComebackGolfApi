@@ -637,6 +637,7 @@ def get_reset_password_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     email_service: IEmailService = Depends(get_email_service),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
 ):
     """
     Proveedor del caso de uso ResetPasswordUseCase.
@@ -653,6 +654,7 @@ def get_reset_password_use_case(
         email_service,
         security_audit=security_audit,
         rechazos=rechazos_del_enlace_de_recuperacion,
+        revocaciones=revocaciones,
     )
 
 

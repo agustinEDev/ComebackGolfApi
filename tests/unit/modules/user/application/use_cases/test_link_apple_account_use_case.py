@@ -55,7 +55,7 @@ def _caso(uow, apple, *, audit=None, email=None, propia=None) -> LinkAppleAccoun
         apple,
         sello(),
         cifrado(),
-        IntentaLasRevocaciones(propia or InMemoryUnitOfWork(), apple, cifrado()),
+        IntentaLasRevocaciones(propia or uow, apple, cifrado()),
         security_audit=audit or MagicMock(),
         email_service=email or AsyncMock(),
     )
@@ -217,11 +217,12 @@ async def test_link_without_apple_email_is_refused():
         )
 
 
-async def test_link_apple_of_another_account_revokes_the_fresh_token():
+async def test_link_apple_of_another_account_does_not_revoke_its_token():
     """
     Given: Ese Apple ya vinculado a otra cuenta
     When: Vincula Apple (tras el canje)
-    Then: El rechazo de siempre, y el token nuevo se revoca
+    Then: El rechazo de siempre, y el token nuevo NO se revoca: cortaría la autorización
+          del vínculo de la otra cuenta (revisor L1)
     """
     uow, apple = InMemoryUnitOfWork(), AppleFalso()
     otra = cuenta("otra@example.com")
@@ -234,7 +235,7 @@ async def test_link_apple_of_another_account_revokes_the_fresh_token():
 
     with pytest.raises(AppleAlreadyLinkedToAnotherAccountError):
         await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
-    assert apple.revocados == [("apple-refresh-1", SERVICES_ID)]
+    assert apple.revocados == []
 
 
 async def test_link_without_apple_email_revokes_the_fresh_token():
@@ -310,12 +311,18 @@ class _AppleQueCoincideConUnRestablecimiento(AppleFalso):
         self._uow_de_la_cuenta = uow
         self._user_id = user_id
 
-    async def canjea(self, code, *, cliente, raw_nonce, from_app=False):
+    async def canjea(self, code, *, cliente, raw_nonce, from_app=False, identity_token=None):
         async with self._uow_de_la_cuenta:
             cuenta_ = await self._uow_de_la_cuenta.users.find_by_id(self._user_id)
             cuenta_.change_password("OtraClave@Segura2026!")
             await self._uow_de_la_cuenta.users.save(cuenta_)
-        return await super().canjea(code, cliente=cliente, raw_nonce=raw_nonce, from_app=from_app)
+        return await super().canjea(
+            code,
+            cliente=cliente,
+            raw_nonce=raw_nonce,
+            from_app=from_app,
+            identity_token=identity_token,
+        )
 
 
 async def test_link_when_a_password_is_set_during_the_exchange_is_refused_and_revokes():
@@ -351,3 +358,22 @@ async def test_link_with_mark_and_password_set_during_the_exchange_still_links()
     )
 
     assert await _apple_de(uow, user) is not None
+
+
+async def test_link_same_apple_twice_does_not_revoke():
+    """
+    Given: La cuenta ya tiene vinculado ESTE Apple
+    When: Lo vincula otra vez
+    Then: AppleAlreadyLinkedError, y su token nuevo no se revoca (revisor L1)
+    """
+    uow, apple = InMemoryUnitOfWork(), AppleFalso()
+    user = cuenta()
+    await _con(
+        uow,
+        user,
+        UserOAuthAccount.create(user.id, OAuthProvider.APPLE, "apple-sub-1", "ana@example.com"),
+    )
+
+    with pytest.raises(AppleAlreadyLinkedError):
+        await _caso(uow, apple).execute(_ticket(), str(user.id), reautenticado=True)
+    assert apple.revocados == []

@@ -32,6 +32,9 @@ from src.modules.user.application.services.cierra_lo_que_no_se_probo import (
     avisa_del_vinculo,
     cierra_lo_que_no_se_probo,
 )
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
@@ -118,12 +121,16 @@ class ResuelveLaCuentaExterna:
         security_audit: ISecurityAuditLogger,
         email_service: IEmailService,
         cifrado: ICifradoDeSecretos | None = None,
+        revocaciones: IntentaLasRevocaciones | None = None,
     ):
         """
         Args:
             cifrado: Para guardar el refresh token del proveedor (Apple). Opcional: sin él
                 (Apple apagado) solo se resuelven identidades sin token
+            revocaciones: Revoca, como último paso de una toma y en su propia sesión, los
+                tokens de Apple de los vínculos que se le quitaron (ADR-060)
         """
+        self._revocaciones = revocaciones
         self._uow = uow
         self._security_audit = security_audit
         self._email_service = email_service
@@ -192,7 +199,7 @@ class ResuelveLaCuentaExterna:
                 user = await self._uow.users.find_by_id(oauth_account.user_id)
                 if not user:
                     raise ValueError("User associated with OAuth account not found")
-                await self._guarda_el_token(oauth_account, identidad, token_cifrado)
+                await self._guarda_el_token(oauth_account, identidad, token_cifrado, user)
                 return CuentaResuelta(user, False, False, None)
 
             # Sin vínculo: un alta o un vínculo por correo, y sin correo no hay ninguno
@@ -226,7 +233,7 @@ class ResuelveLaCuentaExterna:
                 )
                 if ya is not None and ya.user_id == user.id:
                     # Un login: también guarda el token de este acceso
-                    await self._guarda_el_token(ya, identidad, token_cifrado)
+                    await self._guarda_el_token(ya, identidad, token_cifrado, user)
                     return CuentaResuelta(user, False, False, None)
                 if ya is not None:
                     # Vinculada a otra cuenta a la vez: un rechazo, no un duplicado
@@ -254,16 +261,33 @@ class ResuelveLaCuentaExterna:
             )
 
     async def _guarda_el_token(
-        self, vinculo: UserOAuthAccount, identidad: IdentidadExterna, token_cifrado: str | None
+        self,
+        vinculo: UserOAuthAccount,
+        identidad: IdentidadExterna,
+        token_cifrado: str | None,
+        user: User,
     ) -> None:
         """
-        En un login con el vínculo ya hecho, el token de este acceso sustituye al guardado:
-        el último es el que hay que revocar (ADR-060). Sin token, lo guardado no cambia.
+        En un login con el vínculo ya hecho, el token de este acceso se guarda (el último
+        de su cliente, ADR-060). Sin token, lo guardado no cambia.
+
+        Antes de leer los tokens se bloquea la cuenta y luego el vínculo (el orden de
+        ADR-059), y se relee el vínculo: otro acceso a la vez espera y ve lo que este
+        confirma, y ninguno pisa el token del otro cliente. Con la cuenta desactivada el
+        acceso se rechaza después: el token de un cliente que ya tiene uno no se cambia
+        (revisor L2), pero el de un cliente sin ninguno sí se guarda, para revocarlo al
+        borrar la cuenta (nadie más lo revocaría: el Apple está vinculado).
         """
         if token_cifrado is None or identidad.client_id is None:
             return
-        vinculo.actualiza_el_token(token_cifrado, identidad.client_id)
-        await self._uow.oauth_accounts.save(vinculo)
+        bloqueada = await self._uow.users.find_by_id_for_update(user.id)
+        actual = await self._uow.oauth_accounts.find_by_id_for_update(vinculo.id)
+        if bloqueada is None or actual is None:
+            return
+        if not bloqueada.is_active and actual.tiene_token_de(identidad.client_id):
+            return
+        actual.actualiza_el_token(token_cifrado, identidad.client_id)
+        await self._uow.oauth_accounts.save(actual)
 
     async def _vincula(
         self, user: User, identidad: IdentidadExterna, token_cifrado: str | None
@@ -386,3 +410,7 @@ class ResuelveLaCuentaExterna:
                     user_agent=user_agent,
                 ),
             )
+        if cerrado is not None and self._revocaciones is not None:
+            # Lo último de una toma: los tokens de Apple de los vínculos quitados, en su
+            # propia sesión y sin cambiar la respuesta
+            await self._revocaciones.intenta(cerrado.revocaciones)

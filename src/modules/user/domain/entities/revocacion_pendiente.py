@@ -1,18 +1,43 @@
 """
 Revocación Pendiente - Domain Layer
 
-Un refresh token de Apple que hay que revocar y aún no se pudo (ADR-060): Apple no
-respondió o falló al desvincular o al borrar la cuenta. Se guarda cifrado, con su
-client id, y se reintenta (decidido el 2 dic 2026): mientras no se revoca, la app
-sigue apareciendo en «Apps que usan tu ID de Apple» de esa persona.
+Un refresh token de Apple que hay que revocar (ADR-060), cifrado, con su client id y el
+`sub` de Apple. Se encola en la misma transacción que quita el vínculo (desvincular,
+tomar una cuenta sin verificar, restablecer la contraseña, borrar la cuenta) o al
+rechazar un acceso tras el canje. Durante los primeros 2 minutos la intenta solo quien la
+encoló; luego, el reintento, que la reclama por un plazo y, si falla, espera cada vez más
+(1 min, 5 min, 30 min, 2 h y luego 12 h) hasta MAXIMO_DE_INTENTOS. Una que no puede salir
+nunca se agota al momento. Las agotadas se quedan 30 días y se purgan. Mientras no se
+revoca, la app sigue en «Apps que usan tu ID de Apple» de esa persona.
 
-No apunta a ninguna cuenta: se encola cuando la cuenta ya está desvinculada o borrada.
+No apunta a ninguna cuenta (sin clave ajena): tiene que sobrevivir a la borrada.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+# Las esperas tras cada fallo (el primero, el segundo...): luego, cada 12 horas
+ESPERAS_TRAS_FALLAR = (
+    timedelta(minutes=1),
+    timedelta(minutes=5),
+    timedelta(minutes=30),
+    timedelta(hours=2),
+)
+ESPERA_DESPUES = timedelta(hours=12)
+# Una recién encolada la intenta al momento quien la encoló; el reintento no la toca hasta
+# pasado este rato, para no revocarla dos veces a la vez
+ESPERA_DEL_INTENTO_INMEDIATO = timedelta(minutes=2)
+# Unos 20 intentos: algo más de una semana. Después se deja la fila, sin reintentar
+MAXIMO_DE_INTENTOS = 20
+
+
+def espera_tras(fallos: int) -> timedelta:
+    """Lo que se espera tras el fallo número `fallos` (desde 1)."""
+    if 1 <= fallos <= len(ESPERAS_TRAS_FALLAR):
+        return ESPERAS_TRAS_FALLAR[fallos - 1]
+    return ESPERA_DESPUES
 
 
 class RevocacionPendiente:
@@ -26,6 +51,9 @@ class RevocacionPendiente:
         attempts: Intentos fallidos hasta ahora
         last_error_at: Cuándo falló el último, o None si aún no se reintentó
         created_at: Cuándo se encoló
+        next_attempt_at: Cuándo toca el siguiente intento; None: ya
+        subject: El `sub` de Apple del token: si se vuelve a vincular, ya no se revoca
+            (None en las filas de antes, que se revocan sin mirar)
     """
 
     def __init__(
@@ -36,6 +64,8 @@ class RevocacionPendiente:
         attempts: int = 0,
         last_error_at: datetime | None = None,
         created_at: datetime | None = None,
+        next_attempt_at: datetime | None = None,
+        subject: str | None = None,
     ):
         self._id = id
         self._token_cifrado = token_cifrado
@@ -43,18 +73,36 @@ class RevocacionPendiente:
         self._attempts = attempts
         self._last_error_at = last_error_at
         self._created_at = created_at or ahora_utc_sin_zona()
+        self._next_attempt_at = next_attempt_at
+        self._subject = subject
 
     @classmethod
-    def encola(cls, token_cifrado: str, client_id: str) -> "RevocacionPendiente":
+    def encola(
+        cls,
+        token_cifrado: str,
+        client_id: str,
+        *,
+        subject: str | None = None,
+        ahora: datetime | None = None,
+    ) -> "RevocacionPendiente":
         """
-        Una revocación nueva, sin intentos.
+        Una revocación nueva, sin intentos. El reintento no la toma hasta pasado
+        ESPERA_DEL_INTENTO_INMEDIATO: hasta entonces es de quien la encoló.
 
         Raises:
             ValueError: Si falta el token o el client id
         """
         if not token_cifrado or not client_id:
             raise ValueError("Encrypted token and client id are both required")
-        return cls(id=uuid.uuid4(), token_cifrado=token_cifrado, client_id=client_id)
+        creada = ahora or ahora_utc_sin_zona()
+        return cls(
+            id=uuid.uuid4(),
+            token_cifrado=token_cifrado,
+            client_id=client_id,
+            created_at=creada,
+            next_attempt_at=creada + ESPERA_DEL_INTENTO_INMEDIATO,
+            subject=subject,
+        )
 
     @property
     def id(self) -> uuid.UUID:
@@ -80,10 +128,40 @@ class RevocacionPendiente:
     def created_at(self) -> datetime:
         return self._created_at
 
+    @property
+    def subject(self) -> str | None:
+        return self._subject
+
+    @property
+    def next_attempt_at(self) -> datetime | None:
+        return self._next_attempt_at
+
+    @property
+    def agotada(self) -> bool:
+        """Ya no se reintenta: falló MAXIMO_DE_INTENTOS veces."""
+        return self._attempts >= MAXIMO_DE_INTENTOS
+
+    def toca(self, ahora: datetime) -> bool:
+        """Si toca intentarla ya: no agotada y pasada su espera."""
+        if self.agotada:
+            return False
+        return self._next_attempt_at is None or self._next_attempt_at <= ahora
+
+    def agota(self, cuando: datetime) -> None:
+        """Se deja de intentar ya: la revocación no puede salir nunca (MAXIMO_DE_INTENTOS)."""
+        self._attempts = max(self._attempts, MAXIMO_DE_INTENTOS)
+        self._last_error_at = cuando
+        self._next_attempt_at = None
+
+    def reclamada_hasta(self, hasta: datetime) -> None:
+        """La toma una vuelta del reintento hasta `hasta`: mientras, ninguna otra."""
+        self._next_attempt_at = hasta
+
     def anota_un_fallo(self, cuando: datetime | None = None) -> None:
-        """Otro intento fallido: suma uno y apunta cuándo."""
+        """Otro intento fallido: suma uno, apunta cuándo y cuándo toca el siguiente."""
         self._attempts += 1
         self._last_error_at = cuando or ahora_utc_sin_zona()
+        self._next_attempt_at = self._last_error_at + espera_tras(self._attempts)
 
     def __repr__(self) -> str:
         # Sin el token, ni cifrado

@@ -19,6 +19,7 @@ Post-Conditions:
 """
 
 import logging
+from collections.abc import Sequence
 
 from src.modules.user.application.dto.user_dto import (
     ResetPasswordRequestDTO,
@@ -41,11 +42,15 @@ from src.modules.user.application.services.historial_de_contrasenas import (
     hashes_que_no_se_repiten,
     rechaza_si_ya_la_uso,
 )
+from src.modules.user.application.services.intenta_las_revocaciones import (
+    IntentaLasRevocaciones,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.entities.password_history import (
     CONTRASENAS_QUE_NO_SE_REPITEN,
     PasswordHistory,
 )
+from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.exceptions.invalid_reset_token_error import InvalidResetTokenError
 from src.modules.user.domain.exceptions.reset_link_locked_error import ResetLinkLockedError
@@ -90,6 +95,7 @@ class ResetPasswordUseCase:
         *,
         security_audit: ISecurityAuditLogger,
         rechazos: IRechazosDelEnlace,
+        revocaciones: IntentaLasRevocaciones | None = None,
     ):
         """
         Inicializa el caso de uso.
@@ -99,11 +105,19 @@ class ResetPasswordUseCase:
             email_service: Servicio para envío de emails (Mailgun)
             rechazos: Los rechazos por «ya usada» de cada enlace (ADR-057).
                 Obligatorio: un control de seguridad no puede venir apagado
+            revocaciones: Revoca, como último paso y en su propia sesión, los tokens de
+                Apple de los vínculos que quita (ADR-060)
         """
+        self._revocaciones = revocaciones
         self._security_audit = security_audit
         self._uow = uow
         self._email_service = email_service
         self._rechazos = rechazos
+
+    async def _revoca_al_final(self, encoladas: Sequence[RevocacionPendiente]) -> None:
+        """Los tokens de Apple encolados, ya confirmado todo y en su propia sesión."""
+        if self._revocaciones is not None:
+            await self._revocaciones.intenta(encoladas)
 
     async def _comprueba_y_calcula(
         self, user: User, historial: list[PasswordHistory], clave: str, nueva: str
@@ -434,16 +448,15 @@ class ResetPasswordUseCase:
                 # Lo que dejó quien la creó o le cambió el correo, fuera: dispositivos,
                 # sesiones y sus vínculos con proveedores (Google...)
                 user.confirm_email_ownership()
-                cerrado = await cierra_lo_que_no_se_probo(self._uow, user.id)
+                todo = await cierra_lo_que_no_se_probo(self._uow, user.id)
             else:
                 # Sesiones, dispositivos Y sus vínculos (Google...): un acceso robado no sigue valiendo
                 # hasta que caduque (OWASP A07; tabla de caminos de #749), ni un Google
                 # que vinculó quien entró en la cuenta (BE #753, Agustín). Quien lo tenga
                 # de verdad lo vuelve a vincular. No es una toma: ni su log ni su aviso
-                quitados = (
-                    await cierra_lo_que_no_se_probo(self._uow, user.id)
-                ).proveedores_quitados
-                cerrado = None
+                todo = await cierra_lo_que_no_se_probo(self._uow, user.id)
+                quitados = todo.proveedores_quitados
+            cerrado = todo if sin_verificar else None
 
             # Y un cambio de correo pendiente, fuera: quizá lo pidió quien entró en
             # la cuenta (revisión de #749)
@@ -469,6 +482,10 @@ class ResetPasswordUseCase:
                 user_agent=user_agent,
             ),
         )
+
+        # Lo último: los tokens de Apple de los vínculos quitados, en su propia sesión y
+        # sin cambiar la respuesta (ADR-060)
+        await self._revoca_al_final(todo.revocaciones)
 
         # Retornar mensaje de confirmación
         return ResetPasswordResponseDTO(

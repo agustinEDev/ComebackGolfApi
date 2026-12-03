@@ -6,6 +6,7 @@ from src.modules.user.domain.entities.user_oauth_account import UserOAuthAccount
 from src.modules.user.domain.repositories.user_oauth_account_repository_interface import (
     UserOAuthAccountRepositoryInterface,
 )
+from src.modules.user.domain.value_objects.oauth_account_id import OAuthAccountId
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -37,6 +38,11 @@ class InMemoryUserOAuthAccountRepository(UserOAuthAccountRepositoryInterface):
             if account.user_id == user_id and account.provider == provider:
                 return account
         return None
+
+    async def find_by_id_for_update(
+        self, oauth_account_id: OAuthAccountId
+    ) -> UserOAuthAccount | None:
+        return self._accounts.get(str(oauth_account_id.value))
 
     async def delete(self, oauth_account: UserOAuthAccount) -> None:
         key = str(oauth_account.id.value)

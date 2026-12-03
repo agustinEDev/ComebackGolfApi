@@ -33,6 +33,9 @@ class UserOAuthAccount:
             el bundle id de la app); la revocación tiene que ir con el mismo
         is_private_email: El correo es uno de reenvío del proveedor (Apple: True o False);
             None en los proveedores que no lo dicen (Google)
+        otro_refresh_token_cifrado, otro_client_id: El último token del OTRO cliente
+            (Apple tiene dos: la web y la app de iOS). Se guarda para revocarlo también
+            al desvincular o borrar la cuenta; mientras, nunca se revoca nada
     """
 
     def __init__(
@@ -46,6 +49,8 @@ class UserOAuthAccount:
         refresh_token_cifrado: str | None = None,
         client_id: str | None = None,
         is_private_email: bool | None = None,
+        otro_refresh_token_cifrado: str | None = None,
+        otro_client_id: str | None = None,
     ):
         self._id = id or OAuthAccountId.generate()
         self._user_id = user_id
@@ -56,6 +61,8 @@ class UserOAuthAccount:
         self._refresh_token_cifrado = refresh_token_cifrado
         self._client_id = client_id
         self._is_private_email: bool | None = is_private_email
+        self._otro_refresh_token_cifrado = otro_refresh_token_cifrado
+        self._otro_client_id = otro_client_id
 
     # === Read-only Properties ===
 
@@ -100,17 +107,36 @@ class UserOAuthAccount:
         """
         Sustituye el refresh token guardado (cifrado) por el de un canje nuevo.
 
-        Cada inicio de sesión con Apple da uno nuevo; el que se guarda es el último, el
-        que hay que revocar al desvincular o al borrar la cuenta. Va con su client id:
-        Apple solo revoca un token con el mismo con el que se emitió.
+        Cada inicio de sesión con Apple da uno nuevo. Se guarda el último de CADA cliente
+        (la web y la app de iOS): si el nuevo es de otro cliente que el guardado, el
+        guardado pasa a ser «el otro» en vez de perderse, y los dos se revocan al
+        desvincular o al borrar la cuenta. Nada se revoca aquí: revocar uno podría
+        cortar la autorización del otro. Va con su client id: Apple solo revoca un
+        token con el mismo con el que se emitió.
 
         Raises:
             ValueError: Si falta el token o el client id
         """
         if not refresh_token_cifrado or not client_id:
             raise ValueError("Refresh token and client id are both required")
+        if self._refresh_token_cifrado and self._client_id and self._client_id != client_id:
+            self._otro_refresh_token_cifrado = self._refresh_token_cifrado
+            self._otro_client_id = self._client_id
         self._refresh_token_cifrado = refresh_token_cifrado
         self._client_id = client_id
+
+    def tiene_token_de(self, client_id: str) -> bool:
+        """Si guarda ya un token de ese cliente."""
+        return any(cliente == client_id for _, cliente in self.tokens_guardados())
+
+    def tokens_guardados(self) -> list[tuple[str, str]]:
+        """Todos los tokens guardados (cifrados) con su client id, el último primero."""
+        guardados = []
+        if self._refresh_token_cifrado and self._client_id:
+            guardados.append((self._refresh_token_cifrado, self._client_id))
+        if self._otro_refresh_token_cifrado and self._otro_client_id:
+            guardados.append((self._otro_refresh_token_cifrado, self._otro_client_id))
+        return guardados
 
     @classmethod
     def create(

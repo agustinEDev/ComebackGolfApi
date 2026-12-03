@@ -54,6 +54,8 @@ class CodigoDeApple:
     from_app: bool
     first_name: str | None = field(default=None, repr=False)
     last_name: str | None = field(default=None, repr=False)
+    # Solo de la hoja nativa: el identityToken, por si el canje no trae el nonce
+    identity_token: str | None = field(default=None, repr=False)
 
 
 def codigo_de_la_peticion(peticion: PeticionDeApple, sello: ISelloDeVuelta) -> CodigoDeApple:
@@ -70,6 +72,7 @@ def codigo_de_la_peticion(peticion: PeticionDeApple, sello: ISelloDeVuelta) -> C
             from_app=False,
             first_name=peticion.given_name,
             last_name=peticion.family_name,
+            identity_token=peticion.identity_token,
         )
     try:
         vuelta = sello.abre(peticion.ticket)
@@ -95,7 +98,11 @@ async def canjea(
     """
     try:
         identidad = await apple.canjea(
-            codigo.code, cliente=codigo.cliente, raw_nonce=raw_nonce, from_app=codigo.from_app
+            codigo.code,
+            cliente=codigo.cliente,
+            raw_nonce=raw_nonce,
+            from_app=codigo.from_app,
+            identity_token=codigo.identity_token,
         )
     except AppleSignInError:
         raise AppleAuthFailedError("Apple sign-in failed") from None

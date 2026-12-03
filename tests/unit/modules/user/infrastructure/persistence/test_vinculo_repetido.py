@@ -76,3 +76,27 @@ async def test_save_other_violation_is_raised_as_is():
     """
     with pytest.raises(IntegrityError):
         await _guarda_con(_choque("fk_user_oauth_accounts_user_id"))
+
+
+async def test_find_by_id_for_update_locks_and_rereads_the_row():
+    """
+    Given: El repositorio de vínculos de SQLAlchemy
+    When: Se pide un vínculo para actualizarlo
+    Then: SELECT ... FOR UPDATE de esa fila, y la relee aunque ya esté en la sesión
+    """
+    from sqlalchemy.dialects import postgresql
+
+    from src.config.mappers import start_all_mappers
+    from src.modules.user.domain.value_objects.oauth_account_id import OAuthAccountId
+
+    start_all_mappers()
+    sesion = MagicMock()
+    sesion.execute = AsyncMock(return_value=MagicMock())
+
+    await SQLAlchemyUserOAuthAccountRepository(sesion).find_by_id_for_update(
+        OAuthAccountId.generate()
+    )
+
+    consulta = sesion.execute.await_args.args[0]
+    assert "FOR UPDATE" in str(consulta.compile(dialect=postgresql.dialect()))
+    assert consulta.get_execution_options().get("populate_existing") is True
