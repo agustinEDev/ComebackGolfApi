@@ -10,6 +10,10 @@ Apple con nada bloqueado:
 2. Sin candado ni transacción abierta: llama a Apple con cada una y apunta cada resultado
    en su transacción corta (otra sesión).
 
+Y una vez al día por proceso, al final de la vuelta, los borrados que pidió Apple y
+esperaban a que nada retuviera la cuenta (ADR-062): cada cuenta, con su fila bloqueada y en
+su transacción; si falla, se repite en la vuelta siguiente.
+
 Se arranca en el `lifespan` con su propia condición: fuera de los tests y con Apple
 configurado (`reintento_activado`).
 """
@@ -45,6 +49,7 @@ CANDADO_DEL_REINTENTO = 3012_2026
 INTERVALO_SEGUNDOS = 60
 
 Piezas = tuple[IAppleSignInService | None, ICifradoDeSecretos | None]
+BorraLasPendientes = Callable[[], Awaitable[int]]
 
 
 def reintento_activado(entorno: Mapping[str, str], apple_habilitado: bool) -> bool:
@@ -60,6 +65,23 @@ def piezas_de_apple() -> Piezas:
     )
 
     return get_apple_sign_in_service(), get_cifrado_de_secretos()
+
+
+def borradora_de_las_pendientes(
+    fabrica: async_sessionmaker[AsyncSession],
+) -> BorraLasPendientes:
+    """Los borrados pendientes de Apple, con las piezas del borrado en sesiones propias."""
+
+    async def borra() -> int:
+        from src.config.dependencies import (  # noqa: PLC0415 - la composition root, al usarse
+            borrado_por_apple_en_sesiones_propias,
+        )
+
+        async with fabrica() as sesion, fabrica() as actividad, fabrica() as revocaciones:
+            borrado = borrado_por_apple_en_sesiones_propias(sesion, actividad, revocaciones)
+            return await borrado.borra_las_pendientes(SQLAlchemyUnitOfWork(sesion))
+
+    return borra
 
 
 def avisa_a_sentry(agotadas: int) -> None:
@@ -80,6 +102,7 @@ class ReintentoDeRevocaciones:
         *,
         avisa: Callable[[int], None] = avisa_a_sentry,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
+        borra_pendientes: BorraLasPendientes | None = None,
     ):
         """
         Args:
@@ -88,6 +111,8 @@ class ReintentoDeRevocaciones:
             esperar: La espera entre vueltas (los tests la cambian)
             avisa: El aviso diario de cuántas hay agotadas (si hay alguna)
             reloj: La hora de ahora, sin zona
+            borra_pendientes: Los borrados pendientes de Apple (ADR-062); por defecto, los
+                de verdad sobre la `fabrica`
         """
         self._fabrica = fabrica
         self._piezas = piezas
@@ -95,6 +120,8 @@ class ReintentoDeRevocaciones:
         self._avisa = avisa
         self._reloj = reloj
         self._ultimo_aviso: date | None = None
+        self._borra_pendientes = borra_pendientes or borradora_de_las_pendientes(fabrica)
+        self._ultimo_repaso: date | None = None
 
     async def vigilar(self) -> None:
         """Hasta que la app se apague. Una vuelta que falla no para las siguientes."""
@@ -138,7 +165,26 @@ class ReintentoDeRevocaciones:
             return None
         # Ya sin candado ni transacción: Apple, y cada resultado en la suya
         async with self._fabrica() as sesion:
-            return await _servicio(sesion).procesa(reclamadas)
+            resumen = await _servicio(sesion).procesa(reclamadas)
+        await self._repaso_diario()
+        return resumen
+
+    async def _repaso_diario(self) -> None:
+        """
+        Una vez al día por proceso, los borrados pendientes de Apple (ADR-062). Si falla, el
+        día no se da por repasado y se repite en la vuelta siguiente.
+        """
+        hoy = self._reloj().date()
+        if self._ultimo_repaso == hoy:
+            return
+        try:
+            borradas = await self._borra_pendientes()
+        except Exception as error:
+            logger.warning("Pending Apple deletions failed: %s", type(error).__name__)
+            return
+        if borradas:
+            logger.info("Pending Apple deletions done: %s", borradas)
+        self._ultimo_repaso = hoy
 
     async def _purga(self, servicio: ReintentaLasRevocaciones) -> None:
         """Las agotadas hace más de 30 días, fuera. Si falla, solo un aviso en el log."""

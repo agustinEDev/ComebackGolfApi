@@ -189,14 +189,20 @@ Google is refused (400) only when it is the only way in: no password and no Appl
 
 #### Reauthentication: password or emailed code (ADR-061)
 
+**This API must ship together with the web's code flow**: from it on, accounts without a
+password can only link or unlink Google or Apple through the code.
+
 - `POST /auth/reauthenticate/code` (session, CSRF, no body): accounts **without a password**
   and with a verified email only. Emails a 6-digit code to the account email, valid **10
-  minutes**, voided after 5 wrong attempts, single use; asking again voids the previous one
-  (and a pending account-deletion code, which shares the slot). Answers **202**
+  minutes**, voided after 5 wrong attempts, single use. It is stored only once the email
+  was accepted: asking again replaces the previous code, but if the email fails the
+  previous one keeps working. It never touches a pending account-deletion code (separate
+  slot). Answers **202**
   `{"message": "We have sent a 6-digit code to your email. It is valid for 10 minutes.",
   "expires_in": 600}`. The code is never in the response or the logs.
 - `POST /auth/reauthenticate` (session, CSRF): `{"password": "..."}` (accounts with a
-  password) or `{"code": "123456"}` (accounts without one); exactly one, or 422. Answers 200
+  password) or `{"code": "123456"}` (accounts without one, ASCII digits `0-9` only);
+  exactly one, or 422. Answers 200
   `{"expires_in": 300}` and sets the same mark either way (cookie `reauth_token`, httpOnly,
   `SameSite=Strict`, `Path=/api/v1/auth`, 5 minutes, one use). A deletion code does not work
   here and a reauthentication code does not delete the account.
@@ -207,11 +213,13 @@ Errors with an `error_code` and a fixed English `detail`:
 |--------|--------------|-------|------|
 | 409 | `ACCOUNT_HAS_PASSWORD` | both | The account has a password: confirm with it (also `code` sent to `/reauthenticate` for such an account) |
 | 403 | `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL` | `/code` | The account email is not verified |
+| 409 | `REAUTHENTICATION_EMAIL_UNREACHABLE` | `/code` | The account email is the Apple relay address of a link whose forwarding Apple reported disabled: the code would not arrive (turn forwarding back on in the Apple ID, or set a password with «Forgot password») |
 | 502 | `REAUTHENTICATION_CODE_NOT_SENT` | `/code` | The email could not be sent (ask again later) |
 | 400 | `INVALID_REAUTHENTICATION_CODE` | `/reauthenticate` | Wrong, expired, used, replaced or voided code (each wrong one counts; the 5th voids it) |
 | 409 | `ACCOUNT_WITHOUT_PASSWORD` | `/reauthenticate` | `password` sent for an account without one: use the code |
 | 401 | `CURRENT_PASSWORD_INCORRECT` | `/reauthenticate` | Wrong password |
 | 429 | `TOO_MANY_SECURITY_CHANGES` | `/reauthenticate` | The security counter shared with `PATCH /users/security` |
+| 401 | — | both | The session's account no longer exists |
 
 The email (ES, then EN; subject «Tu código de confirmación - Comeback Golf | Your confirmation
 code», never with the code): «Este es tu código para confirmar que eres tú antes de vincular
@@ -321,16 +329,25 @@ counts.
 **Server-to-server notifications (ADR-062).** Apple posts `{"payload": "<JWT>"}` (JSON) to
 `POST /auth/apple/notifications`; the URL to register in the Apple portal is
 `https://api.comebackgolf.com/api/v1/auth/apple/notifications`. No session, no CSRF: the
-JWT is checked with Apple's keys (RS256, issuer `https://appleid.apple.com`, audience the
-bundle id or the Services ID, `iat` required and not in the future, `exp` if present, 60 s
-margin). Its `events` claim (JSON text) carries `type`, `sub`, `event_time`:
+JWT is checked with Apple's keys (the same cached client as sign-in; an unknown `kid`
+refetches them at most once every 5 minutes, otherwise 400), RS256, issuer
+`https://appleid.apple.com`, audience the bundle id or the Services ID, `iat` required and
+not in the future, `exp` if present, 60 s margin. Its `events` claim (JSON text) carries
+`type`, `sub`, `event_time` (without a valid one, the JWT's `iat` is the event time):
 
-- `consent-revoked`, `account-delete`: that Apple link is removed, its tokens queued for
-  revocation (tried at once) and **all the account's sessions closed**. The account is never
-  deleted: if Apple was its only way in, it stays with none until the owner uses «Forgot
-  password», which sets one.
-- `email-disabled`, `email-enabled`: recorded on the link (`email_relay_disabled_at`); no
-  email is sent.
+- `consent-revoked`, and `account-delete` of an account with another way in: that Apple
+  link is removed, its tokens queued for revocation (tried at once) and **all the account's
+  sessions closed**, and the user gets the email «Has dejado de usar Apple para entrar en
+  Comeback Golf» (how to get back in: password, Google, or «Forgot password», which sets
+  one). An Apple-only account stays, with no way in until that reset.
+- `account-delete` of an account whose only way in was Apple (no password, no other
+  provider, not an administrator): the account is **deleted like `POST /users/me/delete`**
+  (anonymized, «Hemos eliminado tu cuenta», revocations). If something still in play holds
+  it (the `ACCOUNT_IN_ACTIVE_COMPETITION` rule), the link is removed and sessions closed,
+  no email, and it is deleted automatically (checked daily) once nothing holds it, unless
+  it got a password or another provider meanwhile.
+- `email-disabled`, `email-enabled`: recorded on the link (`email_relay_disabled_at`) with
+  the event time; an older event than the last recorded one changes nothing; no email.
 - An unknown `type`, an unknown `sub`, or an event older than the link: nothing changes.
 
 Any valid notification answers **200** `{"status": "ok"}` (the same whatever was done);

@@ -92,7 +92,7 @@ class ReauthenticateRequestDTO(BaseModel):
     )
     code: str | None = Field(
         None,
-        pattern=rf"^\d{{{CIFRAS_DEL_CODIGO}}}$",
+        pattern=rf"^[0-9]{{{CIFRAS_DEL_CODIGO}}}$",
         description="El código de 6 cifras del correo (cuentas sin contraseña, ADR-061).",
     )
     # Para el log de seguridad: la ruta los pone desde la petición; lo del cliente no cuenta

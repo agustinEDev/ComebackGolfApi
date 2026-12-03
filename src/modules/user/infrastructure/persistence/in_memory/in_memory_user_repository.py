@@ -239,3 +239,13 @@ class InMemoryUserRepository(UserRepositoryInterface):
             if token_hash is not None and user.password_reset_token == token_hash:
                 return user
         return None
+
+    async def find_ids_with_apple_deletion_pending(self, limit: int) -> list[UserId]:
+        """Las cuentas con el borrado de Apple pendiente, las más antiguas primero (ADR-062)."""
+        pendientes = [
+            (u.apple_deletion_requested_at, u.id)
+            for u in self._users.values()
+            if u.apple_deletion_requested_at is not None
+        ]
+        pendientes.sort(key=lambda par: par[0])
+        return [user_id for _, user_id in pendientes[:limit]]

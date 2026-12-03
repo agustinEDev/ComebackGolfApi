@@ -11,6 +11,7 @@ POST /auth/reauthenticate/code:
 | C3   | ReauthenticationNeedsVerifiedEmail     | 403 REAUTHENTICATION_NEEDS_VERIFIED_EMAIL       |
 | C4   | ReauthenticationCodeNotSent            | 502 REAUTHENTICATION_CODE_NOT_SENT              |
 | C5   | UserNotFoundError                      | 401                                             |
+| C6   | ReauthenticationEmailUnreachable       | 409 REAUTHENTICATION_EMAIL_UNREACHABLE          |
 
 POST /auth/reauthenticate con `code`:
 
@@ -19,7 +20,9 @@ POST /auth/reauthenticate con `code`:
 | R1   | vale                                   | 200 {expires_in: 300} y la marca (cookie)       |
 | R2   | InvalidReauthenticationCodeError       | 400 INVALID_REAUTHENTICATION_CODE, sin marca    |
 | R3   | AccountHasPasswordError                | 409 ACCOUNT_HAS_PASSWORD, sin marca             |
-| R4   | ni `password` ni `code`, o los dos     | 422, sin llamar al caso de uso                  |
+| R4   | ni `password` ni `code`, o los dos, o  | 422, sin llamar al caso de uso                  |
+|      | cifras que no son 0-9                  |                                                 |
+| R5   | UserNotFoundError                      | 401                                             |
 
 POST /auth/apple/notifications:
 
@@ -53,6 +56,7 @@ from src.modules.user.application.use_cases.reauthenticate_use_case import (
 )
 from src.modules.user.application.use_cases.request_reauthentication_code_use_case import (
     ReauthenticationCodeNotSentError,
+    ReauthenticationEmailUnreachableError,
     ReauthenticationNeedsVerifiedEmailError,
 )
 from src.modules.user.domain.errors.user_errors import UserNotFoundError
@@ -141,6 +145,7 @@ def test_c1_request_code_answers_202_with_its_lifetime():
             "REAUTHENTICATION_NEEDS_VERIFIED_EMAIL",
         ),
         (ReauthenticationCodeNotSentError("x"), 502, "REAUTHENTICATION_CODE_NOT_SENT"),
+        (ReauthenticationEmailUnreachableError("x"), 409, "REAUTHENTICATION_EMAIL_UNREACHABLE"),
     ],
 )
 def test_c2_c4_request_code_refusals_carry_their_code_and_fixed_text(error, estado, codigo):
@@ -200,7 +205,16 @@ def test_r2_r3_a_refused_code_leaves_no_mark(error, estado, codigo):
 
 
 @pytest.mark.parametrize(
-    "cuerpo", [{}, {"password": "x", "code": "042137"}, {"code": "12345"}, {"code": "abcdef"}]
+    "cuerpo",
+    [
+        {},
+        {"password": "x", "code": "042137"},
+        {"code": "12345"},
+        {"code": "abcdef"},
+        # Cifras que no son ASCII (árabes, devanagari): solo 0-9 (L6)
+        {"code": "٠٤٢١٣٧"},
+        {"code": "०४२१३७"},
+    ],
 )
 def test_r4_the_body_needs_exactly_one_confirmation(cuerpo):
     """Given ni uno, los dos o un código mal formado / When se canjea / Then 422."""
@@ -212,7 +226,9 @@ def test_r4_the_body_needs_exactly_one_confirmation(cuerpo):
     assert caso.llamadas == []
 
 
-@pytest.mark.parametrize("resultado", ["unlinked", "recorded", "ignored"])
+@pytest.mark.parametrize(
+    "resultado", ["deleted", "deletion_pending", "unlinked", "recorded", "ignored"]
+)
 def test_a1_any_valid_notification_answers_the_same_200(apple_encendido, resultado):
     """Given un aviso válido / When Apple lo manda / Then 200 {"status": "ok"}, sin decir qué."""
     caso = _Caso(HandleAppleNotificationResponseDTO(result=resultado))
@@ -256,3 +272,12 @@ def test_a4_with_apple_off_the_route_is_404():
 
     assert respuesta.status_code == 404
     assert caso.llamadas == []
+
+
+def test_l4_reauthenticating_a_gone_account_is_401():
+    """Given la cuenta de la sesión ya no está / When POST /reauthenticate / Then 401."""
+    respuesta = _canjea(_Caso(UserNotFoundError("x"))).post(
+        "/api/v1/auth/reauthenticate", json={"code": "042137"}
+    )
+
+    assert respuesta.status_code == 401

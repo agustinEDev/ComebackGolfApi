@@ -92,6 +92,12 @@ def test_the_documented_response_names_only_the_codes_it_carries(
             "REAUTHENTICATION_NEEDS_VERIFIED_EMAIL",
         ),
         ("/api/v1/auth/reauthenticate/code", "post", "502", "REAUTHENTICATION_CODE_NOT_SENT"),
+        (
+            "/api/v1/auth/reauthenticate/code",
+            "post",
+            "409",
+            "REAUTHENTICATION_EMAIL_UNREACHABLE",
+        ),
         ("/api/v1/auth/apple/notifications", "post", "400", "APPLE_NOTIFICATION_INVALID"),
         ("/api/v1/auth/apple/unlink", "delete", "403", "REAUTHENTICATION_REQUIRED"),
         ("/api/v1/auth/apple/unlink", "delete", "409", "APPLE_ONLY_SIGN_IN_METHOD"),

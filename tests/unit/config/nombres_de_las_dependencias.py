@@ -35,6 +35,11 @@ NOMBRES_DE_ANTES = (
     "_lector_de_avisos",
     "get_lector_de_avisos_de_apple",
     "get_handle_apple_notification_use_case",
+    # El borrado que pide Apple y el JWKS compartido (ADR-062)
+    "get_borrado_por_apple",
+    "borrado_por_apple_en_sesiones_propias",
+    "_claves_de_apple",
+    "get_claves_de_apple",
     "get_activate_competition_use_case",
     "get_activate_uploaded_avatar_use_case",
     "get_activity_db_session",

@@ -57,8 +57,8 @@ PASSWORD_RESET_EMAILS_WINDOW = timedelta(hours=24)
 # minutos y se anula al quinto fallo. Se guarda su bcrypt, nunca el código
 DELETION_CODE_LIFETIME = timedelta(minutes=15)
 MAX_DELETION_CODE_ATTEMPTS = 5
-# El mismo código, para reautenticarse sin contraseña antes de vincular o desvincular un
-# proveedor (ADR-061): 10 minutos, en la misma casilla que el de borrar
+# El código para reautenticarse sin contraseña antes de vincular o desvincular un proveedor
+# (ADR-061): el mismo mecanismo, en su PROPIA casilla, 10 minutos y 5 fallos
 REAUTHENTICATION_CODE_LIFETIME = timedelta(minutes=10)
 
 # La cuenta borrada se anonimiza (2 dic 2026): el nombre con el que se pinta lo jugado con
@@ -242,6 +242,10 @@ class User:
         deletion_code_expires_at: datetime | None = None,
         deletion_code_attempts: int = 0,
         anonymized_at: datetime | None = None,
+        reauth_code_hash: str | None = None,
+        reauth_code_expires_at: datetime | None = None,
+        reauth_code_attempts: int = 0,
+        apple_deletion_requested_at: datetime | None = None,
     ):
         # Asignación de atributos privados (encapsulación)
         """La cuenta, con todos sus campos (también el correo pendiente, #749)."""
@@ -290,6 +294,12 @@ class User:
         self._deletion_code_expires_at = deletion_code_expires_at
         self._deletion_code_attempts = deletion_code_attempts
         self._anonymized_at = anonymized_at
+        # El código para reautenticarse sin contraseña, en su casilla (ADR-061)
+        self._reauth_code_hash = reauth_code_hash
+        self._reauth_code_expires_at = reauth_code_expires_at
+        self._reauth_code_attempts = reauth_code_attempts
+        # Apple pidió borrarla (account-delete) y algo en juego la retiene (ADR-062)
+        self._apple_deletion_requested_at = apple_deletion_requested_at
 
     # ===========================================
     # PROPERTIES (Encapsulación — solo lectura)
@@ -1052,8 +1062,7 @@ class User:
         """
         return self.email_verified
 
-    # === Código por correo de las cuentas sin contraseña (borrar, 1 dic 2026; reautenticarse,
-    # ADR-061): una sola casilla; el propósito va dentro del hash (codigo_de_borrado) ===
+    # === Código para borrar la cuenta (sin contraseña, 1 dic 2026) ===
 
     @property
     def deletion_code_hash(self) -> str | None:
@@ -1070,16 +1079,13 @@ class User:
         """Los fallos con el código de borrado vigente."""
         return self._deletion_code_attempts or 0
 
-    def guarda_el_codigo_de_borrado(
-        self, hash_del_codigo: str, ahora: datetime, dura: timedelta = DELETION_CODE_LIFETIME
-    ) -> None:
+    def guarda_el_codigo_de_borrado(self, hash_del_codigo: str, ahora: datetime) -> None:
         """
-        Guarda el hash de un código nuevo: vale `dura` (15 minutos el de borrar; 10 el de
-        reautenticarse, ADR-061), con los fallos a cero. Sustituye al anterior, sea del
-        propósito que sea, que deja de valer.
+        Guarda el hash de un código nuevo: vale 15 minutos, con los fallos a cero.
+        Sustituye al anterior, que deja de valer.
         """
         self._deletion_code_hash = hash_del_codigo
-        self._deletion_code_expires_at = ahora + dura
+        self._deletion_code_expires_at = ahora + DELETION_CODE_LIFETIME
         self._deletion_code_attempts = 0
         self._updated_at = ahora_utc_sin_zona()
 
@@ -1131,6 +1137,88 @@ class User:
         self._deletion_code_hash = None
         self._deletion_code_expires_at = None
         self._deletion_code_attempts = 0
+        self._updated_at = ahora_utc_sin_zona()
+
+    # === Código para reautenticarse sin contraseña (ADR-061): su propia casilla ===
+
+    @property
+    def reauth_code_hash(self) -> str | None:
+        """El bcrypt del código de reautenticarse pedido, o None."""
+        return self._reauth_code_hash
+
+    @property
+    def reauth_code_expires_at(self) -> datetime | None:
+        """Hasta cuándo vale el código de reautenticarse."""
+        return self._reauth_code_expires_at
+
+    @property
+    def reauth_code_attempts(self) -> int:
+        """Los fallos con el código de reautenticarse vigente."""
+        return self._reauth_code_attempts or 0
+
+    def guarda_el_codigo_de_reautenticacion(self, hash_del_codigo: str, ahora: datetime) -> None:
+        """Guarda el hash de un código nuevo: 10 minutos, fallos a cero; anula el anterior."""
+        self._reauth_code_hash = hash_del_codigo
+        self._reauth_code_expires_at = ahora + REAUTHENTICATION_CODE_LIFETIME
+        self._reauth_code_attempts = 0
+        self._updated_at = ahora_utc_sin_zona()
+
+    def codigo_de_reautenticacion_vigente(self, ahora: datetime) -> str | None:
+        """El hash del código si hay uno en plazo; si no, None."""
+        if not self._reauth_code_hash or not self._reauth_code_expires_at:
+            return None
+        if ahora > self._reauth_code_expires_at:
+            return None
+        return self._reauth_code_hash
+
+    def gasta_el_codigo_de_reautenticacion(self, hash_comprobado: str, ahora: datetime) -> bool:
+        """
+        Gasta el código si sigue siendo ese y está en plazo: una sola vez. Si entretanto se
+        pidió otro o se gastó, no es el guardado y no se gasta nada.
+        """
+        vigente = self.codigo_de_reautenticacion_vigente(ahora)
+        if vigente is None or not secrets.compare_digest(
+            vigente.encode(), hash_comprobado.encode()
+        ):
+            return False
+        self._anula_el_codigo_de_reautenticacion()
+        return True
+
+    def apunta_un_fallo_del_codigo_de_reautenticacion(self, hash_comprobado: str) -> bool:
+        """Suma un fallo al código si sigue siendo ese; al quinto, lo anula."""
+        if not self._reauth_code_hash or not secrets.compare_digest(
+            self._reauth_code_hash.encode(), hash_comprobado.encode()
+        ):
+            return False
+        self._reauth_code_attempts = self.reauth_code_attempts + 1
+        self._updated_at = ahora_utc_sin_zona()
+        if self._reauth_code_attempts >= MAX_DELETION_CODE_ATTEMPTS:
+            self._anula_el_codigo_de_reautenticacion()
+            return True
+        return False
+
+    def _anula_el_codigo_de_reautenticacion(self) -> None:
+        self._reauth_code_hash = None
+        self._reauth_code_expires_at = None
+        self._reauth_code_attempts = 0
+        self._updated_at = ahora_utc_sin_zona()
+
+    # === El borrado que pidió Apple y espera (ADR-062) ===
+
+    @property
+    def apple_deletion_requested_at(self) -> datetime | None:
+        """Cuándo avisó Apple de que borró su Apple ID, si la cuenta espera a borrarse."""
+        return self._apple_deletion_requested_at
+
+    def apunta_el_borrado_de_apple(self, ahora: datetime) -> None:
+        """Apple pidió borrarla y algo la retiene: queda pendiente. Se queda la primera."""
+        if self._apple_deletion_requested_at is None:
+            self._apple_deletion_requested_at = ahora
+            self._updated_at = ahora_utc_sin_zona()
+
+    def olvida_el_borrado_de_apple(self) -> None:
+        """Ya no se borra sola (volvió a tener forma de entrar)."""
+        self._apple_deletion_requested_at = None
         self._updated_at = ahora_utc_sin_zona()
 
     # === Password Reset Methods ===
@@ -1504,6 +1592,10 @@ class User:
         self._deletion_code_hash = None
         self._deletion_code_expires_at = None
         self._deletion_code_attempts = 0
+        self._reauth_code_hash = None
+        self._reauth_code_expires_at = None
+        self._reauth_code_attempts = 0
+        self._apple_deletion_requested_at = None
         self._is_admin = False
         self._is_active = False
         self._anonymized_at = ahora

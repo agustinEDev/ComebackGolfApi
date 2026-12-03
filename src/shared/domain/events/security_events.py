@@ -660,11 +660,16 @@ class AccountDeletedByAdminAuditEvent(SecurityAuditEvent):
         return base
 
 
+# Borrada por su dueño desde la app, o porque borró su Apple ID y Apple lo avisó (ADR-062)
+OWNER_DELETION_OUTCOMES = frozenset({"deleted", "deleted_via_apple"})
+
+
 @dataclass(frozen=True)
 class AccountDeletedByOwnerAuditEvent(SecurityAuditEvent):
     """
     El dueño borró su propia cuenta (1 dic 2026; anonimizada desde el 2 dic 2026):
-    `outcome` es `deleted`. Cualquier otro valor se registra con severidad HIGH.
+    `outcome` es `deleted`, o `deleted_via_apple` si borró su Apple ID y era su única forma
+    de entrar (ADR-062). Cualquier otro valor se registra con severidad HIGH.
 
     `user_id` es la cuenta, la suya. Sin correo ni nombre.
     """
@@ -677,7 +682,9 @@ class AccountDeletedByOwnerAuditEvent(SecurityAuditEvent):
         """Validación y severidad: borrada, CRITICAL; desactivada, HIGH (como la del admin)."""
         super().__post_init__()
         severidad = (
-            SecuritySeverity.CRITICAL if self.outcome == "deleted" else SecuritySeverity.HIGH
+            SecuritySeverity.CRITICAL
+            if self.outcome in OWNER_DELETION_OUTCOMES
+            else SecuritySeverity.HIGH
         )
         object.__setattr__(self, "severity", severidad)
 

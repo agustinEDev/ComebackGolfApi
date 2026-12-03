@@ -40,6 +40,7 @@ from src.modules.user.infrastructure.external.apple_sign_in_service import (
     APPLE_REVOKE_URL,
     APPLE_TOKEN_URL,
     EDAD_MAXIMA_DEL_IDENTITY_TOKEN,
+    ESPERA_ENTRE_RECARGAS,
     VIGENCIA_DE_LAS_CLAVES,
     AppleSignInService,
     ConfiguracionDeApple,
@@ -533,7 +534,7 @@ async def test_v_canjea_with_unknown_kid_refetches_keys_once(servicio, apple):
     assert apple.claves_pedidas == [APPLE_KEYS_URL]
     nueva = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     apple.juego_de_claves = {"keys": [_jwk(CLAVE_DE_APPLE, "apple-1"), _jwk(nueva, "apple-2")]}
-    apple.monotonic += 31
+    apple.monotonic += ESPERA_ENTRE_RECARGAS + 1
     _con_id_token(apple, _id_token(clave=nueva, kid="apple-2"))
 
     identidad = await servicio.canjea(CODIGO, cliente=ClienteDeApple.WEB, raw_nonce=RAW_NONCE)
@@ -560,7 +561,7 @@ async def test_v_canjea_with_kid_missing_after_refetch_raises(servicio, apple):
     When: Se canjea
     Then: AppleSignInError
     """
-    apple.monotonic += 31
+    apple.monotonic += ESPERA_ENTRE_RECARGAS + 1
     _con_id_token(apple, _id_token(kid="desconocido"))
 
     with pytest.raises(AppleSignInError):

@@ -17,7 +17,7 @@ from src.modules.user.domain.value_objects.account_blocker import AccountBlocker
 from src.modules.user.domain.value_objects.codigo_de_borrado import CIFRAS_DEL_CODIGO
 from src.shared.application.validation import FieldLimits
 
-PATRON_DEL_CODIGO = rf"^\d{{{CIFRAS_DEL_CODIGO}}}$"
+PATRON_DEL_CODIGO = rf"^[0-9]{{{CIFRAS_DEL_CODIGO}}}$"
 
 
 class DeleteOwnAccountBodyDTO(BaseModel):

@@ -1,7 +1,7 @@
 """
-La migración b8e4f2a6c9d1 (ADR-062): `user_oauth_accounts.email_relay_disabled_at`, para
-los avisos email-disabled/enabled de Apple. Aditiva: NULL-able sin valor por defecto; cuelga
-del head de Apple y es el único head. El mapper la conoce.
+La migración b8e4f2a6c9d1 (ADR-061 y ADR-062): el reenvío de Apple en el vínculo, el código
+para reautenticarse en su casilla y el borrado pendiente de Apple. Aditiva; cuelga del head
+de Apple y es el único head. Los mappers la conocen.
 """
 
 import importlib.util
@@ -34,11 +34,23 @@ def test_migration_hangs_from_the_revocation_subject_one_and_is_the_only_head():
     assert scripts.get_heads() == [REVISION]
 
 
-def test_migration_adds_one_nullable_column_and_drops_it(monkeypatch):
+ESPERADAS = {
+    ("user_oauth_accounts", "email_relay_disabled_at"),
+    ("user_oauth_accounts", "email_relay_event_at"),
+    ("users", "reauth_code_hash"),
+    ("users", "reauth_code_expires_at"),
+    ("users", "reauth_code_attempts"),
+    ("users", "apple_deletion_requested_at"),
+}
+
+
+def test_migration_adds_the_six_columns_without_breaking_the_previous_release(monkeypatch):
     """
     Given: La migración
     When: Sube y baja
-    Then: Una columna NULL-able sin valor por defecto, con tope de bloqueo; y la misma al bajar
+    Then: Las seis columnas, NULL-ables y sin valor por defecto salvo los fallos del código
+          (NOT NULL con 0, que la release anterior no escribe), con tope de bloqueo; y las
+          mismas al bajar
     """
     migracion = _migracion()
     op = MagicMock()
@@ -47,18 +59,18 @@ def test_migration_adds_one_nullable_column_and_drops_it(monkeypatch):
     migracion.upgrade()
     migracion.downgrade()
 
-    ((tabla, columna),) = [c.args for c in op.add_column.call_args_list]
-    assert (tabla, columna.name) == ("user_oauth_accounts", "email_relay_disabled_at")
-    assert columna.nullable is True and columna.server_default is None
+    anadidas = {(c.args[0], c.args[1].name): c.args[1] for c in op.add_column.call_args_list}
+    assert set(anadidas) == ESPERADAS
+    intentos = anadidas.pop(("users", "reauth_code_attempts"))
+    assert intentos.nullable is False and intentos.server_default.arg == "0"
+    assert all(c.nullable is True and c.server_default is None for c in anadidas.values())
     assert "lock_timeout" in op.execute.call_args.args[0]
-    assert [c.args for c in op.drop_column.call_args_list] == [
-        ("user_oauth_accounts", "email_relay_disabled_at")
-    ]
+    assert {c.args for c in op.drop_column.call_args_list} == ESPERADAS
 
 
-def test_the_mapper_knows_the_column():
-    """Given los mappers / Then la tabla de vínculos tiene la columna, NULL-able."""
+def test_the_mappers_know_the_columns():
+    """Given los mappers / Then las seis columnas están en sus tablas."""
     start_all_mappers()
 
-    columna = metadata.tables["user_oauth_accounts"].c.email_relay_disabled_at
-    assert columna.nullable is True
+    for tabla, columna in ESPERADAS:
+        assert columna in metadata.tables[tabla].c, (tabla, columna)

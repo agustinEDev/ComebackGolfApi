@@ -146,9 +146,11 @@ class HandleAppleNotificationRequestDTO(BaseModel):
 
 class HandleAppleNotificationResponseDTO(BaseModel):
     """
-    Qué se hizo con un aviso válido: `unlinked` (Apple quitado y sesiones cerradas),
-    `recorded` (reenvío del correo apuntado) o `ignored` (sin vínculo, evento anterior al
-    vínculo o tipo desconocido). No sale de la API: a Apple se le responde siempre lo mismo.
+    Qué se hizo con un aviso válido: `deleted` (la cuenta solo entraba con Apple y se
+    borró), `deletion_pending` (lo mismo, pero algo la retiene: se borrará sola),
+    `unlinked` (Apple quitado y sesiones cerradas), `recorded` (reenvío del correo apuntado)
+    o `ignored` (sin vínculo, evento anterior al vínculo o tipo desconocido). No sale de la
+    API: a Apple se le responde siempre lo mismo.
     """
 
-    result: Literal["unlinked", "recorded", "ignored"]
+    result: Literal["deleted", "deletion_pending", "unlinked", "recorded", "ignored"]

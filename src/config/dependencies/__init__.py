@@ -160,6 +160,7 @@ from src.config.dependencies.competicion_juego import (
 )
 from src.config.dependencies.comun import (
     ActivityUnitsOfWork,
+    _claves_de_apple,
     _servicio_de_apple,
     actividad_en_sesion_propia,
     get_actividad_de_la_cuenta,
@@ -171,6 +172,7 @@ from src.config.dependencies.comun import (
     get_aviso_de_la_rfeg,
     get_buzon_de_la_app,
     get_cifrado_de_secretos,
+    get_claves_de_apple,
     get_competition_activity_publisher,
     get_competition_uow,
     get_country_repository,
@@ -206,7 +208,9 @@ from src.config.dependencies.comun import (
 from src.config.dependencies.identidad_externa import (
     _apple_encendido,
     _lector_de_avisos,
+    borrado_por_apple_en_sesiones_propias,
     get_apple_login_use_case,
+    get_borrado_por_apple,
     get_google_login_use_case,
     get_google_oauth_service,
     get_handle_apple_notification_use_case,
@@ -327,6 +331,7 @@ from src.config.settings import settings
 __all__ = [
     "ActivityUnitsOfWork",
     "_apple_encendido",
+    "_claves_de_apple",
     "_construir_generador",
     "_de_las_partidas",
     "_generador_al_abrir",
@@ -335,6 +340,7 @@ __all__ = [
     "_recent_hole_sample_senders",
     "_servicio_de_apple",
     "actividad_en_sesion_propia",
+    "borrado_por_apple_en_sesiones_propias",
     "get_accept_terms_use_case",
     "get_activate_competition_use_case",
     "get_activate_uploaded_avatar_use_case",
@@ -369,6 +375,7 @@ __all__ = [
     "get_aviso_de_sesion_cerrada",
     "get_block_user_use_case",
     "get_bloqueos",
+    "get_borrado_por_apple",
     "get_borrar_hoyo_de_partida_use_case",
     "get_borrar_partidas_use_case",
     "get_buzon_de_la_app",
@@ -385,6 +392,7 @@ __all__ = [
     "get_clasificacion_de_la_franja_use_case",
     "get_clasificacion_general_use_case",
     "get_clasificacion_scratch_use_case",
+    "get_claves_de_apple",
     "get_close_enrollments_use_case",
     "get_coger_plaza_use_case",
     "get_competition_activity_publisher",

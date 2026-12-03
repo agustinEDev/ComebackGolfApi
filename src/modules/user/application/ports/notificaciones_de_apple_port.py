@@ -35,12 +35,13 @@ class AvisoDeApple:
     Attributes:
         tipo: El tipo de evento; None si es uno que no conocemos (se acepta y se ignora)
         subject: El `sub` del usuario en Apple (nunca al log)
-        ocurrio: Cuándo pasó (`event_time`), en UTC sin zona; None si no lo trae
+        ocurrio: Cuándo pasó, en UTC sin zona: `event_time`, o el `iat` del aviso si no
+            trae uno válido (decide qué es tarde, ADR-062)
     """
 
     tipo: TipoDeAvisoDeApple | None
     subject: str
-    ocurrio: datetime | None
+    ocurrio: datetime
 
     def __repr__(self) -> str:
         # Sin el `sub`: no va a un log ni a una traza

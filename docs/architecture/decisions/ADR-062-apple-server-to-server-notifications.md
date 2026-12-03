@@ -4,7 +4,7 @@
 **Date:** December 3, 2026
 **Version:** Unreleased
 **Context:** Security - OWASP A01, A07, A08 (ASVS 5.0 V10)
-**Related:** ADR-059 (lock order), ADR-060 (Sign in with Apple), ADR-061
+**Related:** ADR-059 (deletion, lock order), ADR-060 (Sign in with Apple), ADR-061
 
 ---
 
@@ -17,44 +17,49 @@ the Apple portal. App Review expects it handled before the iOS app ships.
 ## Decision
 
 **The route.** `POST /api/v1/auth/apple/notifications`, JSON `{"payload": "<JWT>"}`. No
-session and **CSRF-exempt** (exact path, like the other Apple returns): what authenticates it
-is Apple's signature. 60 per minute per network, `payload` up to 8192 characters (the body,
-256 KB like any other), 404 while Apple is off. To register after the release:
-`https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
+session and **CSRF-exempt** (exact path): Apple's signature authenticates it. 60 per minute
+per network, `payload` up to 8192 characters (the body, 256 KB like any other), 404 while
+Apple is off. Always **200** `{"status": "ok"}` for a valid notification, whatever it did.
+To register after the release: `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
 
-**The checks** (`LectorDeAvisosDeApple`): Apple's JWKS (the cached client of the sign-in),
-**RS256 only**, issuer `https://appleid.apple.com`, audience the bundle id (Apple sends them
-for the primary App ID) or the Services ID (ours too; its documentation is not explicit),
-`iat` required and not in the future, `exp` if present, 60 s margin. `events` (JSON text, or
-an object) must carry a `sub` (≤ 255) and a `type`; `event_time` in seconds (or ms, taken as
-such above 10^11). Anything else: 400 `APPLE_NOTIFICATION_INVALID`.
+**The checks.** Apple's JWKS through the **same client as sign-in** (one per process, 24 h
+cache; an unknown `kid` refetches at most once every **5 minutes**, so forged tokens cannot
+make the API call Apple each time), **RS256 only**, issuer `https://appleid.apple.com`,
+audience the bundle id (primary App ID) or the Services ID (also ours; Apple's documentation
+is not explicit), `iat` required and not in the future, `exp` if present, 60 s margin.
+`events` must carry a `sub` (≤ 255) and a `type`. The event time is `event_time` (seconds,
+or ms above 10^11), or the JWT's `iat` without a valid one. Else 400 `APPLE_NOTIFICATION_INVALID`.
 
-**What it does** (owner decisions, 3 Dec 2026):
+**What it does** (owner decisions, 3 Dec 2026), in one transaction with the account then the
+link locked (ADR-059 order), the link read again after the locks:
 
-- `consent-revoked` and `account-delete`: in one transaction, the account then the link
-  locked (ADR-059 order), the link removed, its tokens queued for revocation and every
-  session of the account closed (devices and refresh tokens). After the commit, the security
-  log (`APPLE UNLINKED`, `via` `apple_notification`) and the immediate revoke (Apple answers
-  200 for a token already dead). The account is **never deleted**: if Apple was its only way
-  in, it stays without one until «Forgot password» sets a password. No email.
-- `email-disabled` / `email-enabled`: recorded on the link (`email_relay_disabled_at`, the
-  event time; an enable older than the disable does not undo it). No email.
+- `consent-revoked`, and `account-delete` of an account with another way in: the link is
+  removed, its tokens queued (revoked right after the commit) and every session closed;
+  security log `APPLE UNLINKED`, `via` `apple_notification`; an email «Has dejado de usar
+  Apple para entrar en Comeback Golf» saying how to get back in (password, Google, or
+  «¿Olvidaste tu contraseña?», which sets one). Apple-only accounts stay, without a way in
+  until that reset. A security notice: never through Brevo.
+- `account-delete` of an account whose **only** way in was Apple (no password, no other
+  provider; never an administrator): deleted **exactly like its owner deleting it**
+  (ADR-059: anonymized, `deleted_via_apple` in the security log, «Hemos eliminado tu
+  cuenta», the mailbox notice, revocations), without the email above. If something still in
+  play holds it, the link is removed, sessions closed, no email, and
+  `users.apple_deletion_requested_at` set: the Apple revocation job checks those once a day
+  per process and deletes each when nothing holds it; one that regained a way in (a
+  password, another provider) is kept and unmarked.
+- `email-disabled` / `email-enabled`: recorded on the link (`email_relay_disabled_at`,
+  `email_relay_event_at`); an event older than the last recorded one changes nothing.
 - An unknown `type` or `sub`, or an event older than the link (`event_time < created_at`:
   a replay, or the event of a link already removed and made again): nothing.
-- **Idempotent**: the same notification twice leaves the same state; the link is read again
-  after the locks, so two at once remove it once.
-- Always **200** `{"status": "ok"}` for a valid notification, whatever it did: Apple stops
-  retrying and the answer tells nothing about which `sub` exists.
-- Neither the payload, the `sub` nor the email are logged; only the type and the outcome.
+- Idempotent; neither the payload, the `sub` nor the email are logged.
 
 ## Alternatives Considered
 
-- **Deleting the account on `account-delete`**: other players' history and the 409 rules of
-  ADR-059 would be skipped; the owner can still delete it.
-- **Emailing the user**: the relay address may no longer forward; left out on purpose.
-- **Storing `jti` to drop replays**: the event-time rule and idempotence already cover them.
+- **Always deleting on `account-delete`**: an account with a password or Google is still
+  usable and the owner can delete it.
+- **Storing `jti` to drop replays**: the event-time rules and idempotence already cover them.
 
 ## Consequences
 
-- Migration `b8e4f2a6c9d1` (`user_oauth_accounts.email_relay_disabled_at`), additive.
-- Nothing reads the relay flag yet: it is there for a later decision on emails.
+- Migration `b8e4f2a6c9d1`, additive: the relay columns, the code slot of ADR-061 and the
+  pending deletion. Nothing reads the relay flag yet besides ADR-061's unreachable check.

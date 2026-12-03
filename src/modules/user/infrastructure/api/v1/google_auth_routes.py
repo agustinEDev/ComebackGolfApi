@@ -58,6 +58,7 @@ from src.modules.user.application.use_cases.reauthenticate_use_case import (
 )
 from src.modules.user.application.use_cases.request_reauthentication_code_use_case import (
     ReauthenticationCodeNotSentError,
+    ReauthenticationEmailUnreachableError,
     ReauthenticationNeedsVerifiedEmailError,
     RequestReauthenticationCodeUseCase,
 )
@@ -77,6 +78,7 @@ from src.modules.user.infrastructure.api.v1.codigos_de_reautenticacion import (
     ACCOUNT_WITHOUT_PASSWORD,
     INVALID_REAUTHENTICATION_CODE,
     REAUTHENTICATION_CODE_NOT_SENT,
+    REAUTHENTICATION_EMAIL_UNREACHABLE,
     REAUTHENTICATION_NEEDS_VERIFIED_EMAIL,
     REAUTHENTICATION_REQUIRED,
     TEXTOS_DE_LA_REAUTENTICACION,
@@ -236,7 +238,10 @@ async def google_login(
     tags=["Authentication"],
     responses={
         400: {"description": "`error_code` INVALID_REAUTHENTICATION_CODE."},
-        401: {"description": "`error_code` CURRENT_PASSWORD_INCORRECT."},
+        401: {
+            "description": "`error_code` CURRENT_PASSWORD_INCORRECT; sin código, la sesión "
+            "no es válida (o la cuenta ya no está)."
+        },
         409: {
             "description": "`error_code` ACCOUNT_WITHOUT_PASSWORD (llegó `password` a una "
             "cuenta sin ella) o ACCOUNT_HAS_PASSWORD (llegó `code` a una con ella)."
@@ -283,6 +288,11 @@ async def reauthenticate(
             TEXTOS_DE_LA_REAUTENTICACION,
             INVALID_REAUTHENTICATION_CODE,
         )
+    except UserNotFoundError as error:
+        # La sesión es de una cuenta que ya no está: como sin sesión
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+        ) from error
     reautenticacion.pon_la_cookie(response, reautenticacion.emite(user_id))
     return ReauthenticateResponseDTO(expires_in=int(reautenticacion.DURACION.total_seconds()))
 
@@ -305,7 +315,11 @@ async def reauthenticate(
             "description": "`error_code` REAUTHENTICATION_NEEDS_VERIFIED_EMAIL (el correo de "
             "la cuenta sin verificar) o TERMS_NOT_ACCEPTED; o el CSRF."
         },
-        409: {"description": "`error_code` ACCOUNT_HAS_PASSWORD: se confirma con ella."},
+        409: {
+            "description": "`error_code` ACCOUNT_HAS_PASSWORD (se confirma con ella) o "
+            "REAUTHENTICATION_EMAIL_UNREACHABLE (su correo es un reenvío de Apple con el "
+            "reenvío desactivado: no llegaría)."
+        },
         429: {"description": "Demasiadas peticiones (3 por hora y usuario)."},
         502: {"description": "`error_code` REAUTHENTICATION_CODE_NOT_SENT: el correo no salió."},
     },
@@ -324,6 +338,12 @@ async def request_reauthentication_code(
     except AccountHasPasswordError:
         return respuesta_con_codigo(
             status.HTTP_409_CONFLICT, TEXTOS_DE_LA_REAUTENTICACION, ACCOUNT_HAS_PASSWORD
+        )
+    except ReauthenticationEmailUnreachableError:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT,
+            TEXTOS_DE_LA_REAUTENTICACION,
+            REAUTHENTICATION_EMAIL_UNREACHABLE,
         )
     except ReauthenticationNeedsVerifiedEmailError:
         return respuesta_con_codigo(

@@ -227,6 +227,17 @@ class IEmailService(Protocol):
             True si se envió correctamente
         """
 
+    async def send_apple_sign_in_stopped_notice(
+        self, to_email: str, user_name: str, *, has_password: bool, has_google: bool
+    ) -> bool:
+        """
+        Avisa de que Apple ya no está en la cuenta porque su dueño retiró el permiso a la
+        app o borró su Apple ID (ADR-062), y de cómo volver a entrar.
+
+        Returns:
+            True si se envió correctamente
+        """
+
     async def send_account_deleted_notice(self, to_email: str, user_name: str) -> bool:
         """
         Confirma al dueño que su cuenta se ha eliminado (anonimizada, 2 dic 2026): lo

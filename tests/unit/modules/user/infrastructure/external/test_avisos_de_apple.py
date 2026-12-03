@@ -23,6 +23,7 @@ import io
 import json
 import logging
 import time
+import types
 from datetime import UTC, datetime
 
 import jwt
@@ -35,6 +36,7 @@ from src.modules.user.application.ports.notificaciones_de_apple_port import (
 )
 from src.modules.user.infrastructure.external.apple_sign_in_service import (
     APPLE_ISSUER,
+    ESPERA_ENTRE_RECARGAS,
     cliente_de_las_claves,
 )
 from src.modules.user.infrastructure.external.avisos_de_apple import LectorDeAvisosDeApple
@@ -55,13 +57,28 @@ def _jwk(clave, kid):
     return {**datos, "kid": kid, "alg": "RS256", "use": "sig"}
 
 
+class _JWKS:
+    """El /auth/keys de Apple, simulado: cuenta cuántas veces se pide; y el reloj de PyJWT."""
+
+    def __init__(self, monkeypatch):
+        self.pedidas = 0
+        self.monotonic = 1000.0
+        jwks = self
+
+        class _Abridor:
+            def open(self, peticion, timeout):
+                jwks.pedidas += 1
+                return io.BytesIO(json.dumps({"keys": [_jwk(CLAVE_DE_APPLE, "apple-1")]}).encode())
+
+        monkeypatch.setattr(jwt.jwks_client.urllib.request, "build_opener", lambda *h: _Abridor())
+        monkeypatch.setattr(
+            jwt.jwks_client, "time", types.SimpleNamespace(monotonic=lambda: jwks.monotonic)
+        )
+
+
 @pytest.fixture(autouse=True)
 def jwks(monkeypatch):
-    class _Abridor:
-        def open(self, peticion, timeout):
-            return io.BytesIO(json.dumps({"keys": [_jwk(CLAVE_DE_APPLE, "apple-1")]}).encode())
-
-    monkeypatch.setattr(jwt.jwks_client.urllib.request, "build_opener", lambda *h: _Abridor())
+    return _JWKS(monkeypatch)
 
 
 @pytest.fixture
@@ -141,11 +158,17 @@ async def test_a5_event_time_in_milliseconds_is_converted(lector):
 
 
 @pytest.mark.parametrize("valor", [None, "1764700000", True, -5, 0])
-async def test_a6_a_missing_or_odd_event_time_is_none(lector, valor):
-    """Given event_time ausente o raro / When se lee / Then cuándo None."""
-    events = _events(event_time=valor) if valor is not None else _events(event_time=None)
+async def test_a6_a_missing_or_odd_event_time_falls_back_to_iat(lector, valor):
+    """
+    Given: event_time ausente o raro
+    When: Se lee
+    Then: Cuenta el `iat` del aviso: siempre hay una hora con la que decidir qué es tarde
+    """
+    emitido = int(time.time()) - 5
 
-    assert (await lector.lee(_aviso(ev=events))).ocurrio is None
+    aviso = await lector.lee(_aviso(ev=_events(event_time=valor), iat=emitido))
+
+    assert aviso.ocurrio == datetime.fromtimestamp(emitido, UTC).replace(tzinfo=None)
 
 
 @pytest.mark.parametrize(
@@ -210,3 +233,38 @@ async def test_the_reader_needs_a_client_id():
         LectorDeAvisosDeApple(("",), claves=cliente_de_las_claves())
     with pytest.raises(ValueError):
         LectorDeAvisosDeApple((), claves=cliente_de_las_claves())
+
+
+async def test_m3_unknown_kids_refetch_the_keys_at_most_once_every_5_minutes(jwks):
+    """
+    Given: Las claves ya en caché, y avisos firmados con un `kid` que Apple no tiene
+    When: Llegan dos seguidos, y otro pasados 5 minutos
+    Then: Los tres, inválidos (400); las claves se piden una vez para la caché, una para el
+          primero y ninguna para el segundo; pasados 5 minutos, una más
+    """
+    lector = LectorDeAvisosDeApple((BUNDLE_ID,), claves=cliente_de_las_claves())
+    await lector.lee(_aviso())
+    assert jwks.pedidas == 1
+    inventado = jwt.encode(
+        {"iss": APPLE_ISSUER, "aud": BUNDLE_ID, "iat": int(time.time()), "events": "{}"},
+        OTRA_CLAVE,
+        algorithm="RS256",
+        headers={"kid": "inventado"},
+    )
+    jwks.monotonic += ESPERA_ENTRE_RECARGAS + 1
+
+    for _ in range(2):
+        with pytest.raises(AvisoDeAppleInvalidoError):
+            await lector.lee(inventado)
+    assert jwks.pedidas == 2
+
+    jwks.monotonic += ESPERA_ENTRE_RECARGAS - 1
+    with pytest.raises(AvisoDeAppleInvalidoError):
+        await lector.lee(inventado)
+    assert jwks.pedidas == 2
+
+    jwks.monotonic += 2
+    with pytest.raises(AvisoDeAppleInvalidoError):
+        await lector.lee(inventado)
+    assert jwks.pedidas == 3
+    assert ESPERA_ENTRE_RECARGAS == 300

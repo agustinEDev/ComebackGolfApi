@@ -35,3 +35,27 @@ def test_with_apple_on_the_reader_is_one_per_process_with_both_client_ids(monkey
 
     assert identidad_externa.get_lector_de_avisos_de_apple() is primero
     assert primero._audiencias == ["com.comebackgolf.app", "com.comebackgolf.signin"]
+
+
+def test_the_reader_and_the_sign_in_share_one_jwks_client(monkeypatch):
+    """
+    Given: Apple encendido
+    When: Se piden el lector de avisos y el servicio de Apple
+    Then: Usan el MISMO cliente del JWKS: una caché y una sola espera entre recargas (M3)
+    """
+    from src.config.dependencies import comun
+
+    ajustes = modulo_settings.settings
+    monkeypatch.setattr(type(ajustes), "apple_habilitado", property(lambda s: True))
+    monkeypatch.setattr(ajustes, "APPLE_BUNDLE_ID", "com.comebackgolf.app")
+    monkeypatch.setattr(ajustes, "APPLE_SERVICES_ID", "com.comebackgolf.signin")
+    monkeypatch.setattr(comun, "_claves_de_apple", {})
+    monkeypatch.setattr(comun, "_servicio_de_apple", {})
+    monkeypatch.setattr(comun.ConfiguracionDeApple, "desde_settings", lambda _s: "config")
+    monkeypatch.setattr(comun, "AppleSignInService", lambda config, claves: claves)
+
+    lector = identidad_externa.get_lector_de_avisos_de_apple()
+
+    assert lector._claves is comun.get_apple_sign_in_service()
+    assert lector._claves is comun.get_claves_de_apple()
+    assert lector._claves.cooldown_duration == 300

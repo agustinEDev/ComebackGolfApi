@@ -304,3 +304,10 @@ class UserRepositoryInterface(ABC):
             ...     # Token válido y no expirado
         """
         pass
+
+    @abstractmethod
+    async def find_ids_with_apple_deletion_pending(self, limit: int) -> list[UserId]:
+        """
+        Las cuentas que Apple pidió borrar y esperan a que nada las retenga (ADR-062), las
+        más antiguas primero, como mucho `limit`. Sin bloquear: quien borra bloquea cada una.
+        """

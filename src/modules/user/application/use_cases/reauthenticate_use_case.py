@@ -98,7 +98,7 @@ class ReauthenticateUseCase:
         """El código, comprobado fuera de la transacción y gastado con la fila bloqueada."""
         if user.has_password:
             raise AccountHasPasswordError("This account confirms with its password")
-        vigente = user.codigo_de_borrado_vigente(self._reloj())
+        vigente = user.codigo_de_reautenticacion_vigente(self._reloj())
         if vigente is None:
             self._al_log(request, user_id, "wrong_reauthentication_code")
             raise InvalidReauthenticationCodeError("No valid reauthentication code")
@@ -117,7 +117,7 @@ class ReauthenticateUseCase:
                 # Puso contraseña entre la comprobación y el bloqueo: ahora se usa ella, y
                 # el código no se gasta
                 raise AccountHasPasswordError("This account confirms with its password")
-            if not bloqueada.gasta_el_codigo_de_borrado(vigente, self._reloj()):
+            if not bloqueada.gasta_el_codigo_de_reautenticacion(vigente, self._reloj()):
                 # Se gastó o se pidió otro entretanto: una sola vez
                 raise InvalidReauthenticationCodeError("Code already used or replaced")
             await self._uow.users.save(bloqueada)
@@ -127,7 +127,7 @@ class ReauthenticateUseCase:
         async with self._uow:
             bloqueada = await self._uow.users.find_by_id_for_update(user_id)
             if bloqueada is not None:
-                bloqueada.apunta_un_fallo_del_codigo(comprobado)
+                bloqueada.apunta_un_fallo_del_codigo_de_reautenticacion(comprobado)
                 await self._uow.users.save(bloqueada)
 
     def _al_log(self, request: ReauthenticateRequestDTO, user_id: str, motivo: str) -> None:

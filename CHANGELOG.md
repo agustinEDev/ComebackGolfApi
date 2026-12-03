@@ -66,10 +66,14 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   /auth/reauthenticate/code` (3 por hora y usuario; correo verificado) y lo canjean en `POST
   /auth/reauthenticate` con `{"code"}` en vez de `{"password"}`, que deja la misma marca. Es el
   mecanismo del código de borrado (su bcrypt, 5 fallos, un solo uso), con 10 minutos y su
-  propósito dentro del hash: un código de vincular no borra la cuenta, ni al revés. El correo
-  («Tu código de confirmación», ES/EN) nunca sale por Brevo. Códigos nuevos:
-  `ACCOUNT_HAS_PASSWORD` (409), `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL` (403),
-  `REAUTHENTICATION_CODE_NOT_SENT` (502) e `INVALID_REAUTHENTICATION_CODE` (400).
+  propósito dentro del hash, en su propia casilla (`users.reauth_code_*`): pedirlo, fallarlo o
+  gastarlo no toca el código de borrar la cuenta. Se guarda solo si el correo salió (si no,
+  sigue valiendo el de antes). El correo («Tu código de confirmación», ES/EN) nunca sale por
+  Brevo. Códigos nuevos: `ACCOUNT_HAS_PASSWORD` (409), `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL`
+  (403), `REAUTHENTICATION_EMAIL_UNREACHABLE` (409: el correo es un reenvío de Apple que
+  Apple ya no reenvía), `REAUTHENTICATION_CODE_NOT_SENT` (502) e
+  `INVALID_REAUTHENTICATION_CODE` (400). Los códigos (también el de borrar) solo admiten las
+  cifras 0-9. **Sale junto con el flujo del código de la web.**
 - **Desvincular sin contraseña**: una cuenta sin contraseña con Google y Apple puede quitar
   cualquiera de los dos (con la marca del código); solo se rechaza quitar la única forma de
   entrar. Antes, Google no se podía desvincular nunca sin contraseña.
@@ -78,12 +82,17 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 - **Los avisos de servidor a servidor de Apple (ADR-062)**: `POST
   /api/v1/auth/apple/notifications`, exenta de CSRF, 60 por minuto por red. Comprueba el JWT
   con las claves de Apple (RS256, emisor, audiencia el bundle id o el Services ID, `iat`).
-  Retirar el permiso a la app o borrar el Apple ID quita ese vínculo, revoca sus tokens y
-  cierra todas las sesiones de la cuenta, que nunca se borra (si Apple era su única forma de
-  entrar, la recupera con «¿Olvidaste tu contraseña?»); desactivar o activar el reenvío del
-  correo se apunta en el vínculo (`email_relay_disabled_at`, migración `b8e4f2a6c9d1`). Sin
-  correos. Idempotente; siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si
-  no. **Tras la release**, dar de alta en el portal de Apple
+  Las claves de Apple, con el mismo cliente que el inicio de sesión: un `kid` desconocido las
+  vuelve a pedir como mucho una vez cada 5 minutos. Retirar el permiso a la app quita ese
+  vínculo, revoca sus tokens, cierra todas las sesiones de la cuenta y le manda el correo
+  «Has dejado de usar Apple para entrar en Comeback Golf» con cómo volver a entrar (la
+  cuenta sigue: si Apple era su única forma de entrar, la recupera con «¿Olvidaste tu
+  contraseña?»). Borrar el Apple ID hace lo mismo, salvo si Apple era su ÚNICA forma de
+  entrar: entonces la cuenta se borra como cuando la borra su dueño, o, si algo en juego la
+  retiene, queda pendiente y se borra sola cuando nada la retenga (lo mira una vez al día
+  la tarea de las revocaciones de Apple). Desactivar o activar el reenvío del correo se
+  apunta en el vínculo, por la hora del evento. Migración `b8e4f2a6c9d1`. Idempotente;
+  siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si no. **Tras la release**, dar de alta en el portal de Apple
   `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
 - **Vincular con un proveedor a la vez desde dos peticiones** ya no da un 500: la
   restricción que salta se traduce (con Apple, `APPLE_ALREADY_LINKED` o

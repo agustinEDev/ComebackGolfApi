@@ -399,3 +399,59 @@ async def test_a_zero_count_marks_the_day_without_notice(monkeypatch):
     await tarea.vuelta()
 
     assert avisos == [] and cuentas["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_pending_apple_deletions_run_once_a_day_and_a_failure_is_retried(monkeypatch):
+    """
+    Given: Vueltas del mismo día y del siguiente; el primer repaso de los borrados
+           pendientes de Apple (ADR-062) falla
+    When: Se hacen
+    Then: Se repite en la vuelta siguiente (el día no se da por repasado); hecho, ya no ese
+          día; al día siguiente, otra vez. Y va tras procesar la tanda, sin el candado
+    """
+    from datetime import datetime
+
+    repasos: list[bool] = []
+
+    async def borra():
+        repasos.append(estado["con_candado"])
+        if len(repasos) == 1:
+            raise RuntimeError("se cayó la base")
+        return 1
+
+    monkeypatch.setattr(modulo, "con_candado", _con_candado_falso())
+    monkeypatch.setattr(modulo, "ReintentaLasRevocaciones", lambda *a, **k: _Servicio([]))
+    dia = {"hoy": datetime(2026, 12, 3, 10)}
+    tarea = ReintentoDeRevocaciones(
+        _FabricaDeSesiones(), _encendido, reloj=lambda: dia["hoy"], borra_pendientes=borra
+    )
+
+    for _ in range(3):
+        await tarea.vuelta()
+    dia["hoy"] = datetime(2026, 12, 4, 10)
+    await tarea.vuelta()
+
+    assert repasos == [False, False, False]
+
+
+@pytest.mark.asyncio
+async def test_pending_apple_deletions_are_skipped_with_apple_off_or_the_lock_taken(monkeypatch):
+    """Given Apple apagado, u otro proceso con el candado / When la vuelta / Then no se repasa."""
+    repasos: list[int] = []
+
+    async def borra():
+        repasos.append(1)
+        return 0
+
+    async def ocupado(motor, clave, trabajo):
+        return None
+
+    monkeypatch.setattr(modulo, "con_candado", ocupado)
+
+    await ReintentoDeRevocaciones(
+        _FabricaDeSesiones(), lambda: (None, None), borra_pendientes=borra
+    ).vuelta()
+    await ReintentoDeRevocaciones(_FabricaDeSesiones(), _encendido, borra_pendientes=borra).vuelta()
+
+    assert repasos == []

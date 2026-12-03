@@ -560,6 +560,91 @@ If it wasn't you, change your password: {restablecer}
             )
         return await self._aviso_del_vinculo(to_email, user_name, "Apple", textos)
 
+    async def send_apple_sign_in_stopped_notice(
+        self, to_email: str, user_name: str, *, has_password: bool, has_google: bool
+    ) -> bool:
+        """
+        Apple avisó de que su dueño retiró el permiso a la app o borró su Apple ID (ADR-062):
+        Apple ya no está en la cuenta y sus sesiones se cerraron. Dice cómo volver a entrar
+        (la contraseña, Google o «¿Olvidaste tu contraseña?»). Un aviso de seguridad: nunca
+        por Brevo.
+        """
+        safe_user_name = self._sanitize_name(user_name)
+        entrar = f"{_web()}/login"
+        restablecer = f"{_web()}/forgot-password"
+        titulo = "Has dejado de usar Apple para entrar en Comeback Golf"
+        title = "You stopped using Apple to sign in to Comeback Golf"
+        hecho = (
+            "Apple nos ha avisado de que retiraste el permiso a Comeback Golf o borraste tu "
+            "Apple ID, así que hemos quitado Apple de tu cuenta y cerrado tus sesiones. Tu "
+            "cuenta y tus resultados siguen ahí."
+        )
+        done = (
+            "Apple told us you revoked Comeback Golf's access or deleted your Apple ID, so we "
+            "removed Apple from your account and signed you out. Your account and your "
+            "results are still there."
+        )
+        if has_password:
+            volver = "Para volver a entrar, usa tu correo y tu contraseña."
+            back = "To sign in again, use your email and your password."
+            boton, button, destino = "Entrar", "Sign in", entrar
+        elif has_google:
+            volver = (
+                "Para volver a entrar, usa «Continuar con Google», o crea una contraseña con "
+                "«¿Olvidaste tu contraseña?»."
+            )
+            back = (
+                'To sign in again, use "Continue with Google", or create a password with '
+                '"Forgot your password?".'
+            )
+            boton, button, destino = "Entrar", "Sign in", entrar
+        else:
+            volver = (
+                "Para volver a entrar, crea una contraseña con «¿Olvidaste tu contraseña?»: "
+                "te mandaremos un enlace a este correo."
+            )
+            back = (
+                'To sign in again, create a password with "Forgot your password?": we will '
+                "send a link to this email."
+            )
+            boton, button, destino = (
+                "¿Olvidaste tu contraseña?",
+                "Forgot your password?",
+                (restablecer),
+            )
+        subject = f"{titulo} | {title}"
+        text_body = f"""
+Hola {safe_user_name},
+
+{hecho}
+
+{volver} {destino}
+
+---
+
+Hello {safe_user_name},
+
+{done}
+
+{back} {destino}
+        """
+        html_body = correo(
+            web=_web(),
+            resumen=f"{titulo} · {title}",
+            etiqueta="Seguridad",
+            dibujo=Dibujo.BUNKER,
+            titulo=titulo,
+            cuerpo=[
+                parrafo("Hola ", negrita(safe_user_name), f". {hecho}"),
+                aviso(negrita("Cómo volver a entrar. "), volver),
+            ],
+            boton=Boton(boton, destino),
+            ingles=Ingles(frase(negrita(title), f". {done} {back}"), Boton(button, destino)),
+            pie="Este aviso se envía cuando Apple nos dice que ya no entras con él. "
+            "We send this when Apple tells us you no longer sign in with it.",
+        )
+        return await self._send_email(to_email, subject, text_body, html_body)
+
     async def _aviso_del_vinculo(
         self, to_email: str, user_name: str, proveedor: str, textos: "_TextosDelAviso"
     ) -> bool:

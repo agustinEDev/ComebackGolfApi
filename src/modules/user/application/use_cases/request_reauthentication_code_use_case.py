@@ -3,11 +3,12 @@ Caso de Uso: pedir el código para reautenticarse sin contraseña (ADR-061, 3 di
 
 Decidido por Agustín: una cuenta sin contraseña (solo Google o Apple) que vincula o
 desvincula un proveedor confirma que es suya con un código de 6 cifras que llega a su
-correo verificado. Es el mecanismo del código de borrado (ADR-059): su bcrypt, nunca el
-código, en la misma casilla de la cuenta, con el propósito dentro del hash (un código de
-reautenticarse no borra la cuenta, ni al revés). Vale 10 minutos, se anula al quinto fallo
-y sirve una vez. Lo canjea POST /auth/reauthenticate con `code`, que deja la misma marca
-que con la contraseña.
+correo verificado. Es el mecanismo del código de borrado (ADR-059), en su PROPIA casilla
+(`reauth_code_*`): su bcrypt con el propósito dentro, nunca el código. Vale 10 minutos, se
+anula al quinto fallo y sirve una vez. Se guarda solo si el correo salió: si no, sigue el
+de antes. Si Apple dejó de reenviar el correo de reenvío que es el de la cuenta, no se
+manda (no llegaría). Lo canjea POST /auth/reauthenticate con `code`, que deja la misma
+marca que con la contraseña.
 """
 
 import logging
@@ -27,6 +28,7 @@ from src.modules.user.domain.value_objects.codigo_de_borrado import (
     genera_el_codigo,
     hash_del_codigo,
 )
+from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.application.concurrencia.bcrypt_executor import run_bcrypt
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -40,6 +42,13 @@ class ReauthenticationNeedsVerifiedEmailError(Exception):
     """El correo de la cuenta no está verificado: el código no probaría nada."""
 
     error_code = "REAUTHENTICATION_NEEDS_VERIFIED_EMAIL"
+
+
+class ReauthenticationEmailUnreachableError(Exception):
+    """El correo de la cuenta es uno de reenvío de Apple con el reenvío desactivado: el
+    código no llegaría (ADR-062)."""
+
+    error_code = "REAUTHENTICATION_EMAIL_UNREACHABLE"
 
 
 class ReauthenticationCodeNotSentError(Exception):
@@ -77,30 +86,57 @@ class RequestReauthenticationCodeUseCase:
         | no existe                           | UserNotFoundError                          |
         | con contraseña                      | AccountHasPasswordError (se usa ella)      |
         | sin contraseña, correo sin verificar| ReauthenticationNeedsVerifiedEmailError    |
-        | sin contraseña, verificada          | código guardado (10 min) y enviado         |
-        | ... y el correo no sale             | ReauthenticationCodeNotSentError (guardado)|
+        | su correo es un reenvío de Apple     | ReauthenticationEmailUnreachableError;     |
+        | con el reenvío desactivado          | nada enviado ni guardado                   |
+        | sin contraseña, verificada          | enviado, y luego guardado (10 min)         |
+        | ... y el correo no sale             | ReauthenticationCodeNotSentError; sigue el |
+        |                                     | código de antes                            |
 
         Raises:
             UserNotFoundError, AccountHasPasswordError,
-            ReauthenticationNeedsVerifiedEmailError, ReauthenticationCodeNotSentError
+            ReauthenticationNeedsVerifiedEmailError, ReauthenticationEmailUnreachableError,
+            ReauthenticationCodeNotSentError
         """
         uid = UserId(user_id)
         async with self._uow:
-            _comprueba(await self._uow.users.find_by_id(uid), user_id)
+            user = _comprueba(await self._uow.users.find_by_id(uid), user_id)
+            await self._comprueba_que_llega(user)
+            destino, nombre = str(user.email.value), user.first_name
 
         codigo = genera_el_codigo()
         # Fuera de la transacción: bcrypt tarda (BE #283)
         guardado = await run_bcrypt(hash_del_codigo, codigo, PropositoDelCodigo.REAUTENTICAR)
 
+        # Primero el correo: si no sale, el código de antes sigue valiendo
+        await self._manda(destino, nombre, codigo)
+
         async with self._uow:
             # Otra vez, con la fila bloqueada: un restablecimiento pudo poner contraseña
             bloqueada = _comprueba(await self._uow.users.find_by_id_for_update(uid), user_id)
-            bloqueada.guarda_el_codigo_de_borrado(
-                guardado, self._reloj(), dura=REAUTHENTICATION_CODE_LIFETIME
-            )
+            bloqueada.guarda_el_codigo_de_reautenticacion(guardado, self._reloj())
             await self._uow.users.save(bloqueada)
-            destino, nombre = str(bloqueada.email.value), bloqueada.first_name
 
+        return RequestReauthenticationCodeResponseDTO(
+            message=(
+                "We have sent a 6-digit code to your email. "
+                f"It is valid for {MINUTOS_DEL_CODIGO} minutes."
+            ),
+            expires_in=int(REAUTHENTICATION_CODE_LIFETIME.total_seconds()),
+        )
+
+    async def _comprueba_que_llega(self, user: User) -> None:
+        """Si su correo es el de reenvío de un Apple con el reenvío desactivado, no llegaría."""
+        correo = str(user.email.value).lower()
+        for vinculo in await self._uow.oauth_accounts.find_by_user_id(user.id):
+            if (
+                vinculo.provider == OAuthProvider.APPLE
+                and vinculo.email_relay_disabled_at is not None
+                and vinculo.provider_email.lower() == correo
+            ):
+                raise ReauthenticationEmailUnreachableError("Apple is not forwarding this email")
+
+    async def _manda(self, destino: str, nombre: str, codigo: str) -> None:
+        """El correo con el código; si no sale, ReauthenticationCodeNotSentError."""
         try:
             enviado = await self._email_service.send_reauthentication_code(destino, nombre, codigo)
         except Exception as error:
@@ -110,14 +146,6 @@ class RequestReauthenticationCodeUseCase:
             # Sin datos de la cuenta: ni su correo ni su nombre, ni el código
             logger.warning("Reauthentication code email could not be sent")
             raise ReauthenticationCodeNotSentError("The reauthentication code could not be sent")
-
-        return RequestReauthenticationCodeResponseDTO(
-            message=(
-                "We have sent a 6-digit code to your email. "
-                f"It is valid for {MINUTOS_DEL_CODIGO} minutes."
-            ),
-            expires_in=int(REAUTHENTICATION_CODE_LIFETIME.total_seconds()),
-        )
 
 
 def _comprueba(user: User | None, user_id: str) -> User:

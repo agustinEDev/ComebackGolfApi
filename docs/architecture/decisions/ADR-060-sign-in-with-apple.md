@@ -39,8 +39,8 @@ public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
 
 - Client secret: JWT ES256 with the `.p8` key (`kid` key id, `iss` team id, `aud` Apple,
   `sub` client id), one hour at most, reused until 5 minutes before it expires.
-- `id_token`: Apple's JWKS, cached 24 hours, refetched once for an unknown `kid` (PyJWT,
-  30 s apart); **RS256 only**; issuer Apple; audience the client id of the exchange
+- `id_token`: Apple's JWKS, cached 24 hours, refetched once for an unknown `kid` (one
+  client per process, shared with ADR-062, 5 min apart); **RS256 only**; issuer Apple; audience the client id of the exchange
   (Services ID or bundle id); `exp`/`iat` with 60 s leeway; `nonce` == SHA-256 hex of the
   raw nonce the front kept (constant-time compare). On iOS, if the exchange's `id_token`
   has no nonce, the sheet's `identity_token` must carry it: same checks (`aud` the bundle id
