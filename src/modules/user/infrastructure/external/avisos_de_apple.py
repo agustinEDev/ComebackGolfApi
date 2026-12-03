@@ -1,0 +1,120 @@
+"""
+El lector de los avisos de servidor a servidor de Apple (ADR-062).
+
+El aviso es un JWT firmado por Apple con las claves de su JWKS (las mismas que los
+id_token; guardadas 24 horas y pedidas otra vez, una vez, ante un `kid` desconocido):
+
+- Solo RS256; emisor `https://appleid.apple.com`; audiencia el client id de la app. Apple
+  los manda al App ID principal (el bundle id); se acepta también el Services ID, que es
+  nuestro, por si los manda con él (no está claro en su documentación).
+- `iat` obligatorio y no futuro, y `exp` si lo trae, con 60 s de margen.
+- `events`: un JSON en texto (o ya un objeto) con `type`, `sub` y `event_time` (segundos
+  desde 1970; si parece en milisegundos, se pasa a segundos).
+
+Nunca va al log el aviso, el `sub` ni el correo.
+"""
+
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+import jwt
+
+from src.modules.user.application.ports.notificaciones_de_apple_port import (
+    AvisoDeApple,
+    AvisoDeAppleInvalidoError,
+    ILectorDeAvisosDeApple,
+    TipoDeAvisoDeApple,
+)
+from src.modules.user.infrastructure.external.apple_sign_in_service import (
+    APPLE_ISSUER,
+    MARGEN_DEL_RELOJ,
+    cliente_de_las_claves,
+)
+
+logger = logging.getLogger(__name__)
+
+# Un `event_time` por encima de esto no son segundos (año 5138): son milisegundos
+_COMO_MUCHO_EN_SEGUNDOS = 10**11
+_MILISEGUNDOS = 1000
+_TOPE_DEL_SUB = 255
+_TOPE_DE_EVENTS = 4096
+
+
+class LectorDeAvisosDeApple(ILectorDeAvisosDeApple):
+    """El adaptador con PyJWT y el JWKS de Apple."""
+
+    def __init__(self, audiencias: tuple[str, ...], *, claves: jwt.PyJWKClient | None = None):
+        """
+        Args:
+            audiencias: Los client id que valen como `aud` (el bundle id y el Services ID)
+            claves: El cliente del JWKS de Apple (los tests ponen uno propio)
+        """
+        if not audiencias or not all(audiencias):
+            raise ValueError("At least one Apple client id is required")
+        self._audiencias = list(audiencias)
+        self._claves = claves or cliente_de_las_claves()
+
+    async def lee(self, payload: str) -> AvisoDeApple:
+        claims = await self._claims(payload)
+        return _el_aviso(claims.get("events"))
+
+    async def _claims(self, payload: str) -> dict[str, Any]:
+        try:
+            clave = await asyncio.to_thread(self._claves.get_signing_key_from_jwt, payload)
+            return jwt.decode(
+                payload,
+                clave.key,
+                algorithms=["RS256"],
+                audience=self._audiencias,
+                issuer=APPLE_ISSUER,
+                leeway=MARGEN_DEL_RELOJ,
+                options={"require": ["iss", "aud", "iat", "events"]},
+            )
+        except (jwt.PyJWTError, jwt.PyJWKClientError) as error:
+            # El tipo dice qué falló; nunca el aviso
+            logger.warning("Apple notification rejected: %s", type(error).__name__)
+            raise AvisoDeAppleInvalidoError("Invalid Apple notification") from None
+
+
+def _el_aviso(events: object) -> AvisoDeApple:
+    """El aviso de la claim `events`, o AvisoDeAppleInvalidoError si no tiene su forma."""
+    if isinstance(events, str):
+        if len(events) > _TOPE_DE_EVENTS:
+            raise _invalido("events too long")
+        try:
+            events = json.loads(events)
+        except ValueError:
+            raise _invalido("events is not JSON") from None
+    if not isinstance(events, dict):
+        raise _invalido("events is not an object")
+    sub = events.get("sub")
+    if not isinstance(sub, str) or not sub.strip() or len(sub) > _TOPE_DEL_SUB:
+        raise _invalido("events without a subject")
+    tipo = events.get("type")
+    if not isinstance(tipo, str):
+        raise _invalido("events without a type")
+    conocido = tipo in {t.value for t in TipoDeAvisoDeApple}
+    return AvisoDeApple(
+        tipo=TipoDeAvisoDeApple(tipo) if conocido else None,
+        subject=sub,
+        ocurrio=_cuando(events.get("event_time")),
+    )
+
+
+def _cuando(valor: object) -> datetime | None:
+    """`event_time` en UTC sin zona; None si no lo trae o no es un número válido."""
+    if isinstance(valor, bool) or not isinstance(valor, int | float) or valor <= 0:
+        return None
+    segundos = valor / _MILISEGUNDOS if valor > _COMO_MUCHO_EN_SEGUNDOS else valor
+    try:
+        return datetime.fromtimestamp(segundos, UTC).replace(tzinfo=None)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _invalido(motivo: str) -> AvisoDeAppleInvalidoError:
+    logger.warning("Apple notification rejected: %s", motivo)
+    return AvisoDeAppleInvalidoError("Invalid Apple notification")

@@ -675,6 +675,8 @@ def mock_external_services():
     # Y los del borrado de la propia cuenta (1 dic 2026)
     mock_email.send_account_deletion_code = AsyncMock(return_value=True)
     mock_email.send_account_deleted_notice = AsyncMock(return_value=True)
+    # Y el código para reautenticarse sin contraseña (ADR-061)
+    mock_email.send_reauthentication_code = AsyncMock(return_value=True)
 
     # Patchear la clase donde la crean los proveedores de correo (src.config.dependencies.comun)
     _CORREO_DEL_TEST["mock"] = mock_email

@@ -81,6 +81,9 @@ user_oauth_accounts_table = Table(
     # (migración f6c2a8d4b1e3)
     Column("otro_refresh_token_cifrado", Text, nullable=True),
     Column("otro_client_id", String(255), nullable=True),
+    # Desde cuándo Apple no reenvía su correo de reenvío (aviso email-disabled, ADR-062;
+    # migración b8e4f2a6c9d1). NULL: lo reenvía, o no es de Apple
+    Column("email_relay_disabled_at", DateTime, nullable=True),
     # Unique constraint: una cuenta de proveedor solo puede vincularse una vez
     UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
     # Unique constraint: un usuario solo puede tener una cuenta por proveedor
@@ -115,5 +118,6 @@ def start_oauth_account_mappers():
                     user_oauth_accounts_table.c.otro_refresh_token_cifrado
                 ),
                 "_otro_client_id": user_oauth_accounts_table.c.otro_client_id,
+                "_email_relay_disabled_at": user_oauth_accounts_table.c.email_relay_disabled_at,
             },
         )

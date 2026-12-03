@@ -817,8 +817,14 @@ class AppleAccountLinkedAuditEvent(OAuthAccountLinkedAuditEvent):
     PROVEEDOR: ClassVar[str] = "Apple"
 
 
-# Cómo se quitó un proveedor: desde el perfil o al restablecer la contraseña
-OAUTH_UNLINK_VIAS = frozenset({"profile", "password_reset"})
+# Cómo se quitó un proveedor: desde el perfil, al restablecer la contraseña o por un aviso
+# de Apple (el usuario retiró el permiso o borró su Apple ID, ADR-062)
+OAUTH_UNLINK_VIAS = frozenset({"profile", "password_reset", "apple_notification"})
+_COMO_SE_DESVINCULO = {
+    "profile": "by the user",
+    "password_reset": "on password reset",  # nosec B105 - a log phrase, not a password
+    "apple_notification": "by an Apple notification",
+}
 
 
 @dataclass(frozen=True)
@@ -826,8 +832,8 @@ class OAuthAccountUnlinkedAuditEvent(SecurityAuditEvent):
     """
     Un proveedor desvinculado: quita una forma de entrar, y con una sesión robada es el
     paso que deja fuera al dueño que entraba con él. `via` dice cómo: desde el perfil
-    («profile») o al restablecer la contraseña de una cuenta verificada
-    («password_reset»). Los que se quitan al tomar una cuenta sin verificar van en
+    («profile»), al restablecer la contraseña de una cuenta verificada («password_reset») o
+    por un aviso de Apple («apple_notification», ADR-062). Los que se quitan al tomar una cuenta sin verificar van en
     `links_removed` de UnverifiedAccountClaimedAuditEvent, no aquí. La base de cada
     proveedor, que pone su nombre en `PROVEEDOR`.
     """
@@ -845,8 +851,7 @@ class OAuthAccountUnlinkedAuditEvent(SecurityAuditEvent):
 
     def resumen(self, user_info: str) -> str:
         """La línea del log."""
-        como = "on password reset" if self.via == "password_reset" else "by the user"
-        return f"{self.PROVEEDOR.upper()} UNLINKED | {user_info} | {como}"
+        return f"{self.PROVEEDOR.upper()} UNLINKED | {user_info} | {_COMO_SE_DESVINCULO[self.via]}"
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa con cómo se desvinculó."""

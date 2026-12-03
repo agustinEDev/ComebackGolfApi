@@ -57,6 +57,9 @@ PASSWORD_RESET_EMAILS_WINDOW = timedelta(hours=24)
 # minutos y se anula al quinto fallo. Se guarda su bcrypt, nunca el código
 DELETION_CODE_LIFETIME = timedelta(minutes=15)
 MAX_DELETION_CODE_ATTEMPTS = 5
+# El mismo código, para reautenticarse sin contraseña antes de vincular o desvincular un
+# proveedor (ADR-061): 10 minutos, en la misma casilla que el de borrar
+REAUTHENTICATION_CODE_LIFETIME = timedelta(minutes=10)
 
 # La cuenta borrada se anonimiza (2 dic 2026): el nombre con el que se pinta lo jugado con
 # los demás y el correo que ocupa su sitio, propio de cada cuenta y que nunca recibe nada
@@ -1049,7 +1052,8 @@ class User:
         """
         return self.email_verified
 
-    # === Código para borrar la cuenta (sin contraseña, 1 dic 2026) ===
+    # === Código por correo de las cuentas sin contraseña (borrar, 1 dic 2026; reautenticarse,
+    # ADR-061): una sola casilla; el propósito va dentro del hash (codigo_de_borrado) ===
 
     @property
     def deletion_code_hash(self) -> str | None:
@@ -1066,13 +1070,16 @@ class User:
         """Los fallos con el código de borrado vigente."""
         return self._deletion_code_attempts or 0
 
-    def guarda_el_codigo_de_borrado(self, hash_del_codigo: str, ahora: datetime) -> None:
+    def guarda_el_codigo_de_borrado(
+        self, hash_del_codigo: str, ahora: datetime, dura: timedelta = DELETION_CODE_LIFETIME
+    ) -> None:
         """
-        Guarda el hash de un código nuevo: vale 15 minutos, con los fallos a cero.
-        Sustituye al anterior, que deja de valer.
+        Guarda el hash de un código nuevo: vale `dura` (15 minutos el de borrar; 10 el de
+        reautenticarse, ADR-061), con los fallos a cero. Sustituye al anterior, sea del
+        propósito que sea, que deja de valer.
         """
         self._deletion_code_hash = hash_del_codigo
-        self._deletion_code_expires_at = ahora + DELETION_CODE_LIFETIME
+        self._deletion_code_expires_at = ahora + dura
         self._deletion_code_attempts = 0
         self._updated_at = ahora_utc_sin_zona()
 

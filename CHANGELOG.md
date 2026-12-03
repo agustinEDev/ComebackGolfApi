@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Tres migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`), aditivas: la release anterior no lee ni escribe lo nuevo.
+Cuatro migraciones (`e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`, `b8e4f2a6c9d1`), aditivas: la release anterior no lee ni escribe lo nuevo.
 **Para las notas de la release:** volver a una versión anterior a esta cuando ya haya cuentas
 vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
 `provider = 'apple'`); y en el log de seguridad la clave `google_unlinked` pasa a ser
@@ -60,8 +60,31 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   último paso (tras los avisos) y en su propia sesión de base de datos; si Apple falla, se
   queda en la cola para reintentarlo. También el token recién canjeado de un acceso o un
   vínculo con Apple rechazados. Nunca cambia la respuesta.
-- **Desvincular Apple sin contraseña**: una cuenta sin contraseña (p. ej. Google y Apple)
-  desvincula Apple sin confirmar nada, como al vincular; con contraseña, con la marca.
+- **El código por correo para las cuentas sin contraseña (ADR-061)**: vincular o desvincular
+  Google o Apple pide ahora a TODAS las cuentas la marca de `POST /auth/reauthenticate`; las
+  que no tienen contraseña (solo Google o Apple) piden un código de 6 cifras con `POST
+  /auth/reauthenticate/code` (3 por hora y usuario; correo verificado) y lo canjean en `POST
+  /auth/reauthenticate` con `{"code"}` en vez de `{"password"}`, que deja la misma marca. Es el
+  mecanismo del código de borrado (su bcrypt, 5 fallos, un solo uso), con 10 minutos y su
+  propósito dentro del hash: un código de vincular no borra la cuenta, ni al revés. El correo
+  («Tu código de confirmación», ES/EN) nunca sale por Brevo. Códigos nuevos:
+  `ACCOUNT_HAS_PASSWORD` (409), `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL` (403),
+  `REAUTHENTICATION_CODE_NOT_SENT` (502) e `INVALID_REAUTHENTICATION_CODE` (400).
+- **Desvincular sin contraseña**: una cuenta sin contraseña con Google y Apple puede quitar
+  cualquiera de los dos (con la marca del código); solo se rechaza quitar la única forma de
+  entrar. Antes, Google no se podía desvincular nunca sin contraseña.
+- **Borrar una cuenta solo de Apple**, con el código de borrado del correo, como las de solo
+  Google; sus tokens de Apple se revocan tras el borrado.
+- **Los avisos de servidor a servidor de Apple (ADR-062)**: `POST
+  /api/v1/auth/apple/notifications`, exenta de CSRF, 60 por minuto por red. Comprueba el JWT
+  con las claves de Apple (RS256, emisor, audiencia el bundle id o el Services ID, `iat`).
+  Retirar el permiso a la app o borrar el Apple ID quita ese vínculo, revoca sus tokens y
+  cierra todas las sesiones de la cuenta, que nunca se borra (si Apple era su única forma de
+  entrar, la recupera con «¿Olvidaste tu contraseña?»); desactivar o activar el reenvío del
+  correo se apunta en el vínculo (`email_relay_disabled_at`, migración `b8e4f2a6c9d1`). Sin
+  correos. Idempotente; siempre 200 con un aviso válido, 400 `APPLE_NOTIFICATION_INVALID` si
+  no. **Tras la release**, dar de alta en el portal de Apple
+  `https://api.comebackgolf.com/api/v1/auth/apple/notifications`.
 - **Vincular con un proveedor a la vez desde dos peticiones** ya no da un 500: la
   restricción que salta se traduce (con Apple, `APPLE_ALREADY_LINKED` o
   `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT`; con Google, el 400 de siempre).

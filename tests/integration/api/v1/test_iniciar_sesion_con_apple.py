@@ -312,13 +312,15 @@ async def test_unlink_with_apple_down_then_relink_the_retry_does_not_revoke(
     assert await _cola() == 0
 
 
-async def test_passwordless_google_account_unlinks_apple_without_the_mark(
-    client: AsyncClient, apple: AppleFalso
+async def test_passwordless_google_account_links_and_unlinks_apple_with_the_emailed_code(
+    client: AsyncClient, apple: AppleFalso, mock_external_services
 ):
     """
-    Given: Una cuenta creada con Google (sin contraseña) que vincula Apple
-    When: Desvincula Apple sin la marca (no tiene contraseña que confirmar)
-    Then: 200; le queda Google, Apple se revoca y la cola queda vacía
+    Given: Una cuenta creada con Google (sin contraseña)
+    When: Vincula Apple sin la marca; luego pide el código del correo, lo canjea en
+          /auth/reauthenticate y vincula; y otra vez código y marca para desvincular
+    Then: Sin la marca, 403 REAUTHENTICATION_REQUIRED (ADR-061); con la del código, 200
+          al vincular y al desvincular; le queda Google, Apple se revoca y la cola, vacía
     """
     email = "solo.google@example.com"
     google = AsyncMock()
@@ -331,6 +333,17 @@ async def test_passwordless_google_account_unlinks_apple_without_the_mark(
         picture_url=None,
     )
     app.dependency_overrides[get_google_oauth_service] = lambda: google
+    correo = mock_external_services
+
+    async def _marca_con_el_codigo(csrf: dict) -> None:
+        pide = await client.post("/api/v1/auth/reauthenticate/code", headers=csrf)
+        assert pide.status_code == 202, pide.text
+        codigo = correo.send_reauthentication_code.await_args.args[2]
+        canje = await client.post(
+            "/api/v1/auth/reauthenticate", json={"code": codigo}, headers=csrf
+        )
+        assert canje.status_code == 200, canje.text
+
     try:
         entra = await client.post(
             "/api/v1/auth/google", json={"authorization_code": "c", "code_verifier": "v" * 43}
@@ -341,6 +354,16 @@ async def test_passwordless_google_account_unlinks_apple_without_the_mark(
         acepta = await client.post("/api/v1/users/me/accept-terms", headers=csrf)
         assert acepta.status_code == 200, acepta.text
         consulta = await _vuelta(client, state="link:" + "a" * 32)
+        sin_marca = await client.post(
+            "/api/v1/auth/apple/link",
+            json={"ticket": consulta["ticket"][0], "nonce": NONCE},
+            headers=csrf,
+        )
+        assert sin_marca.status_code == 403, sin_marca.text
+        assert sin_marca.json()["error_code"] == "REAUTHENTICATION_REQUIRED"
+
+        await _marca_con_el_codigo(csrf)
+        consulta = await _vuelta(client, state="link:" + "e" * 32)
         vinculo = await client.post(
             "/api/v1/auth/apple/link",
             json={"ticket": consulta["ticket"][0], "nonce": NONCE},
@@ -348,6 +371,7 @@ async def test_passwordless_google_account_unlinks_apple_without_the_mark(
         )
         assert vinculo.status_code == 200, vinculo.text
 
+        await _marca_con_el_codigo(csrf)
         r = await client.delete("/api/v1/auth/apple/unlink", headers=csrf)
     finally:
         app.dependency_overrides.pop(get_google_oauth_service, None)

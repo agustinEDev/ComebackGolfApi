@@ -23,6 +23,7 @@ from src.config.dependencies.usuarios import (
     get_security_audit_logger,
     get_token_service,
 )
+from src.config.settings import settings
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     IAppleSignInService,
 )
@@ -32,6 +33,9 @@ from src.modules.user.application.ports.email_service_interface import IEmailSer
 from src.modules.user.application.ports.google_oauth_service_interface import (
     IGoogleOAuthService,
 )
+from src.modules.user.application.ports.notificaciones_de_apple_port import (
+    ILectorDeAvisosDeApple,
+)
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.ports.sello_de_vuelta_port import ISelloDeVuelta
 from src.modules.user.application.ports.token_service_interface import ITokenService
@@ -40,6 +44,9 @@ from src.modules.user.application.services.intenta_las_revocaciones import (
 )
 from src.modules.user.application.use_cases.apple_login_use_case import AppleLoginUseCase
 from src.modules.user.application.use_cases.google_login_use_case import GoogleLoginUseCase
+from src.modules.user.application.use_cases.handle_apple_notification_use_case import (
+    HandleAppleNotificationUseCase,
+)
 from src.modules.user.application.use_cases.link_apple_account_use_case import (
     LinkAppleAccountUseCase,
 )
@@ -48,6 +55,9 @@ from src.modules.user.application.use_cases.link_google_account_use_case import 
 )
 from src.modules.user.application.use_cases.register_device_use_case import (
     RegisterDeviceUseCase,
+)
+from src.modules.user.application.use_cases.request_reauthentication_code_use_case import (
+    RequestReauthenticationCodeUseCase,
 )
 from src.modules.user.application.use_cases.unlink_apple_account_use_case import (
     UnlinkAppleAccountUseCase,
@@ -58,6 +68,7 @@ from src.modules.user.application.use_cases.unlink_google_account_use_case impor
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.infrastructure.external.avisos_de_apple import LectorDeAvisosDeApple
 from src.modules.user.infrastructure.external.google_oauth_service import GoogleOAuthService
 
 
@@ -185,3 +196,40 @@ def get_unlink_apple_account_use_case(
     return UnlinkAppleAccountUseCase(
         uow, revocaciones, email_service=email_service, security_audit=security_audit
     )
+
+
+def get_request_reauthentication_code_use_case(
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+    email_service: IEmailService = Depends(get_email_service),
+) -> RequestReauthenticationCodeUseCase:
+    """Proveedor del código por correo para reautenticarse sin contraseña (ADR-061)."""
+    return RequestReauthenticationCodeUseCase(uow, email_service)
+
+
+# Uno por proceso: guarda las claves públicas de Apple (24 h)
+_lector_de_avisos: dict[str, ILectorDeAvisosDeApple] = {}
+
+
+def get_lector_de_avisos_de_apple() -> ILectorDeAvisosDeApple:
+    """
+    El lector de los avisos de Apple (ADR-062), uno por proceso. Con Apple apagado, su
+    ruta responde 404 antes de pedirlo; si se pide igual, falla.
+    """
+    if not settings.apple_habilitado:
+        raise RuntimeError("Sign in with Apple is disabled")
+    if "uno" not in _lector_de_avisos:
+        # Apple los manda al App ID principal (el bundle id); el Services ID, por si acaso
+        _lector_de_avisos["uno"] = LectorDeAvisosDeApple(
+            (settings.APPLE_BUNDLE_ID.strip(), settings.APPLE_SERVICES_ID.strip())
+        )
+    return _lector_de_avisos["uno"]
+
+
+def get_handle_apple_notification_use_case(
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+    lector: ILectorDeAvisosDeApple = Depends(get_lector_de_avisos_de_apple),
+    revocaciones: IntentaLasRevocaciones = Depends(get_intenta_las_revocaciones),
+    security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
+) -> HandleAppleNotificationUseCase:
+    """Proveedor de atender los avisos de Apple (ADR-062)."""
+    return HandleAppleNotificationUseCase(uow, lector, revocaciones, security_audit=security_audit)

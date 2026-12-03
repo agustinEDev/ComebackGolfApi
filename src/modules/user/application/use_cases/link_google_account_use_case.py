@@ -87,10 +87,10 @@ class LinkGoogleAccountUseCase:
             cuenta = await self._uow.users.find_by_id(uid)
         if cuenta is None or not cuenta.email_verified:
             raise GoogleLinkNeedsVerifiedEmailError("Verify your email before linking Google")
-        # Con contraseña, la marca de haberla escrito hace poco; también antes de gastar
-        # el código de Google
-        if cuenta.has_password and not reautenticado:
-            raise ReauthenticationRequiredError("Enter your current password first")
+        # La marca de haberse confirmado hace poco, con la contraseña o, sin ella, con el
+        # código del correo (ADR-061); también antes de gastar el código de Google
+        if not reautenticado:
+            raise ReauthenticationRequiredError("Reauthenticate first")
 
         google_info = await self._google_oauth_service.exchange_code_for_user_info(
             request.authorization_code,

@@ -122,6 +122,9 @@ async def _todos_los_correos(servicio, guarda=None):
         "intento_de_registro": servicio.send_register_attempt_notice("a@b.com", "Ana"),
         "cuenta_asegurada": servicio.send_account_secured_notice("a@b.com", "Ana", "google"),
         "codigo_de_borrado": servicio.send_account_deletion_code("a@b.com", "Ana", "042137"),
+        "codigo_de_reautenticacion": servicio.send_reauthentication_code(
+            "a@b.com", "Ana", "042137"
+        ),
         "cuenta_borrada": servicio.send_account_deleted_notice("a@b.com", "Ana"),
         "correo_cambiado": servicio.send_email_changed_notice("a@b.com", "Ana", "n@b.com"),
         "nuevo_inicio": servicio.send_new_login_notification(
@@ -420,6 +423,8 @@ DIBUJOS = {
     "apple": "gorra",
     # El borrado de la propia cuenta (1 dic 2026): gestiones pedidas por su dueño
     "codigo_de_borrado": "gorra",
+    # El código para reautenticarse sin contraseña (ADR-061), también pedido por su dueño
+    "codigo_de_reautenticacion": "gorra",
     "cuenta_borrada": "gorra",
     "cambiada": "bunker",
     "cambio_pedido": "bunker",
@@ -1218,6 +1223,26 @@ class TestTheAccountDeletionEmails:
         assert "15 minutos" in texto and "15 minutes" in texto
         assert "042137" not in asunto
         assert "¿No lo has pedido tú?" in cuerpo
+
+    @pytest.mark.asyncio
+    async def test_send_the_reauthentication_code_carries_the_code_and_its_10_minutes(self, correo):
+        """
+        Given: Un código para reautenticarse sin contraseña (ADR-061)
+        When: Sale su correo
+        Then: Va a la cuenta, con el código en el texto y en el HTML (nunca en el asunto),
+              los 10 minutos en los dos idiomas, para qué es y qué hacer si no lo pidió
+        """
+        await correo.send_reauthentication_code("ana@gmail.com", "Ana", "042137")
+
+        destinatario, asunto, texto, cuerpo = _enviado(correo)
+        assert destinatario == "ana@gmail.com"
+        assert "042137" in texto and "042137" in cuerpo
+        assert "042137" not in asunto
+        assert "10 minutos" in texto and "10 minutes" in texto
+        assert "10 minutos" in cuerpo and "10 minutes" in cuerpo
+        assert "vincular o desvincular" in texto and "linking or unlinking" in texto
+        assert "¿No lo has pedido tú?" in cuerpo
+        assert "15 minutos" not in texto
 
     @pytest.mark.asyncio
     async def test_send_the_deleted_notice_says_the_account_is_gone(self, correo):

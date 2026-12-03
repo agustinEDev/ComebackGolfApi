@@ -156,8 +156,8 @@ async def test_unlink_without_apple_raises_not_linked():
 
 async def test_unlink_apple_only_account_is_refused():
     """
-    Given: Una cuenta solo de Apple (sin contraseña ni otro proveedor), sin marca (no
-          tiene contraseña que confirmar)
+    Given: Una cuenta solo de Apple (sin contraseña ni otro proveedor), con la marca del
+          código del correo (ADR-061)
     When: Desvincula Apple
     Then: AppleOnlySignInMethodError; el vínculo sigue y nada se encola
     """
@@ -166,16 +166,34 @@ async def test_unlink_apple_only_account_is_refused():
     await _con(uow, user, _apple(user))
 
     with pytest.raises(AppleOnlySignInMethodError):
+        await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=True)
+
+    vinculo, cola = await _estado(uow, user)
+    assert vinculo is not None and cola == []
+
+
+async def test_unlink_without_password_and_without_mark_is_refused():
+    """
+    Given: Una cuenta sin contraseña, con Apple y Google, sin la marca
+    When: Desvincula Apple
+    Then: ReauthenticationRequiredError: sin contraseña también pide la marca, la del código
+          del correo (ADR-061); el vínculo sigue y nada se encola
+    """
+    uow = InMemoryUnitOfWork()
+    user = cuenta(con_contrasena=False)
+    google = UserOAuthAccount.create(user.id, OAuthProvider.GOOGLE, "g-1", "ana@example.com")
+    await _con(uow, user, _apple(user), google)
+
+    with pytest.raises(ReauthenticationRequiredError):
         await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=False)
 
     vinculo, cola = await _estado(uow, user)
     assert vinculo is not None and cola == []
 
 
-async def test_unlink_without_password_but_with_google_is_allowed():
+async def test_unlink_without_password_but_with_google_and_the_code_mark_is_allowed():
     """
-    Given: Una cuenta sin contraseña, con Apple y Google, sin marca (no hay contraseña
-          que confirmar, como al vincular)
+    Given: Una cuenta sin contraseña, con Apple y Google, y la marca del código del correo
     When: Desvincula Apple
     Then: Se desvincula: Google sigue siendo una forma de entrar
     """
@@ -184,7 +202,7 @@ async def test_unlink_without_password_but_with_google_is_allowed():
     google = UserOAuthAccount.create(user.id, OAuthProvider.GOOGLE, "g-1", "ana@example.com")
     await _con(uow, user, _apple(user), google)
 
-    await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=False)
+    await _caso(uow, AppleFalso()).execute(_peticion(user), reautenticado=True)
 
     vinculo, _ = await _estado(uow, user)
     assert vinculo is None

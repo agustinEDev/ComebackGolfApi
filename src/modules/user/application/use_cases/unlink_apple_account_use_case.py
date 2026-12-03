@@ -1,8 +1,8 @@
 """
 Unlink Apple Account Use Case - Application Layer (ADR-060)
 
-Desvincular Apple: con contraseña, la recién confirmada (la marca de
-/auth/reauthenticate) antes que nada, como vincular; sin contraseña no hay qué confirmar.
+Desvincular Apple: la marca de /auth/reauthenticate antes que nada, como vincular (con la
+contraseña o, sin ella, con el código del correo: ADR-061).
 Y otra forma de entrar (contraseña u otro proveedor). En la misma transacción que quita el
 vínculo se encola la revocación de su refresh token; lo último de todo, tras el log y el
 aviso, se intenta revocar al momento (lo que falle, a la cola).
@@ -65,8 +65,8 @@ class UnlinkAppleAccountUseCase:
     ) -> UnlinkAppleAccountResponseDTO:
         """
         Raises:
-            ReauthenticationRequiredError: Con contraseña y sin la marca (antes de mirar
-                los vínculos: el 403 no dice si hay Apple vinculado)
+            ReauthenticationRequiredError: Sin la marca (antes de mirar los vínculos: el
+                403 no dice si hay Apple vinculado)
             AppleNotLinkedError: No tiene Apple
             AppleOnlySignInMethodError: Sin contraseña ni otro proveedor
             ValueError: La cuenta no existe
@@ -79,10 +79,10 @@ class UnlinkAppleAccountUseCase:
             user = await self._uow.users.find_by_id_for_update(uid)
             if user is None:
                 raise ValueError("User not found")
-            # Con contraseña, la marca, antes de mirar los vínculos: el 403 no dice si hay
-            # Apple. Sin contraseña no hay qué confirmar (como al vincular)
-            if user.has_password and not reautenticado:
-                raise ReauthenticationRequiredError("Enter your current password first")
+            # La marca, antes de mirar los vínculos: el 403 no dice si hay Apple. También
+            # sin contraseña, con el código del correo (ADR-061)
+            if not reautenticado:
+                raise ReauthenticationRequiredError("Reauthenticate first")
             vinculos = await self._uow.oauth_accounts.find_by_user_id(uid)
             apple = next((v for v in vinculos if v.provider == OAuthProvider.APPLE), None)
             if apple is None:

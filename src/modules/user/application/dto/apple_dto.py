@@ -4,7 +4,10 @@ Apple DTOs - Application Layer
 Los cuerpos de «Iniciar sesión con Apple» (ADR-060): entrar, vincular y desvincular. El
 código de Apple llega sellado en un ticket (web, PWA y Android) o en claro desde la hoja
 nativa de iOS; en los dos casos con el nonce en claro que guardó quien empezó el acceso.
+Y el aviso de servidor a servidor de Apple (ADR-062).
 """
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
@@ -116,3 +119,36 @@ class UnlinkAppleAccountResponseDTO(BaseModel):
 
     message: str = Field(..., description="Mensaje de confirmación")
     provider: str = Field(..., description="Proveedor desvinculado: apple")
+
+
+# Un aviso de Apple es un JWT de 1 o 2 KB; el cuerpo entero ya lo corta el tope general
+LONGITUD_MAXIMA_DEL_AVISO = 8192
+
+
+class AppleNotificationBodyDTO(BaseModel):
+    """El cuerpo que manda Apple a /auth/apple/notifications (ADR-062)."""
+
+    payload: str = Field(
+        ...,
+        min_length=1,
+        max_length=LONGITUD_MAXIMA_DEL_AVISO,
+        description="El JWT firmado por Apple con el evento",
+    )
+
+
+class HandleAppleNotificationRequestDTO(BaseModel):
+    """Lo que recibe el caso de uso: el aviso y, para el log, la red."""
+
+    payload: str = Field(..., min_length=1, max_length=LONGITUD_MAXIMA_DEL_AVISO)
+    ip_address: str | None = Field(default=None, max_length=45)
+    user_agent: str | None = Field(default=None, max_length=500)
+
+
+class HandleAppleNotificationResponseDTO(BaseModel):
+    """
+    Qué se hizo con un aviso válido: `unlinked` (Apple quitado y sesiones cerradas),
+    `recorded` (reenvío del correo apuntado) o `ignored` (sin vínculo, evento anterior al
+    vínculo o tipo desconocido). No sale de la API: a Apple se le responde siempre lo mismo.
+    """
+
+    result: Literal["unlinked", "recorded", "ignored"]

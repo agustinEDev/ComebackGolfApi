@@ -816,6 +816,81 @@ It is valid for 15 minutes.
         )
         return await self._send_email(to_email, subject, text_body, html_body)
 
+    async def send_reauthentication_code(self, to_email: str, user_name: str, code: str) -> bool:
+        """
+        El código de 6 cifras con el que una cuenta sin contraseña confirma que es suya
+        antes de vincular o desvincular Google o Apple (ADR-061). Vale 10 minutos. Como el
+        de borrar la cuenta: el código va en el cuerpo, nunca en el asunto, y no sale por
+        Brevo (es un secreto).
+        """
+        safe_user_name = self._sanitize_name(user_name)
+        perfil = f"{_web()}/profile"
+        subject = "Tu código de confirmación - Comeback Golf | Your confirmation code"
+        que_es = (
+            "Este es tu código para confirmar que eres tú antes de vincular o desvincular "
+            "Google o Apple en tu cuenta de Comeback Golf."
+        )
+        que_es_en = (
+            "This is your code to confirm it is you before linking or unlinking Google or "
+            "Apple on your Comeback Golf account."
+        )
+        no_fuiste = (
+            "Si no lo has pedido tú, no lo uses ni se lo des a nadie, y cierra las sesiones "
+            "que no reconozcas en tu perfil."
+        )
+        no_fuiste_en = (
+            "If you didn't ask for it, don't use it or share it, and close any sessions you "
+            "don't recognise in your profile."
+        )
+        text_body = f"""
+Hola {safe_user_name},
+
+{que_es}
+
+Código: {code}
+
+Vale durante 10 minutos.
+
+{no_fuiste}
+
+---
+
+Hello {safe_user_name},
+
+{que_es_en}
+
+Code: {code}
+
+It is valid for 10 minutes.
+
+{no_fuiste_en}
+        """
+        html_body = correo(
+            web=_web(),
+            resumen="Tu código de confirmación · Your confirmation code",
+            etiqueta="Tu cuenta",
+            # Una gestión pedida por su dueño, como el código de borrar la cuenta
+            dibujo=Dibujo.GORRA,
+            titulo="Tu código de confirmación",
+            cuerpo=[
+                parrafo("Hola ", negrita(safe_user_name), f". {que_es}"),
+                recuadro(code, "Vale durante 10 minutos."),
+                aviso(
+                    negrita("¿No lo has pedido tú? "),
+                    "No lo uses ni se lo des a nadie, y cierra las sesiones que no "
+                    "reconozcas en tu perfil.",
+                ),
+            ],
+            boton=Boton("Volver a la aplicación", perfil),
+            ingles=Ingles(
+                frase(negrita(f"Your code: {code}."), f" {que_es_en} It is valid for 10 minutes."),
+                Boton("Back to the app", perfil),
+            ),
+            pie="Este correo se envía solo cuando se pide un código de confirmación. "
+            "We only send this when someone asks for a confirmation code.",
+        )
+        return await self._send_email(to_email, subject, text_body, html_body)
+
     async def send_account_deleted_notice(self, to_email: str, user_name: str) -> bool:
         """
         La confirmación de que el dueño ha eliminado su cuenta (1 dic 2026). Desde el 2 dic

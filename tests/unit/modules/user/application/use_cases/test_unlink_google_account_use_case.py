@@ -192,7 +192,7 @@ async def test_the_google_link_is_looked_up_after_locking_the_account():
     orden = []
     bloqueo, busca = (
         uow.users.find_by_id_for_update,
-        uow.oauth_accounts.find_by_user_id_and_provider,
+        uow.oauth_accounts.find_by_user_id,
     )
 
     async def espia_bloqueo(user_id):
@@ -204,7 +204,7 @@ async def test_the_google_link_is_looked_up_after_locking_the_account():
         return await busca(*a)
 
     uow.users.find_by_id_for_update = espia_bloqueo
-    uow.oauth_accounts.find_by_user_id_and_provider = espia_busca
+    uow.oauth_accounts.find_by_user_id = espia_busca
 
     await UnlinkGoogleAccountUseCase(
         uow, email_service=AsyncMock(), security_audit=MagicMock()

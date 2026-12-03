@@ -147,6 +147,9 @@ EXEMPT_PATHS: Final[set[str]] = {
     "/api/v1/auth/apple/app-callback",
     "/api/v1/auth/apple",
     "/api/v1/auth/apple/native",
+    # Los avisos de servidor a servidor de Apple (ADR-062): los manda Apple, sin cookie ni
+    # cabecera nuestra; valen por la firma de Apple del JWT, no por una sesión
+    "/api/v1/auth/apple/notifications",
 }
 
 

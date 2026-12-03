@@ -123,6 +123,9 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/apple`, `/auth/apple/native` | 30/minute each | network |
 | `POST /auth/apple/link`, `/auth/apple/native/link` | 10/hour each | user |
 | `DELETE /auth/apple/unlink` | 10/hour | user |
+| `POST /auth/apple/notifications` | 60/minute | network |
+| `POST /auth/reauthenticate/code` | 3/hour | user |
+| `POST /auth/reauthenticate` | counts in the 10/hour of `PATCH /users/security` | user |
 | `POST /auth/register` | 30/hour | network |
 | `POST /auth/verify-email` | 60/hour | network |
 | `POST /auth/forgot-password`, `/auth/resend-verification`, `/auth/resend-verification-link` | 30/hour + 3/hour per email | network + email |
@@ -169,7 +172,8 @@ session (public competitions or public data); — no session.
 | `POST` | `/api/v1/auth/logout` | Sign out and revoke the refresh token | ✅ |
 | `POST` | `/api/v1/auth/refresh-token` | Renew the access token from the refresh cookie | — |
 | `GET` | `/api/v1/auth/current-user` | Current user | ✅ |
-| `POST` | `/api/v1/auth/reauthenticate` | Confirm the current password | ✅ |
+| `POST` | `/api/v1/auth/reauthenticate` | Confirm it is the owner: current password, or the emailed code (ADR-061) | ✅ |
+| `POST` | `/api/v1/auth/reauthenticate/code` | Email a 6-digit code to an account without password (202, ADR-061) | ✅ |
 | `POST` | `/api/v1/auth/forgot-password` | Request a password reset email | — |
 | `POST` | `/api/v1/auth/validate-reset-token` | Check a reset token before showing the form | — |
 | `POST` | `/api/v1/auth/reset-password` | Complete the password reset | — |
@@ -177,6 +181,45 @@ session (public competitions or public data); — no session.
 | `POST` | `/api/v1/auth/google` | Sign in or register with Google | — |
 | `POST` | `/api/v1/auth/google/link` | Link a Google account | ✅ |
 | `DELETE` | `/api/v1/auth/google/unlink` | Unlink the Google account | ✅ |
+
+Linking and unlinking Google need the reauthentication mark (`403 REAUTHENTICATION_REQUIRED`
+without it) on **every** account since ADR-061: with a password, from `POST
+/auth/reauthenticate` with the password; without one, with the emailed code (below). Unlinking
+Google is refused (400) only when it is the only way in: no password and no Apple.
+
+#### Reauthentication: password or emailed code (ADR-061)
+
+- `POST /auth/reauthenticate/code` (session, CSRF, no body): accounts **without a password**
+  and with a verified email only. Emails a 6-digit code to the account email, valid **10
+  minutes**, voided after 5 wrong attempts, single use; asking again voids the previous one
+  (and a pending account-deletion code, which shares the slot). Answers **202**
+  `{"message": "We have sent a 6-digit code to your email. It is valid for 10 minutes.",
+  "expires_in": 600}`. The code is never in the response or the logs.
+- `POST /auth/reauthenticate` (session, CSRF): `{"password": "..."}` (accounts with a
+  password) or `{"code": "123456"}` (accounts without one); exactly one, or 422. Answers 200
+  `{"expires_in": 300}` and sets the same mark either way (cookie `reauth_token`, httpOnly,
+  `SameSite=Strict`, `Path=/api/v1/auth`, 5 minutes, one use). A deletion code does not work
+  here and a reauthentication code does not delete the account.
+
+Errors with an `error_code` and a fixed English `detail`:
+
+| Status | `error_code` | Route | When |
+|--------|--------------|-------|------|
+| 409 | `ACCOUNT_HAS_PASSWORD` | both | The account has a password: confirm with it (also `code` sent to `/reauthenticate` for such an account) |
+| 403 | `REAUTHENTICATION_NEEDS_VERIFIED_EMAIL` | `/code` | The account email is not verified |
+| 502 | `REAUTHENTICATION_CODE_NOT_SENT` | `/code` | The email could not be sent (ask again later) |
+| 400 | `INVALID_REAUTHENTICATION_CODE` | `/reauthenticate` | Wrong, expired, used, replaced or voided code (each wrong one counts; the 5th voids it) |
+| 409 | `ACCOUNT_WITHOUT_PASSWORD` | `/reauthenticate` | `password` sent for an account without one: use the code |
+| 401 | `CURRENT_PASSWORD_INCORRECT` | `/reauthenticate` | Wrong password |
+| 429 | `TOO_MANY_SECURITY_CHANGES` | `/reauthenticate` | The security counter shared with `PATCH /users/security` |
+
+The email (ES, then EN; subject «Tu código de confirmación - Comeback Golf | Your confirmation
+code», never with the code): «Este es tu código para confirmar que eres tú antes de vincular
+o desvincular Google o Apple en tu cuenta de Comeback Golf.» / «This is your code to confirm
+it is you before linking or unlinking Google or Apple on your Comeback Golf account.», the
+code in a box, «Vale durante 10 minutos.» / «It is valid for 10 minutes.» and «¿No lo has
+pedido tú? No lo uses ni se lo des a nadie, y cierra las sesiones que no reconozcas en tu
+perfil.» It never goes through Brevo.
 
 `POST /auth/google` errors with an `error_code`:
 
@@ -203,6 +246,7 @@ Every Apple route answers **404** for a well-formed request while Apple is not c
 | `POST` | `/api/v1/auth/apple/link` | Link Apple with the return ticket | ✅ | ✅ |
 | `POST` | `/api/v1/auth/apple/native/link` | Link Apple from the iOS native sheet | ✅ | ✅ |
 | `DELETE` | `/api/v1/auth/apple/unlink` | Unlink Apple and revoke its token | ✅ | ✅ |
+| `POST` | `/api/v1/auth/apple/notifications` | Apple's server-to-server notifications (ADR-062) | — | exempt |
 
 **Returns** (`application/x-www-form-urlencoded`: `code`, `id_token`, `state`, `user`,
 `error`). Always **303**, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, to the
@@ -245,7 +289,7 @@ Errors with an `error_code` and a fixed English `detail`:
 | 400 | `APPLE_EMAIL_NOT_VERIFIED` | sign-in | No link and Apple did not verify the email |
 | 403 | `ACCOUNT_DEACTIVATED` | sign-in | The account is deactivated |
 | 409 | `APPLE_ACCOUNT_LINKED_TO_ANOTHER_APPLE` | sign-in | The verified account with that email already has another Apple linked |
-| 403 | `REAUTHENTICATION_REQUIRED` | link, unlink | Missing, used or expired mark; only accounts with a password need it (on unlink it is checked before looking at the links) |
+| 403 | `REAUTHENTICATION_REQUIRED` | link, unlink | Missing, used or expired mark, on every account: with the password or, without one, with the emailed code (ADR-061); on unlink it is checked before looking at the links |
 | 403 | `APPLE_LINK_NEEDS_VERIFIED_EMAIL` | link | The account email is not verified |
 | 409 | `APPLE_ALREADY_LINKED` | link | The account already has an Apple linked (also when another request links one at the same time) |
 | 409 | `APPLE_ALREADY_LINKED_TO_ANOTHER_ACCOUNT` | link | That Apple is linked to another account (also when it is linked at the same time) |
@@ -269,10 +313,31 @@ token, unless that Apple ID is already linked to an account (revoking it could c
 authorization that link uses). None of this ever changes the response.
 
 **Reauthentication mark for the front.** `POST /auth/reauthenticate` leaves a mark valid for
-5 minutes and one action: confirm the password right before linking or unlinking (the Apple
-sheet can take a while; on `REAUTHENTICATION_REQUIRED`, ask for the password again and
-retry). During the path change a browser may send two `reauth_token` cookies; any valid one
+5 minutes and one action: confirm the password (or, without one, the emailed code) right
+before linking or unlinking (the Apple sheet can take a while; on `REAUTHENTICATION_REQUIRED`,
+confirm again and retry). During the path change a browser may send two `reauth_token` cookies; any valid one
 counts.
+
+**Server-to-server notifications (ADR-062).** Apple posts `{"payload": "<JWT>"}` (JSON) to
+`POST /auth/apple/notifications`; the URL to register in the Apple portal is
+`https://api.comebackgolf.com/api/v1/auth/apple/notifications`. No session, no CSRF: the
+JWT is checked with Apple's keys (RS256, issuer `https://appleid.apple.com`, audience the
+bundle id or the Services ID, `iat` required and not in the future, `exp` if present, 60 s
+margin). Its `events` claim (JSON text) carries `type`, `sub`, `event_time`:
+
+- `consent-revoked`, `account-delete`: that Apple link is removed, its tokens queued for
+  revocation (tried at once) and **all the account's sessions closed**. The account is never
+  deleted: if Apple was its only way in, it stays with none until the owner uses «Forgot
+  password», which sets one.
+- `email-disabled`, `email-enabled`: recorded on the link (`email_relay_disabled_at`); no
+  email is sent.
+- An unknown `type`, an unknown `sub`, or an event older than the link: nothing changes.
+
+Any valid notification answers **200** `{"status": "ok"}` (the same whatever was done);
+the same one twice leaves the same result. 400 `APPLE_NOTIFICATION_INVALID` for a bad
+signature or claims; 422 for a missing `payload` or one over 8192 characters (the whole body
+is capped at 256 KB); 404 while Apple is off; 429 over 60 a minute per network. Neither the
+`sub` nor the email are logged.
 
 ### Users
 
@@ -290,12 +355,13 @@ counts.
 | `GET` | `/api/v1/users/me/stats` | My statistics | ✅ |
 | `GET` | `/api/v1/users/me/stats/breakdown` | My strokes breakdown | ✅ |
 | `GET` | `/api/v1/users/me/stats/golf-courses/{golf_course_id}` | My statistics on one course | ✅ |
-| `POST` | `/api/v1/users/me/deletion-code` | Email a 6-digit code to confirm deleting an account without password (202) | ✅ |
+| `POST` | `/api/v1/users/me/deletion-code` | Email a 6-digit code to confirm deleting an account without password, Google or Apple only (202) | ✅ |
 | `POST` | `/api/v1/users/me/delete` | Delete my account: it is anonymized as «Jugador eliminado» (ADR-059) | ✅ |
 
 `POST /users/me/delete` takes `{"password": "..."}` (accounts with a password) or
 `{"code": "123456"}` (accounts without one, the code from `/users/me/deletion-code`,
-valid 15 minutes, voided after 5 failures, single use); exactly one, or 422. It answers
+valid 15 minutes, voided after 5 failures, single use; Apple-only accounts too, and their
+Apple tokens are revoked after the deletion); exactly one, or 422. It answers
 200 `{"result": "deleted"}` and clears the session cookies. The account is anonymized: shown
 as «Jugador eliminado», no email, password or personal data, inactive for good; what was
 played with others stays under it. It is refused only while the account is in something

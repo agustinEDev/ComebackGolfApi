@@ -4,7 +4,7 @@
 **Date:** December 2, 2026
 **Version:** Unreleased
 **Context:** Security - OWASP A02, A07 (ASVS 5.0 V10, V11)
-**Related:** ADR-055/056 (one address per site), ADR-058, ADR-059 (account deletion)
+**Related:** ADR-055/056 (one address per site), ADR-058, ADR-059, ADR-061, ADR-062
 
 ---
 
@@ -28,10 +28,10 @@ caps every field, seals the code (and the name, first time) in a **return ticket
 always answers 303 (no-store, no-referrer) to the front of that site, with the ticket or an
 `error` (`user_cancelled_authorize` or `generic`). The front posts the ticket and its raw
 nonce to `/apple` or `/apple/link`; the iOS sheet posts its code to `/apple/native` or
-`/apple/native/link` (bundle id as client). Unlink is `DELETE /apple/unlink`. With a
-password, link and unlink spend the 5-minute mark of `/auth/reauthenticate` (path
-`/api/v1/auth`; any valid one among duplicate cookies; `aud` still `google-link`); unlink
-needs another way in. Apple off: 404 for a well-formed request (malformed may get 422). The name only counts at
+`/apple/native/link` (bundle id as client). Unlink is `DELETE /apple/unlink`. Link and
+unlink spend the 5-minute mark of `/auth/reauthenticate` (the password, or without one the
+emailed code: ADR-061; path `/api/v1/auth`; any valid one among duplicate cookies; `aud`
+still `google-link`); unlink needs another way in. Apple off: 404 for a well-formed request (malformed may get 422). The name only counts at
 sign-up and only if valid; without one the answer says `name_missing`. The return is a
 public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
 
@@ -96,4 +96,4 @@ malformed set does not start, naming the variable, never its value.
 ## Consequences
 
 - Additive migrations `e3a9c7b5d1f2`, `f6c2a8d4b1e3`, `a7d3e9f1c5b2`; rollback with links breaks.
-- Before release: Apple portal set-up and the email relay. Notifications: a later PR.
+- Before release: Apple portal set-up and the email relay. Notifications: ADR-062.

@@ -4,8 +4,10 @@ OAuth DTOs - Application Layer
 DTOs para los endpoints de Google OAuth (login, link, unlink).
 """
 
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, model_validator
 from pydantic.json_schema import SkipJsonSchema
+
+from src.modules.user.domain.value_objects.codigo_de_borrado import CIFRAS_DEL_CODIGO
 
 from .user_dto import UserResponseDTO
 
@@ -76,12 +78,40 @@ class GoogleLoginResponseDTO(BaseModel):
 
 
 class ReauthenticateRequestDTO(BaseModel):
-    """La contraseña actual, antes de vincular Google (BE #753)."""
+    """
+    Antes de vincular o desvincular un proveedor (BE #753): la contraseña actual, o sin
+    ella (cuentas solo de Google o Apple) el código del correo de
+    POST /auth/reauthenticate/code (ADR-061). Exactamente uno de los dos (422 si no).
+    """
 
-    password: str = Field(..., min_length=1, max_length=128, description="Contraseña actual")
+    password: str | None = Field(
+        None,
+        min_length=1,
+        max_length=128,
+        description="La contraseña actual (cuentas con contraseña).",
+    )
+    code: str | None = Field(
+        None,
+        pattern=rf"^\d{{{CIFRAS_DEL_CODIGO}}}$",
+        description="El código de 6 cifras del correo (cuentas sin contraseña, ADR-061).",
+    )
     # Para el log de seguridad: la ruta los pone desde la petición; lo del cliente no cuenta
     ip_address: SkipJsonSchema[str | None] = Field(default=None, max_length=45)
     user_agent: SkipJsonSchema[str | None] = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _exactamente_uno(self) -> "ReauthenticateRequestDTO":
+        """Ni los dos ni ninguno: 422."""
+        if (self.password is None) == (self.code is None):
+            raise ValueError("Send exactly one of 'password' or 'code'.")
+        return self
+
+
+class RequestReauthenticationCodeResponseDTO(BaseModel):
+    """El código va por correo; aquí solo el aviso y cuánto vale (ADR-061)."""
+
+    message: str
+    expires_in: int = Field(..., description="Segundos que vale el código")
 
 
 class ReauthenticateResponseDTO(BaseModel):

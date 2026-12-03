@@ -2,8 +2,8 @@
 Link Apple Account Use Case - Application Layer (ADR-060)
 
 Vincular Apple a la cuenta con sesión, con las reglas de vincular Google: el correo de
-la cuenta verificado, la contraseña recién confirmada si la tiene (la marca de
-/auth/reauthenticate), un Apple por cuenta y un Apple en una sola cuenta. El refresh
+la cuenta verificado, la marca de /auth/reauthenticate (con la contraseña o, sin ella, con
+el código del correo: ADR-061), un Apple por cuenta y un Apple en una sola cuenta. El refresh
 token se guarda cifrado, para revocarlo al desvincular o borrar la cuenta.
 """
 
@@ -95,7 +95,7 @@ class LinkAppleAccountUseCase:
         """
         Raises:
             AppleLinkNeedsVerifiedEmailError: El correo de la cuenta sin verificar
-            ReauthenticationRequiredError: Con contraseña y sin la marca
+            ReauthenticationRequiredError: Sin la marca (con o sin contraseña, ADR-061)
             AppleAuthFailedError: Ticket, código o id_token que no valen
             AppleEmailMissingError: Apple no dio correo
             AppleAlreadyLinkedError: La cuenta ya tiene un Apple
@@ -107,13 +107,14 @@ class LinkAppleAccountUseCase:
             cuenta = await self._uow.users.find_by_id(uid)
         if cuenta is None or not cuenta.email_verified:
             raise AppleLinkNeedsVerifiedEmailError("Verify your email before linking Apple")
-        if cuenta.has_password and not reautenticado:
-            raise ReauthenticationRequiredError("Enter your current password first")
+        # La marca, siempre: también sin contraseña, con el código del correo (ADR-061)
+        if not reautenticado:
+            raise ReauthenticationRequiredError("Reauthenticate first")
 
         codigo = codigo_de_la_peticion(request, self._sello)
         identidad = await canjea(self._apple, codigo, request.nonce)
         try:
-            cuenta = await self._vincula(uid, identidad, reautenticado=reautenticado)
+            cuenta = await self._vincula(uid, identidad)
         except Exception:
             # Rechazado tras el canje: el token que dio Apple no se guarda. Se revoca lo
             # mejor posible, en su propia sesión, y el rechazo sale igual
@@ -139,15 +140,12 @@ class LinkAppleAccountUseCase:
             provider_email=email,
         )
 
-    async def _vincula(
-        self, uid: UserId, identidad: IdentidadExterna, *, reautenticado: bool
-    ) -> User:
+    async def _vincula(self, uid: UserId, identidad: IdentidadExterna) -> User:
         """
         El vínculo, en una transacción con la fila bloqueada.
 
         Raises:
             AppleEmailMissingError, AppleLinkNeedsVerifiedEmailError,
-            ReauthenticationRequiredError (se puso contraseña durante el canje),
             AppleAlreadyLinkedError, AppleAlreadyLinkedToAnotherAccountError (también
             si otra petición vincula a la vez: lo dice la restricción que salta)
         """
@@ -165,10 +163,6 @@ class LinkAppleAccountUseCase:
                 cuenta = await self._uow.users.find_by_id_for_update(uid)
                 if cuenta is None or not cuenta.email_verified:
                     raise AppleLinkNeedsVerifiedEmailError("Verify your email before linking Apple")
-                # Y la contraseña, otra vez: un restablecimiento confirmado durante el canje
-                # la pone, y entonces este vínculo también pide la marca
-                if cuenta.has_password and not reautenticado:
-                    raise ReauthenticationRequiredError("Enter your current password first")
                 ya = await self._uow.oauth_accounts.find_by_provider_and_provider_user_id(
                     OAuthProvider.APPLE, identidad.subject
                 )
