@@ -10,6 +10,7 @@ El token de avisos se va con la sesión, por las rutas (ADR-063, casos 7 y 8).
 import pytest
 from httpx import AsyncClient
 
+from tests.conftest import set_auth_cookies
 from tests.integration.api.v1.test_push_token_endpoints import (
     CLAVE,
     OTRO,
@@ -81,3 +82,31 @@ async def test_password_change_removes_every_token_of_the_account(client: AsyncC
 
     assert r.status_code == 200, r.text
     assert [f[2] for f in await _tokens()] == [OTRO]
+
+
+async def test_put_with_the_new_session_after_password_change_is_stored(client: AsyncClient):
+    """
+    1 y 8. Given: Ana cambia la contraseña (se cierran las sesiones de sus dispositivos y
+           el suyo recibe una sesión nueva)
+    When: La app vuelve a mandar su token con la sesión nueva
+    Then: 204 y queda guardado: su acceso se emitió después del cierre (sin pasar el `iat`
+          del acceso, se rechazaría como uno de antes)
+    """
+    ana = await _persona(client, "push8n@example.com")
+    set_auth_cookies(client, ana["cookies"])
+    cambio = await client.patch(
+        "/api/v1/users/security",
+        json={
+            "current_password": CLAVE,
+            "new_password": "N3wS3cur3P@ss!",
+            "confirm_password": "N3wS3cur3P@ss!",
+        },
+    )
+    assert cambio.status_code == 200, cambio.text
+    assert cambio.cookies.get("access_token") not in (None, ana["cookies"]["access_token"])
+    nueva = {**ana, "cookies": {**ana["cookies"], **dict(cambio.cookies)}}
+
+    r = await _pon(client, nueva)
+
+    assert r.status_code == 204, r.text
+    assert len(await _tokens()) == 1

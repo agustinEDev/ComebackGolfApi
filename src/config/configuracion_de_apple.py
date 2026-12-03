@@ -24,6 +24,8 @@ from src.modules.user.infrastructure.security.claves_de_apple import (
 from src.shared.infrastructure.listas import en_lista
 
 __all__ = [
+    "DNS_INVERSO",
+    "ID_DE_APPLE",
     "LONGITUD_DE_LA_CLAVE_DE_CIFRADO",
     "RUTA_DE_VUELTA",
     "RUTA_DE_VUELTA_DE_LA_APP",
@@ -33,6 +35,7 @@ __all__ = [
     "claves_de_cifrado",
     "comprueba_la_configuracion_de_apple",
     "en_lista",
+    "es_una_clave_p256",
     "normaliza_la_clave_privada",
 ]
 
@@ -50,9 +53,9 @@ VARIABLES_DE_APPLE = (
 
 
 # El Team ID y el Key ID de Apple: 10 letras mayúsculas o cifras
-_ID_DE_APPLE = re.compile(r"^[A-Z0-9]{10}$")
+ID_DE_APPLE = re.compile(r"^[A-Z0-9]{10}$")
 # Un identificador en DNS inverso (com.comebackgolf.app)
-_DNS_INVERSO = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+DNS_INVERSO = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 
 
 def apple_configurado(entorno: Mapping[str, str]) -> bool:
@@ -79,7 +82,7 @@ def _es_una_vuelta_de_apple(url: str) -> bool:
     )
 
 
-def _es_una_clave_p256(pem: str) -> bool:
+def es_una_clave_p256(pem: str) -> bool:
     """Si es una clave privada EC P-256 (la .p8 de Apple), sin decir nada de ella."""
     # Solo aquí, al arrancar: el resto de config no carga cryptography
     from cryptography.hazmat.primitives.asymmetric import ec  # noqa: PLC0415
@@ -108,10 +111,10 @@ def comprueba_la_configuracion_de_apple(entorno: Mapping[str, str]) -> None:
         faltan = ", ".join(v for v in VARIABLES_DE_APPLE if v not in puestas)
         raise RuntimeError(f"Apple configurado a medias: faltan {faltan}; no se arranca")
     for nombre in ("APPLE_TEAM_ID", "APPLE_KEY_ID"):
-        if not _ID_DE_APPLE.match(entorno[nombre].strip()):
+        if not ID_DE_APPLE.match(entorno[nombre].strip()):
             raise RuntimeError(f"{nombre} no son 10 letras mayúsculas o cifras; no se arranca")
     for nombre in ("APPLE_SERVICES_ID", "APPLE_BUNDLE_ID"):
-        if not _DNS_INVERSO.match(entorno[nombre].strip()):
+        if not DNS_INVERSO.match(entorno[nombre].strip()):
             raise RuntimeError(
                 f"{nombre} no es un identificador como com.ejemplo.app; no se arranca"
             )
@@ -124,7 +127,7 @@ def comprueba_la_configuracion_de_apple(entorno: Mapping[str, str]) -> None:
             "APPLE_REDIRECT_URI lleva una entrada que no es https://<api>"
             f"{RUTA_DE_VUELTA}; van separadas por comas; no se arranca"
         )
-    if not _es_una_clave_p256(normaliza_la_clave_privada(entorno["APPLE_PRIVATE_KEY"])):
+    if not es_una_clave_p256(normaliza_la_clave_privada(entorno["APPLE_PRIVATE_KEY"])):
         raise RuntimeError("APPLE_PRIVATE_KEY no es una clave .p8 (EC P-256); no se arranca")
     try:
         if not claves_de_cifrado(entorno["APPLE_TOKEN_KEY"]):

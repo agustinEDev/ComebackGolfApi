@@ -13,6 +13,8 @@ Una vez por partido, sea por estar en juego o por tener hoyos del rival por vali
     P6   partido IN_PROGRESS del que se retiró                   | 0
     P7   partido IN_PROGRESS con un hoyo del rival por validar   | 1, no 2
     P8   partido de una ronda que no llegó (sin ronda)           | solo si está en juego
+    P9   partido IN_PROGRESS con mi tarjeta ya entregada         | 0
+    P10  mi tarjeta entregada y un hoyo del rival por validar    | 1
     S1   partida IN_PROGRESS jugando                             | 1
     S2   partida SCHEDULED de hoy pasada su primera salida       | 1
     S3   partida SCHEDULED de hoy antes de su primera salida     | 0
@@ -137,6 +139,24 @@ def test_match_in_progress_with_rival_holes_to_validate_counts_once():
     """P7. Given un partido en juego con un hoyo del rival por validar / Then 1, no 2."""
     ronda = _ronda()
     partido = _partido(ronda, en_juego=True)
+
+    assert _cuenta([partido], [ronda], {(partido.id, RIVAL)}) == 1
+
+
+def test_match_in_progress_with_my_scorecard_submitted_does_not_count():
+    """P9. Given un partido en juego en el que ya entregué mi tarjeta / Then 0."""
+    ronda = _ronda()
+    partido = _partido(ronda, en_juego=True)
+    partido.submit_scorecard(YO, MatchFormat.SINGLES)
+
+    assert _cuenta([partido], [ronda]) == 0
+
+
+def test_match_scorecard_submitted_with_rival_holes_to_validate_counts():
+    """P10. Given mi tarjeta entregada y un hoyo del rival por validar / Then 1."""
+    ronda = _ronda()
+    partido = _partido(ronda, en_juego=True)
+    partido.submit_scorecard(YO, MatchFormat.SINGLES)
 
     assert _cuenta([partido], [ronda], {(partido.id, RIVAL)}) == 1
 

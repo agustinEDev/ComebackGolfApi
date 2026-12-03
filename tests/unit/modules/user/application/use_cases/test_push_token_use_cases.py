@@ -9,13 +9,15 @@ Casos de la tabla aprobada (3 dic 2026):
 - 6. Quitarlo deja el dispositivo sin token, y sin token no falla.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from src.modules.user.application.dto.push_token_dto import (
     DeletePushTokenRequestDTO,
+    DeletePushTokenResponseDTO,
     RegisterPushTokenRequestDTO,
+    RegisterPushTokenResponseDTO,
 )
 from src.modules.user.application.exceptions import (
     PushDeviceNotFoundError,
@@ -52,10 +54,15 @@ async def _dispositivo(uow: InMemoryUnitOfWork, user_id: UserId, agente: str) ->
     return device
 
 
+# El `iat` del acceso de la sesión: ahora
+EMITIDO = datetime.now(UTC).timestamp()
+
+
 def _guardar(user_id: UserId, device: UserDevice, token: str = TOKEN, **extra):
     return RegisterPushTokenRequestDTO(
         user_id=str(user_id.value),
         device_id=str(device.id.value),
+        access_issued_at=extra.pop("access_issued_at", EMITIDO),
         platform=extra.pop("platform", "IOS"),
         token=token,
         apns_environment=extra.pop("apns_environment", None),
@@ -81,8 +88,9 @@ async def test_register_for_current_device_stores_it(uow, registrar):
     yo = UserId.generate()
     iphone = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
 
-    await registrar.execute(_guardar(yo, iphone))
+    respuesta = await registrar.execute(_guardar(yo, iphone))
 
+    assert respuesta == RegisterPushTokenResponseDTO(device_id=str(iphone.id.value))
     guardado = await uow.push_tokens.find_by_device(iphone.id)
     assert guardado is not None
     assert guardado.value == TOKEN
@@ -184,7 +192,11 @@ async def test_register_with_unreadable_device_id_is_rejected(uow, registrar):
     with pytest.raises(PushDeviceNotFoundError):
         await registrar.execute(
             RegisterPushTokenRequestDTO(
-                user_id=str(yo.value), device_id="no-es-un-id", platform="IOS", token=TOKEN
+                user_id=str(yo.value),
+                device_id="no-es-un-id",
+                access_issued_at=EMITIDO,
+                platform="IOS",
+                token=TOKEN,
             )
         )
 
@@ -201,10 +213,11 @@ async def test_delete_removes_current_device_token(uow, registrar):
     await registrar.execute(_guardar(yo, iphone, TOKEN))
     await registrar.execute(_guardar(yo, ipad, OTRO_TOKEN))
 
-    await DeletePushTokenUseCase(uow).execute(
+    respuesta = await DeletePushTokenUseCase(uow).execute(
         DeletePushTokenRequestDTO(user_id=str(yo.value), device_id=str(iphone.id.value))
     )
 
+    assert respuesta == DeletePushTokenResponseDTO(removed=True)
     assert await uow.push_tokens.find_by_device(iphone.id) is None
     assert await uow.push_tokens.find_by_device(ipad.id) is not None
 
@@ -218,10 +231,11 @@ async def test_delete_without_token_does_nothing(uow):
     yo = UserId.generate()
     iphone = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
 
-    await DeletePushTokenUseCase(uow).execute(
+    respuesta = await DeletePushTokenUseCase(uow).execute(
         DeletePushTokenRequestDTO(user_id=str(yo.value), device_id=str(iphone.id.value))
     )
 
+    assert respuesta == DeletePushTokenResponseDTO(removed=False)
     assert await uow.push_tokens.find_by_device(iphone.id) is None
 
 
@@ -283,3 +297,41 @@ async def test_register_for_platform_without_provider_is_rejected(uow, disponibl
         await registrar.execute(_guardar(yo, movil, platform=plataforma))
 
     assert await uow.push_tokens.find_by_device(movil.id) is None
+
+
+async def test_register_after_sessions_closed_on_the_device_is_rejected(uow, registrar):
+    """
+    Given: Un iPhone cuyas sesiones se cerraron (cierre de sesión o cambio de contraseña)
+           DESPUÉS de emitirse el acceso de esta petición: una petición que llega en
+           carrera con el cierre
+    When: Llega su token
+    Then: PushDeviceNotFoundError y nada guardado: no vuelve a poner el token que el
+          cierre quitó
+    """
+    yo = UserId.generate()
+    iphone = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
+    iphone.cierra_las_sesiones(datetime.now(UTC))
+    await uow.user_devices.save(iphone)
+
+    with pytest.raises(PushDeviceNotFoundError):
+        await registrar.execute(
+            _guardar(yo, iphone, access_issued_at=EMITIDO - timedelta(minutes=1).total_seconds())
+        )
+
+    assert await uow.push_tokens.find_by_device(iphone.id) is None
+
+
+async def test_register_with_access_issued_after_closing_is_accepted(uow, registrar):
+    """
+    Given: Un iPhone con las sesiones cerradas hace una hora y un acceso nuevo
+    When: Llega su token
+    Then: Se guarda
+    """
+    yo = UserId.generate()
+    iphone = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
+    iphone.cierra_las_sesiones(datetime.now(UTC) - timedelta(hours=1))
+    await uow.user_devices.save(iphone)
+
+    await registrar.execute(_guardar(yo, iphone))
+
+    assert await uow.push_tokens.find_by_device(iphone.id) is not None

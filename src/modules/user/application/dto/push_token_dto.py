@@ -35,6 +35,9 @@ class RegisterPushTokenRequestDTO(BaseModel):
 
     user_id: str
     device_id: str
+    # El `iat` del token de acceso: un acceso de antes de cerrar las sesiones del
+    # dispositivo (en carrera con un cierre de sesión) no vuelve a poner el token
+    access_issued_at: float | None
     platform: str
     token: str = Field(..., repr=False)
     apns_environment: str | None = None
@@ -45,3 +48,15 @@ class DeletePushTokenRequestDTO(BaseModel):
 
     user_id: str
     device_id: str
+
+
+class RegisterPushTokenResponseDTO(BaseModel):
+    """El token quedó guardado para ese dispositivo. Nunca lleva el token."""
+
+    device_id: str
+
+
+class DeletePushTokenResponseDTO(BaseModel):
+    """Si había un token que quitar."""
+
+    removed: bool

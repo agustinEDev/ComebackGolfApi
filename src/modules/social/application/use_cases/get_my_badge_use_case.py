@@ -15,7 +15,7 @@ el jugador las competiciones que tenga.
 from collections.abc import Callable
 from datetime import datetime
 
-from src.modules.social.application.dto.badge_dto import BadgeResponseDTO
+from src.modules.social.application.dto.badge_dto import BadgeResponseDTO, GetMyBadgeRequestDTO
 from src.modules.social.application.feed_scope import (
     count_unseen,
     pending_requests,
@@ -55,9 +55,9 @@ class GetMyBadgeUseCase:
         self._partidas_rapidas = partidas_rapidas
         self._reloj = reloj
 
-    async def execute(self, user_id_raw: str) -> BadgeResponseDTO:
+    async def execute(self, request: GetMyBadgeRequestDTO) -> BadgeResponseDTO:
         """Cuenta cada cosa una vez y se queda en 99 como mucho."""
-        yo = UserId(user_id_raw)
+        yo = UserId(request.user_id)
         # Las unidades de trabajo, en serie: comparten sesión (ver resolve_feed_scope)
         async with self._user_uow:
             user = await self._user_uow.users.find_by_id(yo)

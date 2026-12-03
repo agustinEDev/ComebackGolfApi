@@ -23,7 +23,8 @@ Owner decisions, 3 Dec 2026.
 `unseen_count` (the feed's rule) **plus one per thing waiting for the user**, the same as
 the dashboard's «Requiere tu atención»: tournament invitations not answered (pending, not
 expired), each match open for scoring today (in progress, or scheduled for today in the
-course's time and past its opening hour) or with rival holes to validate, counted **once
+course's time and past its opening hour, the own scorecard not handed in) or with rival
+holes to validate, counted **once
 per match**, quick matches in progress, each own competition with requests to approve,
 envelopes to deliver, sessions without matches, places assigned from the waiting list,
 handicaps not updated with the RFEG, pending friend requests (one in all, like the card)
@@ -37,7 +38,8 @@ itself when each is resolved. A fixed number of queries, no N+1.
 `IOS`|`ANDROID`, the token (≤ 1024: a unique btree rejects keys over ~2700 bytes; APNs
 tokens are 64 hex, FCM ~160), and for iOS the APNs environment. `PUT
 /api/v1/users/me/push-token` (session + CSRF; the device is the session's, the `did` of
-the access token, locked like logout, never from the body or the device cookie) replaces
+the access token, locked like logout and refused if its access predates a session close,
+never from the body or the device cookie) replaces
 it; saves of one token are serialized by an advisory lock, so a race never 500s. Only for a
 platform whose provider is configured (else 422). `DELETE` removes it. No session, no
 notifications: it goes on logout, device revocation, idleness (24 h, when it is detected
@@ -73,7 +75,9 @@ noise); sent and dropped rows purged after 7 days. Off in tests.
 - Android: **FCM HTTP v1** with a service account (`FCM_SERVICE_ACCOUNT_JSON`): a
   notification with `notification_count`, or a data message when silent.
 - Off (404 on the routes, nothing queued) while both are missing; with one, only its
-  platform's tokens are accepted.
+  platform's tokens are accepted. APNs needs its four variables (with `APPLE_BUNDLE_ID`)
+  and an EC P-256 key; FCM a service account JSON. Outside development, a half or
+  malformed provider does not start, like Sign in with Apple.
 
 **The text** is in the user's language, with detail («Te han invitado a Torneo de
 Navidad», «Tu salida: sábado 9:10») and never a handicap, an email or a report. The payload
@@ -81,17 +85,17 @@ carries only an **internal route** to open, checked by the app against its own r
 
 ## Alternatives Considered
 
-- **FCM for both**: one sender, but Google would see every iOS notification.
-- **Sending inside the request**: a slow or failing provider would slow or fail the cause.
+- **FCM for both**: one sender, but Google would see every iOS notification. **Sending
+  inside the request**: a slow or failing provider would slow or fail the cause.
 - **A generic text** («Tienes novedades»): more private, much less useful (owner's choice).
-- **Web Push for the PWA and browsers**: a third channel; later.
+  **Web Push for the PWA and browsers**: a third channel; later.
 
 ## Consequences
 
 - Two migrations, additive (`push_tokens`, `push_outbox`).
 - Manual steps: Push Notifications on the App ID and a new APNs key; a Firebase project for
-  Android only; three Render variables; review the privacy answers in both stores.
+  Android only; `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `FCM_SERVICE_ACCOUNT_JSON` in Render
+  (the Apple team and bundle ids are already there); review both stores' privacy answers.
 - The web asks for permission from a card in Activity and a switch in the profile, never on
   opening (web ADR-018); the apps get a small native plugin (iOS 1.1, Android 1.2).
-- `GET /users/me/badge` can later feed the dashboard's «Requiere tu atención», today seven
-  requests from the web; not in this work.
+- `GET /users/me/badge` can later feed the dashboard's «Requiere tu atención»; not here.

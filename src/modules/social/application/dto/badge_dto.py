@@ -3,6 +3,12 @@
 from pydantic import BaseModel, Field
 
 
+class GetMyBadgeRequestDTO(BaseModel):
+    """De quién es el número."""
+
+    user_id: str
+
+
 class BadgeResponseDTO(BaseModel):
     """El número que la app pone en su icono: de 0 a 99."""
 

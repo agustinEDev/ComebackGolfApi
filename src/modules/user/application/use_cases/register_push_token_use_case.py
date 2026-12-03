@@ -3,7 +3,10 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from src.modules.user.application.dto.push_token_dto import RegisterPushTokenRequestDTO
+from src.modules.user.application.dto.push_token_dto import (
+    RegisterPushTokenRequestDTO,
+    RegisterPushTokenResponseDTO,
+)
 from src.modules.user.application.exceptions import (
     PushDeviceNotFoundError,
     PushPlatformUnavailableError,
@@ -39,7 +42,7 @@ class RegisterPushTokenUseCase:
         self._plataformas = plataformas
         self._reloj = reloj
 
-    async def execute(self, request: RegisterPushTokenRequestDTO) -> None:
+    async def execute(self, request: RegisterPushTokenRequestDTO) -> RegisterPushTokenResponseDTO:
         """
         Raises:
             PushTokenInvalidoError: si el token, la plataforma o el entorno no valen
@@ -57,6 +60,10 @@ class RegisterPushTokenUseCase:
                 dispositivo is None
                 or dispositivo.user_id != UserId(request.user_id)
                 or not dispositivo.is_active
+                # Un cierre de sesión (o un cambio de contraseña) a la vez ya quitó el
+                # token: un acceso de antes del cierre no lo vuelve a poner
+                or not dispositivo.admite_el_acceso(request.access_issued_at)
             ):
                 raise PushDeviceNotFoundError("Dispositivo desconocido.")
             await self._uow.push_tokens.save_for_device(device_id, token, self._reloj())
+        return RegisterPushTokenResponseDTO(device_id=str(device_id.value))

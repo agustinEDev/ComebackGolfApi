@@ -63,6 +63,10 @@ def _partido_espera(
     )
     if user_id in partido.withdrawn_player_ids:
         return valida
+    # Con su tarjeta ya entregada no le toca jugar (como `mi_tarjeta` en stroke play); sin
+    # ronda no se sabe el formato que decide de quién es la tarjeta, y se cuenta
+    if ronda is not None and partido.has_submitted_scorecard(user_id, ronda.match_format):
+        return valida
     en_juego = partido.status == MatchStatus.IN_PROGRESS or (
         partido.status == MatchStatus.SCHEDULED and _abre_hoy(ronda, zonas, ahora)
     )

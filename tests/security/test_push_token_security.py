@@ -37,7 +37,7 @@ def con_csrf():
 
 @pytest.fixture(autouse=True)
 def push_encendido(monkeypatch):
-    monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(fcm_service_account_json="{}"))
+    monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(fcm=True))
 
 
 async def _entra(client: AsyncClient, email: str) -> str:

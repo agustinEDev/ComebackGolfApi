@@ -21,7 +21,7 @@ from src.config.dependencies import (
     get_report_player_use_case,
 )
 from src.config.rate_limit import PLAYER_REPORT_LIMIT, limiter
-from src.modules.social.application.dto.badge_dto import BadgeResponseDTO
+from src.modules.social.application.dto.badge_dto import BadgeResponseDTO, GetMyBadgeRequestDTO
 from src.modules.social.application.dto.head_to_head_dto import GamesTogetherPageDTO
 from src.modules.social.application.dto.player_report_dto import (
     ReportPlayerBodyDTO,
@@ -208,7 +208,7 @@ async def get_my_badge(
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: GetMyBadgeUseCase = Depends(get_my_badge_use_case),
 ) -> BadgeResponseDTO:
-    return await use_case.execute(str(current_user.id))
+    return await use_case.execute(GetMyBadgeRequestDTO(user_id=str(current_user.id)))
 
 
 @router.put(

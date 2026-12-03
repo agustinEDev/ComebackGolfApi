@@ -55,18 +55,24 @@ def push_activado() -> None:
 
 router = APIRouter(dependencies=[Depends(push_activado)])
 
-_SESION_QUE_YA_NO_VALE = HTTPException(
-    status_code=status.HTTP_401_UNAUTHORIZED,
-    detail="Dispositivo revocado. Por favor, inicia sesión nuevamente.",
-    headers={"WWW-Authenticate": "Bearer"},
-)
+
+def sesion_que_ya_no_vale() -> HTTPException:
+    """
+    El 401 de una sesión que ya no vale, NUEVO cada vez: una excepción de módulo que se
+    relanza va acumulando trazas y retiene los marcos de cada petición (con el token).
+    """
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Dispositivo revocado. Por favor, inicia sesión nuevamente.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def _dispositivo_de_la_sesion(request: Request) -> str:
     """El dispositivo que comprobó `get_current_user`; sin él, la sesión no vale."""
     dispositivo = getattr(request.state, "dispositivo_actual", None)
     if not dispositivo:
-        raise _SESION_QUE_YA_NO_VALE
+        raise sesion_que_ya_no_vale()
     return str(dispositivo)
 
 
@@ -116,6 +122,7 @@ async def register_my_push_token(
             RegisterPushTokenRequestDTO(
                 user_id=str(current_user.id),
                 device_id=dispositivo,
+                access_issued_at=getattr(request.state, "emision_del_acceso", None),
                 platform=cuerpo.platform,
                 token=cuerpo.token,
                 apns_environment=cuerpo.apns_environment,
@@ -134,7 +141,7 @@ async def register_my_push_token(
             detail="Push notifications are not available for this platform.",
         ) from None
     except PushDeviceNotFoundError:
-        raise _SESION_QUE_YA_NO_VALE from None
+        raise sesion_que_ya_no_vale() from None
 
 
 @router.delete(

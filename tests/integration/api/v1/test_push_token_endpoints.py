@@ -33,12 +33,7 @@ TOKEN = "a1b2c3d4" * 8
 OTRO = "f0e1d2c3" * 8
 
 
-AMBAS = ConfiguracionDePush(
-    apns_key_id="ABC123DEFG",
-    apns_private_key="pem",
-    apple_team_id="TEAM123456",
-    fcm_service_account_json="{}",
-)
+AMBAS = ConfiguracionDePush(apns=True, fcm=True)
 
 
 @pytest.fixture(autouse=True)
@@ -220,13 +215,8 @@ async def test_routes_with_push_off_return_404(client: AsyncClient, monkeypatch)
 @pytest.mark.parametrize(
     ("solo", "plataforma"),
     [
-        (ConfiguracionDePush(fcm_service_account_json="{}"), "IOS"),
-        (
-            ConfiguracionDePush(
-                apns_key_id="ABC123DEFG", apns_private_key="pem", apple_team_id="TEAM123456"
-            ),
-            "ANDROID",
-        ),
+        (ConfiguracionDePush(fcm=True), "IOS"),
+        (ConfiguracionDePush(apns=True), "ANDROID"),
     ],
 )
 async def test_put_for_platform_without_provider_returns_422(

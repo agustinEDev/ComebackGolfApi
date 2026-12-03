@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.modules.social.application.dto.badge_dto import GetMyBadgeRequestDTO
 from src.modules.social.application.ports.pending_actions_interface import (
     CompetitionPendingActions,
     CompetitionPendingActionsInterface,
@@ -129,7 +130,7 @@ class _Escena:
         caso = GetMyBadgeUseCase(
             self.social, self.users, self.competiciones, self.rapidas, reloj=lambda: AHORA
         )
-        return (await caso.execute(str(user.id.value))).count
+        return (await caso.execute(GetMyBadgeRequestDTO(user_id=str(user.id.value)))).count
 
 
 @pytest.fixture

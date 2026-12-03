@@ -20,9 +20,11 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   cookie del dispositivo; uno por dispositivo, y el mismo token en un solo dispositivo (si el
   teléfono cambia de cuenta, deja la anterior; dos guardados del mismo token a la vez se
   ponen en fila). `DELETE` lo quita (204 también sin token). Tabla `push_tokens`, colgada de
-  `user_devices` en cascada. Sin `APNS_KEY_ID`, `APNS_PRIVATE_KEY` y `APPLE_TEAM_ID` ni
-  `FCM_SERVICE_ACCOUNT_JSON` las dos rutas responden 404; con uno solo, un token de la otra
-  plataforma es un 422. El token nunca se escribe en un log ni vuelve en una respuesta
+  `user_devices` en cascada. Un acceso emitido antes de cerrar las sesiones del dispositivo
+  no lo vuelve a poner. APNs necesita `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (una .p8 EC P-256),
+  `APPLE_TEAM_ID` y `APPLE_BUNDLE_ID`; FCM, `FCM_SERVICE_ACCOUNT_JSON` (una cuenta de
+  servicio). Sin ninguno las dos rutas responden 404; con uno solo, un token de la otra
+  plataforma es un 422; fuera de desarrollo, uno a medias o mal escrito no arranca. El token nunca se escribe en un log ni vuelve en una respuesta
   (tampoco en un 422).
 - **El token se va con la sesión**: cerrar sesión, revocar un dispositivo (también por el
   robo de su refresco), la inactividad (24 h: al refrescar o volver a entrar, y en la limpieza
@@ -33,7 +35,8 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
   `{"count": n}`, de 0 a 99: lo nuevo de Actividad (la regla del feed) más una por cada cosa
   que espera, como «Requiere tu atención»: invitaciones por contestar (pendientes y sin
   caducar, las en espera no), partidos y partidas de hoy ya abiertos en la hora del campo o
-  en juego, o con hoyos del jugador al que marca por validar (uno por partido), partidas
+  en juego sin su tarjeta entregada, o con hoyos del jugador al que marca por validar (uno
+  por partido), partidas
   rápidas en juego, cada competición suya con solicitudes de inscripción por aprobar,
   sobres, sesiones sin partidos, plazas de la lista de espera, hándicaps sin actualizar con
   la RFEG, las solicitudes de amistad (una en total) y la falta de hándicap. Lo pendiente
