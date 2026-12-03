@@ -46,7 +46,10 @@ vinculadas con Apple rompe la lectura de esas filas (el código viejo no conoce
   Sentry; las borra 30 días después y avisa a Sentry una vez al día de cuántas hay. No llama
   a Apple dentro de una transacción: reclama las filas, confirma y apunta cada resultado
   aparte. Arranca solo con Apple configurado. Un token cuyo Apple se ha vuelto a vincular
-  se quita de la cola sin revocarlo (cortaría el vínculo nuevo).
+  se quita de la cola sin revocarlo (cortaría el vínculo nuevo); una revocación que no puede
+  salir nunca (client id ajeno, clave que no firma, token que ninguna clave abre) se da por
+  perdida al momento, con un error en Sentry. Las claves viejas de `APPLE_TOKEN_KEY` no se
+  quitan nunca.
 - **Un token de Apple por cliente**: entrar desde la web y desde la app de iOS ya no pisa el
   token del otro; al desvincular, borrar la cuenta, restablecer la contraseña o tomar una
   cuenta sin verificar se revocan todos. Restablecer y la toma también los intentan revocar

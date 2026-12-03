@@ -1,12 +1,16 @@
 """
 Revocación Pendiente - Domain Layer
 
-Un refresh token de Apple que hay que revocar y aún no se pudo (ADR-060): Apple no
-respondió o falló al desvincular o al borrar la cuenta. Se guarda cifrado, con su
-client id, y se reintenta (decidido el 2 dic 2026): mientras no se revoca, la app
-sigue apareciendo en «Apps que usan tu ID de Apple» de esa persona.
+Un refresh token de Apple que hay que revocar (ADR-060), cifrado, con su client id y el
+`sub` de Apple. Se encola en la misma transacción que quita el vínculo (desvincular,
+tomar una cuenta sin verificar, restablecer la contraseña, borrar la cuenta) o al
+rechazar un acceso tras el canje. Durante los primeros 2 minutos la intenta solo quien la
+encoló; luego, el reintento, que la reclama por un plazo y, si falla, espera cada vez más
+(1 min, 5 min, 30 min, 2 h y luego 12 h) hasta MAXIMO_DE_INTENTOS. Una que no puede salir
+nunca se agota al momento. Las agotadas se quedan 30 días y se purgan. Mientras no se
+revoca, la app sigue en «Apps que usan tu ID de Apple» de esa persona.
 
-No apunta a ninguna cuenta: se encola cuando la cuenta ya está desvinculada o borrada.
+No apunta a ninguna cuenta (sin clave ajena): tiene que sobrevivir a la borrada.
 """
 
 import uuid
@@ -142,6 +146,12 @@ class RevocacionPendiente:
         if self.agotada:
             return False
         return self._next_attempt_at is None or self._next_attempt_at <= ahora
+
+    def agota(self, cuando: datetime) -> None:
+        """Se deja de intentar ya: la revocación no puede salir nunca (MAXIMO_DE_INTENTOS)."""
+        self._attempts = max(self._attempts, MAXIMO_DE_INTENTOS)
+        self._last_error_at = cuando
+        self._next_attempt_at = None
 
     def reclamada_hasta(self, hasta: datetime) -> None:
         """La toma una vuelta del reintento hasta `hasta`: mientras, ninguna otra."""

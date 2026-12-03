@@ -30,21 +30,22 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-from src.config.configuracion_de_apple import (
-    RUTA_DE_VUELTA_DE_LA_APP,
-    en_lista,
-    normaliza_la_clave_privada,
-)
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleRevocacionImposibleError,
     AppleSignInError,
     ClienteDeApple,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.identidad_externa import IdentidadExterna
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
+from src.modules.user.infrastructure.security.claves_de_apple import (
+    RUTA_DE_VUELTA_DE_LA_APP,
+    normaliza_la_clave_privada,
+)
 from src.shared.infrastructure.http.dominio_de_las_cookies import (
     url_del_sitio_de_la_peticion,
 )
+from src.shared.infrastructure.listas import en_lista
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +268,7 @@ class AppleSignInService(IAppleSignInService):
         if (
             not isinstance(iat, int | float)
             or isinstance(iat, bool)
-            or time.time() - iat > EDAD_MAXIMA_DEL_IDENTITY_TOKEN + MARGEN_DEL_RELOJ
+            or self._reloj() - iat > EDAD_MAXIMA_DEL_IDENTITY_TOKEN + MARGEN_DEL_RELOJ
         ):
             logger.warning("Apple identity rejected: identity token too old")
             raise AppleSignInError("Invalid Apple id_token")
@@ -323,15 +324,21 @@ class AppleSignInService(IAppleSignInService):
 
     async def revoca(self, refresh_token: str, client_id: str) -> None:
         if client_id not in (self._config.services_id, self._config.bundle_id):
-            raise AppleSignInError("Unknown Apple client id")
+            raise AppleRevocacionImposibleError("Unknown Apple client id")
         if not refresh_token:
-            raise AppleSignInError("A refresh token is required")
+            raise AppleRevocacionImposibleError("A refresh token is required")
         cliente = (
             ClienteDeApple.WEB if client_id == self._config.services_id else ClienteDeApple.NATIVO
         )
+        try:
+            secreto = self.client_secret(client_id)
+        except Exception as error:
+            # La clave .p8 no firma: ningún reintento lo arreglará con esta configuración
+            logger.warning("Apple signing key unusable: %s", type(error).__name__)
+            raise AppleRevocacionImposibleError("Apple client secret unusable") from None
         datos = {
             "client_id": client_id,
-            "client_secret": self.client_secret(client_id),
+            "client_secret": secreto,
             "token": refresh_token,
             "token_type_hint": "refresh_token",  # nosec B105 - an Apple API field value, not a password
         }

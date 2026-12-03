@@ -28,6 +28,12 @@ class AppleSignInError(ValueError):
     Apple sin responder. El mensaje nunca lleva el código, el token ni el correo."""
 
 
+class AppleRevocacionImposibleError(AppleSignInError):
+    """La revocación no puede salir nunca con esta configuración: un client id que no es
+    ninguno de los nuestros, un token vacío o un client secret que no se puede firmar.
+    Reintentarla no sirve: la cola la da por perdida al momento."""
+
+
 class IAppleSignInService(ABC):
     """Puerto de «Iniciar sesión con Apple»."""
 
@@ -78,5 +84,7 @@ class IAppleSignInService(ABC):
         Cualquier otra respuesta (un 400 incluido) es un fallo que se reintenta.
 
         Raises:
-            AppleSignInError: Apple no lo revocó, no respondió o el client id no es nuestro
+            AppleRevocacionImposibleError: Nunca saldrá (client id ajeno, token vacío,
+                client secret que no se firma)
+            AppleSignInError: Apple no lo revocó o no respondió (se reintenta)
         """

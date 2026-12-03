@@ -308,7 +308,7 @@ async def _rechazo(uow, apple, request=None):
     with pytest.raises(Exception) as rechazo:
         await _caso(uow, apple, propia).execute(request or _con_ticket())
     async with propia:
-        cola = await propia.apple_revocations.find_pendientes(10)
+        cola = propia.apple_revocations.todas()
     return rechazo.value, cola
 
 

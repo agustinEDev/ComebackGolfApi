@@ -29,9 +29,6 @@ class SQLAlchemyRevocacionPendienteRepository(RevocacionPendienteRepositoryInter
         self._session.add(revocacion)
         await self._session.flush()
 
-    async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
-        return await self._session.get(RevocacionPendiente, id)
-
     async def find_vencidas(self, ahora: datetime, limite: int) -> list[RevocacionPendiente]:
         tabla = apple_revocations_pending_table
         stmt = (
@@ -75,6 +72,20 @@ class SQLAlchemyRevocacionPendienteRepository(RevocacionPendienteRepositoryInter
         )
         return int(intentos)
 
+    async def agota(self, id: uuid.UUID, cuando: datetime) -> bool:
+        tabla = apple_revocations_pending_table
+        resultado = await self._session.execute(
+            update(tabla)
+            .where(tabla.c.id == id)
+            .values(
+                attempts=func.greatest(tabla.c.attempts, MAXIMO_DE_INTENTOS),
+                last_error_at=cuando,
+                next_attempt_at=None,
+            )
+            .returning(tabla.c.id)
+        )
+        return resultado.scalar_one_or_none() is not None
+
     async def cuenta_agotadas(self) -> int:
         tabla = apple_revocations_pending_table
         stmt = select(func.count()).select_from(tabla).where(tabla.c.attempts >= MAXIMO_DE_INTENTOS)
@@ -89,17 +100,6 @@ class SQLAlchemyRevocacionPendienteRepository(RevocacionPendienteRepositoryInter
             .returning(tabla.c.id)
         )
         return len(resultado.all())
-
-    async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
-        stmt = (
-            select(RevocacionPendiente)
-            .order_by(apple_revocations_pending_table.c.created_at)
-            .limit(max(limite, 0))
-            # Dos reintentos a la vez no toman la misma fila (ni revocan dos veces)
-            .with_for_update(skip_locked=True)
-        )
-        result = await self._session.execute(stmt)
-        return list(result.scalars().all())
 
     async def delete(self, revocacion: RevocacionPendiente) -> None:
         stmt = delete(apple_revocations_pending_table).where(

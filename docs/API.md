@@ -260,7 +260,9 @@ fails, they stay queued and a background job retries them every minute with grow
 (1 min, 5 min, 30 min, 2 h, then every 12 h; it gives up after 20 attempts, about a week,
 with an error in Sentry, and purges those rows 30 days later). The job never calls Apple
 inside a transaction, and only picks up a new row 2 minutes after it was queued. Apple
-answers 200 for a token that is already invalid (RFC 7009), so any other answer is retried.
+answers 200 for a token that is already invalid (RFC 7009), so any other answer is retried;
+a revoke that can never succeed (unknown client id, unusable client secret, a token no
+configured key opens) gives up at once.
 A queued token whose Apple ID has been linked again is dropped without revoking it. A
 sign-in or link rejected after Apple exchanged the code also queues and revokes that fresh
 token, unless that Apple ID is already linked to an account (revoking it could cut the

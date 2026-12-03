@@ -18,11 +18,13 @@ import logging
 from collections.abc import Iterable
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleRevocacionImposibleError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
     ICifradoDeSecretos,
+    SecretoIlegibleError,
 )
 from src.modules.user.application.ports.identidad_externa import IdentidadExterna
 from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
@@ -166,6 +168,11 @@ class IntentaLasRevocaciones:
                 revocacion.token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
             )
             await apple.revoca(token, revocacion.client_id)
+        except (AppleRevocacionImposibleError, SecretoIlegibleError) as error:
+            # No saldrá nunca con esta configuración: perdida ya, sin 20 reintentos
+            logger.warning("Apple revocation impossible: %s", type(error).__name__)
+            await self._la_da_por_perdida(revocacion)
+            return False
         except Exception as error:
             logger.warning("Apple revocation failed, left queued: %s", type(error).__name__)
             await self._apunta_el_fallo(revocacion)
@@ -187,6 +194,22 @@ class IntentaLasRevocaciones:
             logger.warning("Apple revocation not dequeued: %s", type(error).__name__)
             return False
         return True
+
+    async def _la_da_por_perdida(self, revocacion: RevocacionPendiente) -> None:
+        """Agotada ya, con un ERROR (a Sentry) con su id y nada más."""
+        try:
+            async with self._uow:
+                agotada = await self._uow.apple_revocations.agota(
+                    revocacion.id, ahora_utc_sin_zona()
+                )
+        except Exception as error:
+            logger.warning("Apple revocation give-up not recorded: %s", type(error).__name__)
+            return
+        if agotada:
+            logger.error(
+                "Apple revocation %s gave up at once: it can never succeed; left in the queue",
+                revocacion.id,
+            )
 
     async def _apunta_el_fallo(self, revocacion: RevocacionPendiente) -> None:
         """Un intento más, sumado en la base de datos (no sobre lo leído)."""

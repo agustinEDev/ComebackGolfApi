@@ -55,14 +55,14 @@ async def _encola(uow, *, fallos=0, ultimo=None, token="rt", contexto=None, crea
 
 
 async def _vuelta(uow, apple, **kwargs):
-    return await ReintentaLasRevocaciones(
-        uow, apple, cifrado(), reloj=lambda: AHORA, **kwargs
-    ).vuelta()
+    """Una vuelta como la hace la tarea: reclama y luego procesa."""
+    servicio = ReintentaLasRevocaciones(uow, apple, cifrado(), reloj=lambda: AHORA, **kwargs)
+    return await servicio.procesa(await servicio.reclama())
 
 
 async def _cola(uow):
     async with uow:
-        return await uow.apple_revocations.find_pendientes(100)
+        return uow.apple_revocations.todas()
 
 
 async def test_retry_new_revocation_is_revoked_and_dequeued():
@@ -149,16 +149,19 @@ async def test_retry_last_attempt_failing_gives_up_with_an_error_without_secrets
 
 async def test_retry_unreadable_token_fails_without_raising():
     """
-    Given: Un token cifrado con otro contexto (no se abre)
+    Given: Un token que ninguna clave configurada abre (no saldrá nunca)
     When: Se reintenta
-    Then: Cuenta como fallo; nada lanza; Apple ni se llama
+    Then: Se da por perdida ya (agotada, sin 20 intentos); nada lanza; Apple ni se llama
     """
     uow, apple = InMemoryUnitOfWork(), AppleFalso()
-    await _encola(uow, contexto=CONTEXTO_SELLO_DE_VUELTA)
+    revocacion = await _encola(uow, contexto=CONTEXTO_SELLO_DE_VUELTA)
 
     resumen = await _vuelta(uow, apple)
 
     assert resumen.fallidas == 1 and apple.revocados == []
+    assert resumen.agotadas == [revocacion.id]
+    (fila,) = await _cola(uow)
+    assert fila.agotada
 
 
 async def test_retry_takes_only_one_batch_oldest_first():
@@ -343,7 +346,7 @@ async def test_retry_when_the_relink_lookup_fails_leaves_the_row_untouched():
     assert fila.attempts == 0
 
 
-def test_the_lease_outlasts_a_whole_batch_of_slow_calls():
+async def test_the_lease_outlasts_a_whole_batch_of_slow_calls():
     """
     Given: La tanda y el tiempo máximo de una llamada a Apple (10 s por fase, dos fases)
     When: Se comparan con el plazo de la reclamación
@@ -360,3 +363,33 @@ def test_the_lease_outlasts_a_whole_batch_of_slow_calls():
     assert TANDA == 10
     assert timedelta(minutes=10) == PLAZO_DE_LA_RECLAMACION
     assert PLAZO_DE_LA_RECLAMACION.total_seconds() > TANDA * 2 * TIEMPO_DE_ESPERA * 2
+
+
+class _AppleImposible(AppleFalso):
+    """Una revocación que no saldrá nunca (client id ajeno, secret que no se firma)."""
+
+    async def revoca(self, refresh_token, client_id):
+        from src.modules.user.application.ports.apple_sign_in_service_interface import (
+            AppleRevocacionImposibleError,
+        )
+
+        raise AppleRevocacionImposibleError("Unknown Apple client id")
+
+
+async def test_retry_permanent_error_gives_up_at_once_with_an_error(caplog):
+    """
+    Given: Una revocación nueva que no puede salir nunca (revisor M4)
+    When: Se reintenta una vez
+    Then: Agotada ya (no 20 intentos), en la cola, con un ERROR que solo lleva su id
+    """
+    uow = InMemoryUnitOfWork()
+    revocacion = await _encola(uow, token="secreto-rt")
+    caplog.set_level(logging.WARNING)
+
+    resumen = await _vuelta(uow, _AppleImposible())
+
+    (fila,) = await _cola(uow)
+    assert fila.agotada and resumen.agotadas == [revocacion.id]
+    errores = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errores) == 1 and str(revocacion.id) in errores[0].getMessage()
+    assert "secreto-rt" not in caplog.text and SERVICES_ID not in caplog.text

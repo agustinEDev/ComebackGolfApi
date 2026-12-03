@@ -77,7 +77,7 @@ async def _cuenta_con_apple(uow, *, verificada: bool) -> tuple[User, str]:
 
 async def _cola(uow):
     async with uow:
-        return await uow.apple_revocations.find_pendientes(10)
+        return uow.apple_revocations.todas()
 
 
 def _restablecer(uow, apple, *, propia=None) -> ResetPasswordUseCase:

@@ -134,24 +134,23 @@ def test_migration_downgrade_drops_what_upgrade_added(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_in_memory_queue_with_two_returns_oldest_first_and_deletes():
+async def test_in_memory_queue_with_two_returns_due_oldest_first_and_deletes():
     """
-    Given: Dos revocaciones encoladas, la más nueva primero
-    When: Se piden las pendientes y se borra una
+    Given: Dos revocaciones encoladas y ya vencidas, la más nueva primero
+    When: Se piden las que tocan y se borra una
     Then: Salen por antigüedad, el límite se respeta y la borrada ya no está
     """
     repo = InMemoryRevocacionPendienteRepository()
-    vieja = RevocacionPendiente.encola("k.a", "c.d")
-    vieja._created_at = datetime(2026, 12, 1)
-    nueva = RevocacionPendiente.encola("k.b", "c.d")
-    nueva._created_at = datetime(2026, 12, 2)
+    vieja = RevocacionPendiente.encola("k.a", "c.d", ahora=datetime(2026, 12, 1))
+    nueva = RevocacionPendiente.encola("k.b", "c.d", ahora=datetime(2026, 12, 2))
     await repo.save(nueva)
     await repo.save(vieja)
+    ahora = datetime(2026, 12, 3)
 
-    assert await repo.find_pendientes(10) == [vieja, nueva]
-    assert await repo.find_pendientes(1) == [vieja]
+    assert await repo.find_vencidas(ahora, 10) == [vieja, nueva]
+    assert await repo.find_vencidas(ahora, 1) == [vieja]
     await repo.delete(vieja)
-    assert await repo.find_pendientes(10) == [nueva]
+    assert await repo.find_vencidas(ahora, 10) == [nueva]
 
 
 def test_in_memory_uow_has_the_apple_revocation_queue():
@@ -164,17 +163,18 @@ def test_in_memory_uow_has_the_apple_revocation_queue():
 
 
 @pytest.mark.asyncio
-async def test_sqlalchemy_queue_find_pendientes_locks_rows_skipping_locked():
+async def test_sqlalchemy_queue_find_vencidas_has_the_domain_rule_and_skips_locked():
     """
     Given: El repositorio de SQLAlchemy de la cola
-    When: Se piden las pendientes
-    Then: La consulta bloquea sus filas saltando las ya bloqueadas (dos reintentos a la vez
-          no revocan el mismo token dos veces), por antigüedad y con límite
+    When: Se piden las que tocan
+    Then: La consulta es la regla del dominio (`toca`: sin agotar y pasada su espera) y
+          bloquea sus filas saltando las ya bloqueadas, por antigüedad y con límite
     """
     from unittest.mock import AsyncMock
 
     from sqlalchemy.dialects import postgresql
 
+    from src.modules.user.domain.entities.revocacion_pendiente import MAXIMO_DE_INTENTOS
     from src.modules.user.infrastructure.persistence.sqlalchemy.revocacion_pendiente_repository import (
         SQLAlchemyRevocacionPendienteRepository,
     )
@@ -184,9 +184,17 @@ async def test_sqlalchemy_queue_find_pendientes_locks_rows_skipping_locked():
     sesion.execute = AsyncMock(return_value=MagicMock())
     repo = SQLAlchemyRevocacionPendienteRepository(sesion)
 
-    await repo.find_pendientes(5)
+    await repo.find_vencidas(datetime(2026, 12, 3), 5)
 
-    sql = str(sesion.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
+    consulta = sesion.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    sql = " ".join(str(consulta).split())
+    assert f"apple_revocations_pending.attempts < {MAXIMO_DE_INTENTOS}" in sql
+    assert (
+        "(apple_revocations_pending.next_attempt_at IS NULL OR "
+        "apple_revocations_pending.next_attempt_at <= '2026-12-03 00:00:00')"
+    ) in sql
     assert "FOR UPDATE SKIP LOCKED" in sql
     assert "ORDER BY apple_revocations_pending.created_at" in sql
-    assert "LIMIT" in sql
+    assert "LIMIT 5" in sql

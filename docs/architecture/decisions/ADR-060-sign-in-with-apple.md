@@ -50,27 +50,27 @@ public sealing service, harmless: redeeming a ticket needs Apple and the nonce.
 - No body, code, ticket, state, token, email, name or `sub` goes to the log or to errors.
 
 **What is stored.** `user_oauth_accounts` gains `refresh_token_cifrado`, `client_id`,
-`is_private_email`, `otro_refresh_token_cifrado` and `otro_client_id`: the latest token of
-EACH client (web and iOS), encrypted; nothing is revoked while linked. A deactivated
-account's login stores a token only for a client that has none (if it has one, revoking
-that one at deletion cuts the grant anyway). Removing a link (unlink, claim, reset,
-deletion) enqueues all its tokens with their `sub` **in the same transaction**, due 2
-minutes later; as their last step, in their own session, they revoke them and dequeue.
-A job (Apple on, not tests) runs every minute: purge and daily count first (each may fail
-alone), then claims 10 due rows (lock `3012_2026` only for that, `SKIP LOCKED`, a 10-minute
-lease, committed), calls Apple with nothing locked and records each outcome in a short
-transaction (`attempts + 1` in SQL). Waits 1 min, 5 min, 30 min, 2 h, then 12 h; after 20
-it gives up (Sentry error), purges those 30 days later, and warns Sentry of the count once
-a day per process. Apple answers 200 for an already-invalid token (RFC 7009): any other
-answer is retried. A queued row whose `sub` is linked again is dequeued without revoking,
-and a rejected sign-in or link never revokes the fresh token of a linked `sub` (it would
-cut that link's grant; trade-off).
+`is_private_email`, `otro_refresh_token_cifrado`, `otro_client_id`: the latest token of EACH
+client (web, iOS), encrypted; nothing is revoked while linked. A deactivated account's login
+stores a token only for a client with none (revoking the stored one cuts the grant anyway).
+Removing a link (unlink, claim, reset, deletion) enqueues all its tokens with their `sub`
+**in the same transaction**, due 2 min later; as their last step, in their own session,
+they revoke and dequeue them. A job (Apple on, not tests), every minute: purge and daily
+count first (each may fail alone), then claims 10 due rows (lock `3012_2026` only for that,
+`SKIP LOCKED`, a 10-min lease, committed), calls Apple with nothing locked and records each
+outcome in a short transaction (`attempts + 1` in SQL). Waits 1 min, 5 min, 30 min, 2 h,
+then 12 h; after 20 it gives up (Sentry error), purges 30 days later, and warns Sentry of
+the count daily per process. Apple answers 200 for an already-invalid token (RFC 7009);
+any other answer is retried, but a revoke that can never succeed (unknown client id,
+unusable secret, token no key opens) gives up at once. A row whose `sub` is linked again
+is dropped unrevoked (check and revoke are not atomic: narrow, harmless race), and a
+rejected sign-in or link never revokes a linked `sub`'s fresh token (trade-off).
 
-**Encryption.** AES-256-GCM (`cryptography`) with `APPLE_TOKEN_KEY` (base64 of 32 bytes).
-Output `<key id>.<base64url(nonce‖ciphertext‖tag)>`; the key id is 8 hex of the key's
-SHA-256. Several comma-separated keys rotate: the first encrypts, all decrypt. The
-associated data is a per-use context plus the key id: a stored refresh token cannot be
-opened as a ticket, nor a ticket as a token. The **return ticket** is
+**Encryption.** AES-256-GCM with `APPLE_TOKEN_KEY` (base64 of 32 bytes): `<key id>.<base64url
+(nonce‖ciphertext‖tag)>`, key id = 8 hex of its SHA-256. Comma-separated keys rotate (the
+first encrypts, all decrypt); old ones are never removed (a token re-encrypts only when its
+owner signs in again). Associated data = per-use context + key id: a refresh token cannot
+be opened as a ticket, nor a ticket as a token. The **return ticket** is
 `{code, from_app, iat, name?}`, valid 5 minutes (60 s skew). Caps: code 512, names 100,
 sealed content 1536 bytes (ticket 2095), ciphertext 4096; strict base64url, no duplicate keys.
 

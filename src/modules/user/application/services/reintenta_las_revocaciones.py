@@ -26,11 +26,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleRevocacionImposibleError,
     IAppleSignInService,
 )
 from src.modules.user.application.ports.cifrado_de_secretos_port import (
     CONTEXTO_REFRESH_TOKEN_DE_APPLE,
     ICifradoDeSecretos,
+    SecretoIlegibleError,
 )
 from src.modules.user.application.services.intenta_las_revocaciones import (
     vuelto_a_vincular,
@@ -83,10 +85,6 @@ class ReintentaLasRevocaciones:
         self._reloj = reloj
         self._tanda = tanda
 
-    async def vuelta(self) -> ResumenDeLaVuelta:
-        """Reclama una tanda y la procesa."""
-        return await self.procesa(await self.reclama())
-
     async def reclama(self) -> list[RevocacionPendiente]:
         """Las que toca, marcadas como de esta vuelta, en una transacción corta."""
         ahora = self._reloj()
@@ -108,11 +106,16 @@ class ReintentaLasRevocaciones:
                 if await self._quita(revocacion):
                     resumen.omitidas += 1
                 continue
-            if await self._intenta(revocacion):
+            resultado = await self._intenta(revocacion)
+            if resultado is True:
                 if await self._quita(revocacion):
                     resumen.revocadas += 1
                 continue
-            intentos = await self._apunta_el_fallo(revocacion)
+            if resultado is None:
+                # No saldrá nunca: perdida ya, sin 20 reintentos
+                intentos = await self._la_da_por_perdida(revocacion)
+            else:
+                intentos = await self._apunta_el_fallo(revocacion)
             resumen.fallidas += 1
             if intentos is not None and intentos >= MAXIMO_DE_INTENTOS:
                 resumen.agotadas.append(revocacion.id)
@@ -135,13 +138,18 @@ class ReintentaLasRevocaciones:
         async with self._uow:
             return await self._uow.apple_revocations.cuenta_agotadas()
 
-    async def _intenta(self, revocacion: RevocacionPendiente) -> bool:
-        """Si Apple la revocó (un 200). Nunca lanza."""
+    async def _intenta(self, revocacion: RevocacionPendiente) -> bool | None:
+        """True si Apple la revocó (un 200); False si se puede reintentar; None si no
+        saldrá nunca (client id ajeno, secret que no se firma, token que ninguna clave
+        configurada abre). Nunca lanza."""
         try:
             token = self._cifrado.descifra(
                 revocacion.token_cifrado, contexto=CONTEXTO_REFRESH_TOKEN_DE_APPLE
             )
             await self._apple.revoca(token, revocacion.client_id)
+        except (AppleRevocacionImposibleError, SecretoIlegibleError) as error:
+            logger.warning("Apple revocation impossible: %s", type(error).__name__)
+            return None
         except Exception as error:
             logger.warning("Apple revocation retry failed: %s", type(error).__name__)
             return False
@@ -156,6 +164,16 @@ class ReintentaLasRevocaciones:
             logger.warning("Apple revocation done but not dequeued: %s", type(error).__name__)
             return False
         return True
+
+    async def _la_da_por_perdida(self, revocacion: RevocacionPendiente) -> int | None:
+        """Agotada ya; MAXIMO_DE_INTENTOS si quedó guardado, None si no."""
+        try:
+            async with self._uow:
+                agotada = await self._uow.apple_revocations.agota(revocacion.id, self._reloj())
+        except Exception as error:
+            logger.warning("Apple revocation give-up not recorded: %s", type(error).__name__)
+            return None
+        return MAXIMO_DE_INTENTOS if agotada else None
 
     async def _apunta_el_fallo(self, revocacion: RevocacionPendiente) -> int | None:
         """Los intentos que lleva, ya guardados; None si no se pudo guardar."""

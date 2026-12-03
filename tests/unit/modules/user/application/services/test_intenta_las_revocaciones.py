@@ -33,7 +33,7 @@ async def _encolada(uow, token="rt-secreto", contexto=CONTEXTO_REFRESH_TOKEN_DE_
 
 async def _cola(uow):
     async with uow:
-        return await uow.apple_revocations.find_pendientes(10)
+        return uow.apple_revocations.todas()
 
 
 async def test_intenta_revoked_one_leaves_the_queue():
@@ -73,9 +73,9 @@ async def test_intenta_failure_stays_queued_with_attempt_and_no_secret_in_log(ca
 
 async def test_intenta_unreadable_token_stays_queued():
     """
-    Given: Un token cifrado con otro contexto (no se abre como refresh token)
+    Given: Un token que ninguna clave configurada abre
     When: Se intenta
-    Then: Ni se llama a Apple; sigue en la cola
+    Then: Ni se llama a Apple; sigue en la cola, ya agotada (no saldrá nunca)
     """
     uow, apple = InMemoryUnitOfWork(), AppleFalso()
     revocacion = await _encolada(uow, contexto=CONTEXTO_SELLO_DE_VUELTA)
@@ -83,7 +83,8 @@ async def test_intenta_unreadable_token_stays_queued():
     await IntentaLasRevocaciones(uow, apple, cifrado()).intenta([revocacion])
 
     assert apple.revocados == []
-    assert len(await _cola(uow)) == 1
+    (fila,) = await _cola(uow)
+    assert fila.agotada
 
 
 async def test_intenta_without_apple_configured_does_nothing():
@@ -278,3 +279,30 @@ async def test_intenta_a_relinked_apple_dequeues_without_revoking():
     await IntentaLasRevocaciones(uow, apple, cifrado()).intenta([revocacion])
 
     assert apple.revocados == [] and await _cola(uow) == []
+
+
+async def test_intenta_permanent_error_gives_up_at_once(caplog):
+    """
+    Given: Una revocación que no puede salir nunca (client id ajeno; revisor M4)
+    When: Se intenta al momento
+    Then: Agotada ya, en la cola, con un ERROR con su id y sin secretos
+    """
+    from src.modules.user.application.ports.apple_sign_in_service_interface import (
+        AppleRevocacionImposibleError,
+    )
+
+    class _Imposible(AppleFalso):
+        async def revoca(self, refresh_token, client_id):
+            raise AppleRevocacionImposibleError("Unknown Apple client id")
+
+    uow = InMemoryUnitOfWork()
+    revocacion = await _encolada(uow)
+    caplog.set_level(logging.WARNING)
+
+    await IntentaLasRevocaciones(uow, _Imposible(), cifrado()).intenta([revocacion])
+
+    (fila,) = await _cola(uow)
+    assert fila.agotada
+    errores = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errores) == 1 and str(revocacion.id) in errores[0].getMessage()
+    assert "rt-secreto" not in caplog.text and SERVICES_ID not in caplog.text

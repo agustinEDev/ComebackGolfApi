@@ -66,7 +66,7 @@ async def _con(uow, user, *vinculos):
 async def _estado(uow, user):
     async with uow:
         apple = await uow.oauth_accounts.find_by_user_id_and_provider(user.id, OAuthProvider.APPLE)
-        cola = await uow.apple_revocations.find_pendientes(10)
+        cola = uow.apple_revocations.todas()
     return apple, cola
 
 

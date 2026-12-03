@@ -21,10 +21,6 @@ class RevocacionPendienteRepositoryInterface(ABC):
         """Encola una revocación, o guarda sus intentos."""
 
     @abstractmethod
-    async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
-        """La de ese id, si sigue en la cola."""
-
-    @abstractmethod
     async def find_vencidas(self, ahora: datetime, limite: int) -> list[RevocacionPendiente]:
         """
         Las que toca intentar ya (sin agotar y pasada su espera), las más antiguas
@@ -52,16 +48,22 @@ class RevocacionPendienteRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def agota(self, id: uuid.UUID, cuando: datetime) -> bool:
+        """
+        La da por perdida ya (una revocación que no puede salir nunca): agotada, con la
+        hora. Se purga como cualquier agotada.
+
+        Returns:
+            Si la fila seguía en la cola
+        """
+
+    @abstractmethod
     async def cuenta_agotadas(self) -> int:
         """Cuántas se dejaron de intentar (MAXIMO_DE_INTENTOS)."""
 
     @abstractmethod
     async def purga_agotadas(self, antes_de: datetime) -> int:
         """Borra las agotadas cuyo último intento fue antes de `antes_de`; cuántas."""
-
-    @abstractmethod
-    async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
-        """Las más antiguas primero, como mucho `limite`."""
 
     @abstractmethod
     async def delete(self, revocacion: RevocacionPendiente) -> None:

@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
+    AppleRevocacionImposibleError,
     AppleSignInError,
     ClienteDeApple,
 )
@@ -38,6 +39,7 @@ from src.modules.user.infrastructure.external.apple_sign_in_service import (
     APPLE_KEYS_URL,
     APPLE_REVOKE_URL,
     APPLE_TOKEN_URL,
+    EDAD_MAXIMA_DEL_IDENTITY_TOKEN,
     VIGENCIA_DE_LAS_CLAVES,
     AppleSignInService,
     ConfiguracionDeApple,
@@ -147,7 +149,8 @@ def apple(monkeypatch):
 
 @pytest.fixture
 def reloj():
-    return types.SimpleNamespace(ahora=1_800_000_000.0)
+    # La hora de ahora (los id_token de prueba van con la de verdad), que los tests mueven
+    return types.SimpleNamespace(ahora=float(int(time.time())))
 
 
 @pytest.fixture
@@ -672,11 +675,42 @@ async def test_r_revoca_with_unknown_client_refuses_without_calling(servicio, ap
     """
     Given: Un client id que no es ninguno de los nuestros
     When: Se revoca
-    Then: AppleSignInError, sin llamar a Apple
+    Then: AppleRevocacionImposibleError (no saldrá nunca), sin llamar a Apple
     """
-    with pytest.raises(AppleSignInError):
+    with pytest.raises(AppleRevocacionImposibleError):
         await servicio.revoca(REFRESH, "com.otra.app")
     assert apple.peticiones == []
+
+
+async def test_r_revoca_with_unusable_client_secret_is_impossible(servicio, apple, monkeypatch):
+    """
+    Given: Un client secret que no se puede firmar
+    When: Se revoca
+    Then: AppleRevocacionImposibleError, sin llamar a Apple
+    """
+
+    def _no_firma(client_id):
+        raise ValueError("bad key")
+
+    monkeypatch.setattr(servicio, "client_secret", _no_firma)
+
+    with pytest.raises(AppleRevocacionImposibleError):
+        await servicio.revoca(REFRESH, SERVICES_ID)
+    assert apple.peticiones == []
+
+
+@pytest.mark.parametrize("fallo", [httpx.Response(503), httpx.ConnectError("x")])
+async def test_r_revoca_transient_failures_are_not_impossible(servicio, apple, fallo):
+    """
+    Given: Apple caído o sin red
+    When: Se revoca
+    Then: AppleSignInError, NO imposible: se reintenta
+    """
+    apple.respuesta_del_revoke = fallo
+
+    with pytest.raises(AppleSignInError) as error:
+        await servicio.revoca(REFRESH, SERVICES_ID)
+    assert not isinstance(error.value, AppleRevocacionImposibleError)
 
 
 @pytest.mark.parametrize(
@@ -895,3 +929,29 @@ async def test_r_revoca_with_any_400_is_a_failure_to_retry(servicio, apple, resp
 
     with pytest.raises(AppleSignInError):
         await servicio.revoca(REFRESH, SERVICES_ID)
+
+
+@pytest.mark.parametrize(
+    ("segundos_despues", "vale"),
+    [(EDAD_MAXIMA_DEL_IDENTITY_TOKEN + 60, True), (EDAD_MAXIMA_DEL_IDENTITY_TOKEN + 61, False)],
+    ids=["justo en el tope", "un segundo más"],
+)
+async def test_n_identity_token_age_uses_the_injected_clock(
+    servicio, apple, reloj, segundos_despues, vale
+):
+    """
+    Given: Un identity token emitido a una hora fija y el reloj del servicio fijado justo en
+           el tope de 10 minutos (más el margen) o un segundo después (revisor M5)
+    When: Se canjea sin nonce en el canje
+    Then: En el tope vale; un segundo después, AppleSignInError
+    """
+    emitido = int(time.time()) - 30
+    _con_id_token(apple, _id_token(aud=BUNDLE_ID, nonce=None))
+    hoja = _de_la_hoja(iat=emitido, exp=emitido + 3600)
+    reloj.ahora = float(emitido + segundos_despues)
+
+    if vale:
+        assert (await _canje_nativo(servicio, hoja)).subject == SUB
+    else:
+        with pytest.raises(AppleSignInError):
+            await _canje_nativo(servicio, hoja)

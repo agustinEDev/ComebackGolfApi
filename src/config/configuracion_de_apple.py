@@ -8,15 +8,33 @@ botón que siempre falla); y con todas, cada una tiene que tener su forma. Los m
 dicen qué variable falla, nunca su valor: la clave privada y la de cifrado son secretos.
 """
 
-import base64
-import binascii
 import logging
 import re
 from collections.abc import Mapping
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from src.config.arranque_seguro import en_lista
+from src.modules.user.infrastructure.security.claves_de_apple import (
+    LONGITUD_DE_LA_CLAVE_DE_CIFRADO,
+    RUTA_DE_VUELTA,
+    RUTA_DE_VUELTA_DE_LA_APP,
+    claves_de_cifrado,
+    normaliza_la_clave_privada,
+)
+from src.shared.infrastructure.listas import en_lista
+
+__all__ = [
+    "LONGITUD_DE_LA_CLAVE_DE_CIFRADO",
+    "RUTA_DE_VUELTA",
+    "RUTA_DE_VUELTA_DE_LA_APP",
+    "VARIABLES_DE_APPLE",
+    "apple_configurado",
+    "apple_utilizable",
+    "claves_de_cifrado",
+    "comprueba_la_configuracion_de_apple",
+    "en_lista",
+    "normaliza_la_clave_privada",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -30,11 +48,6 @@ VARIABLES_DE_APPLE = (
     "APPLE_TOKEN_KEY",
 )
 
-# La ruta a la que vuelve Apple en la API (la de la app de Android sale de esta)
-RUTA_DE_VUELTA = "/api/v1/auth/apple/callback"
-RUTA_DE_VUELTA_DE_LA_APP = "/api/v1/auth/apple/app-callback"
-
-LONGITUD_DE_LA_CLAVE_DE_CIFRADO = 32  # bytes: AES-256
 
 # El Team ID y el Key ID de Apple: 10 letras mayúsculas o cifras
 _ID_DE_APPLE = re.compile(r"^[A-Z0-9]{10}$")
@@ -42,42 +55,9 @@ _ID_DE_APPLE = re.compile(r"^[A-Z0-9]{10}$")
 _DNS_INVERSO = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 
 
-def normaliza_la_clave_privada(pem: str | None) -> str:
-    """
-    La clave .p8 tal como la quiere `cryptography`.
-
-    En el panel de Render (y en un .env de una línea) llega con `\\n` literales en vez
-    de saltos de línea, o entre comillas: se arregla aquí, una vez.
-    """
-    texto = (pem or "").strip().strip('"').strip("'").replace("\\n", "\n").strip()
-    return f"{texto}\n" if texto else ""
-
-
 def apple_configurado(entorno: Mapping[str, str]) -> bool:
     """Si están TODAS las variables de Apple (con algo que no sean espacios)."""
     return all((entorno.get(v) or "").strip() for v in VARIABLES_DE_APPLE)
-
-
-def claves_de_cifrado(valor: str | None) -> list[bytes]:
-    """
-    Las claves de APPLE_TOKEN_KEY: base64 de 32 bytes, separadas por comas.
-
-    La primera cifra; todas descifran. Para rotarla se pone la nueva delante y se deja
-    la vieja detrás hasta que no quede nada cifrado con ella.
-
-    Raises:
-        ValueError: Una entrada no es base64 o no da 32 bytes (sin decir cuál vale)
-    """
-    claves: list[bytes] = []
-    for trozo in en_lista(valor):
-        try:
-            clave = base64.b64decode(trozo, validate=True)
-        except (binascii.Error, ValueError) as error:
-            raise ValueError("APPLE_TOKEN_KEY entry is not base64") from error
-        if len(clave) != LONGITUD_DE_LA_CLAVE_DE_CIFRADO:
-            raise ValueError("APPLE_TOKEN_KEY entry is not 32 bytes")
-        claves.append(clave)
-    return claves
 
 
 def _es_una_vuelta_de_apple(url: str) -> bool:

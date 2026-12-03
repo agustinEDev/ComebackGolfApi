@@ -298,12 +298,13 @@ async def test_unlink_with_apple_down_then_relink_the_retry_does_not_revoke(
     override = app.dependency_overrides[get_db_session]
     async with contextlib.aclosing(override()) as sesiones:
         async for sesion in sesiones:
-            resumen = await ReintentaLasRevocaciones(
+            servicio = ReintentaLasRevocaciones(
                 SQLAlchemyUnitOfWork(sesion),
                 apple,
                 cifrado_de_prueba(),
                 reloj=lambda: ahora_utc_sin_zona() + timedelta(hours=1),
-            ).vuelta()
+            )
+            resumen = await servicio.procesa(await servicio.reclama())
             break
 
     assert resumen.omitidas == 1

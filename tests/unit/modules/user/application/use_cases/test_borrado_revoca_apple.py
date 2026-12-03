@@ -102,7 +102,7 @@ def _rota() -> MagicMock:
 
 async def _cola(uow):
     async with uow:
-        return await uow.apple_revocations.find_pendientes(10)
+        return uow.apple_revocations.todas()
 
 
 async def test_delete_account_with_apple_revokes_after_commit_and_dequeues():

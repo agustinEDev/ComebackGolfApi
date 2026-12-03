@@ -18,9 +18,6 @@ class InMemoryRevocacionPendienteRepository(RevocacionPendienteRepositoryInterfa
     async def save(self, revocacion: RevocacionPendiente) -> None:
         self._filas[revocacion.id] = revocacion
 
-    async def find_by_id(self, id: uuid.UUID) -> RevocacionPendiente | None:
-        return self._filas.get(id)
-
     async def find_vencidas(self, ahora: datetime, limite: int) -> list[RevocacionPendiente]:
         vencidas = [r for r in self._filas.values() if r.toca(ahora)]
         return sorted(vencidas, key=lambda r: r.created_at)[: max(limite, 0)]
@@ -40,6 +37,13 @@ class InMemoryRevocacionPendienteRepository(RevocacionPendienteRepositoryInterfa
         revocacion.anota_un_fallo(cuando)
         return revocacion.attempts
 
+    async def agota(self, id: uuid.UUID, cuando: datetime) -> bool:
+        revocacion = self._filas.get(id)
+        if revocacion is None:
+            return False
+        revocacion.agota(cuando)
+        return True
+
     async def cuenta_agotadas(self) -> int:
         return sum(1 for r in self._filas.values() if r.agotada)
 
@@ -53,8 +57,9 @@ class InMemoryRevocacionPendienteRepository(RevocacionPendienteRepositoryInterfa
             del self._filas[id_]
         return len(viejas)
 
-    async def find_pendientes(self, limite: int) -> list[RevocacionPendiente]:
-        return sorted(self._filas.values(), key=lambda r: r.created_at)[: max(limite, 0)]
+    def todas(self) -> list[RevocacionPendiente]:
+        """Toda la cola, la más antigua primero. Solo para los tests: no es del puerto."""
+        return sorted(self._filas.values(), key=lambda r: r.created_at)
 
     async def delete(self, revocacion: RevocacionPendiente) -> None:
         self._filas.pop(revocacion.id, None)

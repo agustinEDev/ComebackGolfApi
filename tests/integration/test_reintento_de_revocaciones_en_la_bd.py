@@ -64,10 +64,19 @@ async def _encola(
 
 
 async def _cola() -> list[RevocacionPendiente]:
+    """Toda la cola, leída de la BD (la más antigua primero)."""
+    from sqlalchemy import select
+
     async with _sesion() as sesion:
-        uow = SQLAlchemyUnitOfWork(sesion)
-        async with uow:
-            return await uow.apple_revocations.find_pendientes(100)
+        resultado = await sesion.execute(
+            select(RevocacionPendiente).order_by(RevocacionPendiente._created_at)
+        )
+        return list(resultado.scalars().all())
+
+
+async def _una_vuelta(servicio: ReintentaLasRevocaciones):
+    """Como la tarea: reclama (y confirma) y luego procesa."""
+    return await servicio.procesa(await servicio.reclama())
 
 
 async def test_a_round_revokes_due_rows_backs_off_failures_and_skips_the_rest(
@@ -84,9 +93,11 @@ async def test_a_round_revokes_due_rows_backs_off_failures_and_skips_the_rest(
     apple = AppleFalso()
 
     async with _sesion() as sesion:
-        await ReintentaLasRevocaciones(
-            SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: AHORA
-        ).vuelta()
+        await _una_vuelta(
+            ReintentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: AHORA
+            )
+        )
 
     assert apple.revocados == [("nueva", SERVICES_ID)]
     assert {r.id for r in await _cola()} == {esperando.id, agotada.id}
@@ -101,12 +112,14 @@ async def test_a_failing_round_stores_the_attempt_and_next_time(client: AsyncCli
     await _encola("falla")
 
     async with _sesion() as sesion:
-        await ReintentaLasRevocaciones(
-            SQLAlchemyUnitOfWork(sesion),
-            AppleFalso(falla_la_revocacion=True),
-            cifrado(),
-            reloj=lambda: AHORA,
-        ).vuelta()
+        await _una_vuelta(
+            ReintentaLasRevocaciones(
+                SQLAlchemyUnitOfWork(sesion),
+                AppleFalso(falla_la_revocacion=True),
+                cifrado(),
+                reloj=lambda: AHORA,
+            )
+        )
 
     (fila,) = await _cola()
     assert (fila.attempts, fila.last_error_at) == (1, AHORA)
@@ -199,11 +212,79 @@ async def test_immediate_attempt_and_a_retry_round_on_a_new_row_revoke_it_once(
 
     async def _reintento():
         async with _sesion() as sesion:
-            return await ReintentaLasRevocaciones(
-                SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: ahora
-            ).vuelta()
+            return await _una_vuelta(
+                ReintentaLasRevocaciones(
+                    SQLAlchemyUnitOfWork(sesion), apple, cifrado(), reloj=lambda: ahora
+                )
+            )
 
     await asyncio.wait_for(asyncio.gather(_inmediato(), _reintento()), timeout=5)
 
     assert apple.revocados == [("nueva", SERVICES_ID)]
     assert await _cola() == []
+
+
+async def test_sql_and_in_memory_queues_follow_the_same_rules(client: AsyncClient):
+    """
+    Given: Las mismas filas en la cola de la BD y en la de memoria (nueva en su espera,
+           vencida, con fallos en espera y vencidos, agotada reciente y vieja)
+    When: Se piden las que tocan, se apunta un fallo y se purgan las agotadas
+    Then: Las dos dan lo mismo (la de memoria es la de los tests unitarios)
+    """
+    from src.modules.user.infrastructure.persistence.in_memory.in_memory_revocacion_pendiente_repository import (
+        InMemoryRevocacionPendienteRepository,
+    )
+
+    casos = [
+        {"token": "en-espera", "creada": AHORA - timedelta(minutes=1)},
+        {"token": "vencida"},
+        {"token": "fallo-en-espera", "fallos": 2, "ultimo": AHORA - timedelta(minutes=1)},
+        {"token": "fallo-vencido", "fallos": 2, "ultimo": AHORA - timedelta(hours=1)},
+        {
+            "token": "agotada-reciente",
+            "fallos": MAXIMO_DE_INTENTOS,
+            "ultimo": AHORA - timedelta(days=1),
+        },
+        {
+            "token": "agotada-vieja",
+            "fallos": MAXIMO_DE_INTENTOS,
+            "ultimo": AHORA - timedelta(days=40),
+        },
+    ]
+    memoria = InMemoryRevocacionPendienteRepository()
+    filas = []
+    for caso in casos:
+        fila = await _encola(**caso)
+        filas.append(fila)
+        gemela = RevocacionPendiente(
+            id=fila.id,
+            token_cifrado=fila.token_cifrado,
+            client_id=fila.client_id,
+            attempts=fila.attempts,
+            last_error_at=fila.last_error_at,
+            created_at=fila.created_at,
+            next_attempt_at=fila.next_attempt_at,
+        )
+        await memoria.save(gemela)
+
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            en_la_bd = {r.id for r in await uow.apple_revocations.find_vencidas(AHORA, 100)}
+    assert en_la_bd == {r.id for r in await memoria.find_vencidas(AHORA, 100)}
+
+    vencida = filas[1].id
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            intentos_bd = await uow.apple_revocations.registra_un_fallo(vencida, AHORA)
+    assert intentos_bd == await memoria.registra_un_fallo(vencida, AHORA)
+
+    async with _sesion() as sesion:
+        uow = SQLAlchemyUnitOfWork(sesion)
+        async with uow:
+            purgadas_bd = await uow.apple_revocations.purga_agotadas(AHORA - timedelta(days=30))
+            agotadas_bd = await uow.apple_revocations.cuenta_agotadas()
+    assert purgadas_bd == await memoria.purga_agotadas(AHORA - timedelta(days=30)) == 1
+    assert agotadas_bd == await memoria.cuenta_agotadas() == 1
+    assert {r.id for r in await _cola()} == {r.id for r in memoria.todas()}
