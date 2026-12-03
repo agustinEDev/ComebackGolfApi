@@ -457,6 +457,8 @@ class PurgeStaleSessionsResponseDTO(BaseModel):
 
     dispositivos: int
     tokens: int
+    # Tokens de avisos de dispositivos sin sesión (ADR-063)
+    avisos: int = 0
 
 
 class AvisoDeNuevoInicioRequestDTO(BaseModel):

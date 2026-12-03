@@ -851,8 +851,9 @@ def get_reauthenticate_use_case(
 def get_register_push_token_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> RegisterPushTokenUseCase:
-    """Guardar el token de avisos del dispositivo de la sesión (ADR-063)."""
-    return RegisterPushTokenUseCase(uow)
+    """Guardar el token de avisos del dispositivo de la sesión (ADR-063), solo de las
+    plataformas con su proveedor configurado."""
+    return RegisterPushTokenUseCase(uow, plataformas=settings.PUSH.plataformas)
 
 
 def get_delete_push_token_use_case(

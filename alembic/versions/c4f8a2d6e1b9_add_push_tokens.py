@@ -2,7 +2,7 @@
 
 El token de avisos de cada dispositivo (ADR-063): la tabla `push_tokens`, una fila por
 fila de `user_devices` como mucho (la clave primaria es el dispositivo), con la
-plataforma (`IOS`/`ANDROID`), el token (único, hasta 4096 caracteres) y, en iOS, el
+plataforma (`IOS`/`ANDROID`), el token (único, hasta 1024 caracteres: el índice único no admite claves mayores de ~2700 bytes) y, en iOS, el
 entorno de APNs. Borrar el dispositivo se lleva su token (ON DELETE CASCADE).
 
 Compatibilidad: aditiva. La release anterior no conoce la tabla: no la lee ni la
@@ -34,7 +34,7 @@ def upgrade() -> None:
         "push_tokens",
         sa.Column("device_id", sa.String(36), nullable=False),
         sa.Column("platform", sa.String(10), nullable=False),
-        sa.Column("token", sa.String(4096), nullable=False),
+        sa.Column("token", sa.String(1024), nullable=False),
         sa.Column("apns_environment", sa.String(10), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),

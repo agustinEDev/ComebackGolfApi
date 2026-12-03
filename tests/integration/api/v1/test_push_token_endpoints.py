@@ -9,8 +9,9 @@ PUT y DELETE /api/v1/users/me/push-token (ADR-063). La tabla aprobada (3 dic 202
     1c  con un dispositivo en el cuerpo                         | 422: no se acepta
     2   segundo PUT del mismo dispositivo                       | sustituye
     3   el mismo token desde otra cuenta                        | se mueve
-    4   plataforma desconocida, token vacío o de 4097           | 422, sin el token
+    4   plataforma desconocida, token vacío o de 1025           | 422, sin el token
     5   sin sesión / con los avisos apagados                    | 401 / 404
+    5b  una plataforma sin su proveedor configurado             | 422, en inglés
     6   DELETE                                                  | 204, también sin token
     7-8 cierres de sesión: en test_push_token_al_cerrar_sesion.py
     9   el token en una respuesta                               | nunca
@@ -32,12 +33,18 @@ TOKEN = "a1b2c3d4" * 8
 OTRO = "f0e1d2c3" * 8
 
 
+AMBAS = ConfiguracionDePush(
+    apns_key_id="ABC123DEFG",
+    apns_private_key="pem",
+    apple_team_id="TEAM123456",
+    fcm_service_account_json="{}",
+)
+
+
 @pytest.fixture(autouse=True)
 def push_encendido(monkeypatch):
-    """Los avisos encendidos (con APNs), salvo donde el test los apaga."""
-    monkeypatch.setattr(
-        Settings, "PUSH", ConfiguracionDePush(apns_key_id="ABC123DEFG", apns_private_key="pem")
-    )
+    """Los avisos encendidos (APNs y FCM), salvo donde el test los cambia."""
+    monkeypatch.setattr(Settings, "PUSH", AMBAS)
 
 
 def _did(cookies: dict) -> str:
@@ -143,7 +150,7 @@ async def test_put_same_token_from_other_account_moves_it(client: AsyncClient):
     [
         {"platform": "WEB", "token": TOKEN},
         {"platform": "IOS", "token": ""},
-        {"platform": "ANDROID", "token": "x" * 4097},
+        {"platform": "ANDROID", "token": "x" * 1025},
         {"platform": "IOS", "token": TOKEN + " con espacios"},
         {"platform": "ANDROID", "token": TOKEN, "apns_environment": "production"},
         {"platform": "IOS", "token": TOKEN, "apns_environment": "development"},
@@ -153,7 +160,7 @@ async def test_put_same_token_from_other_account_moves_it(client: AsyncClient):
 async def test_put_with_invalid_body_returns_422_without_the_token(client: AsyncClient, cuerpo):
     """
     4 y 9. Given: Ana con sesión
-    When: PUT con una plataforma desconocida, un token vacío, de 4097, con espacios,
+    When: PUT con una plataforma desconocida, un token vacío, de 1025, con espacios,
           un entorno que no toca o sin plataforma
     Then: 422, nada guardado, y la respuesta no repite el token
     """
@@ -208,6 +215,49 @@ async def test_routes_with_push_off_return_404(client: AsyncClient, monkeypatch)
     assert (await _pon(client, ana)).status_code == 404
     assert (await client.delete(RUTA)).status_code == 404
     assert await _tokens() == []
+
+
+@pytest.mark.parametrize(
+    ("solo", "plataforma"),
+    [
+        (ConfiguracionDePush(fcm_service_account_json="{}"), "IOS"),
+        (
+            ConfiguracionDePush(
+                apns_key_id="ABC123DEFG", apns_private_key="pem", apple_team_id="TEAM123456"
+            ),
+            "ANDROID",
+        ),
+    ],
+)
+async def test_put_for_platform_without_provider_returns_422(
+    client: AsyncClient, monkeypatch, solo, plataforma
+):
+    """
+    5b. Given: Solo el proveedor de la otra plataforma configurado
+    When: PUT con un token de esta
+    Then: 422 con el mensaje en inglés, y nada guardado
+    """
+    monkeypatch.setattr(Settings, "PUSH", solo)
+    ana = await _persona(client, f"push5b_{plataforma}@example.com")
+
+    r = await _pon(client, ana, platform=plataforma)
+
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == "Push notifications are not available for this platform."
+    assert await _tokens() == []
+
+
+async def test_put_with_invalid_token_says_so_in_english(client: AsyncClient):
+    """
+    10. Given: Ana con sesión
+    When: PUT de Android con entorno de APNs (lo rechaza el dominio)
+    Then: 422 con el mensaje en inglés
+    """
+    ana = await _persona(client, "push10@example.com")
+
+    r = await _pon(client, ana, platform="ANDROID", apns_environment="production")
+
+    assert r.json()["detail"] == "Invalid push token, platform or APNs environment."
 
 
 async def test_delete_removes_token_and_is_204_without_one(client: AsyncClient):

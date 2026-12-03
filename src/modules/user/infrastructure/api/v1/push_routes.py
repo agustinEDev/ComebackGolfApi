@@ -31,7 +31,10 @@ from src.modules.user.application.dto.push_token_dto import (
     RegisterPushTokenRequestDTO,
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
-from src.modules.user.application.exceptions import PushDeviceNotFoundError
+from src.modules.user.application.exceptions import (
+    PushDeviceNotFoundError,
+    PushPlatformUnavailableError,
+)
 from src.modules.user.application.use_cases.delete_push_token_use_case import (
     DeletePushTokenUseCase,
 )
@@ -118,10 +121,17 @@ async def register_my_push_token(
                 apns_environment=cuerpo.apns_environment,
             )
         )
-    except PushTokenInvalidoError as error:
-        # El mensaje del dominio nunca lleva el token
+    except PushTokenInvalidoError:
+        # En inglés, como el resto de los errores; nunca con el token
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid push token, platform or APNs environment.",
+        ) from None
+    except PushPlatformUnavailableError:
+        # 422 y no 404: la ruta existe (hay avisos), pero no para esa plataforma
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Push notifications are not available for this platform.",
         ) from None
     except PushDeviceNotFoundError:
         raise _SESION_QUE_YA_NO_VALE from None

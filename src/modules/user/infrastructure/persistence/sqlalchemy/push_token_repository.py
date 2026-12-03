@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,11 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
         self, device_id: UserDeviceId, token: PushToken, now: datetime
     ) -> None:
         tabla = push_tokens_table
+        # Dos guardados del MISMO token a la vez (dos cuentas en el mismo teléfono, casi a
+        # la vez) chocarían en el índice único con un 500. Un candado de la transacción por
+        # el token los pone en fila: el segundo espera, quita la fila del primero y deja
+        # la suya. Una colisión de `hashtext` solo hace esperar a uno ajeno, nunca falla
+        await self._session.execute(select(func.pg_advisory_xact_lock(func.hashtext(token.value))))
         # Primero fuera de cualquier OTRO dispositivo que lo tuviera (único): el teléfono
         # ha cambiado de cuenta, o la app se reinstaló con otra sesión
         await self._session.execute(
@@ -86,6 +91,18 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
         resultado = await self._session.execute(
             delete(push_tokens_table)
             .where(push_tokens_table.c.device_id == device_id)
+            .execution_options(synchronize_session=False)
+        )
+        return filas_afectadas(resultado) or 0
+
+    async def delete_for_devices_without_session(self, last_used_before: datetime) -> int:
+        dispositivos = user_devices_table.c
+        sin_sesion = select(dispositivos.id).where(
+            or_(dispositivos.is_active.is_(False), dispositivos.last_used_at < last_used_before)
+        )
+        resultado = await self._session.execute(
+            delete(push_tokens_table)
+            .where(push_tokens_table.c.device_id.in_(sin_sesion))
             .execution_options(synchronize_session=False)
         )
         return filas_afectadas(resultado) or 0

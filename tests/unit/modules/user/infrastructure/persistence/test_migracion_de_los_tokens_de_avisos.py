@@ -68,4 +68,4 @@ def test_the_mappers_know_the_table_with_its_cascade():
     assert clave.column.table.name == "user_devices"
     assert clave.ondelete == "CASCADE"
     assert tabla.c.token.unique is True
-    assert tabla.c.token.type.length == 4096
+    assert tabla.c.token.type.length == 1024

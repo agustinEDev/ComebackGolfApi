@@ -2,7 +2,7 @@
 Tests del Value Object PushToken (ADR-063): el token de avisos de un dispositivo.
 
 Casos de la tabla aprobada (3 dic 2026):
-- 4. Plataforma desconocida, token vacío o de más de 4096 caracteres: no vale.
+- 4. Plataforma desconocida, token vacío o de más de 1024 caracteres: no vale.
 - 9. El token nunca sale en un log: su repr no lo enseña.
 """
 
@@ -94,17 +94,17 @@ class TestPushToken:
 
     def test_create_with_token_at_the_limit_is_accepted(self):
         """
-        Given: Un token de exactamente 4096 caracteres
+        Given: Un token de exactamente 1024 caracteres
         When: Se crea el PushToken
         Then: Vale
         """
         token = PushToken.crear("ANDROID", "a" * MAX_LONGITUD_DEL_TOKEN, None)
 
-        assert len(token.value) == 4096
+        assert len(token.value) == 1024
 
     def test_create_with_token_over_the_limit_is_rejected(self):
         """
-        Given: Un token de 4097 caracteres
+        Given: Un token de 1025 caracteres
         When: Se crea el PushToken
         Then: No vale
         """

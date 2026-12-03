@@ -386,6 +386,8 @@ class RefreshAccessTokenUseCase:
             async with self._uow:
                 refresh_token_entity.revoke()
                 await self._uow.refresh_tokens.save(refresh_token_entity)
+                # Sin sesión no hay avisos: su token se va con ella (ADR-063)
+                await self._uow.push_tokens.delete_for_device(dispositivo.id)
             # Que quede constancia: «la app me echó» tiene que poder explicarse
             registra_sin_romper(
                 "Refresh revocation",

@@ -34,12 +34,17 @@ place seen, the handicap resolved), the entry counts like any other. It goes dow
 itself when each is resolved. A fixed number of queries, no N+1.
 
 **The tokens.** Table `push_tokens`: one per `user_devices` row (FK, cascade), `platform`
-`IOS`|`ANDROID`, the token (≤ 4096), and for iOS the APNs environment. `PUT
+`IOS`|`ANDROID`, the token (≤ 1024: a unique btree rejects keys over ~2700 bytes; APNs
+tokens are 64 hex, FCM ~160), and for iOS the APNs environment. `PUT
 /api/v1/users/me/push-token` (session + CSRF; the device is the session's, the `did` of
-the access token, never from the body or the device cookie) replaces it; `DELETE` removes
-it. It is also removed on logout, device revocation, account deletion, stale device purge,
-when Apple answers 410 or FCM `UNREGISTERED`, and all of them on a password change or
-when every session is closed. The token is never logged nor returned.
+the access token, locked like logout, never from the body or the device cookie) replaces
+it; saves of one token are serialized by an advisory lock, so a race never 500s. Only for a
+platform whose provider is configured (else 422). `DELETE` removes it. No session, no
+notifications: it goes on logout, device revocation, idleness (24 h, when it is detected
+and in the hourly cleanup), account deletion, stale device purge, Apple's 410 or FCM's
+`UNREGISTERED`, and all of them on a password change or when every session is closed. The
+token is never logged nor returned. **Accepted risk:** a token PUT from another account
+moves there; it is not guessable and the provider binds it to its device.
 
 **The outbox.** Table `push_outbox`, written **in the same transaction** as its cause, so a
 rollback sends nothing and a provider outage never blocks the cause:
@@ -67,7 +72,8 @@ noise); sent and dropped rows purged after 7 days. Off in tests.
   Nothing for iOS goes through Google.
 - Android: **FCM HTTP v1** with a service account (`FCM_SERVICE_ACCOUNT_JSON`): a
   notification with `notification_count`, or a data message when silent.
-- Off (404 on the routes, nothing queued) while the variables are missing.
+- Off (404 on the routes, nothing queued) while both are missing; with one, only its
+  platform's tokens are accepted.
 
 **The text** is in the user's language, with detail («Te han invitado a Torneo de
 Navidad», «Tu salida: sábado 9:10») and never a handicap, an email or a report. The payload

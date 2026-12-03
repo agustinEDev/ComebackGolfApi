@@ -2,9 +2,7 @@
 
 from src.modules.user.application.dto.push_token_dto import DeletePushTokenRequestDTO
 from src.modules.user.application.exceptions import PushDeviceNotFoundError
-from src.modules.user.application.use_cases.register_push_token_use_case import (
-    dispositivo_legible,
-)
+from src.modules.user.application.services.dispositivo_de_la_sesion import dispositivo_legible
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )

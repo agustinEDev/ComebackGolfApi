@@ -11,9 +11,10 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-# La tabla aprobada (3 dic 2026): hasta 4096 caracteres. Los de APNs son 64
-# hexadecimales y los de FCM unos 160; el margen es para lo que cambien
-MAX_LONGITUD_DEL_TOKEN = 4096
+# Los de APNs son 64 hexadecimales y los de FCM unos 160: 1024 deja margen. No más: el
+# token lleva un índice único (btree), y Postgres no admite claves de más de ~2700 bytes
+# (revisión del 3 dic 2026; la tabla aprobada decía 4096)
+MAX_LONGITUD_DEL_TOKEN = 1024
 
 # Lo que usan APNs (hexadecimal) y FCM (letras, cifras, `:`, `-`, `_`): sin espacios,
 # saltos de línea ni nada que pueda romper una cabecera o un log

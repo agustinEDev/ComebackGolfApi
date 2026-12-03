@@ -15,15 +15,18 @@ parte). Una migración (`c4f8a2d6e1b9`), aditiva: la release anterior no conoce 
 
 - **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
   (sesión y CSRF) guarda el token de APNs (iOS, con su entorno `production` o `sandbox`) o de
-  FCM (Android) para el dispositivo de la sesión, el `did` del token de acceso, nunca uno del
-  cuerpo ni la cookie del dispositivo; uno por dispositivo, y el mismo token en un solo
-  dispositivo (si el teléfono cambia de cuenta, deja la anterior). `DELETE` lo quita (204
-  también sin token). Tabla `push_tokens`, colgada de `user_devices` en cascada. Mientras
-  falten `APNS_KEY_ID` y `APNS_PRIVATE_KEY`, o `FCM_SERVICE_ACCOUNT_JSON`, las dos rutas
-  responden 404. El token nunca se escribe en un log ni vuelve en una respuesta (tampoco en
-  un 422).
+  FCM (Android), de hasta 1024 caracteres, para el dispositivo de la sesión, el `did` del
+  token de acceso (con su fila bloqueada, como al cerrar sesión), nunca uno del cuerpo ni la
+  cookie del dispositivo; uno por dispositivo, y el mismo token en un solo dispositivo (si el
+  teléfono cambia de cuenta, deja la anterior; dos guardados del mismo token a la vez se
+  ponen en fila). `DELETE` lo quita (204 también sin token). Tabla `push_tokens`, colgada de
+  `user_devices` en cascada. Sin `APNS_KEY_ID`, `APNS_PRIVATE_KEY` y `APPLE_TEAM_ID` ni
+  `FCM_SERVICE_ACCOUNT_JSON` las dos rutas responden 404; con uno solo, un token de la otra
+  plataforma es un 422. El token nunca se escribe en un log ni vuelve en una respuesta
+  (tampoco en un 422).
 - **El token se va con la sesión**: cerrar sesión, revocar un dispositivo (también por el
-  robo de su refresco), borrar la cuenta y la purga de dispositivos sin usar quitan el suyo;
+  robo de su refresco), la inactividad (24 h: al refrescar o volver a entrar, y en la limpieza
+  de cada hora), borrar la cuenta y la purga de dispositivos sin usar quitan el suyo;
   cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la toma de una
   cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma transacción.
 - **El número del icono (ADR-063)**: `GET /api/v1/users/me/badge` (sesión, 120/min) da

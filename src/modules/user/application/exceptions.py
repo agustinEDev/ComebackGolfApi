@@ -39,3 +39,10 @@ class PushDeviceNotFoundError(LookupError):
     ni se le quita ningún token de avisos (ADR-063). La ruta lo trata como una sesión
     que ya no vale.
     """
+
+
+class PushPlatformUnavailableError(ValueError):
+    """
+    Un token de una plataforma cuyo proveedor no está configurado (iOS sin APNs, Android
+    sin FCM): no habría por dónde mandarle nada, así que no se guarda (ADR-063).
+    """

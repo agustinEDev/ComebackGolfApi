@@ -38,3 +38,10 @@ class PushTokenRepositoryInterface(ABC):
     @abstractmethod
     async def delete_all_for_user(self, user_id: UserId) -> int:
         """Quita los tokens de todos los dispositivos de la cuenta. Devuelve cuántos."""
+
+    @abstractmethod
+    async def delete_for_devices_without_session(self, last_used_before: datetime) -> int:
+        """
+        Quita los tokens de los dispositivos sin sesión: revocados, o sin usar desde antes
+        de `last_used_before` (su sesión caducó por inactividad). Devuelve cuántos.
+        """

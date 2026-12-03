@@ -17,7 +17,10 @@ from src.modules.user.application.dto.push_token_dto import (
     DeletePushTokenRequestDTO,
     RegisterPushTokenRequestDTO,
 )
-from src.modules.user.application.exceptions import PushDeviceNotFoundError
+from src.modules.user.application.exceptions import (
+    PushDeviceNotFoundError,
+    PushPlatformUnavailableError,
+)
 from src.modules.user.application.use_cases.delete_push_token_use_case import (
     DeletePushTokenUseCase,
 )
@@ -237,3 +240,46 @@ async def test_delete_for_device_of_other_user_does_not_touch_it(uow, registrar)
     )
 
     assert await uow.push_tokens.find_by_device(ajeno.id) is not None
+
+
+async def test_register_locks_the_device_row(uow, registrar):
+    """
+    Given: Un iPhone de la sesión
+    When: Guarda su token
+    Then: Lee el dispositivo con su fila bloqueada, como el cierre de sesión: un cierre a
+          la vez no deja un token colgando de una sesión ya cerrada
+    """
+    yo = UserId.generate()
+    iphone = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
+    bloqueadas = []
+    original = uow.user_devices.find_by_id_for_update
+
+    async def bloquea(device_id):
+        bloqueadas.append(device_id)
+        return await original(device_id)
+
+    uow.user_devices.find_by_id_for_update = bloquea
+
+    await registrar.execute(_guardar(yo, iphone))
+
+    assert bloqueadas == [iphone.id]
+
+
+@pytest.mark.parametrize(
+    ("disponibles", "plataforma"),
+    [({PushPlatform.ANDROID}, "IOS"), ({PushPlatform.IOS}, "ANDROID"), (set(), "IOS")],
+)
+async def test_register_for_platform_without_provider_is_rejected(uow, disponibles, plataforma):
+    """
+    Given: Solo configurado el proveedor de la otra plataforma (o ninguno)
+    When: Llega un token de esta
+    Then: PushPlatformUnavailableError y nada guardado: no habría por dónde mandarle nada
+    """
+    yo = UserId.generate()
+    movil = await _dispositivo(uow, yo, "Mozilla/5.0 (iPhone) Mobile Safari")
+    registrar = RegisterPushTokenUseCase(uow, plataformas=frozenset(disponibles))
+
+    with pytest.raises(PushPlatformUnavailableError):
+        await registrar.execute(_guardar(yo, movil, platform=plataforma))
+
+    assert await uow.push_tokens.find_by_device(movil.id) is None

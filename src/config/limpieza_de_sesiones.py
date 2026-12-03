@@ -51,11 +51,12 @@ class LimpiezaDeSesiones:
         while True:
             try:
                 resumen = await self.vuelta()
-                if resumen and (resumen.dispositivos or resumen.tokens):
+                if resumen and (resumen.dispositivos or resumen.tokens or resumen.avisos):
                     logger.info(
-                        "Old sessions cleaned: %s devices, %s refresh tokens",
+                        "Old sessions cleaned: %s devices, %s refresh tokens, %s push tokens",
                         resumen.dispositivos,
                         resumen.tokens,
+                        resumen.avisos,
                     )
             except Exception:
                 logger.exception("Session cleanup failed; retrying next hour")

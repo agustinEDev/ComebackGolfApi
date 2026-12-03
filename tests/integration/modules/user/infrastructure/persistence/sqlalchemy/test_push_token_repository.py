@@ -11,18 +11,28 @@ Los tokens de avisos contra PostgreSQL (ADR-063).
 | T6   | borrar la cuenta (los datos personales)            | sus tokens caen en cascada    |
 | T7   | purgar los dispositivos que no se usan             | sus tokens caen en cascada    |
 | T8   | una fila de Android con entorno de APNs            | la base de datos la rechaza   |
+| T9   | un token de 1024 caracteres                        | cabe en el índice único       |
+| T10  | el mismo token a la vez desde dos dispositivos     | en fila, sin 500: el segundo  |
 """
 
+import asyncio
+import secrets
+import string
 from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.entities.user_device import UserDevice
 from src.modules.user.domain.value_objects.device_fingerprint import DeviceFingerprint
-from src.modules.user.domain.value_objects.push_token import ApnsEnvironment, PushToken
+from src.modules.user.domain.value_objects.push_token import (
+    MAX_LONGITUD_DEL_TOKEN,
+    ApnsEnvironment,
+    PushToken,
+)
 from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
     SQLAlchemyDatosPersonalesDeUsuario,
 )
@@ -188,3 +198,81 @@ async def test_t8_android_row_with_apns_environment_is_rejected_by_the_database(
             ),
             {"d": str(movil.id.value)},
         )
+
+
+async def test_t9_token_at_the_limit_fits_the_unique_index(db_session):
+    """T9. Given un token de 1024 caracteres / When se guarda / Then cabe en el índice único
+    (con 4096 Postgres daba «index row size exceeds maximum»)."""
+    repo = SQLAlchemyPushTokenRepository(db_session)
+    ana = await _cuenta(db_session, "t9@example.com")
+    movil = await _dispositivo(db_session, ana, "Pixel")
+    # Al azar: uno repetido se comprime en el índice y cabría aunque fuera más largo
+    alfabeto = string.ascii_letters + string.digits + ":_-."
+    largo = "".join(secrets.choice(alfabeto) for _ in range(MAX_LONGITUD_DEL_TOKEN))
+
+    await repo.save_for_device(movil.id, PushToken.crear("ANDROID", largo, None), AHORA)
+    await db_session.flush()
+
+    assert (await repo.find_by_device(movil.id)).value == largo
+
+
+async def test_t10_same_token_saved_at_once_from_two_devices_never_fails(db_session):
+    """
+    T10. Given el mismo token guardándose a la vez desde dos dispositivos (dos
+         transacciones sin confirmar)
+    When: Confirma la primera y después la segunda
+    Then: La segunda espera a la primera, no choca con el índice único, y el token queda
+          en su dispositivo: una fila
+    """
+    ana = await _cuenta(db_session, "t10a@example.com")
+    luis = await _cuenta(db_session, "t10l@example.com")
+    de_ana = await _dispositivo(db_session, ana, "iPhone A")
+    de_luis = await _dispositivo(db_session, luis, "iPhone L")
+    await db_session.commit()
+    token = PushToken.crear("IOS", TOKEN, None)
+
+    async with AsyncSession(db_session.bind) as primera, AsyncSession(db_session.bind) as segunda:
+        await SQLAlchemyPushTokenRepository(primera).save_for_device(de_ana.id, token, AHORA)
+        en_espera = asyncio.create_task(
+            SQLAlchemyPushTokenRepository(segunda).save_for_device(de_luis.id, token, AHORA)
+        )
+        await asyncio.sleep(0.5)
+        assert not en_espera.done(), "la segunda tenía que esperar a la primera"
+        await primera.commit()
+        await en_espera
+        await segunda.commit()
+
+    assert await _filas(db_session) == 1
+    assert (await SQLAlchemyPushTokenRepository(db_session).find_by_device(de_luis.id)) is not None
+
+
+async def test_t11_tokens_of_devices_without_session_are_removed(db_session):
+    """
+    T11. Given tres dispositivos con token: uno usado hace una hora, uno sin usar desde
+         hace 25 h y uno revocado
+    When: Se quitan los de dispositivos sin sesión (corte: hace 24 h)
+    Then: Solo queda el del usado hace una hora
+    """
+    repo = SQLAlchemyPushTokenRepository(db_session)
+    ana = await _cuenta(db_session, "t11@example.com")
+    ahora = datetime.now()  # noqa: DTZ005 - UTC sin zona como `last_used_at`
+    dispositivos = []
+    for i, (nombre, horas, revocado) in enumerate(
+        (("iPhone", 1, False), ("iPad", 25, False), ("Mac", 1, True))
+    ):
+        device = await _dispositivo(db_session, ana, nombre)
+        await db_session.execute(
+            text("UPDATE user_devices SET last_used_at = :u, is_active = :a WHERE id = :id"),
+            {"u": ahora - timedelta(hours=horas), "a": not revocado, "id": str(device.id.value)},
+        )
+        await repo.save_for_device(device.id, PushToken.crear("IOS", f"tok{i}", None), AHORA)
+        dispositivos.append(device)
+
+    quitados = await repo.delete_for_devices_without_session(ahora - timedelta(hours=24))
+
+    assert quitados == 2
+    assert [await repo.find_by_device(d.id) is not None for d in dispositivos] == [
+        True,
+        False,
+        False,
+    ]
