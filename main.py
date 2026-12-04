@@ -27,6 +27,7 @@ from pydantic import BaseModel  # noqa: E402
 from slowapi import _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
 
+from src.config.aperturas_de_la_anotacion import AperturasDeLaAnotacion  # noqa: E402
 from src.config.arranque_seguro import (  # noqa: E402
     comprueba_la_configuracion_de_seguridad,
     en_desarrollo_declarado,
@@ -259,6 +260,8 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
                 EnvioDeAvisos(async_session_maker, sender_de(settings.PUSH)).vigilar()
             )
         )
+        # Y el número de los jugadores cuya anotación se abre sola a su hora, cada minuto
+        tareas.append(asyncio.create_task(AperturasDeLaAnotacion(async_session_maker).vigilar()))
     # Las inscripciones cierran solas a las 12:00 del día anterior al torneo; se mira
     # cada hora (15 nov 2026). En PRO y en el Kind; en los tests no
     if cierre_de_inscripciones_activado(os.environ):

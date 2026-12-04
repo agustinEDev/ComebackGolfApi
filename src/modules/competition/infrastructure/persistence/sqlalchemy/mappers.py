@@ -1651,3 +1651,10 @@ def start_mappers():
     Es idempotente: puede llamarse multiples veces sin efectos adversos.
     """
     start_competition_mappers()
+    # Las aperturas avisadas al móvil (ADR-063): sin entidad, solo su metadata
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.aperturas_avisadas import (  # noqa: PLC0415, F401
+        round_opening_notices_table,
+    )
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.invitaciones_caducadas import (  # noqa: PLC0415, F401
+        invitation_expiry_notices_table,
+    )

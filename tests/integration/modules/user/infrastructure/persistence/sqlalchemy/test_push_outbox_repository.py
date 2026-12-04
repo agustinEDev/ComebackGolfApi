@@ -836,3 +836,30 @@ async def test_q30_pending_alerts_follow_their_republished_event(db_session):
         ("PENDING", "22222222-2222-2222-2222-222222222222"),
         ("SENT", "11111111-1111-1111-1111-111111111111"),
     ]
+
+
+async def test_q31_withdrawals_are_noted_for_the_badge_and_then_cleared(db_session):
+    """
+    Q31. Given un aviso de Ana publicado desde una competición
+    When: Se retira por competición (sin usuario)
+    Then: El repositorio lo apunta como retirado (de Ana, su tipo) una vez
+    """
+    ana = await _cuenta(db_session, "q31@example.com")
+    repo = SQLAlchemyActivityEventRepository(db_session)
+    await repo.add_many(
+        [
+            ActivityEvent.create(
+                user_id=ana.id,
+                type=ActivityEventType.ENROLLMENT_CONFIRMED,
+                occurred_at=AHORA,
+                source_match_id="c-1",
+                payload=TORNEO,
+            )
+        ]
+    )
+
+    await repo.delete_for_competition("c-1", [ActivityEventType.ENROLLMENT_CONFIRMED])
+
+    (retirado,) = repo.pop_withdrawn()
+    assert (retirado.user_id, retirado.type) == (ana.id, ActivityEventType.ENROLLMENT_CONFIRMED)
+    assert repo.pop_withdrawn() == []
