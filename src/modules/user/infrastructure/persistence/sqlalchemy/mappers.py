@@ -21,7 +21,7 @@ from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.value_objects.avatar_source import AvatarSource
 from src.modules.user.domain.value_objects.email import Email
 from src.modules.user.domain.value_objects.handicap import Handicap
-from src.modules.user.domain.value_objects.language import Language
+from src.modules.user.domain.value_objects.language import LONGITUD_DEL_IDIOMA, Language
 from src.modules.user.domain.value_objects.password import Password
 from src.modules.user.domain.value_objects.terms_of_service import TERMS_VERSION_MAX_LENGTH
 from src.modules.user.domain.value_objects.time_zone import (
@@ -121,7 +121,7 @@ class HandicapDecorator(TypeDecorator):
 class LanguageDecorator(TypeDecorator):
     """El idioma como VARCHAR(2), y NULL como None (cuentas de antes)."""
 
-    impl = String(2)
+    impl = String(LONGITUD_DEL_IDIOMA)
     cache_ok = True
 
     def process_bind_param(self, value: Language | None, dialect) -> str | None:

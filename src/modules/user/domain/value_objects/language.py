@@ -8,6 +8,9 @@ sacan del país, como siempre.
 
 from enum import StrEnum
 
+# Lo que ocupa un código de idioma guardado («es», «en»)
+LONGITUD_DEL_IDIOMA = 2
+
 
 class InvalidLanguageError(ValueError):
     """El idioma no es uno de los de la aplicación. El mensaje nunca repite lo recibido."""
