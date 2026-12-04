@@ -4,13 +4,19 @@ La cola de avisos al móvil (ADR-063, parte 2): la tabla `push_outbox`. Cada fil
 la transacción de lo que la causa (una alerta con su motivo y sus datos, o solo el número
 del icono) y la vacía la tarea de envío, que la reclama con un plazo (`lease_id`,
 `leased_until`), la reintenta (`attempts`, `due_at`) y la cierra (`status`,
-`finished_at`). Cuelga de `users` con borrado en cascada. Índices parciales para lo que
-se reclama, el último enviado de un grupo y la purga de los terminados.
+`finished_at`); `quiet_held` dice si la aplazaron las horas de silencio (esas no caducan
+a las 12 h). Cuelga de `users` con borrado en cascada (con su índice por usuario, que
+sirve también para buscar el número que ya espera). Índices parciales para lo que se
+reclama, el último enviado de un grupo y la purga de los terminados.
+
+Y en `push_tokens`, `last_badge`: el último número del icono que llegó a ese dispositivo,
+para no repetirlo en silencio. NULL en uno nuevo o con token nuevo: recibe el número.
 
 Compatibilidad: aditiva. La release anterior no conoce la tabla, y sus borrados de
 cuentas la vacían en cascada sin saberlo.
 
-Downgrade: borra la tabla con los avisos por enviar (se pierden; no se reenvían).
+Downgrade: borra la tabla con los avisos por enviar (se pierden; no se reenvían) y la
+columna de los tokens.
 
 Revision ID: e7b1c3d5f9a2
 Revises: d5a9b3e7f2c4
@@ -54,6 +60,7 @@ def upgrade() -> None:
         sa.Column("leased_until", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
+        sa.Column("quiet_held", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.CheckConstraint("kind IN ('ALERT', 'BADGE')", name="ck_push_outbox_kind"),
@@ -65,6 +72,7 @@ def upgrade() -> None:
             name="ck_push_outbox_reason",
         ),
     )
+    op.create_index("ix_push_outbox_user_id", "push_outbox", ["user_id"])
     op.create_index(
         "ix_push_outbox_pending_due",
         "push_outbox",
@@ -83,7 +91,9 @@ def upgrade() -> None:
         ["finished_at"],
         postgresql_where=sa.text("status <> 'PENDING'"),
     )
+    op.add_column("push_tokens", sa.Column("last_badge", sa.Integer(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("push_tokens", "last_badge")
     op.drop_table("push_outbox")

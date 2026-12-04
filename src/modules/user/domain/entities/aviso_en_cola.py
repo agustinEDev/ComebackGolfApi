@@ -11,6 +11,9 @@ Al acabar queda enviado, descartado o pendiente para más tarde:
   vez); al quinto se descarta: una alerta de hace media hora ya es ruido.
 - **Aplazado**: las horas de silencio o la agrupación lo dejan para luego. No es un
   fallo: no suma intento.
+- **Caducado**: una alerta de hace más de 12 h ya es ruido y no sale (decisión del dueño),
+  salvo la que aplazaron las horas de silencio, que sale a las 08:00. El número sale
+  siempre: se calcula al enviar.
 """
 
 from collections.abc import Mapping
@@ -31,6 +34,7 @@ ESPERAS_TRAS_UN_FALLO = (
     timedelta(minutes=10),
 )
 MAXIMO_DE_FALLOS = 5
+CADUCIDAD_DE_UNA_ALERTA = timedelta(hours=12)
 
 
 class OutboxStatus(StrEnum):
@@ -58,6 +62,8 @@ class AvisoEnCola:
     status: OutboxStatus = OutboxStatus.PENDING
     finished_at: datetime | None = None
     lease_id: UUID | None = field(default=None, repr=False)
+    # La aplazaron las horas de silencio: no caduca
+    quiet_held: bool = False
 
     @property
     def es_alerta(self) -> bool:
@@ -82,5 +88,18 @@ class AvisoEnCola:
         self.due_at = ahora + ESPERAS_TRAS_UN_FALLO[self.attempts - 1]
 
     def aplazado(self, hasta: datetime) -> None:
-        """Para más tarde (silencio, agrupación), sin contar como fallo."""
+        """Para más tarde (agrupación), sin contar como fallo."""
         self.due_at = hasta
+
+    def aplazado_por_silencio(self, hasta: datetime) -> None:
+        """Para las 08:00: sin contar como fallo y sin caducar por el camino."""
+        self.due_at = hasta
+        self.quiet_held = True
+
+    def caducado(self, ahora: datetime) -> bool:
+        """Una alerta de hace más de 12 h que no aplazó el silencio: ya no sale."""
+        return (
+            self.es_alerta
+            and not self.quiet_held
+            and self.created_at < ahora - CADUCIDAD_DE_UNA_ALERTA
+        )

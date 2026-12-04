@@ -8,6 +8,7 @@ hay entidad mapeada: el repositorio lee y escribe la tabla y devuelve `AvisoEnCo
 
 from sqlalchemy import (
     UUID,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Integer,
     String,
     Table,
+    false,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -52,6 +54,8 @@ push_outbox_table = Table(
     Column("leased_until", DateTime, nullable=True),
     Column("created_at", DateTime, nullable=False),
     Column("finished_at", DateTime, nullable=True),
+    # Aplazada por las horas de silencio: sale a las 08:00 aunque tenga más de 12 h
+    Column("quiet_held", Boolean, nullable=False, server_default=false()),
     # Las de la migración e7b1c3d5f9a2, también aquí: los tests ven lo mismo que producción
     CheckConstraint("kind IN ('ALERT', 'BADGE')", name="ck_push_outbox_kind"),
     CheckConstraint("status IN ('PENDING', 'SENT', 'DROPPED')", name="ck_push_outbox_status"),
@@ -59,6 +63,8 @@ push_outbox_table = Table(
         "(kind = 'ALERT' AND reason IS NOT NULL) OR (kind = 'BADGE' AND reason IS NULL)",
         name="ck_push_outbox_reason",
     ),
+    # La cascada desde la cuenta y el número que ya espera de un usuario
+    Index("ix_push_outbox_user_id", "user_id"),
     # Lo que la vuelta reclama: los pendientes por su hora
     Index(
         "ix_push_outbox_pending_due",

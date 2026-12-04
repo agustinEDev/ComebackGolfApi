@@ -24,6 +24,7 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
         self._devices = devices
         self._tokens: dict[UserDeviceId, PushToken] = {}
         self.updated_at: dict[UserDeviceId, datetime] = {}
+        self.numeros: dict[str, int] = {}
 
     async def save_for_device(
         self, device_id: UserDeviceId, token: PushToken, now: datetime
@@ -35,6 +36,8 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
                 de_quien.append(device.user_id)
         self._tokens[device_id] = token
         self.updated_at[device_id] = now
+        # Un token guardado (nuevo o el mismo otra vez) recibe el número
+        self.numeros.pop(token.value, None)
         return de_quien
 
     async def find_by_device(self, device_id: UserDeviceId) -> PushToken | None:
@@ -49,6 +52,17 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
             if device is not None and device.user_id == user_id:
                 suyos.append(token)
         return suyos
+
+    async def last_badges(self, user_id: UserId) -> dict[str, int]:
+        return {
+            t.value: self.numeros[t.value]
+            for t in await self.find_for_user(user_id)
+            if t.value in self.numeros
+        }
+
+    async def set_last_badge(self, value: str, badge: int) -> None:
+        if any(t.value == value for t in self._tokens.values()):
+            self.numeros[value] = badge
 
     async def delete_by_value(self, value: str) -> int:
         quitar = [d for d, t in self._tokens.items() if t.value == value]

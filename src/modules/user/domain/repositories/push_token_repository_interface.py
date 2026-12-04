@@ -40,6 +40,17 @@ class PushTokenRepositoryInterface(ABC):
         """Los tokens de todos los dispositivos de la cuenta (el envío los usa todos)."""
 
     @abstractmethod
+    async def last_badges(self, user_id: UserId) -> dict[str, int]:
+        """
+        El último número del icono que llegó a cada dispositivo de la cuenta, por su
+        token; uno nuevo, o con token nuevo, no está (lo recibe).
+        """
+
+    @abstractmethod
+    async def set_last_badge(self, value: str, badge: int) -> None:
+        """Apunta que ese número llegó al dispositivo de ese token."""
+
+    @abstractmethod
     async def delete_by_value(self, value: str) -> int:
         """
         Quita ese token, esté en el dispositivo que esté: el proveedor dijo que ya no

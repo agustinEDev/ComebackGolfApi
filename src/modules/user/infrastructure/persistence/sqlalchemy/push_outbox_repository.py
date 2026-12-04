@@ -187,6 +187,7 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
                     attempts=aviso.attempts,
                     due_at=aviso.due_at,
                     finished_at=aviso.finished_at,
+                    quiet_held=aviso.quiet_held,
                     lease_id=None,
                     leased_until=None,
                 )
@@ -220,4 +221,5 @@ def _aviso_de_la_fila(fila) -> AvisoEnCola:
         status=OutboxStatus(fila.status),
         finished_at=fila.finished_at,
         lease_id=fila.lease_id,
+        quiet_held=fila.quiet_held,
     )

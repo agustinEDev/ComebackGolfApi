@@ -77,6 +77,21 @@ class ResumenDelEnvio:
     soltados: int = 0
     # Usuarios cuya parte de la vuelta falló (leer, contar, guardar): sus avisos, un fallo
     usuarios_fallidos: int = 0
+    # Alertas de hace más de 12 h, que ya no salen
+    caducados: int = 0
+    # Dispositivos que ya tenían ese número: el silencioso no se repite
+    numeros_sin_cambio: int = 0
+
+
+@dataclass
+class _Lectura:
+    """Lo que hace falta leer de un usuario antes de mandarle nada."""
+
+    user: User | None
+    tokens: list[PushToken]
+    nombres: dict[UserId, str]
+    ultimos_de_grupo: dict[tuple[UserId, str], datetime]
+    numeros_enviados: dict[str, int]
 
 
 @dataclass
@@ -183,8 +198,9 @@ class EnviaLosAvisos:
     ) -> None:
         ahora = self._reloj()
         originales = [replace(a) for a in suyos]
-        user, tokens, nombres, ultimos = await self._lee(user_id, suyos, ahora)
-        tokens = [t for t in tokens if self._sender.acepta(t.platform)]
+        lectura = await self._lee(user_id, suyos, ahora)
+        user = lectura.user
+        tokens = [t for t in lectura.tokens if self._sender.acepta(t.platform)]
         if user is None or not tokens:
             # Sin dispositivo al que mandarlo: no hay nada que reintentar
             for aviso in suyos:
@@ -193,9 +209,17 @@ class EnviaLosAvisos:
             await self._guarda(suyos, lease_id, [])
             return
 
-        plan = await self._planea(user, suyos, nombres, ultimos, ahora)
+        # Una alerta de hace más de 12 h ya es ruido (salvo la que aplazó el silencio)
+        caducados = [a for a in suyos if a.caducado(ahora)]
+        for aviso in caducados:
+            aviso.descartado(ahora)
+        resumen_.caducados += len(caducados)
+        vivos = [a for a in suyos if a not in caducados]
+
+        plan = await self._planea(user, vivos, lectura.nombres, lectura.ultimos_de_grupo, ahora)
         resumen_.aplazados += len(plan.aplazados)
         invalidos: list[str] = []
+        llegaron: dict[str, int] = {}
         if plan.mensaje is not None:
             resultados: list[ResultadoDelEnvio] = []
             for token in tokens:
@@ -203,7 +227,18 @@ class EnviaLosAvisos:
                 # mandarlos otra vez
                 if self._reloj() >= limite:
                     break
-                resultados.append(await self._envia(token, plan.mensaje))
+                if (
+                    not plan.mensaje.es_alerta
+                    and lectura.numeros_enviados.get(token.value) == plan.mensaje.numero
+                ):
+                    # Ese dispositivo ya tiene ese número: el silencioso no se repite
+                    resumen_.numeros_sin_cambio += 1
+                    resultados.append(ResultadoDelEnvio.SENT)
+                    continue
+                resultado = await self._envia(token, plan.mensaje)
+                if resultado is ResultadoDelEnvio.SENT:
+                    llegaron[token.value] = plan.mensaje.numero
+                resultados.append(resultado)
             if len(resultados) < len(tokens) and ResultadoDelEnvio.SENT not in resultados:
                 # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban
                 resumen_.soltados += len(suyos)
@@ -217,20 +252,25 @@ class EnviaLosAvisos:
             ]
             resumen_.dispositivos_quitados += len(invalidos)
             self._apunta(plan, resultados, ahora, resumen_)
-        await self._guarda(suyos, lease_id, invalidos)
+        await self._guarda(suyos, lease_id, invalidos, llegaron)
 
-    async def _lee(
-        self, user_id: UserId, suyos: list[AvisoEnCola], ahora: datetime
-    ) -> tuple[User | None, list[PushToken], dict[UserId, str], dict[tuple[UserId, str], datetime]]:
-        """La cuenta, sus tokens, los nombres de quien causó sus alertas y sus grupos."""
+    async def _lee(self, user_id: UserId, suyos: list[AvisoEnCola], ahora: datetime) -> _Lectura:
+        """
+        La cuenta, sus tokens con el último número de cada uno, los nombres de quien causó
+        sus alertas y sus grupos.
+        """
         actores = list({a.actor_id for a in suyos if a.es_alerta and a.actor_id})
         grupos = {(user_id, a.group_key) for a in suyos if a.group_key}
         async with self._uow:
-            user = await self._uow.users.find_by_id(user_id)
-            tokens = await self._uow.push_tokens.find_for_user(user_id)
-            nombres = {u.id: u.display_name for u in await self._uow.users.find_by_ids(actores)}
-            ultimos = await self._uow.push_outbox.enviados_desde(grupos, ahora - VENTANA_DEL_GRUPO)
-        return user, tokens, nombres, ultimos
+            return _Lectura(
+                user=await self._uow.users.find_by_id(user_id),
+                tokens=await self._uow.push_tokens.find_for_user(user_id),
+                nombres={u.id: u.display_name for u in await self._uow.users.find_by_ids(actores)},
+                ultimos_de_grupo=await self._uow.push_outbox.enviados_desde(
+                    grupos, ahora - VENTANA_DEL_GRUPO
+                ),
+                numeros_enviados=await self._uow.push_tokens.last_badges(user_id),
+            )
 
     async def _planea(
         self,
@@ -250,7 +290,7 @@ class EnviaLosAvisos:
                 aviso.aplazado(ultimo + VENTANA_DEL_GRUPO)
                 aplazados.append(aviso)
             elif en_silencio(ahora, self._zona):
-                aviso.aplazado(fin_del_silencio(ahora, self._zona))
+                aviso.aplazado_por_silencio(fin_del_silencio(ahora, self._zona))
                 aplazados.append(aviso)
             else:
                 alertas.append(aviso)
@@ -322,9 +362,20 @@ class EnviaLosAvisos:
             aviso.descartado(ahora)
         resumen_.descartados += len(plan.salen)
 
-    async def _guarda(self, suyos: list[AvisoEnCola], lease_id: UUID, invalidos: list[str]) -> None:
-        """En una transacción corta: los tokens que ya no valen y cómo quedó cada aviso."""
+    async def _guarda(
+        self,
+        suyos: list[AvisoEnCola],
+        lease_id: UUID,
+        invalidos: list[str],
+        llegaron: dict[str, int] | None = None,
+    ) -> None:
+        """
+        En una transacción corta: los tokens que ya no valen, el número que llegó a cada
+        dispositivo y cómo quedó cada aviso.
+        """
         async with self._uow:
             for valor in invalidos:
                 await self._uow.push_tokens.delete_by_value(valor)
+            for valor, numero in (llegaron or {}).items():
+                await self._uow.push_tokens.set_last_badge(valor, numero)
             await self._uow.push_outbox.devuelve(suyos, lease_id)

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +78,8 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
                     "token": alta.excluded.token,
                     "apns_environment": alta.excluded.apns_environment,
                     "updated_at": alta.excluded.updated_at,
+                    # Un token guardado (nuevo o el mismo otra vez) recibe el número
+                    "last_badge": None,
                 },
             )
         )
@@ -110,6 +112,24 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
             )
         ).all()
         return [_token_de_la_fila(fila) for fila in filas]
+
+    async def last_badges(self, user_id: UserId) -> dict[str, int]:
+        tabla = push_tokens_table.c
+        dispositivos = user_devices_table.c
+        filas = await self._session.execute(
+            select(tabla.token, tabla.last_badge)
+            .join(user_devices_table, dispositivos.id == tabla.device_id)
+            .where(dispositivos.user_id == user_id, tabla.last_badge.is_not(None))
+        )
+        return {str(token): int(numero) for token, numero in filas.all()}
+
+    async def set_last_badge(self, value: str, badge: int) -> None:
+        await self._session.execute(
+            update(push_tokens_table)
+            .where(push_tokens_table.c.token == value)
+            .values(last_badge=badge)
+            .execution_options(synchronize_session=False)
+        )
 
     async def delete_by_value(self, value: str) -> int:
         resultado = await self._session.execute(

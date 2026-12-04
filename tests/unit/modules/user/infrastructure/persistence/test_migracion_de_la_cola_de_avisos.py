@@ -50,15 +50,19 @@ def test_migration_creates_only_the_new_table_and_drops_it_on_downgrade(monkeypa
     """
     Given: La migración
     When: Sube y baja
-    Then: Crea solo `push_outbox` y sus índices, con tope de bloqueo; al bajar la borra
+    Then: Crea solo `push_outbox` y sus índices y añade a `push_tokens` solo `last_badge`
+          (que admite NULL: aditiva), con tope de bloqueo; al bajar, quita las dos cosas
     """
     migracion, op = _sube(monkeypatch)
     migracion.downgrade()
 
     assert [c.args[0] for c in op.create_table.call_args_list] == ["push_outbox"]
-    assert not op.add_column.called and not op.alter_column.called
+    ((tabla, columna),) = [c.args for c in op.add_column.call_args_list]
+    assert (tabla, columna.name, columna.nullable) == ("push_tokens", "last_badge", True)
+    assert not op.alter_column.called
     assert "lock_timeout" in op.execute.call_args.args[0]
     assert [c.args[0] for c in op.drop_table.call_args_list] == ["push_outbox"]
+    assert [c.args for c in op.drop_column.call_args_list] == [("push_tokens", "last_badge")]
 
 
 def test_migration_and_mapper_share_constraints_and_indexes(monkeypatch):
@@ -81,7 +85,7 @@ def test_migration_and_mapper_share_constraints_and_indexes(monkeypatch):
     }
     assert de_la_migracion == del_mapper
     indices_migracion = {
-        c.args[0]: (c.args[2], str(c.kwargs["postgresql_where"]))
+        c.args[0]: (c.args[2], str(c.kwargs.get("postgresql_where")))
         for c in op.create_index.call_args_list
     }
     indices_mapper = {

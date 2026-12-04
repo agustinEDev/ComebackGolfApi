@@ -278,8 +278,8 @@ class TestEnviaLosAvisos:
         Given: Un «se ha apuntado» enviado y, dos minutos después, otros dos de la misma
                competición (E7)
         When: Pasan las vueltas a los 2 y a los 10 minutos
-        Then: A los 2 esperan (sale solo el número); a los 10, uno: «2 jugadores se han
-              apuntado a Torneo de Navidad»
+        Then: A los 2 esperan (y el número, igual que el que ya llevó la alerta, no se
+              repite); a los 10, uno: «2 jugadores se han apuntado a Torneo de Navidad»
         """
         uow, ana = await _escena()
         sender = SenderFalso()
@@ -293,7 +293,7 @@ class TestEnviaLosAvisos:
         reloj.ahora = MEDIODIA + timedelta(minutes=2)
         await uow.push_outbox.encola([joined, joined], reloj.ahora)
         await _vuelta(envio)
-        assert sender.enviados[-1][1] == MensajePush(4)
+        assert len(sender.enviados) == 1
 
         reloj.ahora = MEDIODIA + timedelta(minutes=10)
         await _vuelta(envio)
@@ -593,3 +593,102 @@ class TestRevisionDelEnvio:
         await _vuelta(envio)
         assert pendiente.id in uow.push_outbox.filas
         assert uow.push_outbox.filas[pendiente.id].due_at == datetime(2026, 12, 5, 7, 0)
+
+
+class TestCaducidadYNumeroSinCambio:
+    async def test_procesa_alert_older_than_twelve_hours_is_dropped(self):
+        """
+        Given: Una alerta encolada hace 13 h (reintentos, una caída)
+        When: Pasa la vuelta
+        Then: Se descarta sin sonar; el número sí sale
+        """
+        uow, ana = await _escena()
+        await uow.push_outbox.encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)],
+            MEDIODIA - timedelta(hours=13),
+        )
+        sender = SenderFalso()
+
+        resumen = await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        assert _estados(uow) == [OutboxStatus.DROPPED]
+        assert [m for _, m in sender.enviados] == [MensajePush(4)]
+        assert resumen.caducados == 1
+
+    async def test_procesa_night_held_alert_older_than_twelve_hours_still_goes(self):
+        """
+        Given: Una alerta de las 19:30 que no salió hasta la noche y esperó a las 08:00
+        When: Pasan la vuelta de las 23:30 y la de las 08:00 (12 h 30 después)
+        Then: A las 08:00 sale: la aplazó el silencio, no caduca
+        """
+        a_las_1930 = datetime(2026, 12, 4, 18, 30)
+        uow, ana = await _escena()
+        await uow.push_outbox.encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], a_las_1930
+        )
+        sender = SenderFalso()
+        reloj = Reloj(datetime(2026, 12, 4, 22, 30))
+        envio = _envio(uow, sender, reloj)
+        await _vuelta(envio)
+
+        reloj.ahora = datetime(2026, 12, 5, 7, 0)
+        await _vuelta(envio)
+
+        assert _estados(uow) == [OutboxStatus.SENT]
+        assert sender.enviados[-1][1].cuerpo == "Tu inscripción en Torneo de Navidad está aprobada"
+
+    async def test_procesa_unchanged_badge_is_not_sent_again_but_a_new_number_is(self):
+        """
+        Given: Un número 4 ya enviado al dispositivo
+        When: Llega otro BADGE con el número aún en 4, y luego otro con el número en 5
+        Then: El segundo no sale (enviado sin ruido); el tercero sí
+        """
+        uow, ana = await _escena()
+        sender = SenderFalso()
+        numero = NumeroFalso(4)
+        envio = EnviaLosAvisos(uow, sender, numero, reloj=Reloj(MEDIODIA))
+        for valor in (4, 4, 5):
+            numero.numero = valor
+            await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+            await _vuelta(envio)
+
+        assert [m.numero for _, m in sender.enviados] == [4, 5]
+        assert set(_estados(uow)) == {OutboxStatus.SENT}
+
+    async def test_procesa_new_device_gets_the_number_even_if_unchanged(self):
+        """
+        Given: El número 4 ya en el iPhone de Ana, y Ana estrena un Android
+        When: Llega un BADGE con el número en 4
+        Then: Sale solo al Android (el iPhone ya lo tiene)
+        """
+        uow, ana = await _escena("ios-viejo")
+        sender = SenderFalso()
+        envio = _envio(uow, sender, Reloj(MEDIODIA))
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await _vuelta(envio)
+        await _con_dispositivo(uow, ana, "android-nuevo", "ANDROID")
+
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await _vuelta(envio)
+
+        assert [t for t, _ in sender.enviados] == ["ios-viejo", "android-nuevo"]
+
+    async def test_procesa_alert_always_carries_the_number_even_if_unchanged(self):
+        """
+        Given: El número 4 ya en el dispositivo
+        When: Llega una alerta con el número aún en 4
+        Then: Sale, con su número
+        """
+        uow, ana = await _escena()
+        sender = SenderFalso()
+        envio = _envio(uow, sender, Reloj(MEDIODIA))
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await _vuelta(envio)
+
+        await uow.push_outbox.encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED, TORNEO)], MEDIODIA
+        )
+        await _vuelta(envio)
+
+        assert len(sender.enviados) == 2
+        assert sender.enviados[-1][1].es_alerta and sender.enviados[-1][1].numero == 4

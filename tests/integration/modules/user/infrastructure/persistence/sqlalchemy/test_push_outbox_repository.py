@@ -341,3 +341,122 @@ async def test_q12_real_pass_sends_and_removes_the_gone_device(db_session):
     assert await _filas(db_session, "status = 'SENT'") == 1
     tokens = await SQLAlchemyPushTokenRepository(db_session).find_for_user(ana.id)
     assert [t.value for t in tokens] == ["b1" * 32]
+
+
+async def test_q14_last_badge_per_device_and_reset_when_the_token_is_saved(db_session):
+    """
+    Q14. Given el número 4 apuntado en el dispositivo de Ana
+    When: Se lee, y luego la app vuelve a guardar el token
+    Then: Se lee 4; tras guardar, ya no (el dispositivo vuelve a recibirlo)
+    """
+    ana = await _cuenta(db_session, "q14@example.com", "c1" * 32)
+    tokens = SQLAlchemyPushTokenRepository(db_session)
+    await tokens.set_last_badge("c1" * 32, 4)
+    assert await tokens.last_badges(ana.id) == {"c1" * 32: 4}
+
+    (dispositivo,) = (await db_session.execute(text("select device_id from push_tokens"))).all()
+    from src.modules.user.domain.value_objects.user_device_id import UserDeviceId
+
+    await tokens.save_for_device(
+        UserDeviceId(dispositivo[0]), PushToken.crear("IOS", "c1" * 32, None), AHORA
+    )
+
+    assert await tokens.last_badges(ana.id) == {}
+
+
+async def test_q15_quiet_hold_survives_giving_back_and_claiming(db_session):
+    """Q15. Given un aviso aplazado por el silencio / When se devuelve y se reclama / Then lo recuerda."""
+    ana = await _cuenta(db_session, "q15@example.com", "c2" * 32)
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    await repo.encola([AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], AHORA)
+    lease, (aviso,) = await repo.reclama(AHORA, AHORA + timedelta(minutes=2), 10)
+    aviso.aplazado_por_silencio(AHORA + timedelta(hours=1))
+    await repo.devuelve([aviso], lease)
+
+    _, (otra_vez,) = await repo.reclama(AHORA + timedelta(hours=1), AHORA + timedelta(hours=2), 10)
+
+    assert otra_vez.quiet_held is True
+
+
+async def test_q16_a_pass_whose_lease_was_taken_over_saves_nothing(db_session):
+    """
+    Q16. Given una vuelta que reclamó un aviso, se retrasó más que su plazo y otra vuelta
+         lo reclamó después
+    When: La primera termina
+    Then: No guarda nada: el aviso sigue siendo de la segunda, pendiente
+    """
+    ana = await _cuenta(db_session, "q16@example.com", "c3" * 32)
+    await SQLAlchemyPushOutboxRepository(db_session).encola([AvisoPush.numero(ana.id)], AHORA)
+    await db_session.commit()
+
+    class Sender:
+        def acepta(self, plataforma):
+            return True
+
+        async def envia(self, token, mensaje):
+            return ResultadoDelEnvio.SENT
+
+    class Numero:
+        async def de(self, user_id):
+            return 1
+
+    def envio(sesion, cuando):
+        return EnviaLosAvisos(
+            SQLAlchemyUnitOfWork(sesion), Sender(), Numero(), reloj=lambda: cuando
+        )
+
+    async with AsyncSession(db_session.bind) as una, AsyncSession(db_session.bind) as otra:
+        primera = envio(una, AHORA)
+        lease, avisos = await primera.reclama()
+        despues = AHORA + timedelta(minutes=3)
+        segunda_lease, _ = await envio(otra, despues).reclama()
+        await primera.procesa(lease, avisos)
+
+    fila = (await db_session.execute(text("select status, lease_id from push_outbox"))).one()
+    assert (fila.status, fila.lease_id) == ("PENDING", segunda_lease)
+
+
+async def test_q17_a_failing_purge_does_not_break_the_claim(db_session, monkeypatch):
+    """
+    Q17. Given una purga que revienta en la base de datos
+    When: Pasa la vuelta de la tarea (purga y reclama en la misma sesión)
+    Then: Reclama igual: la purga fallida no deja la sesión inservible
+    """
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from src.config import envio_de_avisos as tarea
+    from src.config.envio_de_avisos import EnvioDeAvisos
+
+    ana = await _cuenta(db_session, "q17@example.com", "c4" * 32)
+    await SQLAlchemyPushOutboxRepository(db_session).encola([AvisoPush.numero(ana.id)], AHORA)
+    await db_session.commit()
+
+    async def purga_rota(self, antes):
+        await self._session.execute(text("select * from tabla_que_no_existe"))
+
+    monkeypatch.setattr(SQLAlchemyPushOutboxRepository, "purga", purga_rota)
+
+    class Sender:
+        def acepta(self, plataforma):
+            return True
+
+        async def envia(self, token, mensaje):
+            return ResultadoDelEnvio.SENT
+
+        async def cierra(self):
+            return None
+
+    class Numero:
+        async def de(self, user_id):
+            return 1
+
+    fabrica = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    envio = EnvioDeAvisos(fabrica, Sender(), reloj=lambda: AHORA)
+    envio._numero = Numero()
+    monkeypatch.setattr(tarea, "con_candado", lambda motor, clave, trabajo: trabajo())
+
+    resumen = await envio.vuelta()
+
+    assert resumen.numeros == 1
+    estado = (await db_session.execute(text("select status from push_outbox"))).scalar_one()
+    assert estado == "SENT"
