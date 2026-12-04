@@ -22,7 +22,9 @@ from ..value_objects import terms_of_service
 from ..value_objects.avatar_source import AvatarSource
 from ..value_objects.email import Email, InvalidEmailError
 from ..value_objects.handicap import Handicap
+from ..value_objects.language import Language
 from ..value_objects.password import Password
+from ..value_objects.time_zone import TimeZone
 from ..value_objects.token_hash import hash_del_enlace
 from ..value_objects.user_avatar_upload_id import UserAvatarUploadId
 from ..value_objects.user_id import UserId
@@ -247,6 +249,8 @@ class User:
         reauth_code_expires_at: datetime | None = None,
         reauth_code_attempts: int = 0,
         apple_deletion_requested_at: datetime | None = None,
+        language: Language | None = None,
+        time_zone: TimeZone | None = None,
     ):
         # Asignación de atributos privados (encapsulación)
         """La cuenta, con todos sus campos (también el correo pendiente, #749)."""
@@ -301,6 +305,10 @@ class User:
         self._reauth_code_attempts = reauth_code_attempts
         # Apple pidió borrarla (account-delete) y algo en juego la retiene (ADR-062)
         self._apple_deletion_requested_at = apple_deletion_requested_at
+        # Sus preferencias (ADR-064): el idioma y la zona de los avisos al móvil. None en
+        # las cuentas de antes: el idioma sale del país y la zona es la de Madrid
+        self._language = language
+        self._time_zone = time_zone
 
     # ===========================================
     # PROPERTIES (Encapsulación — solo lectura)
@@ -683,6 +691,7 @@ class User:
         country_code_str: str | None = None,
         is_admin: bool = False,
         gender: Gender | None = None,
+        language: Language | None = None,
     ) -> "User":
         """
         Factory method para crear usuario con Value Objects.
@@ -695,6 +704,7 @@ class User:
             country_code_str: Código ISO del país (opcional, ej: "ES", "FR")
             is_admin: Si el usuario tiene privilegios de administrador (default: False)
             gender: Género del usuario (opcional, MALE/FEMALE)
+            language: El idioma de la web al darse de alta (opcional, ADR-064)
 
         Returns:
             User: Nueva instancia con ID generado y Value Objects
@@ -719,6 +729,7 @@ class User:
             country_code=country_code,
             is_admin=is_admin,
             gender=gender,
+            language=language,
         )
 
         return user
@@ -732,6 +743,7 @@ class User:
         email_verified: bool = True,
         country_code_str: str | None = None,
         gender: Gender | None = None,
+        language: Language | None = None,
     ) -> "User":
         """
         Factory method para crear usuario desde OAuth (sin password).
@@ -746,6 +758,7 @@ class User:
             email_verified: Si Google verificó el email (default True)
             country_code_str: Código ISO del país (opcional)
             gender: Género del usuario (opcional)
+            language: El idioma de la web al darse de alta (opcional, ADR-064)
 
         Returns:
             User: Nueva instancia sin password
@@ -767,6 +780,7 @@ class User:
             email_verified=email_verified,
             country_code=country_code,
             gender=gender,
+            language=language,
         )
 
         return user
@@ -1532,6 +1546,38 @@ class User:
         self._is_active = True
         self._updated_at = now
 
+    # === Preferencias: idioma y zona horaria (ADR-064) ===
+
+    @property
+    def language(self) -> Language | None:
+        """El idioma de la cuenta, o None si no lo ha guardado (cuentas de antes)."""
+        return self._language
+
+    @property
+    def time_zone(self) -> TimeZone | None:
+        """Su zona horaria, o None si no la ha guardado (cuentas de antes)."""
+        return self._time_zone
+
+    def update_preferences(
+        self, language: Language | None = None, time_zone: TimeZone | None = None
+    ) -> None:
+        """
+        Cambia las preferencias que lleguen; None deja la que tenía (no la borra).
+
+        Raises:
+            ValueError: Si no llega ninguna
+            AccountAnonymizedError: Si la cuenta está borrada
+        """
+        if language is None and time_zone is None:
+            raise ValueError("At least one preference (language or time_zone) is required")
+        if self.is_anonymized:
+            raise AccountAnonymizedError("The account is anonymized")
+        if language is not None:
+            self._language = language
+        if time_zone is not None:
+            self._time_zone = time_zone
+        self._updated_at = ahora_utc_sin_zona()
+
     # === Anonimizar al borrar (2 dic 2026, ADR-059) ===
 
     @property
@@ -1597,6 +1643,9 @@ class User:
         self._reauth_code_expires_at = None
         self._reauth_code_attempts = 0
         self._apple_deletion_requested_at = None
+        # Sus preferencias también: nada que diga dónde vive ni qué habla (ADR-064)
+        self._language = None
+        self._time_zone = None
         self._is_admin = False
         self._is_active = False
         self._anonymized_at = ahora

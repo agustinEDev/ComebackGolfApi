@@ -21,8 +21,14 @@ from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.value_objects.avatar_source import AvatarSource
 from src.modules.user.domain.value_objects.email import Email
 from src.modules.user.domain.value_objects.handicap import Handicap
+from src.modules.user.domain.value_objects.language import Language
 from src.modules.user.domain.value_objects.password import Password
 from src.modules.user.domain.value_objects.terms_of_service import TERMS_VERSION_MAX_LENGTH
+from src.modules.user.domain.value_objects.time_zone import (
+    MAX_LONGITUD_DE_LA_ZONA,
+    InvalidTimeZoneError,
+    TimeZone,
+)
 from src.modules.user.domain.value_objects.user_avatar_upload_id import UserAvatarUploadId
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.gender import Gender
@@ -109,6 +115,51 @@ class HandicapDecorator(TypeDecorator):
         if value is None:
             return None
         return Handicap(value)
+
+
+# --- TypeDecorators de las preferencias (ADR-064): opcionales, una columna cada una ---
+class LanguageDecorator(TypeDecorator):
+    """El idioma como VARCHAR(2), y NULL como None (cuentas de antes)."""
+
+    impl = String(2)
+    cache_ok = True
+
+    def process_bind_param(self, value: Language | None, dialect) -> str | None:
+        """Del valor del dominio a la columna."""
+        return value.value if value is not None else None
+
+    def process_result_value(self, value: str | None, dialect) -> Language | None:
+        """De la columna al valor del dominio; uno desconocido, None (no tumba la lectura)."""
+        if value is None:
+            return None
+        try:
+            return Language(value)
+        except ValueError:
+            return None
+
+
+class TimeZoneDecorator(TypeDecorator):
+    """La zona horaria IANA como VARCHAR(64), y NULL como None (cuentas de antes)."""
+
+    impl = String(MAX_LONGITUD_DE_LA_ZONA)
+    cache_ok = True
+
+    def process_bind_param(self, value: TimeZone | None, dialect) -> str | None:
+        """Del valor del dominio a la columna."""
+        return value.value if value is not None else None
+
+    def process_result_value(self, value: str | None, dialect) -> TimeZone | None:
+        """
+        De la columna al valor del dominio. Una que `zoneinfo` ya no conociera (una
+        versión de tzdata que la quitara) se lee como None, la de Madrid: leer la cuenta
+        no puede fallar por eso (entrar, la sesión, todo la lee).
+        """
+        if value is None:
+            return None
+        try:
+            return TimeZone(value)
+        except InvalidTimeZoneError:
+            return None
 
 
 # --- Registro y Metadatos ---
@@ -234,6 +285,10 @@ users_table = Table(
     # Apple avisó de que borró su Apple ID y algo en juego la retiene: se borra sola cuando
     # nada la retenga (ADR-062). NULL en las demás
     Column("apple_deletion_requested_at", DateTime, nullable=True),
+    # Sus preferencias (ADR-064): el idioma («es», «en») y la zona IANA de los avisos al
+    # móvil. NULL en las cuentas de antes (migración a9c3e5f7b2d4)
+    Column("language", LanguageDecorator(), nullable=True),
+    Column("time_zone", TimeZoneDecorator(), nullable=True),
 )
 
 
@@ -316,6 +371,8 @@ def start_mappers():
                 "_reauth_code_expires_at": users_table.c.reauth_code_expires_at,
                 "_reauth_code_attempts": users_table.c.reauth_code_attempts,
                 "_apple_deletion_requested_at": users_table.c.apple_deletion_requested_at,
+                "_language": users_table.c.language,
+                "_time_zone": users_table.c.time_zone,
                 # Value Objects de una columna (Email, Password) → mapeamos la columna
                 # cruda a un atributo "_value" y componemos el VO real sobre el
                 # atributo privado "_email"/"_password" que respalda la @property
