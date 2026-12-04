@@ -30,7 +30,9 @@ from src.config.rate_limit import (
 from src.config.settings import settings
 from src.modules.user.application.dto.apple_dto import (
     AppleLoginResponseDTO,
+    AppleNativeLoginRequestDTO,
     AppleNativeRequestDTO,
+    AppleTicketLoginRequestDTO,
     AppleTicketRequestDTO,
     LinkAppleAccountResponseDTO,
     UnlinkAppleAccountRequestDTO,
@@ -224,7 +226,7 @@ async def _entra(
 async def apple_login(
     request: Request,
     response: Response,
-    datos: AppleTicketRequestDTO,
+    datos: AppleTicketLoginRequestDTO,
     use_case: AppleLoginUseCase = Depends(get_apple_login_use_case),
 ):
     """Entrar con Apple desde la web, la PWA o la app de Android."""
@@ -247,7 +249,7 @@ async def apple_login(
 async def apple_native_login(
     request: Request,
     response: Response,
-    datos: AppleNativeRequestDTO,
+    datos: AppleNativeLoginRequestDTO,
     use_case: AppleLoginUseCase = Depends(get_apple_login_use_case),
 ):
     """Entrar con Apple desde la app de iOS."""

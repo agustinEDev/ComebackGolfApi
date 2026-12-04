@@ -9,7 +9,11 @@ El código llega en el ticket de la vuelta (web, PWA, Android) o desde la hoja n
 iOS. El nombre solo sirve para el alta; sin él, la respuesta lo dice (`name_missing`).
 """
 
-from src.modules.user.application.dto.apple_dto import AppleLoginResponseDTO
+from src.modules.user.application.dto.apple_dto import (
+    AppleLoginResponseDTO,
+    AppleNativeLoginRequestDTO,
+    AppleTicketLoginRequestDTO,
+)
 from src.modules.user.application.dto.preferences_dto import idioma_de
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
@@ -149,7 +153,10 @@ class AppleLoginUseCase:
                 identidad,
                 ip_address=request.ip_address or "unknown",
                 user_agent=request.user_agent or "unknown",
-                language=idioma_de(request.language),
+                # Solo los cuerpos de entrar lo traen (ADR-064)
+                language=idioma_de(request.language)
+                if isinstance(request, (AppleTicketLoginRequestDTO, AppleNativeLoginRequestDTO))
+                else None,
             )
         except CorreoExternoAusenteError as error:
             raise AppleEmailMissingError("Apple did not provide an email") from error

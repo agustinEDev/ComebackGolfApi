@@ -36,9 +36,6 @@ class _ContextoDeLaPeticion(BaseModel):
         pattern=PATRON_DEL_NONCE,
         description="El nonce en claro que se guardó al empezar; Apple firma su SHA-256 (hex)",
     )
-    # El idioma de la web, guardado solo si el acceso crea la cuenta (ADR-064); al
-    # vincular no se usa
-    language: IdiomaDelAlta
 
     ip_address: SkipJsonSchema[str | None] = Field(default=None, max_length=45)
     user_agent: SkipJsonSchema[str | None] = Field(default=None, max_length=500)
@@ -86,6 +83,21 @@ class AppleNativeRequestDTO(_ContextoDeLaPeticion):
         max_length=LONGITUD_MAXIMA_DEL_NOMBRE,
         description="Apellidos, solo la primera vez. Solo para el alta",
     )
+
+
+class ConIdiomaDelAlta(BaseModel):
+    """El idioma de la web, solo en los cuerpos de entrar (ADR-064): lo guarda la cuenta que
+    se crea en ese acceso. Vincular no lo lleva."""
+
+    language: IdiomaDelAlta
+
+
+class AppleTicketLoginRequestDTO(AppleTicketRequestDTO, ConIdiomaDelAlta):
+    """Entrar o darse de alta con el ticket, con el idioma de la web."""
+
+
+class AppleNativeLoginRequestDTO(AppleNativeRequestDTO, ConIdiomaDelAlta):
+    """Entrar o darse de alta desde la hoja nativa de iOS, con el idioma de la app."""
 
 
 class AppleLoginResponseDTO(GoogleLoginResponseDTO):

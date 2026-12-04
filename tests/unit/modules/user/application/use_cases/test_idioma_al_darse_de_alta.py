@@ -15,7 +15,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.modules.user.application.dto.apple_dto import AppleNativeRequestDTO
+from src.modules.user.application.dto.apple_dto import (
+    AppleNativeLoginRequestDTO,
+    AppleNativeRequestDTO,
+    AppleTicketLoginRequestDTO,
+    AppleTicketRequestDTO,
+)
 from src.modules.user.application.dto.device_dto import RegisterDeviceResponseDTO
 from src.modules.user.application.dto.oauth_dto import GoogleLoginRequestDTO
 from src.modules.user.application.dto.user_dto import RegisterUserRequestDTO
@@ -200,8 +205,8 @@ def _apple(uow: InMemoryUnitOfWork, apple: AppleFalso) -> AppleLoginUseCase:
     )
 
 
-def _con_apple(language: object) -> AppleNativeRequestDTO:
-    return AppleNativeRequestDTO(authorization_code="n-1", nonce=NONCE, language=language)
+def _con_apple(language: object) -> AppleNativeLoginRequestDTO:
+    return AppleNativeLoginRequestDTO(authorization_code="n-1", nonce=NONCE, language=language)
 
 
 async def test_apple_sign_up_stores_the_web_language():
@@ -240,3 +245,27 @@ async def test_apple_login_into_existing_account_keeps_its_language():
         cuentas = list(uow.users._users.values())
     assert [c.language for c in cuentas] == [Language.EN]
     assert UserId(str(respuesta.user.id)) == cuentas[0].id
+
+
+async def test_apple_login_with_a_link_body_creates_the_account_without_language():
+    """
+    Given: Un cuerpo sin idioma (el de vincular, que no lo lleva)
+    When: Llega al caso de uso de entrar y crea la cuenta
+    Then: Sin idioma, sin fallar
+    """
+    uow = InMemoryUnitOfWork()
+
+    respuesta = await _apple(uow, AppleFalso()).execute(
+        AppleNativeRequestDTO(authorization_code="n-1", nonce=NONCE)
+    )
+
+    assert respuesta.is_new_user
+    assert await _idioma(uow, "ana@example.com") is None
+
+
+async def test_apple_link_bodies_do_not_carry_language():
+    """Given los cuerpos de vincular / Then su esquema no tiene `language` (solo entrar)."""
+    for cuerpo in (AppleTicketRequestDTO, AppleNativeRequestDTO):
+        assert "language" not in cuerpo.model_json_schema()["properties"]
+    for cuerpo in (AppleTicketLoginRequestDTO, AppleNativeLoginRequestDTO):
+        assert "language" in cuerpo.model_json_schema()["properties"]
