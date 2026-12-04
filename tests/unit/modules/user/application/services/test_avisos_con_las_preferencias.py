@@ -12,6 +12,8 @@ Los avisos al móvil con las preferencias de la cuenta (ADR-064).
     S3  sin zona, 23:30 en Madrid                | espera a las 08:00 de Madrid (como antes)
     S4  Tokio: el silencio empieza al enviar     | espera a las 08:00 de Tokio
     S5  la hora de salida de un partido          | la del campo, tal cual (no cambia)
+    S6  aplazada en Tokio y luego cambia a Madrid | a las 08:00 de Tokio se mira en Madrid:
+                                                  |   es de noche, espera a sus 08:00
 """
 
 from datetime import datetime
@@ -195,3 +197,30 @@ class TestHorasDeSilencio:
         await _vuelta(_envio(uow, sender, Reloj(de_dia)))
 
         assert sender.enviados[0][1].cuerpo == "Tu salida en Torneo de Navidad: sábado 9:10"
+
+
+async def test_held_alert_keeps_its_eight_and_is_checked_again_in_the_new_zone():
+    """
+    Given: Una alerta aplazada por el silencio de Tokio (hasta sus 08:00, las 23:00 UTC), y
+           la cuenta cambia después a la zona de Madrid (S6)
+    When: Pasa la vuelta de las 23:00 UTC (medianoche en Madrid)
+    Then: No se recalculó al cambiar; ahora es de noche en Madrid: espera a sus 08:00
+          (07:00 UTC) sin sonar
+    """
+    uow, ana = await _con("JP", zona="Asia/Tokyo")
+    await _una_alerta(uow, ana, MEDIANOCHE_EN_TOKIO)
+    sender = SenderFalso()
+    reloj = Reloj(MEDIANOCHE_EN_TOKIO)
+    envio = _envio(uow, sender, reloj)
+    await _vuelta(envio)
+    (fila,) = uow.push_outbox.filas.values()
+    assert fila.due_at == datetime(2026, 12, 4, 23, 0)
+
+    ana.update_preferences(time_zone=TimeZone("Europe/Madrid"))
+    reloj.ahora = datetime(2026, 12, 4, 23, 0)
+    await _vuelta(envio)
+
+    (fila,) = uow.push_outbox.filas.values()
+    assert (fila.status, fila.due_at) == (OutboxStatus.PENDING, datetime(2026, 12, 5, 7, 0))
+    # Nada con sonido (el número, igual que el que ya tiene, no se repite)
+    assert not any(m.es_alerta for _, m in sender.enviados)

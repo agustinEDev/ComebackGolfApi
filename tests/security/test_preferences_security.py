@@ -2,6 +2,7 @@
 Seguridad de `PATCH /users/me/preferences` (ADR-064).
 
 - Sin token CSRF, la escritura se rechaza (403); con él, pasa.
+- Pasado su límite (20 por minuto por usuario), 429.
 - La zona horaria (dice dónde vive alguien) no se escribe en ningún log, ni al guardarla
   ni al rechazarla, ni vuelve en un 422.
 """
@@ -111,3 +112,22 @@ async def test_time_zone_is_never_logged_nor_echoed(client: AsyncClient, caplog,
     for zona in (ZONA, ZONA_QUE_NO_EXISTE):
         assert zona not in caplog.text
         assert zona not in auditoria
+
+
+async def test_patch_preferences_over_its_limit_is_429(client: AsyncClient):
+    """
+    Given: Una sesión con CSRF (el limitador, encendido y a cero como en cada test)
+    When: 21 PATCH seguidos en el mismo minuto
+    Then: Los 20 primeros, 200; el 21, 429
+    """
+    csrf = await _entra(client, "pref_limite@example.com")
+    client.cookies.set(CSRF_COOKIE_NAME, csrf)
+    cabeceras = {CSRF_HEADER_NAME: csrf}
+
+    estados = [
+        (await client.patch(RUTA, json={"language": "es"}, headers=cabeceras)).status_code
+        for _ in range(21)
+    ]
+
+    assert estados[:20] == [status.HTTP_200_OK] * 20
+    assert estados[20] == status.HTTP_429_TOO_MANY_REQUESTS
