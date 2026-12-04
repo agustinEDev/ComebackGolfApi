@@ -455,3 +455,141 @@ class TestEnviaLosAvisos:
 
         assert borrados == 1
         assert list(uow.push_outbox.filas.values()) == [nuevo]
+
+
+class NumeroQueFallaPara:
+    """El número de todos menos de uno, cuyo cálculo revienta."""
+
+    def __init__(self, quien):
+        self.quien = quien
+
+    async def de(self, user_id) -> int:
+        if user_id == self.quien:
+            raise RuntimeError("se cayó la consulta")
+        return 4
+
+
+class TestRevisionDelEnvio:
+    async def test_procesa_one_user_failing_does_not_stop_the_others(self):
+        """
+        Given: Dos usuarios en la cola; el número del primero revienta
+        When: Pasa la vuelta
+        Then: El segundo recibe lo suyo; los avisos del primero suman un fallo (vuelven a
+              los 30 s) y quedan sueltos: la cola no se congela
+        """
+        uow, ana = await _escena("ios-ana")
+        luis = _usuario("Luis")
+        await uow.users.save(luis)
+        await _con_dispositivo(uow, luis, "ios-luis")
+        uow.push_outbox.con_tokens.add(luis.id)
+        await uow.push_outbox.encola(
+            [AvisoPush.numero(ana.id), AvisoPush.numero(luis.id)], MEDIODIA
+        )
+        sender = SenderFalso()
+        envio = EnviaLosAvisos(uow, sender, NumeroQueFallaPara(ana.id), reloj=Reloj(MEDIODIA))
+
+        resumen = await _vuelta(envio)
+
+        filas = {f.user_id: f for f in uow.push_outbox.filas.values()}
+        assert [t for t, _ in sender.enviados] == ["ios-luis"]
+        assert filas[luis.id].status is OutboxStatus.SENT
+        assert (filas[ana.id].attempts, filas[ana.id].lease_id) == (1, None)
+        assert filas[ana.id].due_at == MEDIODIA + timedelta(seconds=30)
+        assert resumen.usuarios_fallidos == 1
+
+    async def test_procesa_lease_ending_between_devices_stops_before_the_next_send(self):
+        """
+        Given: Un usuario con dos dispositivos y el plazo que se acaba tras el primer envío
+        When: Pasa la vuelta
+        Then: Solo sale al primero; como llegó, enviado (el segundo no lo recibe dos veces)
+        """
+        uow, ana = await _escena("ios-uno", "ios-dos")
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        sender = SenderFalso()
+        reloj = Reloj(MEDIODIA)
+        envio = _envio(uow, sender, reloj)
+        lease_id, avisos = await envio.reclama()
+
+        async def envia_y_pasa_el_tiempo(token, mensaje):
+            sender.enviados.append((token.value, mensaje))
+            reloj.ahora = MEDIODIA + timedelta(minutes=5)
+            return ResultadoDelEnvio.SENT
+
+        sender.envia = envia_y_pasa_el_tiempo
+        await envio.procesa(lease_id, avisos)
+
+        assert len(sender.enviados) == 1
+        assert _estados(uow) == [OutboxStatus.SENT]
+
+    async def test_procesa_lease_over_before_any_send_releases_untouched(self):
+        """
+        Given: Una alerta de noche que se aplazaría, y el plazo acabado antes de mandar
+        When: Se procesa
+        Then: Nada sale y el aviso queda como estaba: sin aplazar, sin intento y suelto
+        """
+        noche = datetime(2026, 12, 4, 22, 30)
+        uow, ana = await _escena()
+        await uow.push_outbox.encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], noche
+        )
+        sender = SenderFalso()
+        llamadas = {"n": 0}
+
+        def reloj():
+            llamadas["n"] += 1
+            # Reclamar, el límite y empezar el usuario, a tiempo; el envío, tarde
+            return noche if llamadas["n"] <= 4 else noche + timedelta(minutes=5)
+
+        envio = EnviaLosAvisos(uow, sender, NumeroFalso(), reloj=reloj)
+        lease_id, avisos = await envio.reclama()
+        resumen = await envio.procesa(lease_id, avisos)
+
+        (fila,) = uow.push_outbox.filas.values()
+        assert sender.enviados == []
+        assert (fila.due_at, fila.attempts, fila.lease_id) == (noche, 0, None)
+        assert resumen.soltados == 1
+
+    async def test_procesa_summary_counts_a_group_once(self):
+        """
+        Given: Dos «se ha apuntado» de una competición y una inscripción aprobada
+        When: Pasa la vuelta
+        Then: «Tienes 2 novedades»: el grupo cuenta una
+        """
+        uow, ana = await _escena()
+        joined = AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO)
+        await uow.push_outbox.encola(
+            [joined, joined, AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)],
+            MEDIODIA,
+        )
+        sender = SenderFalso()
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        assert sender.enviados[0][1].cuerpo == "Tienes 2 novedades"
+
+    async def test_procesa_group_held_into_the_night_waits_until_eight(self):
+        """
+        Given: Un «se ha apuntado» enviado a las 22:55 de Madrid y otro a las 23:01
+        When: Pasan las vueltas de las 23:01 y de las 23:05
+        Then: A las 23:01 espera al grupo (23:05); a las 23:05 ya es de noche: a las 08:00
+        """
+        a_las_2255 = datetime(2026, 12, 4, 21, 55)
+        uow, ana = await _escena()
+        joined = AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO)
+        reloj = Reloj(a_las_2255)
+        envio = _envio(uow, SenderFalso(), reloj)
+        await uow.push_outbox.encola([joined], a_las_2255)
+        await _vuelta(envio)
+
+        reloj.ahora = a_las_2255 + timedelta(minutes=6)
+        await uow.push_outbox.encola([joined], reloj.ahora)
+        await _vuelta(envio)
+        pendiente = next(
+            f for f in uow.push_outbox.filas.values() if f.status is OutboxStatus.PENDING
+        )
+        assert pendiente.due_at == a_las_2255 + timedelta(minutes=10)
+
+        reloj.ahora = a_las_2255 + timedelta(minutes=10)
+        await _vuelta(envio)
+        assert pendiente.id in uow.push_outbox.filas
+        assert uow.push_outbox.filas[pendiente.id].due_at == datetime(2026, 12, 5, 7, 0)

@@ -27,7 +27,7 @@ un token ni un texto.
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -75,6 +75,8 @@ class ResumenDelEnvio:
     descartados: int = 0
     dispositivos_quitados: int = 0
     soltados: int = 0
+    # Usuarios cuya parte de la vuelta falló (leer, contar, guardar): sus avisos, un fallo
+    usuarios_fallidos: int = 0
 
 
 @dataclass
@@ -138,17 +140,49 @@ class EnviaLosAvisos:
                 async with self._uow:
                     resumen_.soltados = await self._uow.push_outbox.devuelve(quedan, lease_id)
                 break
-            await self._de_un_usuario(user_id, suyos, lease_id, resumen_)
+            await self._aislado(user_id, suyos, lease_id, limite, resumen_)
         return resumen_
+
+    async def _aislado(
+        self,
+        user_id: UserId,
+        suyos: list[AvisoEnCola],
+        lease_id: UUID,
+        limite: datetime,
+        resumen_: ResumenDelEnvio,
+    ) -> None:
+        """
+        Un usuario, sin que lo suyo pare la vuelta: si algo falla (leer su cuenta, contar
+        su número, guardar), sus avisos suman un fallo con su espera y se sigue con el
+        siguiente. Sin esto, el primero de la cola la bloqueaba para todos, vuelta tras
+        vuelta, sin que sus intentos crecieran.
+        """
+        originales = [replace(a) for a in suyos]
+        try:
+            await self._de_un_usuario(user_id, suyos, lease_id, limite, resumen_)
+        except Exception as error:
+            # Sin datos de nadie: solo el tipo del error
+            logger.warning("Push pass failed for one user: %s", type(error).__name__)
+            resumen_.usuarios_fallidos += 1
+            ahora = self._reloj()
+            for aviso in originales:
+                aviso.fallido(ahora)
+            try:
+                await self._guarda(originales, lease_id, [])
+            except Exception as otro:
+                # Ni eso: se quedan reclamados hasta que acabe el plazo, y entonces vuelven
+                logger.warning("Push pass could not save a failure: %s", type(otro).__name__)
 
     async def _de_un_usuario(
         self,
         user_id: UserId,
         suyos: list[AvisoEnCola],
         lease_id: UUID,
+        limite: datetime,
         resumen_: ResumenDelEnvio,
     ) -> None:
         ahora = self._reloj()
+        originales = [replace(a) for a in suyos]
         user, tokens, nombres, ultimos = await self._lee(user_id, suyos, ahora)
         tokens = [t for t in tokens if self._sender.acepta(t.platform)]
         if user is None or not tokens:
@@ -163,7 +197,19 @@ class EnviaLosAvisos:
         resumen_.aplazados += len(plan.aplazados)
         invalidos: list[str] = []
         if plan.mensaje is not None:
-            resultados = [await self._envia(t, plan.mensaje) for t in tokens]
+            resultados: list[ResultadoDelEnvio] = []
+            for token in tokens:
+                # El plazo, antes de cada envío: pasado, otra vuelta podría reclamarlos y
+                # mandarlos otra vez
+                if self._reloj() >= limite:
+                    break
+                resultados.append(await self._envia(token, plan.mensaje))
+            if len(resultados) < len(tokens) and ResultadoDelEnvio.SENT not in resultados:
+                # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban
+                resumen_.soltados += len(suyos)
+                await self._guarda(originales, lease_id, [])
+                return
+            tokens = tokens[: len(resultados)]
             invalidos = [
                 t.value
                 for t, r in zip(tokens, resultados, strict=True)
@@ -234,7 +280,8 @@ class EnviaLosAvisos:
             )
             mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
         elif unidades:
-            texto = resumen(len(alertas), idioma)
+            # Cuántas novedades: una por unidad (las de un grupo, una), como cuando es una
+            texto = resumen(len(unidades), idioma)
             mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
         else:
             # Sin alerta que mandar ahora: el número, que también cambian las que esperan
