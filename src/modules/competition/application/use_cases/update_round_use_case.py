@@ -36,6 +36,7 @@ from src.modules.competition.application.services.franjas import (
 from src.modules.competition.application.services.jugadores_de_la_partida import (
     JugadoresDeLaPartida,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.partidas_de_la_franja import (
     comprobar_que_caben_las_partidas,
     recalcular_partidas,
@@ -59,6 +60,7 @@ from src.modules.competition.domain.value_objects.hoja_de_salidas import HojaDeS
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.session_type import SessionType
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 from src.shared.domain.value_objects.match_format import MatchFormat
@@ -94,6 +96,7 @@ class UpdateRoundUseCase:
         zonas: ICompetitionTimezone | None = None,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -102,6 +105,8 @@ class UpdateRoundUseCase:
             actividad: Los avisos de salida en Actividad (G); sin el, no se avisa
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._jugadores = jugadores
         self._zonas = zonas
         self._reloj = reloj
@@ -157,6 +162,13 @@ class UpdateRoundUseCase:
             await self._recalcular_partidas(competition, round_entity, partidas, campo_anterior)
 
             await self._uow.rounds.update(round_entity)
+            # La sesión cambia (su hora, su campo, lo que espera): organizador, capitanes
+            # y jugadores de sus partidos
+            await self._buzon.encola(
+                numeros_de_la_ronda(
+                    competition, await self._uow.matches.find_by_round(round_entity.id)
+                )
+            )
             # Si la franja creció, sus nuevas plazas para los que esperan (#251); si
             # no hay sitio libre o no es una franja, no hace nada
             asignadas = await self._listas_al_dia(competition, round_entity, request)

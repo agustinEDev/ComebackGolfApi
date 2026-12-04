@@ -670,15 +670,17 @@ def get_handle_enrollment_use_case(
 
 def get_cancel_enrollment_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CancelEnrollmentUseCase:
     """Proveedor del caso de uso CancelEnrollmentUseCase."""
-    return CancelEnrollmentUseCase(uow)
+    return CancelEnrollmentUseCase(uow, buzon)
 
 
 def get_withdraw_enrollment_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> WithdrawEnrollmentUseCase:
     """Proveedor del caso de uso WithdrawEnrollmentUseCase."""
     return WithdrawEnrollmentUseCase(
@@ -686,6 +688,7 @@ def get_withdraw_enrollment_use_case(
         zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
         reloj=ahora_en_utc,
         actividad=actividad,
+        buzon=buzon,
     )
 
 

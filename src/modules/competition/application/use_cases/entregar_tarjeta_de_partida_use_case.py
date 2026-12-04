@@ -16,6 +16,7 @@ mientras se entrega no se cuela después.
 from uuid import UUID
 
 from src.modules.competition.application.exceptions import PartidaNotFoundError
+from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.application.use_cases.anotar_hoyo_de_partida_use_case import (
     NoEsDeLaPartidaError,
     comprobar_que_se_juega,
@@ -26,6 +27,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.jugador_de_partida import HOYOS
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -54,8 +56,10 @@ async def _bloqueada(uow: CompetitionUnitOfWorkInterface, group_id: UUID, quien:
 class EntregarTarjetaDePartidaUseCase:
     """El jugador entrega su tarjeta, con los 18 hoyos validados."""
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
+    def __init__(self, uow: CompetitionUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, group_id: UUID, quien: UserId) -> None:
         """
@@ -80,6 +84,8 @@ class EntregarTarjetaDePartidaUseCase:
                 raise TarjetaIncompletaError(faltan)
             partida.entregar(quien)
             await self._uow.partidas.guardar([partida])
+            # Una tarjeta entregada: cambia lo pendiente de cada jugador de la partida
+            await self._buzon.encola(numeros_de(partida.user_ids))
 
 
 class RetirarseDePartidaUseCase:

@@ -19,6 +19,7 @@ from src.modules.competition.application.services.franjas import (
     comprobar_que_esta_vacia,
 )
 from src.modules.competition.application.services.lo_jugado import LoJugado
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -26,6 +27,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -47,9 +49,12 @@ class DeleteRoundUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """`actividad` olvida lo que Actividad guardaba de la ronda; sin el, nada."""
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._actividad = AvisosDeActividad(actividad)
 
     async def execute(
@@ -128,6 +133,8 @@ class DeleteRoundUseCase:
 
             # 7. Eliminar la ronda
             await self._uow.rounds.delete(round_id)
+            # Sin la sesión ni sus partidos: organizador, capitanes y quienes los jugaban
+            await self._buzon.encola(numeros_de_la_ronda(competition, matches))
 
         # Ya borrada: sus avisos de salida retirados se quedarian huerfanos
         # (revisor sin contexto, 22 oct 2026)

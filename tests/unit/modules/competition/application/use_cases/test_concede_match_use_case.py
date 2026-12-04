@@ -122,6 +122,38 @@ class TestConcedeMatchHappyPath:
         assert result["result"]["winner"] == "B"
 
     @pytest.mark.asyncio
+    async def test_concede_badges_both_players(self, uow, scoring_service):
+        """
+        Given: Un partido en juego y un buzón de avisos (ADR-063)
+        When: Un jugador concede
+        Then: Se encola un BADGE para cada jugador del partido
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+        class Buzon:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+        a, b = _make_player(), _make_player()
+        match, mock_round, mock_comp = _setup(uow, a, b, UserId.generate())
+        await uow.matches.add(match)
+        uow._rounds._rounds[mock_round.id] = mock_round
+        uow._competitions._competitions[mock_comp.id] = mock_comp
+        buzon = Buzon()
+
+        await ConcedeMatchUseCase(uow, scoring_service, buzon=buzon).execute(
+            str(match.id), a.user_id, "A"
+        )
+
+        assert {(x.user_id, x.kind) for x in buzon.avisos} == {
+            (a.user_id, PushKind.BADGE),
+            (b.user_id, PushKind.BADGE),
+        }
+
+    @pytest.mark.asyncio
     async def test_creator_concedes_any_team(self, uow, scoring_service):
         a, b = _make_player(), _make_player()
         creator = UserId.generate()

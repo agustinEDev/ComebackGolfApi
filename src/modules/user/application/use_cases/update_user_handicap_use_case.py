@@ -5,10 +5,12 @@ Caso de uso para actualizar el hándicap de un usuario individual.
 """
 
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.services.handicap_de_la_rfeg import avisar_de_la_rfeg
+from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
 from src.modules.user.domain.errors.handicap_errors import (
     HandicapNotFoundError,
 )
@@ -41,6 +43,7 @@ class UpdateUserHandicapUseCase:
         uow: UserUnitOfWorkInterface,
         handicap_service: HandicapService,
         al_encontrarlo: IHandicapEncontradoEnLaRfeg | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Inicializa el caso de uso con sus dependencias.
@@ -50,6 +53,8 @@ class UpdateUserHandicapUseCase:
             handicap_service: Servicio para buscar hándicaps
         """
         self._uow = uow
+        # El hándicap que falta cuenta en el número del icono (ADR-063)
+        self._buzon = buzon
         self._handicap_service = handicap_service
         # Si la RFEG lo da, sus competiciones cerradas se enteran (D4, 16 nov 2026)
         self._al_encontrarlo = al_encontrarlo
@@ -93,10 +98,12 @@ class UpdateUserHandicapUseCase:
                     )
 
             # 4. Actualizar el hándicap
+            tenia_handicap = user.handicap is not None
             user.update_handicap(handicap_value)
 
             # 5. Persistir cambios
             await self._uow.users.save(user)
+            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
 
             # El context manager (__aexit__) hace commit automático y publica eventos
 
