@@ -268,3 +268,23 @@ class TestLosAvisosDeCompeticionEncolan:
             (ANA, PushKind.BADGE, None),
         ]
         assert buzon.avisos[0].params["competition_name"] == "Copa"
+
+
+class TestActorMalFormado:
+    @pytest.mark.parametrize("player_id", ["no-es-un-uuid", 12345, "   "])
+    async def test_malformed_player_id_publishes_without_actor(self, player_id):
+        """
+        Given: «Se ha apuntado» con un player_id mal formado en el payload
+        When: Se publica y se calculan sus avisos
+        Then: Entra igual, y su ALERT va sin actor (nunca deshace la publicación)
+        """
+        uow = InMemorySocialUnitOfWork()
+        buzon = BuzonQueApunta()
+        evento = _evento(
+            ANA, ActivityEventType.PLAYER_JOINED, {**TORNEO, "player_id": player_id}, "c-9"
+        )
+
+        nuevos = await publica_y_avisa(uow, buzon, [evento])
+
+        assert nuevos == [evento]
+        assert [(a.reason, a.actor_id) for a in buzon.avisos] == [(PushReason.PLAYER_JOINED, None)]

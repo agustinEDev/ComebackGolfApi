@@ -28,7 +28,7 @@ from src.modules.user.domain.value_objects.aviso_push import (
     AvisoPush,
     PushReason,
 )
-from src.modules.user.domain.value_objects.user_id import UserId
+from src.modules.user.domain.value_objects.user_id import InvalidUserIdError, UserId
 
 # Los que suenan (caso 1-4 y 6 de la tabla): asunto de su destinatario
 SUENAN = frozenset(
@@ -90,7 +90,8 @@ def _actor(evento: ActivityEvent) -> UserId | None:
     jugador = evento.payload.get("player_id")
     try:
         return UserId(str(jugador)) if jugador else None
-    except ValueError:
+    except (InvalidUserIdError, ValueError):
+        # Un id mal formado no puede deshacer la publicación: el aviso, sin actor
         return None
 
 
