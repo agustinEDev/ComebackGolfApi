@@ -40,6 +40,12 @@ for _clave_de_correo in ("MAILGUN_API_KEY", "RESEND_API_KEY", "BREVO_API_KEY"):
     os.environ[_clave_de_correo] = ""
 os.environ["EMAIL_TRANSPORT"] = "mailgun"
 
+# Ni avisos al móvil de verdad: sin las claves de APNs y FCM, settings.PUSH no tiene
+# proveedor y no se encola ni se envía nada. Un test que los necesita encendidos se pone su
+# propia ConfiguracionDePush (ADR-063)
+for _clave_de_push in ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_JSON"):
+    os.environ[_clave_de_push] = ""
+
 # bcrypt con 4 rondas en los tests (~5 ms por hash frente a ~200 ms con las 12 de
 # producción). Lo lee src/config/contrasenas.py al instalar el hasher; antes lo
 # decidía el dominio mirando TESTING (auditoría de arquitectura del 9 nov 2026, B2)

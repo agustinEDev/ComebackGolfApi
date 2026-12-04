@@ -125,6 +125,11 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   `MAILGUN_API_KEY`, `RESEND_API_KEY` y `BREVO_API_KEY` y fija `EMAIL_TRANSPORT=mailgun` (nunca
   el Mailpit del Kind) antes de cargar el `.env`. Un guardián lo comprueba con la red
   cortada: el envío de la app, el buzón y los avisos del borrado no salen.
+- **Ni avisos al móvil de verdad**: el mismo `conftest.py` vacía `APNS_KEY_ID`,
+  `APNS_PRIVATE_KEY` y `FCM_SERVICE_ACCOUNT_JSON`, así que `settings.PUSH` no tiene
+  proveedor y no se encola ni se envía nada. Su guardián, también con la red cortada,
+  comprueba que el envío que monta la app no llama a Apple ni a Google. Los tests que
+  necesitan los avisos encendidos ya se ponen su propia `ConfiguracionDePush`.
 
 ## [2.86.0] - 2026-12-03
 
