@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from src.modules.user.application.dto.preferences_dto import IdiomaDelAlta
 from src.modules.user.domain.services.cookie_de_dispositivo import LONGITUD_MAXIMA_DE_LA_COOKIE
 from src.modules.user.domain.value_objects.terms_of_service import (
     current_terms_version,
@@ -77,6 +78,8 @@ class RegisterUserRequestDTO(BaseModel):
         pattern="^(MALE|FEMALE)$",
         description="Género del usuario (MALE/FEMALE). Opcional. Usado para resolución automática de tees.",
     )
+    # El idioma de la web al darse de alta (ADR-064): uno raro se ignora, sin fallar
+    language: IdiomaDelAlta
     # Obligatorio y solo `true`: sin aceptar los Términos no hay alta. Se
     # guarda la versión vigente con la fecha (ver terms_of_service)
     accept_terms: Literal[True] = Field(
@@ -352,11 +355,28 @@ class UserResponseDTO(BaseModel):
         default_factory=current_terms_version,
         description="Versión vigente de los Términos, la que hay que tener aceptada.",
     )
+    # Preferencias (ADR-064): aditivas, null en las cuentas que no las tienen
+    language: Literal["es", "en"] | None = Field(
+        None,
+        description=(
+            "Idioma de la cuenta (`es` o `en`). Null si no lo tiene: los avisos al móvil lo "
+            "sacan del país."
+        ),
+    )
+    time_zone: str | None = Field(
+        None,
+        description=(
+            "Zona horaria IANA de la cuenta (horas de silencio de los avisos). Null si no la "
+            "tiene: Europe/Madrid."
+        ),
+    )
 
     # Configuración de Pydantic actualizada para V2
     model_config = ConfigDict(from_attributes=True)
 
-    @field_validator("id", "email", "country_code", "handicap", "gender", mode="before")
+    @field_validator(
+        "id", "email", "country_code", "handicap", "gender", "language", "time_zone", mode="before"
+    )
     @classmethod
     def convert_value_objects(cls, v: Any) -> Any:
         """

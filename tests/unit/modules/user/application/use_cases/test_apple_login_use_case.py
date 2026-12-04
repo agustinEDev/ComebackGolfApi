@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.modules.user.application.dto.apple_dto import (
-    AppleNativeRequestDTO,
-    AppleTicketRequestDTO,
+    AppleNativeLoginRequestDTO,
+    AppleTicketLoginRequestDTO,
 )
 from src.modules.user.application.dto.device_dto import RegisterDeviceResponseDTO
 from src.modules.user.application.ports.apple_sign_in_service_interface import ClienteDeApple
@@ -74,9 +74,9 @@ def _caso(
     )
 
 
-def _con_ticket(*, from_app=False, first_name=None, last_name=None) -> AppleTicketRequestDTO:
+def _con_ticket(*, from_app=False, first_name=None, last_name=None) -> AppleTicketLoginRequestDTO:
     ticket = sello().sella("code-1", from_app=from_app, first_name=first_name, last_name=last_name)
-    return AppleTicketRequestDTO(ticket=ticket, nonce=NONCE)
+    return AppleTicketLoginRequestDTO(ticket=ticket, nonce=NONCE)
 
 
 async def _vinculo(uow, user_id):
@@ -118,7 +118,7 @@ async def test_login_native_exchanges_as_native_client():
     """
     apple = AppleFalso()
     await _caso(InMemoryUnitOfWork(), apple).execute(
-        AppleNativeRequestDTO(authorization_code="native-1", nonce=NONCE)
+        AppleNativeLoginRequestDTO(authorization_code="native-1", nonce=NONCE)
     )
 
     assert [(c.code, c.cliente, c.raw_nonce, c.from_app) for c in apple.canjes] == [
@@ -135,7 +135,7 @@ async def test_login_with_tampered_ticket_fails_without_exchanging():
     apple = AppleFalso()
     with pytest.raises(AppleAuthFailedError):
         await _caso(InMemoryUnitOfWork(), apple).execute(
-            AppleTicketRequestDTO(ticket=_con_ticket().ticket[:-4] + "AAAA", nonce=NONCE)
+            AppleTicketLoginRequestDTO(ticket=_con_ticket().ticket[:-4] + "AAAA", nonce=NONCE)
         )
     assert apple.canjes == []
 
@@ -184,7 +184,7 @@ async def test_login_native_new_account_takes_the_name_from_the_body():
     """
     uow = InMemoryUnitOfWork()
     respuesta = await _caso(uow, AppleFalso()).execute(
-        AppleNativeRequestDTO(
+        AppleNativeLoginRequestDTO(
             authorization_code="n-1", nonce=NONCE, given_name="Ana", family_name="Lopez"
         )
     )
@@ -479,7 +479,7 @@ async def test_login_native_passes_the_identity_token_to_the_exchange():
     """
     apple = AppleFalso()
     await _caso(InMemoryUnitOfWork(), apple).execute(
-        AppleNativeRequestDTO(authorization_code="n-1", nonce=NONCE, identity_token="hoja.jwt")
+        AppleNativeLoginRequestDTO(authorization_code="n-1", nonce=NONCE, identity_token="hoja.jwt")
     )
 
     assert apple.canjes[0].identity_token == "hoja.jwt"

@@ -180,6 +180,9 @@ from src.modules.user.application.use_cases.unlock_account_use_case import (
 from src.modules.user.application.use_cases.update_multiple_handicaps_use_case import (
     UpdateMultipleHandicapsUseCase,
 )
+from src.modules.user.application.use_cases.update_my_preferences_use_case import (
+    UpdateMyPreferencesUseCase,
+)
 from src.modules.user.application.use_cases.update_profile_use_case import (
     UpdateProfileUseCase,
 )
@@ -857,6 +860,13 @@ def get_register_push_token_use_case(
     return RegisterPushTokenUseCase(
         uow, plataformas=settings.PUSH.plataformas, security_audit=security_audit
     )
+
+
+def get_update_my_preferences_use_case(
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> UpdateMyPreferencesUseCase:
+    """Cambiar el idioma y la zona horaria de la propia cuenta (ADR-064)."""
+    return UpdateMyPreferencesUseCase(uow)
 
 
 def get_delete_push_token_use_case(

@@ -188,7 +188,7 @@ def test_a_claim_cancels_a_pending_email_change():
     ana = _ana(verificada=False)
     token = ana.request_email_change("atacante@example.com", ahora=AHORA)
 
-    ana.claim_with_verified_oauth()
+    ana.claim_with_verified_oauth(language=None)
 
     assert ana.pending_email_token is None
     with pytest.raises(EmailChangeInvalidError):

@@ -9,6 +9,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from src.modules.user.domain.value_objects.codigo_de_borrado import CIFRAS_DEL_CODIGO
 
+from .preferences_dto import IdiomaDelAlta
 from .user_dto import UserResponseDTO
 
 # PKCE (FE-02, fase 3 del plan a 9): el verifier es obligatorio desde la 2.58.0
@@ -38,6 +39,8 @@ class GoogleLoginRequestDTO(BaseModel):
             "pone el servidor."
         ),
     )
+    # El idioma de la web, guardado solo si este acceso crea la cuenta (ADR-064)
+    language: IdiomaDelAlta
     # Campos inyectados por la ruta (no vienen del body)
     ip_address: str | None = Field(None, description="IP del cliente (inyectada por la ruta)")
     user_agent: str | None = Field(

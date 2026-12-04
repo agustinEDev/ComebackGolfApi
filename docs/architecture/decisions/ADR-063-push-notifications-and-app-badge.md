@@ -4,7 +4,8 @@
 **Date:** December 3, 2026
 **Version:** Unreleased
 **Context:** Store apps (Capacitor) - App Review guideline 4.2; OWASP A01, A02, A04, A09
-**Related:** ADR-060 (Sign in with Apple, ES256 signing), the Activity feed and its unseen count
+**Related:** ADR-060 (Sign in with Apple, ES256 signing), ADR-064 (the account's language and
+time zone), the Activity feed and its unseen count
 
 ---
 
@@ -51,7 +52,7 @@ the events actually inserted), so a rollback sends nothing and a provider outage
 blocks the cause. Nothing is queued while no provider is configured, for a user without a
 token, nor caused by someone in a block with them. Params come from a closed list.
 
-- `ALERT` (sound, Spanish or English by the account's country): the user's own notices
+- `ALERT` (sound, in the account's language, else Spanish or English by its country; ADR-064): the user's own notices
   (invitation, enrollment, tee time, own results, organizer notices, «player joined»
   grouped per competition for 10 minutes) and a friend request. Its route is **where the
   user acts**: invitations, the tournament schedule, the match, else the competition.
@@ -71,7 +72,7 @@ alert whose source is gone (event withdrawn, request answered) or whose actor is
 block with the recipient does not sound. Blocks and sources come from the social module
 through a port (`ICausasDeLosAvisos`); ids travel as one array and rows in batches. Per user: one alert, or «Tienes N novedades» (N units) to Activity, or only the
 number, **computed when sending**. An alert older than 12 h is dropped, unless quiet hours
-held it: from 23:00 to 08:00 (Madrid; accounts store no zone) alerts wait, checked again
+held it: from 23:00 to 08:00 (in the account's time zone, else Madrid; ADR-064) alerts wait, checked again
 right before each audible send. A provider gets the alert's own 12 h expiry (10 more minutes
 from the send only for one held by quiet hours). A silent number
 equal to the last one that device got (`push_tokens.last_badge`, reset when a token is
