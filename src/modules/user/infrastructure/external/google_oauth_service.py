@@ -107,8 +107,13 @@ class GoogleOAuthService(IGoogleOAuthService):
             GoogleUserInfo con datos del usuario
 
         Raises:
-            ValueError: Si el código es inválido, expirado, o Google API falla
+            ValueError: Si el código es inválido, expirado, Google API falla o falta su configuración
         """
+        # Sin credenciales (o solo espacios), Google lo rechazaría igual: ni se le llama
+        # (los tests nunca llaman a Google, lleve lo que lleve el .env)
+        if not settings.GOOGLE_CLIENT_ID.strip() or not settings.GOOGLE_CLIENT_SECRET.strip():
+            logger.warning("Google sign-in is not configured: code not exchanged")
+            raise ValueError("Google sign-in is not configured")
         # La del front desde el que se entra: Google exige la misma con la que se
         # pidió el código, y hay una por dominio (ADR-056). Desde la app, la suya en
         # ese mismo sitio (ADR-058)
