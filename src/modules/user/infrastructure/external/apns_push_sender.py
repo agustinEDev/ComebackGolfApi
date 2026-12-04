@@ -68,6 +68,10 @@ class _SinElDispositivo(logging.Filter):
 _FILTRO = _SinElDispositivo()
 if _FILTRO not in logging.getLogger("httpx").filters:
     logging.getLogger("httpx").addFilter(_FILTRO)
+# h2 y hpack escriben en DEBUG las cabeceras de cada petición: la ruta con el token del
+# dispositivo y el JWT del proveedor. Nunca por debajo de WARNING
+for _nombre in ("h2", "hpack"):
+    logging.getLogger(_nombre).setLevel(logging.WARNING)
 
 
 class ApnsPushSender:

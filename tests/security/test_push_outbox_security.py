@@ -178,3 +178,57 @@ def test_s3_no_text_ever_shows_an_email_or_a_number_with_decimals():
             cuerpo = redacta(motivo, datos, idioma, actor="Ana").cuerpo
             assert "@" not in cuerpo
             assert not any(c.isdigit() for c in cuerpo.replace("2.º", ""))
+
+
+def test_s4_sentry_breadcrumbs_and_spans_hide_the_apns_device():
+    """
+    S4. Given una miga de pan y un span de httpx con la URL de APNs (los de la integración
+        de httpx de Sentry, que viene encendida)
+    When: Pasan por los ganchos de Sentry
+    Then: El token del dispositivo no sale; el host y el resto, sí
+    """
+    from src.config.sentry_config import before_breadcrumb, before_send_transaction
+
+    url = f"https://api.push.apple.com/3/device/{SECRETO_DEL_DISPOSITIVO}"
+    miga = before_breadcrumb(
+        {
+            "type": "http",
+            "category": "httplib",
+            "message": f"POST {url}",
+            "data": {"url": url, "method": "POST", "status_code": 200},
+        },
+        {},
+    )
+    transaccion = before_send_transaction(
+        {"spans": [{"op": "http.client", "description": f"POST {url}", "data": {"url": url}}]},
+        {},
+    )
+
+    texto = str(miga) + str(transaccion)
+    assert SECRETO_DEL_DISPOSITIVO not in texto
+    assert "https://api.push.apple.com/3/device/***" in texto
+
+
+def test_s4_sentry_init_registers_the_breadcrumb_hook():
+    """S4. Given Sentry con DSN / When arranca / Then lleva el gancho de las migas."""
+    from unittest.mock import patch
+
+    from src.config import sentry_config
+
+    with (
+        patch.object(sentry_config.settings, "SENTRY_DSN", "https://public@o0.ingest.sentry.io/0"),
+        patch.object(sentry_config.sentry_sdk, "init") as init,
+    ):
+        sentry_config.init_sentry()
+
+    assert init.call_args.kwargs["before_breadcrumb"] is sentry_config.before_breadcrumb
+
+
+def test_s5_h2_and_hpack_never_log_below_warning():
+    """S5. Given los loggers de h2 y hpack (cabeceras en DEBUG) / Then en WARNING."""
+    import logging
+
+    import src.modules.user.infrastructure.external.apns_push_sender  # noqa: F401
+
+    for nombre in ("h2", "hpack"):
+        assert logging.getLogger(nombre).getEffectiveLevel() >= logging.WARNING
