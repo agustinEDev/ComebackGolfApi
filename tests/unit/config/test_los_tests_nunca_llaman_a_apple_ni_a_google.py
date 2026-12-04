@@ -43,6 +43,7 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_wor
 )
 from src.shared.infrastructure.email.email_service import EmailService
 
+# Su propia lista, a propósito: independiente de conftest.py, para pillar un olvido allí
 # Las de Apple, de la lista con la que la app decide si está encendido: una variable nueva
 # de Apple entra sola aquí y en conftest.py
 CLAVES_DE_APPLE_Y_GOOGLE = (*VARIABLES_DE_APPLE, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
@@ -150,27 +151,44 @@ async def test_the_google_code_exchange_never_calls_google(salidas_a_la_red):
     When: Se canjea un código
     Then: ValueError y ningún intento de salir a la red
     """
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not configured"):
         await GoogleOAuthService().exchange_code_for_user_info("code", code_verifier="v" * 43)
 
     assert salidas_a_la_red == []
 
 
-def test_the_network_cut_also_covers_sync_httpx_and_urllib(salidas_a_la_red):
+async def test_the_network_cut_covers_httpx_and_urllib(salidas_a_la_red):
     """
     Given: La red cortada de los guardianes (`salidas_a_la_red`)
-    When: Se pide algo con httpx síncrono y con urllib (como el JWKS de PyJWT)
-    Then: Los dos fallan sin salir y quedan apuntados
+    When: Se pide algo con httpx asíncrono y síncrono y con urllib (como el JWKS de PyJWT)
+    Then: Todos fallan sin salir y quedan apuntados
     """
+    url = "https://appleid.apple.com/auth/keys"
     with pytest.raises(httpx.ConnectError):
-        httpx.Client().get("https://appleid.apple.com/auth/keys")
+        async with httpx.AsyncClient() as cliente:
+            await cliente.get(url)
+    with pytest.raises(httpx.ConnectError):
+        httpx.Client().get(url)
     with pytest.raises(OSError):
-        urllib.request.build_opener().open("https://appleid.apple.com/auth/keys")
+        urllib.request.build_opener().open(url)
     with pytest.raises(OSError):
-        urllib.request.urlopen("https://www.googleapis.com/oauth2/v3/certs")  # nosec B310
+        urllib.request.urlopen(url)  # nosec B310
 
-    assert salidas_a_la_red == [
-        "https://appleid.apple.com/auth/keys",
-        "https://appleid.apple.com/auth/keys",
-        "https://www.googleapis.com/oauth2/v3/certs",
-    ]
+    assert salidas_a_la_red == [url] * 4
+
+
+async def test_the_network_cut_lets_transports_without_network_work(salidas_a_la_red):
+    """
+    Given: La red cortada de los guardianes
+    When: Un cliente usa un transporte sin red (MockTransport, como los dobles de los tests)
+    Then: Responde con normalidad y no se apunta nada
+    """
+    transporte = httpx.MockTransport(lambda request: httpx.Response(204))
+
+    async with httpx.AsyncClient(transport=transporte) as cliente:
+        asincrona = await cliente.get("https://appleid.apple.com/auth/keys")
+    with httpx.Client(transport=transporte) as cliente:
+        sincrona = cliente.get("https://appleid.apple.com/auth/keys")
+
+    assert (asincrona.status_code, sincrona.status_code) == (204, 204)
+    assert salidas_a_la_red == []

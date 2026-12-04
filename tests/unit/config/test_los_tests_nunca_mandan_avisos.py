@@ -16,6 +16,7 @@ from src.config.settings import settings
 from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
 from src.modules.user.domain.value_objects.push_token import PushToken
 
+# Su propia lista, a propósito: independiente de conftest.py, para pillar un olvido allí
 CLAVES_DE_PUSH = ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_JSON")
 
 

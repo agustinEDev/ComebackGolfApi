@@ -53,8 +53,7 @@ for _clave_de_push in ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_J
 # lee el .env). Un test que los necesita encendidos se pone su propia configuración falsa
 from src.config.configuracion_de_apple import VARIABLES_DE_APPLE
 
-CLAVES_DE_GOOGLE = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
-for _clave_de_identidad in (*VARIABLES_DE_APPLE, *CLAVES_DE_GOOGLE):
+for _clave_de_identidad in (*VARIABLES_DE_APPLE, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
     os.environ[_clave_de_identidad] = ""
 
 # bcrypt con 4 rondas en los tests (~5 ms por hash frente a ~200 ms con las 12 de
@@ -666,11 +665,12 @@ async def get_user_by_email(client: AsyncClient, email: str):
 @pytest.fixture
 def salidas_a_la_red(monkeypatch):
     """
-    Corta la red y apunta cada intento: la lista debe quedar vacía.
+    Corta la red y apunta cada intento: la lista debe quedar vacía. Opt-in, no autouse.
 
-    Cubre httpx, asíncrono y síncrono (correo, avisos al móvil, Apple, Google), y urllib
-    (`OpenerDirector.open`: `urlopen` y el JWKS de PyJWT). Lo que abra sockets por otra
-    vía (requests, sockets a mano) no pasa por aquí.
+    Cubre los transportes de red de httpx, asíncrono y síncrono (correo, avisos al móvil,
+    Apple, Google), y urllib (`OpenerDirector.open`: `urlopen` y el JWKS de PyJWT). Los
+    transportes sin red (ASGITransport, MockTransport) siguen funcionando. Lo que abra
+    sockets por otra vía (requests, sockets a mano) no pasa por aquí.
     """
     import urllib.error
     import urllib.request
@@ -679,20 +679,20 @@ def salidas_a_la_red(monkeypatch):
 
     intentos: list[str] = []
 
-    async def _sin_red(self, request, **kwargs):
+    async def _sin_red(self, request):
         intentos.append(str(request.url))
-        raise httpx.ConnectError("Network blocked in this test")
+        raise httpx.ConnectError("Network blocked in this test", request=request)
 
-    def _sin_red_sincrona(self, request, **kwargs):
+    def _sin_red_sincrona(self, request):
         intentos.append(str(request.url))
-        raise httpx.ConnectError("Network blocked in this test")
+        raise httpx.ConnectError("Network blocked in this test", request=request)
 
     def _sin_urllib(self, fullurl, *args, **kwargs):
         intentos.append(fullurl if isinstance(fullurl, str) else fullurl.get_full_url())
         raise urllib.error.URLError("Network blocked in this test")
 
-    monkeypatch.setattr(httpx.AsyncClient, "send", _sin_red)
-    monkeypatch.setattr(httpx.Client, "send", _sin_red_sincrona)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _sin_red)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _sin_red_sincrona)
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", _sin_urllib)
     return intentos
 

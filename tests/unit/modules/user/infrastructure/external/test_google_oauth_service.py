@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.config.settings import settings
 from src.modules.user.application.ports.google_oauth_service_interface import (
     GoogleUserInfo,
 )
@@ -307,8 +308,6 @@ async def test_exchange_without_google_config_never_calls_google(
     When: Se canjea un código
     Then: ValueError sin crear el cliente HTTP: no se llama a Google
     """
-    from src.config.settings import settings
-
     monkeypatch.setattr(settings, falta, valor)
     with (
         patch(

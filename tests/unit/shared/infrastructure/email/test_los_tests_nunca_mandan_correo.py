@@ -27,6 +27,7 @@ from src.shared.infrastructure.email.envio_de_correo import (
     envio_de_la_app,
 )
 
+# Su propia lista, a propósito: independiente de conftest.py, para pillar un olvido allí
 CLAVES_DE_CORREO = ("MAILGUN_API_KEY", "RESEND_API_KEY", "BREVO_API_KEY")
 
 
