@@ -438,7 +438,10 @@ quiet hours (else the country's language and Europe/Madrid). Every user object
 (`/auth/current-user`, login, sign-up...) carries `language` and `time_zone`, null when
 unset. `POST /auth/register`, `/auth/google`, `/auth/apple` and `/auth/apple/native` take
 an optional `language` (the web's): stored only when that request creates the account;
-`es`/`en` or a regional tag (`en-GB`), anything else ignored, never an error.
+`es`/`en` or a regional tag (`en-GB`), anything else ignored, never an error. One
+exception: when Google or Apple claims an unverified account with the same email, the
+claim replaces its language with the incoming one (or clears it if none comes) and clears
+its time zone, since they were set by whoever created it.
 
 ### Devices
 
