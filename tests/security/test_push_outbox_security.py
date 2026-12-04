@@ -1,0 +1,180 @@
+"""
+Seguridad del envío de avisos al móvil (ADR-063, casos 13 y 14 de la tabla del 4 dic).
+
+- S1. El log de una vuelta, del envío y de los adaptadores nunca lleva el token del
+  dispositivo, el de acceso de Google ni el texto del aviso: solo cuentas y códigos.
+- S2. Los hosts de Apple y Google son fijos: ni el token del dispositivo ni la cuenta de
+  servicio eligen a dónde se conecta (sin SSRF).
+- S3. Ningún texto lleva un correo ni un hándicap: los datos son de una lista cerrada.
+"""
+
+import json
+import logging
+
+import httpx
+import pytest
+import respx
+
+from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.application.services.envia_los_avisos import EnviaLosAvisos
+from src.modules.user.application.services.textos_de_los_avisos import redacta
+from src.modules.user.domain.value_objects.aviso_push import (
+    CLAVES_PERMITIDAS,
+    AvisoPush,
+    AvisoPushInvalidoError,
+    PushReason,
+)
+from src.modules.user.domain.value_objects.push_token import PushToken
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.modules.user.infrastructure.external.apns_push_sender import ApnsPushSender
+from src.modules.user.infrastructure.external.fcm_push_sender import (
+    FcmConfiguracionInvalidaError,
+    FcmPushSender,
+)
+from tests.unit.modules.user.application.services.test_envia_los_avisos import (
+    MEDIODIA,
+    NumeroFalso,
+    Reloj,
+    _escena,
+)
+from tests.unit.modules.user.infrastructure.external.test_push_senders import (
+    CLAVE_EC,
+    CUENTA,
+    _pem,
+)
+
+pytestmark = pytest.mark.asyncio
+
+SECRETO_DEL_DISPOSITIVO = "deadbeef" * 8
+TEXTO = "Te han invitado a Torneo Secreto"
+
+
+class SenderQueFalla:
+    def acepta(self, plataforma):
+        return True
+
+    async def envia(self, token, mensaje):
+        raise RuntimeError(f"caído con {token.value} y {mensaje.cuerpo}")
+
+
+async def test_s1_a_failing_pass_logs_no_device_nor_text(caplog):
+    """
+    S1. Given una alerta cuyo proveedor revienta con el token y el texto en el error
+    When: Pasa la vuelta
+    Then: El log no lleva ni el token ni el texto
+    """
+    uow, ana = await _escena(SECRETO_DEL_DISPOSITIVO)
+    await uow.push_outbox.encola(
+        [
+            AvisoPush.alerta(
+                ana.id, PushReason.INVITED_TO_TOURNAMENT, {"competition_name": "Torneo Secreto"}
+            )
+        ],
+        MEDIODIA,
+    )
+    envio = EnviaLosAvisos(uow, SenderQueFalla(), NumeroFalso(), reloj=Reloj(MEDIODIA))
+
+    with caplog.at_level(logging.DEBUG):
+        lease, avisos = await envio.reclama()
+        await envio.procesa(lease, avisos)
+
+    assert SECRETO_DEL_DISPOSITIVO not in caplog.text
+    assert "Torneo Secreto" not in caplog.text
+
+
+@respx.mock
+async def test_s1_providers_refusing_log_no_device_access_nor_text(caplog):
+    """
+    S1. Given APNs y FCM que rechazan el aviso con el token en su respuesta
+    When: Se envía
+    Then: El log no lleva el token del dispositivo, el de acceso ni el texto
+    """
+    respx.post(url__startswith="https://api.push.apple.com/").mock(
+        return_value=httpx.Response(400, json={"reason": f"Bad {SECRETO_DEL_DISPOSITIVO}"})
+    )
+    respx.post("https://oauth2.googleapis.com/token").mock(
+        return_value=httpx.Response(200, json={"access_token": "ya29.SECRETO", "expires_in": 3599})
+    )
+    respx.post(url__startswith="https://fcm.googleapis.com/").mock(
+        return_value=httpx.Response(
+            500, json={"error": {"status": "INTERNAL", "message": SECRETO_DEL_DISPOSITIVO}}
+        )
+    )
+    apns = ApnsPushSender("ABCDE12345", _pem(CLAVE_EC), "TEAM123456", "com.x.app")
+    fcm = FcmPushSender(CUENTA)
+    mensaje = MensajePush(1, TEXTO, "/feed")
+
+    with caplog.at_level(logging.DEBUG):
+        assert (
+            await apns.envia(PushToken.crear("IOS", SECRETO_DEL_DISPOSITIVO, None), mensaje)
+            is ResultadoDelEnvio.FAILED
+        )
+        assert (
+            await fcm.envia(PushToken.crear("ANDROID", SECRETO_DEL_DISPOSITIVO, None), mensaje)
+            is ResultadoDelEnvio.FAILED
+        )
+
+    for secreto in (SECRETO_DEL_DISPOSITIVO, "ya29.SECRETO", TEXTO):
+        assert secreto not in caplog.text
+
+
+@respx.mock
+async def test_s2_apns_host_is_fixed_whatever_the_device_says():
+    """
+    S2. Given un token con aspecto de ruta o de host
+    When: Se intenta crear o se envía uno válido
+    Then: El token con «/» no vale; el válido va siempre a api.push.apple.com
+    """
+    with pytest.raises(ValueError):
+        PushToken.crear("IOS", "evil.com/../x", None)
+    ruta = respx.post(url__startswith="https://api.push.apple.com/3/device/").mock(
+        return_value=httpx.Response(200)
+    )
+    apns = ApnsPushSender("ABCDE12345", _pem(CLAVE_EC), "TEAM123456", "com.x.app")
+
+    await apns.envia(PushToken.crear("IOS", "evil.com", None), MensajePush(1))
+
+    assert ruta.calls.last.request.url.host == "api.push.apple.com"
+
+
+@respx.mock
+async def test_s2_fcm_ignores_the_token_uri_of_the_account_and_checks_the_project():
+    """
+    S2. Given una cuenta de servicio con otro `token_uri` y un `project_id` con ruta
+    When: Se crea el envío y se pide el token de acceso
+    Then: El proyecto raro no vale, y el acceso se pide siempre a oauth2.googleapis.com
+    """
+    cuenta = json.loads(CUENTA)
+    with pytest.raises(FcmConfiguracionInvalidaError):
+        FcmPushSender(json.dumps({**cuenta, "project_id": "x/../../evil"}))
+    oauth = respx.post("https://oauth2.googleapis.com/token").mock(
+        return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+    )
+    respx.post(url__startswith="https://fcm.googleapis.com/").mock(return_value=httpx.Response(200))
+    fcm = FcmPushSender(json.dumps({**cuenta, "token_uri": "https://evil.example/token"}))
+
+    await fcm.envia(PushToken.crear("ANDROID", "fcm-token_1", None), MensajePush(1))
+
+    assert oauth.called
+
+
+@pytest.mark.parametrize("clave", ["handicap", "email", "report_reason", "player_name"])
+def test_s3_personal_data_cannot_reach_a_push(clave):
+    """S3. Given un dato personal / When se intenta encolar / Then no se admite."""
+    assert clave not in CLAVES_PERMITIDAS
+    with pytest.raises(AvisoPushInvalidoError):
+        AvisoPush.alerta(UserId.generate(), PushReason.ENROLLMENT_APPROVED, {clave: "x"})
+
+
+def test_s3_no_text_ever_shows_an_email_or_a_number_with_decimals():
+    """
+    S3. Given todos los motivos con todos los datos permitidos rellenos
+    When: Se redactan
+    Then: Ninguno lleva una arroba ni un número con decimales (un hándicap)
+    """
+    datos = dict.fromkeys(CLAVES_PERMITIDAS, "x")
+    for motivo in PushReason:
+        for idioma in ("es", "en"):
+            cuerpo = redacta(motivo, datos, idioma, actor="Ana").cuerpo
+            assert "@" not in cuerpo
+            assert not any(c.isdigit() for c in cuerpo.replace("2.º", ""))
