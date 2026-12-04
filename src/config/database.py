@@ -75,6 +75,9 @@ AJUSTES_DE_LA_CONEXION = ajustes_de_la_conexion()
 async_engine = create_async_engine(
     DATABASE_URL,
     echo=False,
+    # Sin los valores enviados en el texto de los errores: el middleware los registra, y
+    # un parámetro puede ser un token (el candado de los avisos, ADR-063; CodeRabbit)
+    hide_parameters=True,
     pool_pre_ping=True,  # Detecta conexiones muertas antes de reutilizarlas
     pool_recycle=1800,  # Recicla conexiones cada 30 min (evita stale connections)
     # El pool es POR PROCESO, y uvicorn lee WEB_CONCURRENCY del entorno por su cuenta

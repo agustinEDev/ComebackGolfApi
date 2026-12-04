@@ -123,6 +123,7 @@ from src.modules.user.infrastructure.api.v1 import (  # noqa: E402
     device_routes,
     google_auth_routes,
     handicap_routes,
+    push_routes,
     user_routes,
 )
 from src.shared.infrastructure.api.v1 import country_routes  # noqa: E402
@@ -592,6 +593,13 @@ app.include_router(
 
 app.include_router(
     device_routes.router,
+    prefix="/api/v1",
+    tags=["Devices"],
+)
+
+# Los avisos al móvil (ADR-063): el token del dispositivo de la sesión
+app.include_router(
+    push_routes.router,
     prefix="/api/v1",
     tags=["Devices"],
 )

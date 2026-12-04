@@ -34,6 +34,7 @@ from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
     ActivityEventRepositoryInterface,
     ActivitySlice,
+    OwnNotices,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -228,6 +229,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_own_notices: OwnNotices | None = None,
     ) -> int:
         condicion = self._condicion(slices)
         if condicion is None:
@@ -241,6 +243,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 condicion,
                 not_(self._en_la_papelera(hide_trashed_quick_matches_from)),
             )
+        if skip_own_notices is not None and skip_own_notices.notices:
+            condicion = and_(condicion, not_(self._avisos_propios(skip_own_notices)))
 
         # Una fila por tarjeta: los logros de una vuelta de un jugador comparten
         # tarjeta (`ActivityEvent.card_key`); cada aviso va en la suya
@@ -264,6 +268,20 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         stmt = select(func.count()).select_from(filas.subquery())
         result = await self._session.execute(stmt)
         return int(result.scalar_one())
+
+    @staticmethod
+    def _avisos_propios(avisos: OwnNotices) -> ColumnElement[bool]:
+        """Los de ese usuario con alguno de esos tipos y orígenes (ADR-063)."""
+        tabla = activity_events_table.c
+        return and_(
+            tabla.user_id == avisos.user_id,
+            or_(
+                *(
+                    and_(tabla.type == tipo, tabla.source_match_id == origen)
+                    for tipo, origen in sorted(avisos.notices)
+                )
+            ),
+        )
 
     @staticmethod
     def _en_la_papelera(viewer_id: UserId) -> ColumnElement[bool]:

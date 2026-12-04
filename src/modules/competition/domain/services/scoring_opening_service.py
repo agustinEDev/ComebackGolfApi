@@ -18,6 +18,7 @@ import logging
 from datetime import date, datetime, time
 
 from src.modules.competition.domain.policies.zona_horaria import zona_del_campo
+from src.modules.competition.domain.value_objects.hoja_de_salidas import HojaDeSalidas
 from src.modules.competition.domain.value_objects.session_type import SessionType
 
 logger = logging.getLogger(__name__)
@@ -68,3 +69,39 @@ class ScoringOpeningService:
             return None
 
         return datetime.combine(round_date, time(hour=hour), tzinfo=zone)
+
+    @staticmethod
+    def opens_at_for_round(
+        round_date: date | None,
+        session_type: SessionType | None,
+        hoja: HojaDeSalidas | None,
+        timezone: str | None,
+    ) -> datetime | None:
+        """
+        A qué hora abre una ronda: una franja de stroke play con hoja de salidas, a su
+        primera salida (como su vista de anotar, #551); una sesión de Ryder, a la hora
+        de su sesión (BE #305). Sin zona del campo o sin fecha, None.
+        """
+        if hoja is None:
+            return ScoringOpeningService.opens_at(round_date, session_type, timezone)
+        campo = zona_del_campo(timezone)
+        if campo is None or round_date is None:
+            return None
+        return datetime.combine(round_date, hoja.hora_de(1), tzinfo=campo)
+
+    @staticmethod
+    def is_open_today(
+        round_date: date | None,
+        session_type: SessionType | None,
+        hoja: HojaDeSalidas | None,
+        timezone: str | None,
+        now: datetime,
+    ) -> bool:
+        """
+        Si la ronda se juega HOY en la zona del campo y ya ha llegado su hora de abrir
+        (ADR-063: lo que pone un partido programado en el número del icono).
+        """
+        abre = ScoringOpeningService.opens_at_for_round(round_date, session_type, hoja, timezone)
+        if abre is None:
+            return False
+        return now.astimezone(abre.tzinfo).date() == round_date and now >= abre

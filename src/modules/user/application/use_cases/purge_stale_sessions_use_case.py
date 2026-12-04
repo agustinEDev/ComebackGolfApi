@@ -39,4 +39,10 @@ class PurgeStaleSessionsUseCase:
             tokens = await self._uow.refresh_tokens.delete_expired_before(
                 ahora - timedelta(days=DIAS_TRAS_CADUCAR_PARA_BORRAR_UN_REFRESCO)
             )
-        return PurgeStaleSessionsResponseDTO(dispositivos=dispositivos, tokens=tokens)
+            # Los tokens de avisos de los dispositivos revocados, por si alguno quedó: la
+            # red de seguridad (ADR-063). Los inactivos los conservan: siguen recibiendo
+            # avisos hasta la purga de los 30 días
+            avisos = await self._uow.push_tokens.delete_for_revoked_devices()
+        return PurgeStaleSessionsResponseDTO(
+            dispositivos=dispositivos, tokens=tokens, avisos=avisos
+        )

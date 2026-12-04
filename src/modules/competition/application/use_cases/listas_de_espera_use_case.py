@@ -178,35 +178,45 @@ class MisPlazasAsignadasUseCase:
         """
         async with self._uow:
             plazas = await self._uow.plazas.asignadas_sin_ver(user_id)
+            if not plazas:
+                return []
+            # Las competiciones y las franjas de una vez, no una lectura por competición:
+            # lo pide también el número del icono, que no puede crecer con ellas (ADR-063)
+            competiciones = {
+                c.id: c
+                for c in await self._uow.competitions.find_by_ids(
+                    list({p.competition_id for p in plazas})
+                )
+            }
+            sesiones = {
+                s.id: s
+                for s in await self._uow.rounds.find_by_ids(list({p.round_id for p in plazas}))
+            }
             resultado = []
-            for competition_id in {p.competition_id for p in plazas}:
-                competicion = await self._uow.competitions.find_by_id(competition_id)
-                if competicion is None or competicion.status.is_final():
+            for plaza in plazas:
+                competicion = competiciones.get(plaza.competition_id)
+                franja = sesiones.get(plaza.round_id)
+                if (
+                    competicion is None
+                    or competicion.status.is_final()
+                    or franja is None
+                    or franja.competition_id != plaza.competition_id
+                    or franja.hoja_de_salidas is None
+                    or esta_jugada(franja)
+                    or plaza.desde_espera is None
+                ):
                     continue
-                sesiones = {
-                    s.id: s for s in await self._uow.rounds.find_by_competition(competition_id)
-                }
-                for plaza in plazas:
-                    franja = sesiones.get(plaza.round_id)
-                    if (
-                        plaza.competition_id != competition_id
-                        or franja is None
-                        or franja.hoja_de_salidas is None
-                        or esta_jugada(franja)
-                        or plaza.desde_espera is None
-                    ):
-                        continue
-                    resultado.append(
-                        AssignedPlaceDTO(
-                            competition_id=competicion.id.value,
-                            competition_name=str(competicion.name),
-                            round_id=franja.id.value,
-                            round_date=franja.round_date,
-                            session_type=franja.session_type.value,
-                            first_tee_time=franja.hoja_de_salidas.primera_salida,
-                            assigned_at=plaza.desde_espera,
-                        )
+                resultado.append(
+                    AssignedPlaceDTO(
+                        competition_id=competicion.id.value,
+                        competition_name=str(competicion.name),
+                        round_id=franja.id.value,
+                        round_date=franja.round_date,
+                        session_type=franja.session_type.value,
+                        first_tee_time=franja.hoja_de_salidas.primera_salida,
+                        assigned_at=plaza.desde_espera,
                     )
+                )
         return sorted(resultado, key=lambda a: a.assigned_at)
 
 

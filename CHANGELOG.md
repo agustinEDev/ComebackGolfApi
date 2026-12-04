@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Avisos al móvil, primera parte (ADR-063): los tokens de cada dispositivo y el número del
+icono. Aún no se manda ningún aviso (la cola y el envío por APNs y FCM son la segunda
+parte). Dos migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`, que la release
+anterior no conoce) y `d5a9b3e7f2c4` (índices GIN de los jugadores de un partido, creados
+CONCURRENTLY: no bloquean escrituras).
+
+### Added
+
+- **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
+  (sesión y CSRF) guarda el token de APNs (iOS, con su entorno `production` o `sandbox`) o de
+  FCM (Android), de hasta 1024 caracteres, para el dispositivo de la sesión, el `did` del
+  token de acceso (con su fila bloqueada, como al cerrar sesión), nunca uno del cuerpo ni la
+  cookie del dispositivo; uno por dispositivo, y el mismo token en un solo dispositivo (si el
+  teléfono cambia de cuenta, deja la anterior; dos guardados del mismo token a la vez se
+  ponen en fila). `DELETE` lo quita (204 también sin token). Tabla `push_tokens`, colgada de
+  `user_devices` en cascada. Un acceso emitido antes de cerrar las sesiones del dispositivo
+  no lo vuelve a poner. APNs necesita `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (una .p8 EC P-256),
+  `APPLE_TEAM_ID` y `APPLE_BUNDLE_ID`; FCM, `FCM_SERVICE_ACCOUNT_JSON` (una cuenta de
+  servicio). Sin ninguno las dos rutas responden 404; con uno solo, un token de la otra
+  plataforma es un 422; fuera de desarrollo, uno a medias o mal escrito no arranca. El token nunca se escribe en un log ni vuelve en una respuesta
+  (tampoco en un 422).
+- **El token se va con la sesión**: cerrar sesión, revocar un dispositivo (también por el
+  robo de su refresco), borrar la cuenta y la purga de dispositivos sin usar (30 días) quitan
+  el suyo; cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la
+  toma de una cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma
+  transacción. La limpieza de cada hora quita los que quedaran en dispositivos revocados. La
+  inactividad no lo quita: la sesión caduca a las 24 h, pero el teléfono sigue recibiendo
+  avisos. Si un token pasa de otra cuenta a esta, queda en el log de seguridad (sin el
+  token).
+- **El número del icono (ADR-063)**: `GET /api/v1/users/me/badge` (sesión, 60/min) da
+  `{"count": n}`, de 0 a 99: lo nuevo de Actividad (la regla del feed) más una por cada cosa
+  que espera, como «Requiere tu atención»: invitaciones por contestar (pendientes y sin
+  caducar, las en espera no), partidos y partidas de hoy ya abiertos en la hora del campo o
+  en juego sin su tarjeta entregada, o con hoyos del jugador al que marca por validar (uno
+  por partido), partidas
+  rápidas en juego, cada competición suya con solicitudes de inscripción por aprobar,
+  sobres, sesiones sin partidos, plazas de la lista de espera, hándicaps sin actualizar con
+  la RFEG, las solicitudes de amistad (una en total) y la falta de hándicap. Lo pendiente
+  cuenta una vez: su aviso en Actividad (una invitación, una plaza de la lista de espera,
+  unos hándicaps sin actualizar o sin encontrar en la RFEG, casados por su tipo y su origen;
+  una solicitud de amistad) no suma otra mientras ese pendiente se cuente; si ya no se
+  cuenta, el aviso cuenta como cualquier otro. Cuesta las mismas consultas tenga el jugador
+  una competición o varias.
+
+### Changed
+
+- «Iniciar sesión con Apple» se da por configurado solo con sus variables propias:
+  `APPLE_TEAM_ID` y `APPLE_BUNDLE_ID` solas (las que comparte con APNs) ya no son una
+  configuración a medias. Con alguna propia, se siguen exigiendo todas. El motor de la base
+  de datos esconde los valores enviados en el texto de sus errores (`hide_parameters`).
+- La regla de cuándo abre una ronda (la hora de su sesión, o la primera salida de una
+  franja con hoja de salidas) pasa al dominio (`ScoringOpeningService`); la agenda la usa
+  igual. «Las plazas asignadas» lee sus competiciones y franjas de una vez, no una por
+  competición.
+
 ## [2.86.0] - 2026-12-03
 
 «Iniciar sesión con Apple» completo (ADR-060, ADR-061, ADR-062). **Sale junto con la web 2.100.0, la API primero**: desde esta versión vincular o desvincular Google o Apple pide confirmar también a las cuentas sin contraseña (el código por correo de la web). Las rutas de Apple responden 404 mientras falte su configuración en Render.

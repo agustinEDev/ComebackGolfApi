@@ -8,6 +8,7 @@ from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
     ActivityEventRepositoryInterface,
     ActivitySlice,
+    OwnNotices,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -115,6 +116,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_own_notices: OwnNotices | None = None,
     ) -> int:
         # Por tarjetas, como el SQL: los logros de una vuelta son una
         cuenta = len(
@@ -124,6 +126,11 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 if self._entra(e, slices)
                 and (since is None or e.published_at > since)
                 and not (skip_private_enrollments and self._apuntado_a_privado(e))
+                and not (
+                    skip_own_notices is not None
+                    and e.user_id == skip_own_notices.user_id
+                    and (e.type, e.source_match_id) in skip_own_notices.notices
+                )
                 and not (open_invitations_at is not None and self._invitacion_cerrada(e))
                 and not (
                     hide_trashed_quick_matches_from is not None

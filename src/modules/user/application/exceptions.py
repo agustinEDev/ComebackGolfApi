@@ -31,3 +31,18 @@ class ReauthenticationRequiredError(PermissionError):
     cuenta que la tiene (BE #753, ADR-060): con solo la sesión, una robada podía añadir
     un proveedor que sobrevive al restablecimiento, o quitar el del dueño.
     """
+
+
+class PushDeviceNotFoundError(LookupError):
+    """
+    El dispositivo de la sesión no es de la cuenta o ya no está activo: no se le guarda
+    ni se le quita ningún token de avisos (ADR-063). La ruta lo trata como una sesión
+    que ya no vale.
+    """
+
+
+class PushPlatformUnavailableError(ValueError):
+    """
+    Un token de una plataforma cuyo proveedor no está configurado (iOS sin APNs, Android
+    sin FCM): no habría por dónde mandarle nada, así que no se guarda (ADR-063).
+    """

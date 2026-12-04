@@ -188,6 +188,12 @@ def comprueba_la_configuracion_de_seguridad(entorno: Mapping[str, str] = os.envi
     )
 
     comprueba_la_configuracion_de_apple(entorno)
+    # Los avisos al móvil: cada proveedor, ninguno o completo y bien escrito (ADR-063)
+    from src.config.configuracion_de_push import (  # noqa: PLC0415
+        comprueba_la_configuracion_de_push,
+    )
+
+    comprueba_la_configuracion_de_push(entorno)
     if testing_activado(entorno):
         raise RuntimeError("TESTING=true fuera de desarrollo: apaga el CSRF; no se arranca")
     clave = (entorno.get("SECRET_KEY") or "").strip()

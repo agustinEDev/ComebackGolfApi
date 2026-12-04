@@ -12,6 +12,9 @@ from src.shared.domain.repositories.unit_of_work_interface import UnitOfWorkInte
 from ..repositories.password_history_repository_interface import (
     PasswordHistoryRepositoryInterface,
 )
+from ..repositories.push_token_repository_interface import (
+    PushTokenRepositoryInterface,
+)
 from ..repositories.refresh_token_repository_interface import (
     RefreshTokenRepositoryInterface,
 )
@@ -187,5 +190,17 @@ class UserUnitOfWorkInterface(UnitOfWorkInterface):
 
         Returns:
             UserAvatarUploadRepositoryInterface: Repositorio de avatar uploads transaccional
+        """
+        pass
+
+    @property
+    @abstractmethod
+    def push_tokens(self) -> PushTokenRepositoryInterface:
+        """
+        Los tokens de avisos de los dispositivos, en la misma transacción (ADR-063).
+
+        Cerrar sesión, revocar un dispositivo o cerrar todas las sesiones quitan el
+        token en la misma transacción que el cierre: no queda un teléfono recibiendo
+        avisos de una sesión que ya no existe.
         """
         pass

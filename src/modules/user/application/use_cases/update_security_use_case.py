@@ -221,6 +221,9 @@ class UpdateSecurityUseCase:
         # a la vez no se pisa
         dispositivos = await self._uow.user_devices.find_active_by_user_for_update(user_id_vo)
         tokens_revoked_count = await self._uow.refresh_tokens.revoke_all_for_user(user_id_vo)
+        # Y todos los tokens de avisos (ADR-063, caso 8): la app de cada dispositivo
+        # lo vuelve a mandar al abrirse con la sesión nueva
+        await self._uow.push_tokens.delete_all_for_user(user_id_vo)
 
         # Y los accesos, al momento, en todos sus dispositivos: uno robado deja de valer
         # ya, no a los 15 minutos (auditoría de la fase 6, B-05). Los dispositivos siguen

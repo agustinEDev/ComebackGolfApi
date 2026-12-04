@@ -118,6 +118,11 @@ class TestUserUnitOfWorkInterface:
             def apple_revocations(self):
                 return MagicMock()
 
+            @property
+            def push_tokens(self):
+
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -247,6 +252,11 @@ class TestUserUnitOfWorkContractCompliance:
             def apple_revocations(self):
                 return MagicMock()
 
+            @property
+            def push_tokens(self):
+
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -338,6 +348,11 @@ class TestUserUnitOfWorkContractCompliance:
             def apple_revocations(self):
                 return MagicMock()
 
+            @property
+            def push_tokens(self):
+
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -419,6 +434,11 @@ class TestUserUnitOfWorkIntegration:
 
             @property
             def apple_revocations(self):
+                return MagicMock()
+
+            @property
+            def push_tokens(self):
+
                 return MagicMock()
 
             async def __aenter__(self):

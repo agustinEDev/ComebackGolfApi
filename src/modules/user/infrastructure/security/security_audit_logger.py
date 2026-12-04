@@ -389,3 +389,18 @@ class SecurityAuditLogger(ISecurityAuditLogger):
             user_agent=user_agent,
             via=via,
         )
+
+    def log_push_token_moved(
+        self,
+        user_id: str,
+        previous_user_id: str,
+        ip_address: str = "unknown",
+        user_agent: str = "unknown",
+    ) -> None:
+        """Un token de avisos que era de otra cuenta pasó a esta (ADR-063)."""
+        get_security_logger().log_push_token_moved(
+            user_id=user_id,
+            previous_user_id=previous_user_id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )

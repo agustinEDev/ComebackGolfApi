@@ -361,3 +361,13 @@ class GolfCourseRepository(IGolfCourseRepository):
         )
         result = await self._session.execute(stmt)
         return list(result.unique().scalars().all())
+
+    async def find_timezones(
+        self, golf_course_ids: list[GolfCourseId]
+    ) -> dict[GolfCourseId, str | None]:
+        """Solo el id y la zona: sin barras ni hoyos."""
+        if not golf_course_ids:
+            return {}
+        tabla = golf_courses_table.c
+        stmt = select(tabla.id, tabla.timezone).where(tabla.id.in_(golf_course_ids))
+        return {fila.id: fila.timezone for fila in (await self._session.execute(stmt)).all()}

@@ -413,6 +413,9 @@ async def get_current_user(
     # El dispositivo de la petición, ya comprobado: la lista lo marca como el actual
     # sin volver a leer el token
     request.state.dispositivo_actual = str(dispositivo.id.value)
+    # Y cuándo se emitió su acceso: guardar un token de avisos lo compara con el cierre de
+    # las sesiones del dispositivo, con su fila bloqueada (ADR-063)
+    request.state.emision_del_acceso = payload.get("iat")
 
     # Términos de uso (B6): sin la versión vigente aceptada, 403
     # TERMS_NOT_ACCEPTED en toda ruta con sesión salvo las exentas

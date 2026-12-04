@@ -103,6 +103,9 @@ from src.modules.user.application.use_cases.confirm_email_change_use_case import
 from src.modules.user.application.use_cases.delete_own_account_use_case import (
     DeleteOwnAccountUseCase,
 )
+from src.modules.user.application.use_cases.delete_push_token_use_case import (
+    DeletePushTokenUseCase,
+)
 from src.modules.user.application.use_cases.find_user_use_case import FindUserUseCase
 from src.modules.user.application.use_cases.get_admin_stats_use_case import (
     GetAdminStatsUseCase,
@@ -143,6 +146,9 @@ from src.modules.user.application.use_cases.refresh_own_handicap_use_case import
 )
 from src.modules.user.application.use_cases.register_device_use_case import (
     RegisterDeviceUseCase,
+)
+from src.modules.user.application.use_cases.register_push_token_use_case import (
+    RegisterPushTokenUseCase,
 )
 from src.modules.user.application.use_cases.register_user_use_case import (
     RegisterUserUseCase,
@@ -840,3 +846,21 @@ def get_reauthenticate_use_case(
 ) -> ReauthenticateUseCase:
     """Proveedor del caso de uso que comprueba la contraseña actual (BE #753)."""
     return ReauthenticateUseCase(uow, security_audit=security_audit)
+
+
+def get_register_push_token_use_case(
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+    security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
+) -> RegisterPushTokenUseCase:
+    """Guardar el token de avisos del dispositivo de la sesión (ADR-063), solo de las
+    plataformas con su proveedor configurado."""
+    return RegisterPushTokenUseCase(
+        uow, plataformas=settings.PUSH.plataformas, security_audit=security_audit
+    )
+
+
+def get_delete_push_token_use_case(
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> DeletePushTokenUseCase:
+    """Quitar el token de avisos del dispositivo de la sesión (ADR-063)."""
+    return DeletePushTokenUseCase(uow)

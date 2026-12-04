@@ -328,3 +328,13 @@ class ISecurityAuditLogger(ABC):
         via: str = "profile",
     ) -> None:
         """Un proveedor desvinculado: desde el perfil o al restablecer la contraseña."""
+
+    @abstractmethod
+    def log_push_token_moved(
+        self,
+        user_id: str,
+        previous_user_id: str,
+        ip_address: str = "unknown",
+        user_agent: str = "unknown",
+    ) -> None:
+        """Un token de avisos pasó del dispositivo de otra cuenta a esta (ADR-063). Sin el token."""

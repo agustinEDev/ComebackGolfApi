@@ -27,11 +27,13 @@ def _migracion():
 
 
 def test_migration_hangs_from_the_revocation_subject_one_and_is_the_only_head():
-    """Given las migraciones / Then va tras a7d3e9f1c5b2 y es el único head."""
+    """Given las migraciones / Then va tras a7d3e9f1c5b2 y el único head pasa por ella."""
     scripts = ScriptDirectory.from_config(Config(str(RAIZ / "alembic.ini")))
 
     assert scripts.get_revision(REVISION).down_revision == "a7d3e9f1c5b2"
-    assert scripts.get_heads() == [REVISION]
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    assert REVISION in {r.revision for r in scripts.iterate_revisions(heads[0], "base")}
 
 
 ESPERADAS = {

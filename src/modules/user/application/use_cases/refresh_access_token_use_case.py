@@ -564,6 +564,8 @@ class RefreshAccessTokenUseCase:
                 dispositivo.revoke()
                 await self._uow.user_devices.save(dispositivo)
             revocados = await self._uow.refresh_tokens.revoke_all_for_device(dispositivo.id)
+            # Y su token de avisos: el dispositivo queda revocado (ADR-063)
+            await self._uow.push_tokens.delete_for_device(dispositivo.id)
         user_id_str = str(user.id.value)
         device_id = str(dispositivo.id.value)
         registra_sin_romper(

@@ -292,7 +292,8 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
     await engine.dispose()
 
     # Motor conectado a la base de datos de test
-    test_engine = create_async_engine(test_db_url)
+    # Como el de la API: sin los valores enviados en el texto de los errores
+    test_engine = create_async_engine(test_db_url, hide_parameters=True)
     async with test_engine.begin() as conn:
         await conn.run_sync(metadata.create_all)
         await seed_countries_and_adjacencies(conn)
@@ -888,7 +889,7 @@ async def sesion_como_en_produccion(client: AsyncClient) -> AsyncGenerator[None,
     sentencias (los choques con un índice único que solo crea la migración) no
     se ve sin esto.
     """
-    motor = create_async_engine(_URL_DE_LA_BD_DE_TEST["url"])
+    motor = create_async_engine(_URL_DE_LA_BD_DE_TEST["url"], hide_parameters=True)
     fabrica = async_sessionmaker(**{**async_session_maker.kw, "bind": motor})
 
     async def sesion() -> AsyncGenerator[AsyncSession, None]:

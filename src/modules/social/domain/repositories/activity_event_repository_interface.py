@@ -33,6 +33,17 @@ class ActivitySlice:
         return not self.user_ids or not self.types
 
 
+@dataclass(frozen=True)
+class OwnNotices:
+    """
+    Avisos de un usuario por su tipo y su origen (`source_match_id`): los de lo que el
+    número del icono ya cuenta como pendiente (ADR-063).
+    """
+
+    user_id: UserId
+    notices: frozenset[tuple[ActivityEventType, str]]
+
+
 class ActivityEventRepositoryInterface(ABC):
     """
     Acceso a los eventos publicados.
@@ -100,6 +111,7 @@ class ActivityEventRepositoryInterface(ABC):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_own_notices: OwnNotices | None = None,
     ) -> int:
         """
         Cuantas tarjetas de esos trozos se publicaron despues de `since` (todas
@@ -121,6 +133,9 @@ class ActivityEventRepositoryInterface(ABC):
         Con `hide_trashed_quick_matches_from` (quien mira) tampoco cuenta lo
         que salio de una partida rapida (`ActivityEvent.comes_from_a_quick_match`)
         que tiene en la papelera su autor o quien mira: lo propio tampoco.
+
+        Con `skip_own_notices` tampoco cuenta esos avisos de ese usuario, por su tipo y su
+        origen: los de una plaza o unos hándicaps que el número ya cuenta (ADR-063).
         """
 
     @abstractmethod
