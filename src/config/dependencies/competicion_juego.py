@@ -11,6 +11,7 @@ from fastapi import Depends
 
 from src.config.dependencies.comun import (
     get_amigos,
+    get_buzon_de_avisos,
     get_competition_activity_publisher,
     get_competition_uow,
     get_eventos_de_amigos,
@@ -164,6 +165,7 @@ from src.modules.competition.infrastructure.services.competition_timezone_from_c
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -562,11 +564,7 @@ def get_get_schedule_use_case(
     amigos: AmigosInterface = Depends(get_amigos),
     eventos: EventosDeAmigosInterface = Depends(get_eventos_de_amigos),
 ) -> GetScheduleUseCase:
-    """Proveedor del caso de uso GetScheduleUseCase (cross-module: Competition + GolfCourse).
-
-    Lleva la mesa de sobres: mirar la agenda abre los que ya tocan, como mirar
-    la página del sobre (BE #367).
-    """
+    """GetScheduleUseCase, con la mesa de sobres: mirar la agenda abre los que ya tocan (BE #367)."""
     return GetScheduleUseCase(
         uow,
         gc_uow.golf_courses,
@@ -592,9 +590,10 @@ def get_get_match_detail_use_case(
 def get_update_match_status_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateMatchStatusUseCase:
     """Proveedor del caso de uso UpdateMatchStatusUseCase."""
-    return UpdateMatchStatusUseCase(uow, actividad=actividad)
+    return UpdateMatchStatusUseCase(uow, actividad=actividad, buzon=buzon)
 
 
 def get_declare_walkover_use_case(
@@ -797,10 +796,11 @@ def get_submit_hole_score_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     scoring_service: ScoringService = Depends(get_scoring_service),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> SubmitHoleScoreUseCase:
     """Proveedor del caso de uso SubmitHoleScoreUseCase (cross-module: Competition + GolfCourse + User)."""
     return SubmitHoleScoreUseCase(
-        uow, user_uow.users, scoring_service, gc_uow.golf_courses, actividad=actividad
+        uow, user_uow.users, scoring_service, gc_uow.golf_courses, actividad=actividad, buzon=buzon
     )
 
 
@@ -809,11 +809,10 @@ def get_submit_scorecard_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     scoring_service: ScoringService = Depends(get_scoring_service),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> SubmitScorecardUseCase:
     """Proveedor del caso de uso SubmitScorecardUseCase (el campo, para el par de la raya)."""
-    return SubmitScorecardUseCase(
-        uow, scoring_service, actividad=actividad, golf_course_repo=gc_uow.golf_courses
-    )
+    return SubmitScorecardUseCase(uow, scoring_service, actividad, gc_uow.golf_courses, buzon=buzon)
 
 
 def get_get_leaderboard_use_case(

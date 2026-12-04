@@ -50,6 +50,7 @@ from src.modules.competition.application.services.inscripcion_que_vuelve import 
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     avisar_al_llenarse,
 )
+from src.modules.competition.application.services.numero_del_icono import numero_del_organizador
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -82,6 +83,7 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
@@ -169,6 +171,7 @@ class RequestEnrollmentUseCase:
         zonas: ICompetitionTimezone | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -179,6 +182,8 @@ class RequestEnrollmentUseCase:
             plazo: El plazo de inscripción (15 nov 2026); sin él, no se mira
         """
         self._plazo = plazo
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._uow = uow
         # El género es obligatorio para apuntarse (#710)
         self._user_repo = user_repository
@@ -286,6 +291,10 @@ class RequestEnrollmentUseCase:
                 await self._uow.enrollments.update(enrollment)
             aceptada = await self._aceptar_su_invitacion(competition, user_id)
             cerradas = await al_entrar_uno(self._uow, competition, aprobadas_antes)
+            # Una solicitud (o un jugador) más: el número del organizador (ADR-063)
+            await self._buzon.encola(
+                [numero_del_organizador(competition.creator_id, actor_id=user_id)]
+            )
 
         # Ya guardado: lo que se le cuenta a cada uno (A1, A2)
         if aceptada is not None:

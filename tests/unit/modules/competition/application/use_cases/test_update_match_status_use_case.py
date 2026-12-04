@@ -157,6 +157,57 @@ class TestUpdateMatchStatusUseCase:
         assert response.new_status == "IN_PROGRESS"
         assert response.match_id == match.id.value
 
+    async def test_start_match_queues_a_badge_for_each_player(
+        self,
+        uow: InMemoryUnitOfWork,
+        creator_id: UserId,
+        golf_course_id: GolfCourseId,
+    ):
+        """
+        Given: Un partido programado de dos jugadores y un buzón de avisos (ADR-063)
+        When: El creador lo arranca
+        Then: Se encola un BADGE para cada jugador: cambia lo que tienen por anotar
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+        class BuzonQueApunta:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+        competition = await self._create_in_progress_competition(uow, creator_id)
+        round_entity = Round.create(
+            competition_id=competition.id,
+            golf_course_id=golf_course_id,
+            round_date=date(2026, 6, 1),
+            session_type=SessionType.MORNING,
+            match_format=MatchFormat.SINGLES,
+        )
+        round_entity.mark_teams_assigned()
+        round_entity.mark_matches_generated()
+        player_a, player_b = self._create_match_players()
+        match = Match.create(
+            round_id=round_entity.id,
+            match_number=1,
+            team_a_players=[player_a],
+            team_b_players=[player_b],
+        )
+        async with uow:
+            await uow.rounds.add(round_entity)
+            await uow.matches.add(match)
+        buzon = BuzonQueApunta()
+
+        await UpdateMatchStatusUseCase(uow=uow, buzon=buzon).execute(
+            UpdateMatchStatusRequestDTO(match_id=match.id.value, action="START"), creator_id
+        )
+
+        assert {(a.user_id, a.kind) for a in buzon.avisos} == {
+            (player_a.user_id, PushKind.BADGE),
+            (player_b.user_id, PushKind.BADGE),
+        }
+
     async def test_should_complete_match(
         self,
         uow: InMemoryUnitOfWork,
