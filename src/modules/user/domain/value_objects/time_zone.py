@@ -20,7 +20,17 @@ def _zonas_conocidas() -> frozenset[str]:
     que llegue con `ZoneInfo` (que en un disco sin distinguir mayúsculas, como el de un
     Mac, acepta «europe/madrid», y en Linux no). Se calcula una vez.
     """
-    return frozenset(available_timezones())
+    return frozenset(z for z in available_timezones() if not _no_es_una_zona(z))
+
+
+# Ficheros que el tzdata del sistema trae junto a las zonas y que no lo son: en Linux,
+# `available_timezones()` da también «localtime» (la hora del servidor), «posixrules»,
+# «Factory» y las copias de «posix/» y «right/» (el CI lo destapó; el Mac no las trae)
+_NO_SON_ZONAS = frozenset({"localtime", "posixrules", "Factory"})
+
+
+def _no_es_una_zona(nombre: str) -> bool:
+    return nombre in _NO_SON_ZONAS or nombre.startswith(("posix/", "right/"))
 
 
 class InvalidTimeZoneError(ValueError):
