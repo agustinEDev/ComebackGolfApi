@@ -31,7 +31,10 @@ APNs solo habla HTTP/2.
   denuncia en el texto. Al enviarla, una alerta ya no suena si su origen se fue (el aviso
   retirado, la solicitud contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro
   igual (otra pasada de la RFEG, la misma clasificación) solo cambia el número. Cerrar un
-  torneo y apagar la publicación en Actividad también cambian el número de quien lo ve.
+  torneo y apagar la publicación en Actividad también cambian el número de quien lo ve. Una
+  solicitud de amistad repetida por la misma persona en 24 h solo cambia el número. Solo
+  espera un número por usuario (los nuevos se juntan en él), y encolar a miles de
+  destinatarios va por lotes.
 - **El envío, cada 10 s**: una tarea del `lifespan` (con APNs o FCM y fuera de los tests)
   reclama usuarios enteros con candado de Postgres, `SKIP LOCKED` y un plazo de 3 minutos
   (con un minuto de margen antes de cada usuario y de cada envío; lo que ya llegó nunca se
@@ -44,8 +47,9 @@ APNs solo habla HTTP/2.
   avisos apagados no se encola nada. Reintentos a los 30 s, 2 min y 10 min; al quinto fallo
   se descarta. Un dispositivo que Apple o Google dan por perdido pierde su token (tras un
   410, solo si se guardó antes de él). Lo enviado y lo descartado se purga a los 7 días.
-  APNs directo por HTTP/2 (JWT ES256 cada 50 min); FCM HTTP v1 (token de acceso de la cuenta
-  de servicio). Hosts fijos; en el log, solo cuentas; la ruta del dispositivo, tapada en
+  APNs directo por HTTP/2 (JWT ES256 cada 50 min, nunca más de uno cada 20 tras un rechazo);
+  FCM HTTP v1 (token de acceso de la cuenta de servicio). Una alerta caduca a las 12 h
+  también en el proveedor; el número, al momento. Un token de iOS es hexadecimal. Hosts fijos; en el log, solo cuentas; la ruta del dispositivo, tapada en
   Sentry y fuera de los logs de h2.
 
 - **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
