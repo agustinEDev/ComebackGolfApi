@@ -67,7 +67,7 @@ class RespondFriendRequestUseCase:
             await self._buzon.encola(
                 [
                     AvisoPush.numero(friendship.addressee_id),
-                    AvisoPush.numero(friendship.requester_id, actor_id=friendship.addressee_id),
+                    AvisoPush.numero(friendship.requester_id),
                 ]
             )
 

@@ -70,7 +70,7 @@ class StartQuickMatchUseCase:
             quick_match.freeze_handicaps(profile_handicaps)
             await self._uow.quick_matches.update(quick_match)
             # Una partida más en juego para cada jugador con cuenta
-            await self._buzon.encola(numeros_de_la_partida(quick_match, actor_id=requester_id))
+            await self._buzon.encola(numeros_de_la_partida(quick_match))
 
         return await QuickMatchDTOMapper.to_response_dto(
             quick_match, self._user_uow, requester_id=requester_id

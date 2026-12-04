@@ -192,7 +192,7 @@ class SubmitHoleScoreUseCase:
                 )
             await self._check_decided(match, match_id, match_format)
             # Lo que cada jugador tiene por anotar o validar ha cambiado
-            await self._buzon.encola(numeros_del_partido(match, actor_id=user_id))
+            await self._buzon.encola(numeros_del_partido(match))
 
         # Ya guardado: si este golpe la arrancó, «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         for competicion, cerrado in self._por_avisar:

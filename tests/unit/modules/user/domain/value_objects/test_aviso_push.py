@@ -102,12 +102,37 @@ class TestAvisoPush:
 
     def test_actor_equal_to_recipient_is_forgotten(self):
         """
-        Given: Un aviso causado por su propio destinatario
+        Given: Una alerta causada por su propio destinatario
         When: Se crea
         Then: Sin actor: nadie se bloquea a sí mismo
         """
-        assert AvisoPush.numero(YO, actor_id=YO).actor_id is None
-        assert AvisoPush.numero(YO, actor_id=OTRO).actor_id == OTRO
+        assert AvisoPush.alerta(YO, PushReason.PLAYER_JOINED, actor_id=YO).actor_id is None
+        assert AvisoPush.alerta(YO, PushReason.PLAYER_JOINED, actor_id=OTRO).actor_id == OTRO
+
+    def test_badge_with_actor_or_source_is_rejected(self):
+        """
+        Given: Un BADGE con actor o con origen
+        When: Se crea
+        Then: No vale: solo refresca el número de quien lo recibe
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+        with pytest.raises(AvisoPushInvalidoError):
+            AvisoPush(YO, PushKind.BADGE, actor_id=OTRO)
+        with pytest.raises(AvisoPushInvalidoError):
+            AvisoPush(YO, PushKind.BADGE, source_kind=PushSource.FRIEND_REQUEST, source_id="x")
+
+    def test_source_needs_kind_and_id(self):
+        """Given una alerta con origen a medias / Then no vale."""
+        from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+        with pytest.raises(AvisoPushInvalidoError):
+            AvisoPush(
+                YO,
+                PushKind.ALERT,
+                PushReason.FRIEND_REQUEST,
+                source_kind=PushSource.FRIEND_REQUEST,
+            )
 
     def test_group_key_of_player_joined_is_per_competition(self):
         """

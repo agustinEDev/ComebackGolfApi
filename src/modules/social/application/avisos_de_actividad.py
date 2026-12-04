@@ -118,7 +118,7 @@ async def avisos_de_los_eventos(
             autor = evento.user_id
             if autor not in amigos_de:
                 amigos_de[autor] = await uow.friendships.find_friend_ids(autor)
-            avisos.extend(AvisoPush.numero(amigo, actor_id=autor) for amigo in amigos_de[autor])
+            avisos.extend(AvisoPush.numero(amigo) for amigo in amigos_de[autor])
     return avisos
 
 

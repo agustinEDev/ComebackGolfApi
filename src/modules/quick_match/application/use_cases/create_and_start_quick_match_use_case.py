@@ -155,7 +155,7 @@ class CreateAndStartQuickMatchUseCase:
                         self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
                     )
                 await self._uow.quick_matches.add(quick_match)
-                await self._buzon.encola(numeros_de_la_partida(quick_match, actor_id=creator_id))
+                await self._buzon.encola(numeros_de_la_partida(quick_match))
         except Exception:
             # Dos reintentos que se cruzan: los dos vieron que no existía y la
             # otra petición la guardó antes. No es un fallo: es la misma

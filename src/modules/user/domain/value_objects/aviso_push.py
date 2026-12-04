@@ -3,7 +3,11 @@ Un aviso al móvil por encolar (ADR-063): a quién, de qué tipo, por qué y con
 
 - **ALERT**: suena y se ve, con su texto en el idioma del usuario y la ruta interna que
   abre. El texto no se guarda: se redacta al enviar, con su motivo y sus datos.
-- **BADGE**: silencioso, solo el número del icono, que se calcula al enviar.
+- **BADGE**: silencioso, solo el número del icono, que se calcula al enviar. No lleva
+  actor: solo refresca el número de su destinatario, que ya no cuenta lo de quien bloqueó.
+
+Una alerta dice de dónde sale (`source`: el evento de Actividad o la solicitud de amistad):
+al enviarla se mira que siga ahí y que no haya un bloqueo; si no, ya no suena.
 
 Los datos son solo los que el texto y la ruta necesitan, de una lista cerrada: nunca un
 hándicap, un correo ni el motivo de una denuncia. El nombre de quien lo causa tampoco va:
@@ -80,6 +84,13 @@ MAX_LONGITUD_DE_UN_DATO = 200
 SE_AGRUPAN = frozenset({PushReason.PLAYER_JOINED})
 
 
+class PushSource(StrEnum):
+    """De dónde sale una alerta, para mirar al enviarla que siga ahí."""
+
+    ACTIVITY_EVENT = "ACTIVITY_EVENT"
+    FRIEND_REQUEST = "FRIEND_REQUEST"
+
+
 class AvisoPushInvalidoError(ValueError):
     """Un aviso con datos que no puede llevar."""
 
@@ -93,14 +104,20 @@ class AvisoPush:
     reason: PushReason | None = None
     params: Mapping[str, str] = field(default_factory=dict)
     actor_id: UserId | None = None
+    source_kind: PushSource | None = None
+    source_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.user_id, UserId):
             raise AvisoPushInvalidoError("user_id must be a UserId")
         if (self.kind is PushKind.ALERT) != (self.reason is not None):
             raise AvisoPushInvalidoError("an ALERT has a reason and a BADGE has none")
-        if self.kind is PushKind.BADGE and self.params:
-            raise AvisoPushInvalidoError("a BADGE carries no params")
+        if self.kind is PushKind.BADGE and (
+            self.params or self.actor_id is not None or self.source_kind is not None
+        ):
+            raise AvisoPushInvalidoError("a BADGE carries no params, actor nor source")
+        if (self.source_kind is None) != (self.source_id is None):
+            raise AvisoPushInvalidoError("a source has a kind and an id")
         ajenas = set(self.params) - CLAVES_PERMITIDAS
         if ajenas:
             raise AvisoPushInvalidoError(f"params not allowed: {sorted(ajenas)}")
@@ -119,15 +136,17 @@ class AvisoPush:
         reason: PushReason,
         params: Mapping[str, object | None] | None = None,
         actor_id: UserId | None = None,
+        source: tuple[PushSource, str] | None = None,
     ) -> "AvisoPush":
         """Una alerta; los datos vacíos (None) no se guardan y los demás, como texto."""
         limpios = {k: str(v) for k, v in (params or {}).items() if v is not None and v != ""}
-        return cls(user_id, PushKind.ALERT, reason, limpios, actor_id)
+        kind, id_ = source if source else (None, None)
+        return cls(user_id, PushKind.ALERT, reason, limpios, actor_id, kind, id_)
 
     @classmethod
-    def numero(cls, user_id: UserId, actor_id: UserId | None = None) -> "AvisoPush":
+    def numero(cls, user_id: UserId) -> "AvisoPush":
         """Solo el número del icono, que se calcula al enviar."""
-        return cls(user_id, PushKind.BADGE, None, {}, actor_id)
+        return cls(user_id, PushKind.BADGE)
 
     @property
     def group_key(self) -> str | None:

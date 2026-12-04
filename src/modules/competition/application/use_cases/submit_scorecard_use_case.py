@@ -160,7 +160,7 @@ class SubmitScorecardUseCase:
 
             await self._uow.matches.update(match)
             # Una tarjeta entregada: cambia lo que cada jugador tiene pendiente
-            await self._buzon.encola(numeros_del_partido(match, actor_id=user_id))
+            await self._buzon.encola(numeros_del_partido(match))
 
         await self._avisar_del_resultado(competition, round_entity, match)
 

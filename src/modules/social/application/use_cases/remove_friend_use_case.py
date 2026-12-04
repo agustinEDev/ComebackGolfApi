@@ -56,7 +56,7 @@ class RemoveFriendUseCase:
             await self._uow.friendships.remove(friendship)
             # Una solicitud o una amistad menos: cambia el número del otro (ADR-063)
             otro = friendship.other_user_id(user_id)
-            await self._buzon.encola([AvisoPush.numero(otro, actor_id=user_id)])
+            await self._buzon.encola([AvisoPush.numero(otro)])
 
     async def _desbloquea(self, friendship: Friendship, user_id: UserId) -> None:
         """

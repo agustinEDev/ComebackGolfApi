@@ -63,7 +63,7 @@ class TestNumeroDelIconoDeLaPartida:
         """
         Given: Una partida de Ana contra Luis
         When: Ana la empieza
-        Then: Un BADGE para cada uno, con Ana de actor (el suyo, sin actor)
+        Then: Un BADGE para cada uno, sin actor (solo refresca su número)
         """
         ana = await create_user(user_uow, "ana-badge@test.com")
         luis = UserId(uuid4())
@@ -74,7 +74,7 @@ class TestNumeroDelIconoDeLaPartida:
 
         assert {(a.user_id, a.kind, a.actor_id) for a in buzon.avisos} == {
             (ana.id, PushKind.BADGE, None),
-            (luis, PushKind.BADGE, ana.id),
+            (luis, PushKind.BADGE, None),
         }
 
     async def test_start_refused_queues_nothing(self, qm_uow, user_uow):

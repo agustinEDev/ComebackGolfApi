@@ -292,9 +292,7 @@ class RequestEnrollmentUseCase:
             aceptada = await self._aceptar_su_invitacion(competition, user_id)
             cerradas = await al_entrar_uno(self._uow, competition, aprobadas_antes)
             # Una solicitud (o un jugador) más: el número del organizador (ADR-063)
-            await self._buzon.encola(
-                [numero_del_organizador(competition.creator_id, actor_id=user_id)]
-            )
+            await self._buzon.encola([numero_del_organizador(competition.creator_id)])
 
         # Ya guardado: lo que se le cuenta a cada uno (A1, A2)
         if aceptada is not None:

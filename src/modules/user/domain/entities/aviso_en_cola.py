@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
-from ..value_objects.aviso_push import PushKind, PushReason
+from ..value_objects.aviso_push import PushKind, PushReason, PushSource
 from ..value_objects.user_id import UserId
 
 # Las esperas tras cada fallo: tras el 1.º, 30 s; tras el 2.º, 2 min; tras el 3.º y el
@@ -64,6 +64,11 @@ class AvisoEnCola:
     lease_id: UUID | None = field(default=None, repr=False)
     # La aplazaron las horas de silencio: no caduca
     quiet_held: bool = False
+    # De dónde sale una alerta (si ya no está, no suena)
+    source_kind: PushSource | None = None
+    source_id: str | None = None
+    # Hasta cuándo es de la vuelta que lo reclamó
+    leased_until: datetime | None = field(default=None, repr=False)
 
     @property
     def es_alerta(self) -> bool:

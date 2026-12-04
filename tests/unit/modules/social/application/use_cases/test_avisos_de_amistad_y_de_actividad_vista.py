@@ -124,7 +124,7 @@ class TestAvisosDeAmistad:
         """
         Given: Una solicitud de Luis a Ana (F4)
         When: Luis la cancela
-        Then: Un BADGE para Ana (una solicitud menos), con Luis de actor
+        Then: Un BADGE para Ana (una solicitud menos), sin actor: solo su número
         """
         social, usuarios, buzon, ana, luis = escena
         solicitud = await _solicitud(social, usuarios, BuzonQueApunta(), luis, ana)
@@ -134,7 +134,7 @@ class TestAvisosDeAmistad:
         )
 
         assert [(a.user_id, a.kind, a.actor_id) for a in buzon.avisos] == [
-            (ana.id, PushKind.BADGE, luis.id)
+            (ana.id, PushKind.BADGE, None)
         ]
 
     async def test_mark_feed_as_seen_badges_the_user(self, escena):

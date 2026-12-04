@@ -15,15 +15,18 @@ from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
-def numeros_del_partido(match: Match, actor_id: UserId | None = None) -> list[AvisoPush]:
-    """Un BADGE por jugador del partido; `actor_id`, quien lo cambió (si fue alguien)."""
+def numeros_del_partido(match: Match) -> list[AvisoPush]:
+    """Un BADGE por jugador del partido."""
     jugadores = {p.user_id for p in (*match.team_a_players, *match.team_b_players)}
-    return [AvisoPush.numero(user_id, actor_id=actor_id) for user_id in _ordenados(jugadores)]
+    return [AvisoPush.numero(user_id) for user_id in _ordenados(jugadores)]
 
 
-def numero_del_organizador(organizador_id: UserId, actor_id: UserId | None = None) -> AvisoPush:
-    """El BADGE del organizador por una solicitud que llega o se resuelve."""
-    return AvisoPush.numero(organizador_id, actor_id=actor_id)
+def numero_del_organizador(organizador_id: UserId) -> AvisoPush:
+    """
+    El BADGE del organizador por una solicitud que llega o se resuelve. Sin actor: solo
+    refresca su número (con actor, un bloqueo lo descartaría).
+    """
+    return AvisoPush.numero(organizador_id)
 
 
 def _ordenados(usuarios: Iterable[UserId]) -> list[UserId]:

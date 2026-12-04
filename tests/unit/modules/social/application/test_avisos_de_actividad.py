@@ -135,7 +135,8 @@ class TestAvisosDeActividad:
         """
         Given: Un birdie visible de Ana, amiga de Luis y de Eva (A3)
         When: Se calculan sus avisos
-        Then: Un BADGE para Ana y uno para cada amiga, con Ana de actor; ninguna ALERT
+        Then: Un BADGE para Ana y uno para cada amiga, sin actor (solo su número); ninguna
+              ALERT
         """
         uow = InMemorySocialUnitOfWork()
         await _amigos(uow, ANA, LUIS)
@@ -146,8 +147,8 @@ class TestAvisosDeActividad:
         assert all(a.kind is PushKind.BADGE for a in avisos)
         assert {(a.user_id, a.actor_id) for a in avisos} == {
             (ANA, None),
-            (LUIS, ANA),
-            (EVA, ANA),
+            (LUIS, None),
+            (EVA, None),
         }
 
     async def test_hidden_achievement_badges_only_its_author(self):
@@ -178,7 +179,7 @@ class TestAvisosDeActividad:
             uow, [_evento(ANA, ActivityEventType.ENROLLED_IN_TOURNAMENT, TORNEO)]
         )
 
-        assert [(a.user_id, a.kind, a.actor_id) for a in avisos] == [(LUIS, PushKind.BADGE, ANA)]
+        assert [(a.user_id, a.kind, a.actor_id) for a in avisos] == [(LUIS, PushKind.BADGE, None)]
 
     async def test_publica_y_avisa_same_event_again_queues_nothing(self):
         """
