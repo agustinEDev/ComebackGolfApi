@@ -182,12 +182,8 @@ class EnviaLosAvisos:
         async with self._uow:
             user = await self._uow.users.find_by_id(user_id)
             tokens = await self._uow.push_tokens.find_for_user(user_id)
-            nombres = {
-                u.id: u.display_name for u in await self._uow.users.find_by_ids(actores)
-            }
-            ultimos = await self._uow.push_outbox.enviados_desde(
-                grupos, ahora - VENTANA_DEL_GRUPO
-            )
+            nombres = {u.id: u.display_name for u in await self._uow.users.find_by_ids(actores)}
+            ultimos = await self._uow.push_outbox.enviados_desde(grupos, ahora - VENTANA_DEL_GRUPO)
         return user, tokens, nombres, ultimos
 
     async def _planea(
@@ -223,13 +219,18 @@ class EnviaLosAvisos:
         if len(unidades) == 1:
             (juntas,) = unidades.values()
             primera = juntas[0]
-            assert primera.reason is not None  # noqa: S101 - una alerta siempre lo tiene
-            texto = redacta(
-                primera.reason,
-                primera.params,
-                idioma,
-                actor=nombres.get(primera.actor_id) if primera.actor_id else None,
-                cuantos=len(juntas),
+            # Una alerta siempre tiene motivo (lo exige la tabla); sin él, el resumen
+            motivo = primera.reason
+            texto = (
+                redacta(
+                    motivo,
+                    primera.params,
+                    idioma,
+                    actor=nombres.get(primera.actor_id) if primera.actor_id else None,
+                    cuantos=len(juntas),
+                )
+                if motivo is not None
+                else resumen(len(juntas), idioma)
             )
             mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
         elif unidades:
@@ -274,9 +275,7 @@ class EnviaLosAvisos:
             aviso.descartado(ahora)
         resumen_.descartados += len(plan.salen)
 
-    async def _guarda(
-        self, suyos: list[AvisoEnCola], lease_id: UUID, invalidos: list[str]
-    ) -> None:
+    async def _guarda(self, suyos: list[AvisoEnCola], lease_id: UUID, invalidos: list[str]) -> None:
         """En una transacción corta: los tokens que ya no valen y cómo quedó cada aviso."""
         async with self._uow:
             for valor in invalidos:

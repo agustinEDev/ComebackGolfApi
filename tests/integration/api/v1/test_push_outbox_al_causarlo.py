@@ -33,7 +33,7 @@ async def _persona(client: AsyncClient, email: str, con_token: bool) -> dict:
         set_auth_cookies(client, persona["cookies"])
         r = await client.put(
             "/api/v1/users/me/push-token",
-            json={"platform": "IOS", "token": email.split("@")[0].ljust(64, "0")},
+            json={"platform": "IOS", "token": email.split("@", maxsplit=1)[0].ljust(64, "0")},
         )
         assert r.status_code == 204, r.text
     return persona
