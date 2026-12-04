@@ -44,6 +44,15 @@ class OwnNotices:
     notices: frozenset[tuple[ActivityEventType, str]]
 
 
+@dataclass(frozen=True)
+class WithdrawnEvent:
+    """Un evento que se acaba de retirar: de quién, de qué tipo y si lo veían sus amigos."""
+
+    user_id: UserId
+    type: ActivityEventType
+    visible_to_friends: bool
+
+
 class ActivityEventRepositoryInterface(ABC):
     """
     Acceso a los eventos publicados.
@@ -80,6 +89,14 @@ class ActivityEventRepositoryInterface(ABC):
         estaba no se toca, y un logro que se retiro vuelve con lo apuntado.
         Devuelve los que entraron (no los que ya estaban): los que avisan al
         móvil (ADR-063).
+        """
+
+    @abstractmethod
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        """
+        Los eventos retirados (con sus apuntes) desde la última vez que se pidieron, y la
+        lista vuelve a quedar vacía. Con ellos se avisa al móvil de que el número del
+        icono de alguien bajó, en la misma transacción que el borrado (ADR-063).
         """
 
     @abstractmethod

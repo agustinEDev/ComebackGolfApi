@@ -12,10 +12,12 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.domain.value_objects.friendship_id import FriendshipId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -40,9 +42,12 @@ class BlockUserUseCase:
         self,
         uow: SocialUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
         self._user_uow = user_uow
+        # El número del icono, en la misma transacción que el bloqueo (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, blocker_id_raw: str, blocked_id_raw: str) -> FriendshipResponseDTO:
         blocker_id = UserId(blocker_id_raw)
@@ -87,6 +92,9 @@ class BlockUserUseCase:
                     await self._bloquea(friendship, blocker_id)
             else:
                 await self._bloquea(friendship, blocker_id)
+            # Cambia lo que cada uno ve (solicitudes, Actividad): el número de los dos, sin
+            # actor (con el bloqueo, un aviso «causado» por el otro no entraría)
+            await self._buzon.encola([AvisoPush.numero(blocker_id), AvisoPush.numero(blocked_id)])
 
         return await self._build_response(friendship, blocker_id)
 

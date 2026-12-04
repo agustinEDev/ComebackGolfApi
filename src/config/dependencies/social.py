@@ -171,9 +171,10 @@ def get_remove_friend_use_case(
 def get_block_user_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> BlockUserUseCase:
     """Proveedor del caso de uso BlockUserUseCase."""
-    return BlockUserUseCase(uow, user_uow)
+    return BlockUserUseCase(uow, user_uow, buzon)
 
 
 def get_report_player_use_case(

@@ -35,6 +35,7 @@ from src.modules.social.domain.repositories.activity_event_repository_interface 
     ActivityEventRepositoryInterface,
     ActivitySlice,
     OwnNotices,
+    WithdrawnEvent,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -60,6 +61,12 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
 
     def __init__(self, session: AsyncSession):
         self._session = session
+        # Lo retirado y aún sin avisar al móvil (ADR-063): lo vacía `pop_withdrawn`
+        self._retirados: list[WithdrawnEvent] = []
+
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        retirados, self._retirados = self._retirados, []
+        return retirados
 
     async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
@@ -204,6 +211,9 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 )
             )
         ).all()
+        self._retirados.extend(
+            WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
+        )
         apuntes = [_a_la_fila(f) for f in filas if f.type.is_achievement]
         if apuntes:
             nuevo = pg_insert(withdrawn_hidden_achievements_table).values(apuntes)

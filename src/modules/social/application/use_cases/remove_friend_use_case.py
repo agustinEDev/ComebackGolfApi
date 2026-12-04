@@ -73,3 +73,7 @@ class RemoveFriendUseCase:
             await self._uow.friendships.remove(friendship)
         else:
             await self._uow.friendships.update(friendship)
+        # Desbloquear cambia lo que cada uno ve: el número de los dos, sin actor (si el otro
+        # aún le bloquea, un aviso «causado» por él no entraría)
+        otro = friendship.other_user_id(user_id)
+        await self._buzon.encola([AvisoPush.numero(user_id), AvisoPush.numero(otro)])

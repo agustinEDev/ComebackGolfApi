@@ -9,6 +9,7 @@ from src.modules.social.domain.repositories.activity_event_repository_interface 
     ActivityEventRepositoryInterface,
     ActivitySlice,
     OwnNotices,
+    WithdrawnEvent,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -26,6 +27,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
 
     def __init__(self):
         self._events: list[ActivityEvent] = []
+        self._retirados: list[WithdrawnEvent] = []
         # En memoria no hay tabla de competiciones: los tests dicen aqui que
         # torneos son privados para `skip_private_enrollments`
         self.private_competition_ids: set[str] = set()
@@ -79,9 +81,18 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 nuevos.append(event)
         return nuevos
 
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        retirados, self._retirados = self._retirados, []
+        return retirados
+
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
         """Borra y apunta los logros que se van, como en SQL."""
         antes = len(self._events)
+        self._retirados.extend(
+            WithdrawnEvent(e.user_id, e.type, e.visible_to_friends)
+            for e in self._events
+            if se_borra(e)
+        )
         for e in self._events:
             if se_borra(e) and e.type.is_achievement:
                 clave = (e.user_id, e.type, e.source_match_id)

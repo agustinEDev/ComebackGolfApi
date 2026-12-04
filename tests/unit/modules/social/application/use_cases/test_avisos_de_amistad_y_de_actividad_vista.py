@@ -210,3 +210,34 @@ class TestOrigenYCompartir:
         await SetActivitySharingUseCase(usuarios, social, buzon).execute(str(ana.id.value), False)
 
         assert [(a.user_id, a.kind) for a in buzon.avisos] == [(luis.id, PushKind.BADGE)]
+
+
+class TestAvisosDelBloqueo:
+    async def test_block_and_unblock_badge_both_without_actor(self, escena):
+        """
+        Given: Ana y Luis
+        When: Ana bloquea a Luis y luego le desbloquea
+        Then: Cada vez, un BADGE para los dos y sin actor (con actor, el bloqueo lo
+              filtraría)
+        """
+        from src.modules.social.application.use_cases.block_user_use_case import (
+            BlockUserUseCase,
+        )
+
+        social, usuarios, buzon, ana, luis = escena
+
+        bloqueo = await BlockUserUseCase(social, usuarios, buzon).execute(
+            str(ana.id.value), str(luis.id.value)
+        )
+        assert {(a.user_id, a.kind, a.actor_id) for a in buzon.avisos} == {
+            (ana.id, PushKind.BADGE, None),
+            (luis.id, PushKind.BADGE, None),
+        }
+        buzon.avisos.clear()
+
+        await RemoveFriendUseCase(social, buzon=buzon).execute(str(bloqueo.id), str(ana.id.value))
+
+        assert {(a.user_id, a.kind, a.actor_id) for a in buzon.avisos} == {
+            (ana.id, PushKind.BADGE, None),
+            (luis.id, PushKind.BADGE, None),
+        }
