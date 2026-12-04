@@ -101,6 +101,18 @@ class AvisoEnCola:
         self.due_at = hasta
         self.quiet_held = True
 
+    @property
+    def motivo(self) -> PushReason:
+        """El motivo de una alerta (siempre lo tiene: lo exige el aviso)."""
+        if self.reason is None:
+            raise ValueError("a BADGE has no reason")
+        return self.reason
+
+    @property
+    def caduca(self) -> datetime:
+        """Cuándo deja de tener sentido que suene: 12 h después de encolarse."""
+        return self.created_at + CADUCIDAD_DE_UNA_ALERTA
+
     def caducado(self, ahora: datetime) -> bool:
         """Una alerta de hace más de 12 h que no aplazó el silencio: ya no sale."""
         return (

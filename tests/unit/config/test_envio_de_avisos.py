@@ -102,6 +102,8 @@ def _tarea(monkeypatch, avisos=("aviso",), reloj=None):
             estado["candado"] = False
 
     monkeypatch.setattr(modulo, "con_candado", con_candado)
+    # La sesión falsa no tiene eventos: el tope se prueba contra la base de datos
+    monkeypatch.setattr(modulo, "con_tope", lambda sesion, _ms: sesion)
     tarea = EnvioDeAvisos(_Fabrica(), _Sender(), reloj=reloj or (lambda: AHORA))
     monkeypatch.setattr(
         tarea, "_servicio", lambda sesion: _Servicio(registro, estado, list(avisos))
@@ -243,3 +245,14 @@ def test_the_lifespan_starts_it_with_its_own_condition():
 
     assert "if envio_activado(os.environ, settings.PUSH):" in texto
     assert "EnvioDeAvisos(async_session_maker, sender_de(settings.PUSH)).vigilar()" in texto
+
+
+@pytest.mark.parametrize(
+    "campo", ["usuarios_fallidos", "caducados", "numeros_sin_cambio", "soltados", "alertas"]
+)
+def test_a_pass_with_only_failed_users_or_stale_rows_is_logged(campo):
+    """Given una vuelta que solo tuvo eso / Then se cuenta en el log (solo cuentas)."""
+    from src.config.envio_de_avisos import _hubo_algo
+
+    assert _hubo_algo(ResumenDelEnvio(**{campo: 1}))
+    assert not _hubo_algo(ResumenDelEnvio())

@@ -20,11 +20,13 @@ class PushOutboxRepositoryInterface(ABC):
     """La cola, en la sesión (y la transacción) abierta."""
 
     @abstractmethod
-    async def encola(self, avisos: Sequence[AvisoPush], ahora: datetime | None = None) -> int:
+    async def encola(self, avisos: Sequence[AvisoPush]) -> int:
         """
         Encola los avisos, salvo los de quien no tiene ningún token (no hay a dónde
-        mandarlos) y las alertas causadas por alguien con quien hay un bloqueo. El número
-        se encola siempre (se juntan al enviar). Devuelve cuántos encoló.
+        mandarlos) y las alertas causadas por alguien con quien hay un bloqueo. El número,
+        uno por usuario mientras espera: el que llega se junta en él (y lo retiene hasta
+        confirmar). Una solicitud de amistad repetida en 24 h, solo el número. Devuelve
+        cuántos encoló o juntó.
         """
 
     @abstractmethod
@@ -35,13 +37,6 @@ class PushOutboxRepositoryInterface(ABC):
         Los pendientes que ya tocan y nadie tiene (`SKIP LOCKED`), marcados como de esta
         vuelta hasta `hasta`: todos los de los `limite` usuarios que más esperan, para que
         lo de un usuario salga junto. Devuelve la marca de la vuelta y los avisos.
-        """
-
-    @abstractmethod
-    async def sin_causa(self, avisos: Sequence[AvisoEnCola]) -> set[UUID]:
-        """
-        De esas alertas, las que ya no deben sonar: un bloqueo entre su destinatario y su
-        actor, o su origen ya no está (el evento retirado, la solicitud ya no pendiente).
         """
 
     @abstractmethod

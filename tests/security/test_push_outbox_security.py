@@ -31,6 +31,7 @@ from src.modules.user.infrastructure.external.fcm_push_sender import (
     FcmConfiguracionInvalidaError,
     FcmPushSender,
 )
+from tests.ayudas_de_la_cola import con_reloj
 from tests.unit.modules.user.application.services.test_envia_los_avisos import (
     MEDIODIA,
     NumeroFalso,
@@ -64,13 +65,12 @@ async def test_s1_a_failing_pass_logs_no_device_nor_text(caplog):
     Then: El log no lleva ni el token ni el texto
     """
     uow, ana = await _escena(SECRETO_DEL_DISPOSITIVO)
-    await uow.push_outbox.encola(
+    await con_reloj(uow.push_outbox, MEDIODIA).encola(
         [
             AvisoPush.alerta(
                 ana.id, PushReason.INVITED_TO_TOURNAMENT, {"competition_name": "Torneo Secreto"}
             )
-        ],
-        MEDIODIA,
+        ]
     )
     envio = EnviaLosAvisos(uow, SenderQueFalla(), NumeroFalso(), reloj=Reloj(MEDIODIA))
 
@@ -130,7 +130,7 @@ async def test_s2_apns_host_is_fixed_whatever_the_device_says():
     )
     apns = ApnsPushSender("ABCDE12345", _pem(CLAVE_EC), "TEAM123456", "com.x.app")
 
-    await apns.envia(PushToken.crear("IOS", "evil.com", None), MensajePush(1))
+    await apns.envia(PushToken.crear("IOS", SECRETO_DEL_DISPOSITIVO, None), MensajePush(1))
 
     assert ruta.calls.last.request.url.host == "api.push.apple.com"
 
@@ -230,3 +230,33 @@ def test_s5_h2_and_hpack_never_log_below_warning():
 
     for nombre in ("h2", "hpack"):
         assert logging.getLogger(nombre).level >= logging.WARNING
+
+
+@pytest.mark.parametrize("valor", ["evil.com", "a" * 63, "g" * 64, "ab" * 101, "abcd:" + "a" * 64])
+def test_s6_an_ios_token_is_hex_only(valor):
+    """S6. Given un token de iOS que no es hexadecimal de 64 a 200 / Then no vale (va en la ruta)."""
+    with pytest.raises(ValueError):
+        PushToken.crear("IOS", valor, None)
+
+
+def test_s7_traces_only_propagate_to_our_own_hosts():
+    """
+    S7. Given Sentry con trazas
+    When: Arranca
+    Then: Las cabeceras de trazas solo van a lo nuestro: nunca a Apple ni a Google
+    """
+    import re
+    from unittest.mock import patch
+
+    from src.config import sentry_config
+
+    with (
+        patch.object(sentry_config.settings, "SENTRY_DSN", "https://public@o0.ingest.sentry.io/0"),
+        patch.object(sentry_config.sentry_sdk, "init") as init,
+    ):
+        sentry_config.init_sentry()
+
+    destinos = init.call_args.kwargs["trace_propagation_targets"]
+    for url in ("https://api.push.apple.com/3/device/x", "https://fcm.googleapis.com/v1/x"):
+        assert not any(re.search(d, url) for d in destinos)
+    assert any(re.search(d, "https://api.comebackgolf.com/health") for d in destinos)

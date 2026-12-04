@@ -54,7 +54,7 @@ class TestTextosDeLosAvisos:
             ),
             (
                 PushReason.TEE_TIME_ASSIGNED,
-                {**TORNEO, "round_date": "2026-12-05", "tee_time": "09:10", "changed": "True"},
+                {**TORNEO, "round_date": "2026-12-05", "tee_time": "09:10", "changed": "1"},
                 "Ha cambiado tu salida en Copa: sábado 9:10",
                 "/competitions/c-1/schedule",
             ),

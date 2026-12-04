@@ -32,6 +32,10 @@ from datetime import datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from src.modules.user.application.ports.causas_de_los_avisos_port import (
+    SIN_CAUSAS_RETIRADAS,
+    ICausasDeLosAvisos,
+)
 from src.modules.user.application.ports.numero_del_icono_port import INumeroDelIcono
 from src.modules.user.application.ports.push_sender_port import (
     Entrega,
@@ -51,6 +55,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.services.horas_de_silencio import en_silencio, fin_del_silencio
+from src.modules.user.domain.value_objects.aviso_push import PushSource
 from src.modules.user.domain.value_objects.push_token import PushToken
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -104,14 +109,30 @@ class _Lectura:
     nombres: dict[UserId, str]
     ultimos_de_grupo: dict[tuple[UserId, str], datetime]
     numeros_enviados: dict[str, int]
-    sin_causa: set[UUID]
+    bloqueadas: set[tuple[UserId, UserId]]
+    origenes_vivos: set[tuple[PushSource, str]]
+
+    def sin_causa(self, aviso: AvisoEnCola) -> bool:
+        """
+        Una alerta que ya no debe sonar: un bloqueo entre su destinatario y quien la causó,
+        o su origen ya no está (el evento retirado; la solicitud contestada o cancelada).
+        """
+        if not aviso.es_alerta:
+            return False
+        if aviso.actor_id is not None and (aviso.user_id, aviso.actor_id) in self.bloqueadas:
+            return True
+        return (
+            aviso.source_kind is not None
+            and aviso.source_id is not None
+            and (aviso.source_kind, aviso.source_id) not in self.origenes_vivos
+        )
 
 
 @dataclass
 class _Plan:
     """Lo que sale ahora para un usuario y lo que espera."""
 
-    mensaje: MensajePush | None
+    mensaje: MensajePush
     salen: list[AvisoEnCola]
     aplazados: list[AvisoEnCola]
 
@@ -126,6 +147,7 @@ class EnviaLosAvisos:
         numero: INumeroDelIcono,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
         zona: ZoneInfo = ZONA_POR_DEFECTO,
+        causas: ICausasDeLosAvisos = SIN_CAUSAS_RETIRADAS,
     ):
         """
         Args:
@@ -134,12 +156,15 @@ class EnviaLosAvisos:
             numero: El número del icono de ahora mismo
             reloj: La hora de ahora, en UTC y sin zona
             zona: La de las horas de silencio (las cuentas no guardan una)
+            causas: Los bloqueos y si el origen de cada alerta sigue ahí
         """
         self._uow = uow
         self._sender = sender
         self._numero = numero
         self._reloj = reloj
         self._zona = zona
+        # Bloqueos y orígenes, del módulo social, sobre la sesión de `uow`
+        self._causas = causas
 
     async def reclama(self) -> tuple[UUID, list[AvisoEnCola]]:
         """Los que tocan, marcados como de esta vuelta, en una transacción corta."""
@@ -235,7 +260,7 @@ class EnviaLosAvisos:
         # Una alerta de hace más de 12 h ya es ruido (salvo la que aplazó el silencio), y
         # la que ya no tiene causa no suena: un bloqueo de después, la solicitud ya
         # contestada o cancelada, el aviso de Actividad retirado
-        caducados = [a for a in suyos if a.caducado(ahora) or a.id in lectura.sin_causa]
+        caducados = [a for a in suyos if a.caducado(ahora) or lectura.sin_causa(a)]
         for aviso in caducados:
             aviso.descartado(ahora)
         resumen_.caducados += len(caducados)
@@ -245,38 +270,37 @@ class EnviaLosAvisos:
         resumen_.aplazados += len(plan.aplazados)
         invalidos: list[tuple[str, datetime | None]] = []
         llegaron: dict[str, int] = {}
-        if plan.mensaje is not None:
-            resultados: list[ResultadoDelEnvio] = []
-            for token in tokens:
-                # El plazo, antes de cada envío: pasado, otra vuelta podría reclamarlos y
-                # mandarlos otra vez
-                if self._reloj() >= limite:
-                    break
-                if (
-                    not plan.mensaje.es_alerta
-                    and lectura.numeros_enviados.get(token.value) == plan.mensaje.numero
-                ):
-                    # Ese dispositivo ya tiene ese número: el silencioso no se repite
-                    resumen_.numeros_sin_cambio += 1
-                    resultados.append(ResultadoDelEnvio.SENT)
-                    continue
-                entrega = await self._envia(token, plan.mensaje)
-                if entrega.resultado is ResultadoDelEnvio.SENT:
-                    llegaron[token.value] = plan.mensaje.numero
-                if entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE:
-                    invalidos.append((token.value, entrega.invalido_desde))
-                resultados.append(entrega.resultado)
-            if len(resultados) < len(tokens) and ResultadoDelEnvio.SENT not in resultados:
-                # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban (los
-                # dispositivos que ya dijeron que no valen, fuera igual)
-                resumen_.soltados += len(suyos)
-                await self._guarda(originales, lease_id, invalidos)
-                return
-            resumen_.dispositivos_quitados += len(invalidos)
-            self._apunta(plan, resultados, ahora, resumen_)
-            if ResultadoDelEnvio.SENT in resultados:
-                await self._guarda_lo_entregado(suyos, lease_id, invalidos, llegaron)
-                return
+        resultados: list[ResultadoDelEnvio] = []
+        for token in tokens:
+            # El plazo, antes de cada envío: pasado, otra vuelta podría reclamarlos y
+            # mandarlos otra vez
+            if self._reloj() >= limite:
+                break
+            if (
+                not plan.mensaje.es_alerta
+                and lectura.numeros_enviados.get(token.value) == plan.mensaje.numero
+            ):
+                # Ese dispositivo ya tiene ese número: el silencioso no se repite
+                resumen_.numeros_sin_cambio += 1
+                resultados.append(ResultadoDelEnvio.SENT)
+                continue
+            entrega = await self._envia(token, plan.mensaje)
+            if entrega.resultado is ResultadoDelEnvio.SENT:
+                llegaron[token.value] = plan.mensaje.numero
+            if entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE:
+                invalidos.append((token.value, entrega.invalido_desde))
+            resultados.append(entrega.resultado)
+        if len(resultados) < len(tokens) and ResultadoDelEnvio.SENT not in resultados:
+            # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban (los
+            # dispositivos que ya dijeron que no valen, fuera igual)
+            resumen_.soltados += len(suyos)
+            await self._guarda(originales, lease_id, invalidos)
+            return
+        resumen_.dispositivos_quitados += len(invalidos)
+        self._apunta(plan, resultados, ahora, resumen_)
+        if ResultadoDelEnvio.SENT in resultados:
+            await self._guarda_lo_entregado(suyos, lease_id, invalidos, llegaron)
+            return
         await self._guarda(suyos, lease_id, invalidos, llegaron)
 
     async def _guarda_lo_entregado(
@@ -309,7 +333,8 @@ class EnviaLosAvisos:
         La cuenta, sus tokens con el último número de cada uno, los nombres de quien causó
         sus alertas y sus grupos.
         """
-        actores = list({a.actor_id for a in suyos if a.es_alerta and a.actor_id})
+        alertas = [a for a in suyos if a.es_alerta]
+        actores = list({a.actor_id for a in alertas if a.actor_id})
         grupos = {(user_id, a.group_key) for a in suyos if a.group_key}
         async with self._uow:
             return _Lectura(
@@ -320,7 +345,16 @@ class EnviaLosAvisos:
                     grupos, ahora - VENTANA_DEL_GRUPO
                 ),
                 numeros_enviados=await self._uow.push_tokens.last_badges(user_id),
-                sin_causa=await self._uow.push_outbox.sin_causa(suyos),
+                bloqueadas=await self._causas.bloqueadas(
+                    {(a.user_id, a.actor_id) for a in alertas if a.actor_id is not None}
+                ),
+                origenes_vivos=await self._causas.siguen(
+                    {
+                        (a.source_kind, a.source_id)
+                        for a in alertas
+                        if a.source_kind is not None and a.source_id is not None
+                    }
+                ),
             )
 
     async def _planea(
@@ -356,24 +390,18 @@ class EnviaLosAvisos:
         if len(unidades) == 1:
             (juntas,) = unidades.values()
             primera = juntas[0]
-            # Una alerta siempre tiene motivo (lo exige la tabla); sin él, el resumen
-            motivo = primera.reason
-            texto = (
-                redacta(
-                    motivo,
-                    primera.params,
-                    idioma,
-                    actor=nombres.get(primera.actor_id) if primera.actor_id else None,
-                    cuantos=len(juntas),
-                )
-                if motivo is not None
-                else resumen(len(juntas), idioma)
+            texto = redacta(
+                primera.motivo,
+                primera.params,
+                idioma,
+                actor=nombres.get(primera.actor_id) if primera.actor_id else None,
+                cuantos=len(juntas),
             )
-            mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
+            mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta, _caduca(alertas, ahora))
         elif unidades:
             # Cuántas novedades: una por unidad (las de un grupo, una), como cuando es una
             texto = resumen(len(unidades), idioma)
-            mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
+            mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta, _caduca(alertas, ahora))
         else:
             # Sin alerta que mandar ahora: el número, que también cambian las que esperan
             mensaje = MensajePush(cuantos)
@@ -381,17 +409,11 @@ class EnviaLosAvisos:
 
     async def _envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         try:
-            respuesta: object = await self._sender.envia(token, mensaje)
+            return await self._sender.envia(token, mensaje)
         except Exception as error:
             # El adaptador no debería lanzar; si lo hace, un fallo más (sin el token)
             logger.warning("Push provider call raised %s", type(error).__name__)
             return Entrega(ResultadoDelEnvio.FAILED)
-        if isinstance(respuesta, Entrega):
-            return respuesta
-        # Un proveedor que solo dice el resultado (los dobles de los tests)
-        if isinstance(respuesta, ResultadoDelEnvio):
-            return Entrega(respuesta)
-        return Entrega(ResultadoDelEnvio.FAILED)
 
     @staticmethod
     def _apunta(
@@ -404,7 +426,7 @@ class EnviaLosAvisos:
         if ResultadoDelEnvio.SENT in resultados:
             for aviso in plan.salen:
                 aviso.enviado(ahora)
-            if plan.mensaje is not None and plan.mensaje.es_alerta:
+            if plan.mensaje.es_alerta:
                 resumen_.alertas += 1
             else:
                 resumen_.numeros += 1
@@ -436,3 +458,13 @@ class EnviaLosAvisos:
             for valor, numero in (llegaron or {}).items():
                 await self._uow.push_tokens.set_last_badge(valor, numero)
             await self._uow.push_outbox.devuelve(suyos, lease_id)
+
+
+# Lo que se le pide al proveedor como mínimo, aunque la alerta sea vieja (la que aplazó
+# el silencio): que la intente un rato
+CADUCIDAD_MINIMA = timedelta(minutes=10)
+
+
+def _caduca(alertas: Sequence[AvisoEnCola], ahora: datetime) -> datetime:
+    """Hasta cuándo puede entregarla el proveedor: 12 h desde la más antigua."""
+    return max(min(a.caduca for a in alertas), ahora + CADUCIDAD_MINIMA)

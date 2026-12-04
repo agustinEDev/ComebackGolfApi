@@ -81,7 +81,10 @@ def _datos(evento: ActivityEvent) -> dict[str, Any]:
     datos: dict[str, Any] = {}
     for clave in _DEL_PAYLOAD:
         valor = payload.get(clave)
-        if valor is not None and valor != "":
+        if isinstance(valor, bool):
+            # Un sí o un no, siempre igual: «1» o «0»
+            datos[clave] = "1" if valor else "0"
+        elif valor is not None and valor != "":
             datos[clave] = str(valor)[:MAX_LONGITUD_DE_UN_DATO]
     if evento.type is ActivityEventType.TOURNAMENT_MATCH_RESULT:
         datos["match_id"] = evento.source_match_id
@@ -110,7 +113,11 @@ async def avisos_de_los_eventos(
     `repetidos` (sustituyen a uno igual) no suenan: su número, sí.
     """
     avisos: list[AvisoPush] = []
-    amigos_de: dict[UserId, list[UserId]] = {}
+    # Los amigos de todos los autores que los tienen que ver, en una sola consulta
+    autores = {
+        e.user_id for e in eventos if audience_of(e.type).seen_by_friends and e.visible_to_friends
+    }
+    amigos_de = await uow.friendships.find_friend_ids_of_many(autores) if autores else {}
     for evento in eventos:
         publico = audience_of(evento.type)
         if evento.type in SUENAN and evento.id not in repetidos:
@@ -126,10 +133,7 @@ async def avisos_de_los_eventos(
         elif publico.seen_by_author:
             avisos.append(AvisoPush.numero(evento.user_id))
         if publico.seen_by_friends and evento.visible_to_friends:
-            autor = evento.user_id
-            if autor not in amigos_de:
-                amigos_de[autor] = await uow.friendships.find_friend_ids(autor)
-            avisos.extend(AvisoPush.numero(amigo) for amigo in amigos_de[autor])
+            avisos.extend(AvisoPush.numero(amigo) for amigo in amigos_de.get(evento.user_id, []))
     return avisos
 
 

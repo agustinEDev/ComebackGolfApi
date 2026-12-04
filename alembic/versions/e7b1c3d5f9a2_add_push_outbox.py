@@ -6,9 +6,10 @@ del icono) y la vacía la tarea de envío, que la reclama con un plazo (`lease_i
 `leased_until`), la reintenta (`attempts`, `due_at`) y la cierra (`status`,
 `finished_at`); `source_kind` y `source_id`, de dónde sale una alerta (al enviarla se mira
 que siga ahí); `quiet_held` dice si la aplazaron las horas de silencio (esas no caducan
-a las 12 h). Cuelga de `users` con borrado en cascada (con su índice por usuario, que
-sirve también para buscar el número que ya espera). Índices parciales para lo que se
-reclama, el último enviado de un grupo y la purga de los terminados.
+a las 12 h). Cuelga de `users` con borrado en cascada (con su índice por usuario), y un
+índice único y parcial hace que solo espere un número por usuario: los que llegan se juntan
+en él. Índices parciales para lo que se reclama, el último enviado de un grupo y la purga de
+los terminados.
 
 Y en `push_tokens`, `last_badge`: el último número del icono que llegó a ese dispositivo,
 para no repetirlo en silencio. NULL en uno nuevo o con token nuevo: recibe el número.
@@ -76,6 +77,13 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_push_outbox_user_id", "push_outbox", ["user_id"])
+    op.create_index(
+        "uq_push_outbox_waiting_badge",
+        "push_outbox",
+        ["user_id"],
+        unique=True,
+        postgresql_where=sa.text("kind = 'BADGE' AND status = 'PENDING' AND lease_id IS NULL"),
+    )
     op.create_index(
         "ix_push_outbox_pending_due",
         "push_outbox",

@@ -9,16 +9,21 @@ from src.modules.user.domain.entities.aviso_en_cola import AvisoEnCola, OutboxSt
 from src.modules.user.domain.repositories.push_outbox_repository_interface import (
     PushOutboxRepositoryInterface,
 )
-from src.modules.user.domain.value_objects.aviso_push import AvisoPush
+from src.modules.user.domain.value_objects.aviso_push import (
+    VENTANA_DE_LAS_SOLICITUDES,
+    AvisoPush,
+    PushKind,
+    PushReason,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 
 class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
     """
-    Como la tabla. Quién tiene tokens, qué parejas están bloqueadas y qué orígenes siguen
-    ahí se le dice (`con_tokens`, `bloqueos`, `origenes_retirados`): en la base de datos
-    lo mira en sus tablas.
+    Como la tabla. Quién tiene tokens y qué parejas están bloqueadas se le dice
+    (`con_tokens`, `bloqueos`): en la base de datos lo dicen sus tablas y el módulo social.
+    `reloj` es la hora con la que se encola (los tests la cambian).
     """
 
     def __init__(
@@ -29,16 +34,50 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
         self.con_tokens = con_tokens if con_tokens is not None else set()
         self.bloqueos = bloqueos if bloqueos is not None else set()
         self.filas: dict[UUID, AvisoEnCola] = {}
-        self.origenes_retirados: set[str] = set()
         self._leased_until: dict[UUID, datetime] = {}
+        self.reloj = ahora_utc_sin_zona
 
-    async def encola(self, avisos: Sequence[AvisoPush], ahora: datetime | None = None) -> int:
-        ahora = ahora or ahora_utc_sin_zona()
+    def _numero_que_espera(self, user_id: UserId) -> AvisoEnCola | None:
+        return next(
+            (
+                f
+                for f in self.filas.values()
+                if f.user_id == user_id
+                and f.kind is PushKind.BADGE
+                and f.status is OutboxStatus.PENDING
+                and f.lease_id is None
+            ),
+            None,
+        )
+
+    def _ya_pedida(self, aviso: AvisoPush, desde: datetime) -> bool:
+        return any(
+            f.reason is PushReason.FRIEND_REQUEST
+            and f.user_id == aviso.user_id
+            and f.actor_id == aviso.actor_id
+            and f.created_at >= desde
+            for f in self.filas.values()
+        )
+
+    async def encola(self, avisos: Sequence[AvisoPush]) -> int:
+        ahora = self.reloj()
         cuantos = 0
-        for aviso in avisos:
+        for original in avisos:
+            aviso = original
             if aviso.user_id not in self.con_tokens:
                 continue
             if aviso.actor_id and frozenset((aviso.user_id, aviso.actor_id)) in self.bloqueos:
+                continue
+            if (
+                aviso.reason is PushReason.FRIEND_REQUEST
+                and aviso.actor_id is not None
+                and self._ya_pedida(aviso, ahora - VENTANA_DE_LAS_SOLICITUDES)
+            ):
+                aviso = AvisoPush.numero(aviso.user_id)
+            if aviso.kind is PushKind.BADGE and (espera := self._numero_que_espera(aviso.user_id)):
+                # Uno por usuario: el que llega se junta en el que espera
+                espera.due_at = ahora
+                cuantos += 1
                 continue
             fila = AvisoEnCola(
                 id=uuid4(),
@@ -68,11 +107,16 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
             and f.due_at <= ahora
             and (f.lease_id is None or self._leased_until[f.id] < ahora)
         ]
-        # Usuarios enteros: los `limite` que más esperan, con todo lo suyo
+        # Usuarios enteros: primero los que tienen alguna alerta, luego los que más esperan
         primero: dict[UserId, datetime] = {}
+        con_alerta: set[UserId] = set()
         for f in tocan:
             primero[f.user_id] = min(primero.get(f.user_id, f.due_at), f.due_at)
-        elegidos = set(sorted(primero, key=lambda u: (primero[u], str(u.value)))[:limite])
+            if f.es_alerta:
+                con_alerta.add(f.user_id)
+        elegidos = set(
+            sorted(primero, key=lambda u: (u not in con_alerta, primero[u], str(u.value)))[:limite]
+        )
         libres = sorted(
             (f for f in tocan if f.user_id in elegidos), key=lambda f: (f.due_at, str(f.id))
         )
@@ -82,17 +126,6 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
             self._leased_until[fila.id] = hasta
         # Copias: como las filas leídas de la base, cambiarlas no cambia la cola
         return lease_id, [replace(f) for f in libres]
-
-    async def sin_causa(self, avisos: Sequence[AvisoEnCola]) -> set[UUID]:
-        return {
-            a.id
-            for a in avisos
-            if a.es_alerta
-            and (
-                (a.actor_id is not None and frozenset((a.user_id, a.actor_id)) in self.bloqueos)
-                or (a.source_id is not None and a.source_id in self.origenes_retirados)
-            )
-        }
 
     async def enviados_desde(
         self, grupos: Collection[tuple[UserId, str]], desde: datetime
@@ -112,6 +145,11 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
     async def devuelve(self, avisos: Sequence[AvisoEnCola], lease_id: UUID) -> int:
         guardados = 0
         for aviso in avisos:
+            # Un número que vuelve a esperar ocupa el sitio del que llegó mientras tanto
+            if aviso.kind is PushKind.BADGE and aviso.status is OutboxStatus.PENDING:
+                espera = self._numero_que_espera(aviso.user_id)
+                if espera is not None and espera.id != aviso.id:
+                    del self.filas[espera.id]
             fila = self.filas.get(aviso.id)
             if fila is None or fila.lease_id != lease_id:
                 continue

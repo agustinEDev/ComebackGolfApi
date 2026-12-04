@@ -220,7 +220,7 @@ def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
         return simples[reason][0 if es else 1]
     if reason is PushReason.TEE_TIME_ASSIGNED:
         cuando = _cuando(datos, idioma)
-        if datos.get("changed") == "True":
+        if datos.get("changed") == "1":
             return (
                 f"Ha cambiado tu salida en {t}{cuando}"
                 if es

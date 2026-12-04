@@ -24,18 +24,23 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.application.ports.push_sender_port import (
+    Entrega,
+    MensajePush,
+    ResultadoDelEnvio,
+)
 from src.modules.user.application.services.envia_los_avisos import EnviaLosAvisos
 from src.modules.user.domain.entities.aviso_en_cola import OutboxStatus
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.entities.user_device import UserDevice
-from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushReason
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushKind, PushReason
 from src.modules.user.domain.value_objects.device_fingerprint import DeviceFingerprint
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
 from src.shared.domain.value_objects.country_code import CountryCode
+from tests.ayudas_de_la_cola import con_reloj, hexadecimal
 
 pytestmark = pytest.mark.asyncio
 
@@ -52,23 +57,46 @@ class Reloj:
         return self.ahora
 
 
+# Los tokens de iOS son hexadecimales: los tests los nombran y aquí se traducen
+_NOMBRES: dict[str, str] = {}
+
+
+def _nombre(valor: str) -> str:
+    """El nombre con el que el test conoce un token (el mismo, si es de Android)."""
+    return _NOMBRES.get(valor, valor)
+
+
 class SenderFalso:
     """Apunta lo que manda; cada token responde lo que se le diga (SENT por defecto)."""
 
     def __init__(self, plataformas=(PushPlatform.IOS, PushPlatform.ANDROID)):
         self.plataformas = set(plataformas)
         self.enviados: list[tuple[str, MensajePush]] = []
-        self.respuestas: dict[str, ResultadoDelEnvio | Exception] = {}
+        self.respuestas: dict[str, ResultadoDelEnvio | Entrega | Exception] = {}
 
     def acepta(self, plataforma: PushPlatform) -> bool:
         return plataforma in self.plataformas
 
-    async def envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
-        self.enviados.append((token.value, mensaje))
-        respuesta = self.respuestas.get(token.value, ResultadoDelEnvio.SENT)
+    async def envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
+        self.enviados.append((_nombre(token.value), mensaje))
+        respuesta = self.respuestas.get(_nombre(token.value), ResultadoDelEnvio.SENT)
         if isinstance(respuesta, Exception):
             raise respuesta
-        return respuesta
+        return respuesta if isinstance(respuesta, Entrega) else Entrega(respuesta)
+
+
+class CausasFalsas:
+    """Bloqueos y orígenes retirados, como los diría el módulo social."""
+
+    def __init__(self):
+        self.bloqueos: set[frozenset] = set()
+        self.retirados: set[str] = set()
+
+    async def bloqueadas(self, parejas):
+        return {p for p in parejas if frozenset(p) in self.bloqueos}
+
+    async def siguen(self, origenes):
+        return {o for o in origenes if o[1] not in self.retirados}
 
 
 class NumeroFalso:
@@ -96,7 +124,9 @@ async def _con_dispositivo(uow, usuario, token: str, plataforma: str = "IOS") ->
     )
     await uow.user_devices.save(dispositivo)
     await uow.push_tokens.save_for_device(
-        dispositivo.id, PushToken.crear(plataforma, token, None), datetime(2026, 12, 1)
+        dispositivo.id,
+        PushToken.crear(plataforma, _valor(token, plataforma), None),
+        datetime(2026, 12, 1),
     )
 
 
@@ -111,8 +141,18 @@ async def _escena(*tokens: str, pais: str | None = "ES"):
     return uow, ana
 
 
-def _envio(uow, sender, reloj, numero: int = 4) -> EnviaLosAvisos:
-    return EnviaLosAvisos(uow, sender, NumeroFalso(numero), reloj=reloj)
+def _valor(token: str, plataforma: str) -> str:
+    if plataforma != "IOS":
+        return token
+    valor = hexadecimal(token)
+    _NOMBRES[valor] = token
+    return valor
+
+
+def _envio(uow, sender, reloj, numero: int = 4, causas=None) -> EnviaLosAvisos:
+    return EnviaLosAvisos(
+        uow, sender, NumeroFalso(numero), reloj=reloj, causas=causas or CausasFalsas()
+    )
 
 
 async def _vuelta(envio: EnviaLosAvisos):
@@ -132,8 +172,8 @@ class TestEnviaLosAvisos:
         Then: Sale su texto en español, la ruta de las invitaciones y el número; enviado
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.INVITED_TO_TOURNAMENT, TORNEO)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.INVITED_TO_TOURNAMENT, TORNEO)]
         )
         sender = SenderFalso()
 
@@ -155,8 +195,8 @@ class TestEnviaLosAvisos:
         Then: El texto, en inglés
         """
         uow, ana = await _escena(pais="GB")
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
 
@@ -172,12 +212,11 @@ class TestEnviaLosAvisos:
         Then: Una sola, «Tienes 2 novedades», a Actividad; las dos enviadas
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
             [
                 AvisoPush.alerta(ana.id, PushReason.INVITED_TO_TOURNAMENT, TORNEO),
                 AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO),
-            ],
-            MEDIODIA,
+            ]
         )
         sender = SenderFalso()
 
@@ -193,10 +232,10 @@ class TestEnviaLosAvisos:
         Then: Un solo mensaje, sin texto, con el número de ahora
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         _, primera = await uow.push_outbox.reclama(MEDIODIA, MEDIODIA, 10)
         await uow.push_outbox.devuelve(primera, primera[0].lease_id)
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso()
 
         await _vuelta(_envio(uow, sender, Reloj(MEDIODIA), numero=2))
@@ -211,12 +250,11 @@ class TestEnviaLosAvisos:
         Then: Solo la alerta, que lleva el número; los dos enviados
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
             [
                 AvisoPush.numero(ana.id),
                 AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED, TORNEO),
-            ],
-            MEDIODIA,
+            ]
         )
         sender = SenderFalso()
 
@@ -234,8 +272,8 @@ class TestEnviaLosAvisos:
         """
         noche = datetime(2026, 12, 4, 22, 30)
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], noche
+        await con_reloj(uow.push_outbox, noche).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
 
@@ -256,12 +294,11 @@ class TestEnviaLosAvisos:
         """
         noche = datetime(2026, 12, 4, 22, 30)
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
+        await con_reloj(uow.push_outbox, noche).encola(
             [
                 AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO),
                 AvisoPush.alerta(ana.id, PushReason.TEE_TIME_ASSIGNED, TORNEO),
-            ],
-            noche,
+            ]
         )
         sender = SenderFalso()
         reloj = Reloj(noche)
@@ -287,12 +324,12 @@ class TestEnviaLosAvisos:
         reloj = Reloj(MEDIODIA)
         envio = _envio(uow, sender, reloj)
         joined = AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO)
-        await uow.push_outbox.encola([joined], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([joined])
         await _vuelta(envio)
         assert sender.enviados[-1][1].cuerpo == "Alguien se ha apuntado a Torneo de Navidad"
 
         reloj.ahora = MEDIODIA + timedelta(minutes=2)
-        await uow.push_outbox.encola([joined, joined], reloj.ahora)
+        await con_reloj(uow.push_outbox, reloj.ahora).encola([joined, joined])
         await _vuelta(envio)
         assert len(sender.enviados) == 1
 
@@ -310,7 +347,7 @@ class TestEnviaLosAvisos:
         Then: Enviado (llegó al otro) y el token malo fuera
         """
         uow, ana = await _escena("ios-malo", "android-bueno")
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso()
         sender.respuestas["ios-malo"] = ResultadoDelEnvio.INVALID_DEVICE
 
@@ -327,8 +364,8 @@ class TestEnviaLosAvisos:
         Then: Pendiente, un intento y vuelve a tocar a los 30 s
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
         sender.respuestas["ios-token-1"] = ResultadoDelEnvio.FAILED
@@ -349,7 +386,7 @@ class TestEnviaLosAvisos:
         Then: Descartado (no queda a quién mandarlo) y el token fuera
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso()
         sender.respuestas["ios-token-1"] = ResultadoDelEnvio.INVALID_DEVICE
 
@@ -366,7 +403,7 @@ class TestEnviaLosAvisos:
         Then: Descartado, sin mandar nada
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso(plataformas)
 
         await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
@@ -381,7 +418,7 @@ class TestEnviaLosAvisos:
         Then: No se manda nada; quedan pendientes, sin intento y sueltos
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         reloj = Reloj(MEDIODIA)
         sender = SenderFalso()
         envio = _envio(uow, sender, reloj)
@@ -410,7 +447,7 @@ class TestEnviaLosAvisos:
         Then: Un fallo, sin romper la vuelta
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso()
         sender.respuestas["ios-token-1"] = RuntimeError("caído")
 
@@ -428,8 +465,8 @@ class TestEnviaLosAvisos:
         uow, ana = await _escena()
         luis = _usuario("Luis")
         await uow.users.save(luis)
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.FRIEND_REQUEST, actor_id=luis.id)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.FRIEND_REQUEST, actor_id=luis.id)]
         )
         sender = SenderFalso()
 
@@ -444,9 +481,8 @@ class TestEnviaLosAvisos:
         Then: Solo el de hace 8 días se va
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.numero(ana.id), AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED)],
-            MEDIODIA,
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.numero(ana.id), AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED)]
         )
         viejo, nuevo = uow.push_outbox.filas.values()
         viejo.enviado(MEDIODIA - timedelta(days=8))
@@ -483,8 +519,8 @@ class TestRevisionDelEnvio:
         await uow.users.save(luis)
         await _con_dispositivo(uow, luis, "ios-luis")
         uow.push_outbox.con_tokens.add(luis.id)
-        await uow.push_outbox.encola(
-            [AvisoPush.numero(ana.id), AvisoPush.numero(luis.id)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.numero(ana.id), AvisoPush.numero(luis.id)]
         )
         sender = SenderFalso()
         envio = EnviaLosAvisos(uow, sender, NumeroQueFallaPara(ana.id), reloj=Reloj(MEDIODIA))
@@ -505,16 +541,16 @@ class TestRevisionDelEnvio:
         Then: Solo sale al primero; como llegó, enviado (el segundo no lo recibe dos veces)
         """
         uow, ana = await _escena("ios-uno", "ios-dos")
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso()
         reloj = Reloj(MEDIODIA)
         envio = _envio(uow, sender, reloj)
         lease_id, avisos = await envio.reclama()
 
         async def envia_y_pasa_el_tiempo(token, mensaje):
-            sender.enviados.append((token.value, mensaje))
+            sender.enviados.append((_nombre(token.value), mensaje))
             reloj.ahora = MEDIODIA + timedelta(minutes=5)
-            return ResultadoDelEnvio.SENT
+            return Entrega(ResultadoDelEnvio.SENT)
 
         sender.envia = envia_y_pasa_el_tiempo
         await envio.procesa(lease_id, avisos)
@@ -530,8 +566,8 @@ class TestRevisionDelEnvio:
         """
         noche = datetime(2026, 12, 4, 22, 30)
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], noche
+        await con_reloj(uow.push_outbox, noche).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
         llamadas = {"n": 0}
@@ -558,9 +594,8 @@ class TestRevisionDelEnvio:
         """
         uow, ana = await _escena()
         joined = AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO)
-        await uow.push_outbox.encola(
-            [joined, joined, AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)],
-            MEDIODIA,
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [joined, joined, AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
 
@@ -579,11 +614,11 @@ class TestRevisionDelEnvio:
         joined = AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO)
         reloj = Reloj(a_las_2255)
         envio = _envio(uow, SenderFalso(), reloj)
-        await uow.push_outbox.encola([joined], a_las_2255)
+        await con_reloj(uow.push_outbox, a_las_2255).encola([joined])
         await _vuelta(envio)
 
         reloj.ahora = a_las_2255 + timedelta(minutes=6)
-        await uow.push_outbox.encola([joined], reloj.ahora)
+        await con_reloj(uow.push_outbox, reloj.ahora).encola([joined])
         await _vuelta(envio)
         pendiente = next(
             f for f in uow.push_outbox.filas.values() if f.status is OutboxStatus.PENDING
@@ -604,9 +639,8 @@ class TestCaducidadYNumeroSinCambio:
         Then: Se descarta sin sonar; el número sí sale
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)],
-            MEDIODIA - timedelta(hours=13),
+        await con_reloj(uow.push_outbox, MEDIODIA - timedelta(hours=13)).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
 
@@ -624,8 +658,8 @@ class TestCaducidadYNumeroSinCambio:
         """
         a_las_1930 = datetime(2026, 12, 4, 18, 30)
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], a_las_1930
+        await con_reloj(uow.push_outbox, a_las_1930).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
         reloj = Reloj(datetime(2026, 12, 4, 22, 30))
@@ -650,7 +684,7 @@ class TestCaducidadYNumeroSinCambio:
         envio = EnviaLosAvisos(uow, sender, numero, reloj=Reloj(MEDIODIA))
         for valor in (4, 4, 5):
             numero.numero = valor
-            await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+            await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
             await _vuelta(envio)
 
         assert [m.numero for _, m in sender.enviados] == [4, 5]
@@ -665,11 +699,11 @@ class TestCaducidadYNumeroSinCambio:
         uow, ana = await _escena("ios-viejo")
         sender = SenderFalso()
         envio = _envio(uow, sender, Reloj(MEDIODIA))
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         await _vuelta(envio)
         await _con_dispositivo(uow, ana, "android-nuevo", "ANDROID")
 
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         await _vuelta(envio)
 
         assert [t for t, _ in sender.enviados] == ["ios-viejo", "android-nuevo"]
@@ -683,11 +717,11 @@ class TestCaducidadYNumeroSinCambio:
         uow, ana = await _escena()
         sender = SenderFalso()
         envio = _envio(uow, sender, Reloj(MEDIODIA))
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         await _vuelta(envio)
 
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED, TORNEO)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED, TORNEO)]
         )
         await _vuelta(envio)
 
@@ -710,7 +744,7 @@ class TestElTokenQueVuelve:
         from src.modules.user.application.ports.push_sender_port import Entrega
 
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         sender = SenderFalso()
         sender.respuestas["ios-token-1"] = Entrega(ResultadoDelEnvio.INVALID_DEVICE, desde)
 
@@ -728,14 +762,14 @@ class TestElTokenQueVuelve:
         uow, ana = await _escena()
         sender = SenderFalso()
         envio = _envio(uow, sender, Reloj(MEDIODIA))
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         await _vuelta(envio)
         (dispositivo,) = list(uow.push_tokens._tokens)
         await uow.push_tokens.save_for_device(
-            dispositivo, PushToken.crear("IOS", "ios-token-1", None), MEDIODIA
+            dispositivo, PushToken.crear("IOS", _valor("ios-token-1", "IOS"), None), MEDIODIA
         )
 
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         await _vuelta(envio)
 
         assert [m.numero for _, m in sender.enviados] == [4, 4]
@@ -754,7 +788,7 @@ class TestSegundaRevision:
         uow, ana = await _escena()
         luis = _usuario("Luis")
         await uow.users.save(luis)
-        await uow.push_outbox.encola(
+        await con_reloj(uow.push_outbox, noche).encola(
             [
                 AvisoPush.alerta(
                     ana.id,
@@ -762,15 +796,15 @@ class TestSegundaRevision:
                     actor_id=luis.id,
                     source=(PushSource.FRIEND_REQUEST, "solicitud-1"),
                 )
-            ],
-            noche,
+            ]
         )
         sender = SenderFalso()
         reloj = Reloj(noche)
-        envio = _envio(uow, sender, reloj)
+        causas = CausasFalsas()
+        envio = _envio(uow, sender, reloj, causas=causas)
         await _vuelta(envio)
 
-        uow.push_outbox.bloqueos.add(frozenset((ana.id, luis.id)))
+        causas.bloqueos.add(frozenset((ana.id, luis.id)))
         reloj.ahora = datetime(2026, 12, 5, 7, 0)
         await _vuelta(envio)
 
@@ -786,7 +820,7 @@ class TestSegundaRevision:
         from src.modules.user.domain.value_objects.aviso_push import PushSource
 
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
             [
                 AvisoPush.alerta(
                     ana.id,
@@ -794,13 +828,13 @@ class TestSegundaRevision:
                     TORNEO,
                     source=(PushSource.ACTIVITY_EVENT, "evento-1"),
                 )
-            ],
-            MEDIODIA,
+            ]
         )
-        uow.push_outbox.origenes_retirados.add("evento-1")
+        causas = CausasFalsas()
+        causas.retirados.add("evento-1")
         sender = SenderFalso()
 
-        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA), causas=causas))
 
         assert not any(m.es_alerta for _, m in sender.enviados)
         assert _estados(uow) == [OutboxStatus.DROPPED]
@@ -812,8 +846,8 @@ class TestSegundaRevision:
         Then: Se reintenta el guardado: enviada, sin intento y sin mandarla otra vez
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
         sender = SenderFalso()
         original = uow.push_outbox.devuelve
@@ -840,8 +874,8 @@ class TestSegundaRevision:
         Then: No se apunta un fallo (lo reenviaría a los 30 s): sigue reclamada
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola(
-            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], MEDIODIA
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
         )
 
         async def devuelve_roto(avisos, lease_id):
@@ -866,7 +900,7 @@ class TestSegundaRevision:
         Then: No se manda nada: se sueltan sin tocar
         """
         uow, ana = await _escena()
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         reloj = Reloj(MEDIODIA)
         sender = SenderFalso()
         envio = _envio(uow, sender, reloj)
@@ -885,53 +919,115 @@ class TestSegundaRevision:
         Then: Se sueltan sin enviar, pero el token del que ya no vale se quita
         """
         uow, ana = await _escena("ios-malo", "ios-bueno")
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
         reloj = Reloj(MEDIODIA)
         sender = SenderFalso()
         envio = _envio(uow, sender, reloj)
         lease_id, avisos = await envio.reclama()
 
         async def malo_y_tarde(token, mensaje):
-            sender.enviados.append((token.value, mensaje))
+            sender.enviados.append((_nombre(token.value), mensaje))
             reloj.ahora = MEDIODIA + timedelta(minutes=5)
-            return ResultadoDelEnvio.INVALID_DEVICE
+            return Entrega(ResultadoDelEnvio.INVALID_DEVICE)
 
         sender.envia = malo_y_tarde
         await envio.procesa(lease_id, avisos)
 
-        assert [t.value for t in await uow.push_tokens.find_for_user(ana.id)] == ["ios-bueno"]
+        assert [_nombre(t.value) for t in await uow.push_tokens.find_for_user(ana.id)] == [
+            "ios-bueno"
+        ]
         (fila,) = uow.push_outbox.filas.values()
         assert (fila.status, fila.attempts) == (OutboxStatus.PENDING, 0)
 
-    async def test_reclama_takes_whole_users(self):
+    async def test_reclama_takes_whole_users_alerts_first(self):
         """
-        Given: Tres avisos de Ana y uno de Luis, más reciente
+        Given: Tres alertas de Ana; un número de Luis, más antiguo
         When: Se reclama con sitio para un usuario
-        Then: Los tres de Ana, juntos (un resumen, no tres alertas en dos vueltas)
+        Then: Las tres de Ana, juntas (primero quien tiene alertas; un resumen, no tres
+              alertas en dos vueltas)
         """
         uow, ana = await _escena()
         luis = _usuario("Luis")
         await uow.users.save(luis)
         uow.push_outbox.con_tokens.add(luis.id)
-        await uow.push_outbox.encola(
-            [AvisoPush.numero(ana.id), AvisoPush.numero(ana.id), AvisoPush.numero(ana.id)],
-            MEDIODIA - timedelta(minutes=1),
+        await con_reloj(uow.push_outbox, MEDIODIA - timedelta(minutes=5)).encola(
+            [AvisoPush.numero(luis.id)]
         )
-        await uow.push_outbox.encola([AvisoPush.numero(luis.id)], MEDIODIA)
+        alerta = AvisoPush.alerta(ana.id, PushReason.ENROLLMENTS_CLOSED, TORNEO)
+        await con_reloj(uow.push_outbox, MEDIODIA - timedelta(minutes=1)).encola(
+            [alerta, alerta, alerta]
+        )
 
         _, avisos = await uow.push_outbox.reclama(MEDIODIA, MEDIODIA + timedelta(minutes=3), 1)
 
         assert [a.user_id for a in avisos] == [ana.id] * 3
 
-    async def test_encola_always_queues_the_badge_even_with_one_waiting(self):
+    async def test_encola_merges_a_badge_into_the_waiting_one_but_not_a_claimed_one(self):
         """
-        Given: Un número de Ana ya en la cola, sin reclamar
-        When: Se encola otro
-        Then: Entran los dos (se juntan al enviar): saltárselo dejaría el icono atrasado
+        Given: Un número de Ana en la cola, sin reclamar
+        When: Se encola otro; luego se reclama y se encola un tercero
+        Then: El segundo se junta en el primero (uno esperando por usuario); el tercero
+              entra (el reclamado ya está saliendo y no puede llevar la causa nueva)
         """
         uow, ana = await _escena()
 
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
-        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        assert len(uow.push_outbox.filas) == 1
+        await uow.push_outbox.reclama(MEDIODIA, MEDIODIA + timedelta(minutes=3), 10)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
 
         assert len(uow.push_outbox.filas) == 2
+
+
+class TestTerceraRevision:
+    async def test_second_friend_request_within_a_day_only_badges(self):
+        """
+        Given: Una solicitud de Luis a Ana que ya sonó
+        When: Luis vuelve a mandarla a las 5 h, y otra vez a las 25 h
+        Then: La de las 5 h solo cambia el número (anti acoso); la de las 25 h suena
+        """
+        uow, ana = await _escena()
+        luis = _usuario("Luis")
+        solicitud = AvisoPush.alerta(ana.id, PushReason.FRIEND_REQUEST, actor_id=luis.id)
+        cola = uow.push_outbox
+        for horas in (0, 5, 25):
+            await con_reloj(cola, MEDIODIA + timedelta(hours=horas)).encola([solicitud])
+
+        tipos = sorted((f.created_at, f.kind) for f in cola.filas.values())
+        assert [k for _, k in tipos] == [PushKind.ALERT, PushKind.BADGE, PushKind.ALERT]
+
+    async def test_alert_message_expires_twelve_hours_after_queued(self):
+        """
+        Given: Una alerta encolada a mediodía
+        When: Sale a las 12:05
+        Then: El mensaje caduca a medianoche (12 h)
+        """
+        uow, ana = await _escena()
+        await con_reloj(uow.push_outbox, MEDIODIA).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
+        )
+        sender = SenderFalso()
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA + timedelta(minutes=5))))
+
+        assert sender.enviados[0][1].caduca == MEDIODIA + timedelta(hours=12)
+
+    async def test_night_held_old_alert_still_gets_some_time_to_arrive(self):
+        """
+        Given: Una alerta de hace 13 h que aplazó el silencio
+        When: Sale a las 08:00
+        Then: Caduca 10 minutos después, no en el pasado
+        """
+        uow, ana = await _escena()
+        a_las_ocho = datetime(2026, 12, 5, 7, 0)
+        await con_reloj(uow.push_outbox, a_las_ocho - timedelta(hours=13)).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
+        )
+        (fila,) = uow.push_outbox.filas.values()
+        fila.quiet_held = True
+        sender = SenderFalso()
+
+        await _vuelta(_envio(uow, sender, Reloj(a_las_ocho)))
+
+        assert sender.enviados[0][1].caduca == a_las_ocho + timedelta(minutes=10)

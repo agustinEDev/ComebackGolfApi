@@ -103,6 +103,9 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.infrastructure.adapters.amigos_adapter import AmigosAdapter
+from src.modules.social.infrastructure.adapters.causas_de_los_avisos_adapter import (
+    SQLAlchemyCausasDeLosAvisos,
+)
 from src.modules.social.infrastructure.adapters.competition_activity_publisher import (
     CompetitionActivityPublisher,
 )
@@ -494,7 +497,7 @@ def buzon_sobre(session: AsyncSession) -> IBuzonDeAvisos:
     """
     if not settings.PUSH.activado:
         return SIN_AVISOS
-    return SQLAlchemyPushOutboxRepository(session)
+    return SQLAlchemyPushOutboxRepository(session, SQLAlchemyCausasDeLosAvisos(session))
 
 
 def get_buzon_de_avisos(

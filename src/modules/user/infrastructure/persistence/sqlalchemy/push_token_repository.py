@@ -119,7 +119,11 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
         filas = await self._session.execute(
             select(tabla.token, tabla.last_badge)
             .join(user_devices_table, dispositivos.id == tabla.device_id)
-            .where(dispositivos.user_id == user_id, tabla.last_badge.is_not(None))
+            .where(
+                dispositivos.user_id == user_id,
+                dispositivos.is_active.is_(True),
+                tabla.last_badge.is_not(None),
+            )
         )
         return {str(token): int(numero) for token, numero in filas.all()}
 

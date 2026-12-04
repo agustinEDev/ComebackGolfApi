@@ -28,6 +28,9 @@ from src.shared.infrastructure.persistence.sqlalchemy.tipos_de_id import tipo_de
 
 OutboxUserIdDecorator = tipo_de_id(UserId)
 
+# El número del icono que espera sin reclamar: uno por usuario como mucho
+NUMERO_QUE_ESPERA = text("kind = 'BADGE' AND status = 'PENDING' AND lease_id IS NULL")
+
 push_outbox_table = Table(
     "push_outbox",
     metadata,
@@ -67,8 +70,15 @@ push_outbox_table = Table(
         "(kind = 'ALERT' AND reason IS NOT NULL) OR (kind = 'BADGE' AND reason IS NULL)",
         name="ck_push_outbox_reason",
     ),
-    # La cascada desde la cuenta y el número que ya espera de un usuario
+    # La cascada desde la cuenta
     Index("ix_push_outbox_user_id", "user_id"),
+    # Un solo número esperando por usuario: los que llegan se juntan en él al encolar
+    Index(
+        "uq_push_outbox_waiting_badge",
+        "user_id",
+        unique=True,
+        postgresql_where=NUMERO_QUE_ESPERA,
+    ),
     # Lo que la vuelta reclama: los pendientes por su hora
     Index(
         "ix_push_outbox_pending_due",

@@ -23,6 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.config.candado_de_postgres import con_candado
 from src.config.configuracion_de_push import ConfiguracionDePush
+from src.config.tope_de_consultas import con_tope
+from src.modules.social.infrastructure.adapters.causas_de_los_avisos_adapter import (
+    SQLAlchemyCausasDeLosAvisos,
+)
 from src.modules.user.application.services.envia_los_avisos import (
     EnviaLosAvisos,
     ResumenDelEnvio,
@@ -44,6 +48,8 @@ logger = logging.getLogger(__name__)
 # los demás
 CANDADO_DEL_ENVIO_DE_AVISOS = 412_2026
 INTERVALO_SEGUNDOS = 10
+# Lo más que puede tardar una consulta del envío (leer, contar el número, guardar)
+TOPE_DE_CADA_CONSULTA_MS = 10_000
 PURGA_CADA = timedelta(hours=1)
 
 
@@ -83,7 +89,7 @@ class NumeroDelIconoEnSesionPropia:
             GetMyBadgeRequestDTO,
         )
 
-        async with self._fabrica() as sesion:
+        async with con_tope(self._fabrica(), TOPE_DE_CADA_CONSULTA_MS) as sesion:
             caso = get_my_badge_use_case(
                 get_social_uow(sesion),
                 SQLAlchemyUnitOfWork(sesion),
@@ -94,6 +100,22 @@ class NumeroDelIconoEnSesionPropia:
             )
             respuesta = await caso.execute(GetMyBadgeRequestDTO(user_id=str(user_id.value)))
             return respuesta.count
+
+
+def _hubo_algo(resumen: ResumenDelEnvio) -> bool:
+    """Si la vuelta hizo algo que contar (solo cuentas: nada de nadie)."""
+    return any(
+        (
+            resumen.alertas,
+            resumen.numeros,
+            resumen.numeros_sin_cambio,
+            resumen.fallidos,
+            resumen.usuarios_fallidos,
+            resumen.caducados,
+            resumen.descartados,
+            resumen.soltados,
+        )
+    )
 
 
 class EnvioDeAvisos:
@@ -115,7 +137,11 @@ class EnvioDeAvisos:
 
     def _servicio(self, sesion: AsyncSession) -> EnviaLosAvisos:
         return EnviaLosAvisos(
-            SQLAlchemyUnitOfWork(sesion), self._sender, self._numero, reloj=self._reloj
+            SQLAlchemyUnitOfWork(sesion),
+            self._sender,
+            self._numero,
+            reloj=self._reloj,
+            causas=SQLAlchemyCausasDeLosAvisos(sesion),
         )
 
     async def vigilar(self) -> None:
@@ -124,14 +150,18 @@ class EnvioDeAvisos:
             while True:
                 try:
                     resumen = await self.vuelta()
-                    if resumen and (resumen.alertas or resumen.numeros or resumen.fallidos):
+                    if resumen and _hubo_algo(resumen):
                         logger.info(
-                            "Push pass: %s alerts, %s badges, %s held, %s failed, "
+                            "Push pass: %s alerts, %s badges, %s unchanged badges, %s held, "
+                            "%s failed, %s users failed, %s stale or without cause, "
                             "%s dropped, %s devices gone, %s released",
                             resumen.alertas,
                             resumen.numeros,
+                            resumen.numeros_sin_cambio,
                             resumen.aplazados,
                             resumen.fallidos,
+                            resumen.usuarios_fallidos,
+                            resumen.caducados,
                             resumen.descartados,
                             resumen.dispositivos_quitados,
                             resumen.soltados,
@@ -159,8 +189,9 @@ class EnvioDeAvisos:
         lease_id, avisos = reclamados
         if not avisos:
             return ResumenDelEnvio()
-        # Ya sin candado ni transacción: Apple y Google, y cada resultado en la suya
-        async with self._fabrica() as sesion:
+        # Ya sin candado ni transacción: Apple y Google, y cada resultado en la suya. Con
+        # tope en cada consulta: una lenta no se come el margen del plazo
+        async with con_tope(self._fabrica(), TOPE_DE_CADA_CONSULTA_MS) as sesion:
             return await self._servicio(sesion).procesa(lease_id, avisos)
 
     async def _purga(self, servicio: EnviaLosAvisos) -> None:

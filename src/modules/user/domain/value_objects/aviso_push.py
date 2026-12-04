@@ -17,6 +17,7 @@ bloqueos.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 from types import MappingProxyType
 
@@ -79,6 +80,10 @@ CLAVES_PERMITIDAS = frozenset(
 )
 MAX_LONGITUD_DE_UN_DATO = 200
 
+# Una solicitud de amistad suena una vez al día como mucho por pareja (anti acoso): las
+# que llegan después, solo el número
+VENTANA_DE_LAS_SOLICITUDES = timedelta(hours=24)
+
 # Los que se agrupan por competición: el primero sale ya; los que llegan en los 10
 # minutos siguientes, juntos («3 jugadores se han apuntado»)
 SE_AGRUPAN = frozenset({PushReason.PLAYER_JOINED})
@@ -139,7 +144,11 @@ class AvisoPush:
         source: tuple[PushSource, str] | None = None,
     ) -> "AvisoPush":
         """Una alerta; los datos vacíos (None) no se guardan y los demás, como texto."""
-        limpios = {k: str(v) for k, v in (params or {}).items() if v is not None and v != ""}
+        limpios = {
+            k: ("1" if v else "0") if isinstance(v, bool) else str(v)
+            for k, v in (params or {}).items()
+            if v is not None and v != ""
+        }
         kind, id_ = source if source else (None, None)
         return cls(user_id, PushKind.ALERT, reason, limpios, actor_id, kind, id_)
 

@@ -14,6 +14,7 @@ from httpx import AsyncClient
 
 from src.config.configuracion_de_push import ConfiguracionDePush
 from src.config.settings import Settings
+from tests.ayudas_de_la_cola import hexadecimal
 from tests.conftest import create_authenticated_user, set_auth_cookies, sql_en_la_bd_de_test
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -33,7 +34,7 @@ async def _persona(client: AsyncClient, email: str, con_token: bool) -> dict:
         set_auth_cookies(client, persona["cookies"])
         r = await client.put(
             "/api/v1/users/me/push-token",
-            json={"platform": "IOS", "token": email.split("@", maxsplit=1)[0].ljust(64, "0")},
+            json={"platform": "IOS", "token": hexadecimal(email)},
         )
         assert r.status_code == 204, r.text
     return persona
