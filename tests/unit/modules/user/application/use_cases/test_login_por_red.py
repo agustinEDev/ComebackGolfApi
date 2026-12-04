@@ -665,7 +665,9 @@ async def test_u20_si_google_se_queda_la_cuenta_a_mitad_del_login_no_hay_sesion(
     """
     e = Escena()
     ana = await e.usuario(verificado=False)
-    dispositivo = await _a_mitad_del_login(e, lambda cuenta: cuenta.claim_with_verified_oauth())
+    dispositivo = await _a_mitad_del_login(
+        e, lambda cuenta: cuenta.claim_with_verified_oauth(language=None)
+    )
 
     assert await e.entra() is None
 

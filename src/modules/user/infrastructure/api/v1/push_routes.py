@@ -10,11 +10,10 @@ apagados (sin APNs ni FCM) las dos responden 404, como si no existieran.
 
 El token nunca se escribe en un log ni vuelve en una respuesta: ni en la de éxito (204),
 ni en un 422, que FastAPI rellenaría con lo recibido (`input`). Por eso el cuerpo se
-valida aquí y sus errores salen sin lo que llegó.
+valida con `cuerpo_validado` y sus errores salen sin lo que llegó.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import ValidationError
 
 from src.config.dependencies import (
     get_current_user,
@@ -40,6 +39,7 @@ from src.modules.user.application.use_cases.register_push_token_use_case import 
     RegisterPushTokenUseCase,
 )
 from src.modules.user.domain.value_objects.push_token import PushTokenInvalidoError
+from src.modules.user.infrastructure.api.cuerpo_validado import cuerpo_validado
 from src.shared.infrastructure.http.http_context_validator import (
     get_trusted_client_ip,
     get_user_agent,
@@ -78,24 +78,6 @@ def _dispositivo_de_la_sesion(request: Request) -> str:
     return str(dispositivo)
 
 
-async def _cuerpo(request: Request) -> PushTokenBodyDTO:
-    """El cuerpo validado; sus errores, sin lo que llegó (podría ser el token)."""
-    try:
-        return PushTokenBodyDTO.model_validate(await request.json())
-    except ValidationError as error:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=error.errors(include_url=False, include_context=False, include_input=False),
-        ) from None
-    except (ValueError, RecursionError):
-        # JSON mal formado (`JSONDecodeError` y `UnicodeDecodeError` son ValueError) o
-        # anidado hasta reventar la pila del analizador: un 422, nunca un 500
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="The body must be JSON.",
-        ) from None
-
-
 @router.put(
     "/users/me/push-token",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -120,7 +102,7 @@ async def register_my_push_token(
     use_case: RegisterPushTokenUseCase = Depends(get_register_push_token_use_case),
 ) -> None:
     dispositivo = _dispositivo_de_la_sesion(request)
-    cuerpo = await _cuerpo(request)
+    cuerpo = await cuerpo_validado(PushTokenBodyDTO, request)
     try:
         await use_case.execute(
             RegisterPushTokenRequestDTO(

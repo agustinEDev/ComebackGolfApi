@@ -207,7 +207,7 @@ async def test_r4_a_claim_right_before_the_lock_wins_over_the_reset():
     async def tomada(user_id):
         # La toma de Google, a la vez: se queda la cuenta y vincula SU Google
         otra = copy.deepcopy(uow.users._users[user_id])
-        otra.claim_with_verified_oauth()
+        otra.claim_with_verified_oauth(language=None)
         uow.users._users[user_id] = otra
         anterior = await uow.oauth_accounts.find_by_user_id_and_provider(
             user_id, OAuthProvider.GOOGLE

@@ -183,7 +183,7 @@ def _con_la_peticion(datos: AppleTicketRequestDTO | AppleNativeRequestDTO, reque
 async def _entra(
     request: Request,
     response: Response,
-    datos: AppleTicketRequestDTO | AppleNativeRequestDTO,
+    datos: AppleTicketLoginRequestDTO | AppleNativeLoginRequestDTO,
     use_case: AppleLoginUseCase,
 ) -> AppleLoginResponseDTO | JSONResponse:
     """Lo común de entrar con ticket o desde la hoja nativa: errores y cookies."""

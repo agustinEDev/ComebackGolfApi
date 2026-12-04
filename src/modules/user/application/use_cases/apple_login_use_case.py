@@ -29,7 +29,6 @@ from src.modules.user.application.ports.token_service_interface import ITokenSer
 from src.modules.user.application.services.canje_de_apple import (
     AppleAuthFailedError,
     AppleEmailMissingError,
-    PeticionDeApple,
     canjea,
     codigo_de_la_peticion,
     le_falta_el_nombre,
@@ -65,6 +64,10 @@ __all__ = [
     "AppleEmailNotVerifiedError",
     "AppleLoginUseCase",
 ]
+
+
+# Los cuerpos de entrar (ticket u hoja nativa), los únicos con el idioma del alta (ADR-064)
+PeticionDeEntrada = AppleTicketLoginRequestDTO | AppleNativeLoginRequestDTO
 
 
 class AppleEmailNotVerifiedError(ValueError):
@@ -114,7 +117,7 @@ class AppleLoginUseCase:
             security_audit=security_audit,
         )
 
-    async def execute(self, request: PeticionDeApple) -> AppleLoginResponseDTO:
+    async def execute(self, request: PeticionDeEntrada) -> AppleLoginResponseDTO:
         """
         Raises:
             AppleAuthFailedError: Ticket, código o id_token que no valen (o un vínculo
@@ -145,7 +148,7 @@ class AppleLoginUseCase:
         )
 
     async def _entra(
-        self, identidad: IdentidadExterna, request: PeticionDeApple
+        self, identidad: IdentidadExterna, request: PeticionDeEntrada
     ) -> tuple[CuentaResuelta, SesionEmitida]:
         """La cuenta y su sesión, con los rechazos traducidos a los de Apple."""
         try:
@@ -153,10 +156,8 @@ class AppleLoginUseCase:
                 identidad,
                 ip_address=request.ip_address or "unknown",
                 user_agent=request.user_agent or "unknown",
-                # Solo los cuerpos de entrar lo traen (ADR-064)
-                language=idioma_de(request.language)
-                if isinstance(request, (AppleTicketLoginRequestDTO, AppleNativeLoginRequestDTO))
-                else None,
+                # El de la web: lo guarda la cuenta que se crea ahora (ADR-064)
+                language=idioma_de(request.language),
             )
         except CorreoExternoAusenteError as error:
             raise AppleEmailMissingError("Apple did not provide an email") from error

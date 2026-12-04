@@ -79,6 +79,9 @@ class UpdatePreferencesBodyDTO(BaseModel):
         ),
     )
 
+    # «Al menos una» también la exige la entidad (`User.update_preferences`): defensa en
+    # profundidad. Aquí da el 422 con su mensaje antes de tocar nada; allí protege a
+    # cualquier otro que la llame
     @model_validator(mode="after")
     def _al_menos_una(self) -> "UpdatePreferencesBodyDTO":
         if self.language is None and self.time_zone is None:

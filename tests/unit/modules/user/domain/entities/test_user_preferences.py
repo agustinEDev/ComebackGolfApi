@@ -141,7 +141,7 @@ def test_claim_with_verified_oauth_takes_the_new_language_and_drops_the_zone():
     user = _cuenta(Language.ES)
     user.update_preferences(time_zone=MEXICO)
 
-    assert user.claim_with_verified_oauth(Language.EN) is True
+    assert user.claim_with_verified_oauth(language=Language.EN) is True
 
     assert user.language is Language.EN
     assert user.time_zone is None
@@ -153,7 +153,7 @@ def test_claim_with_verified_oauth_without_language_drops_both():
     user = _cuenta(Language.ES)
     user.update_preferences(time_zone=MEXICO)
 
-    user.claim_with_verified_oauth()
+    user.claim_with_verified_oauth(language=None)
 
     assert (user.language, user.time_zone) == (None, None)
 
@@ -165,6 +165,6 @@ def test_claim_with_verified_oauth_on_verified_account_changes_nothing():
     user.update_preferences(time_zone=MEXICO)
     user.confirm_email_ownership()
 
-    assert user.claim_with_verified_oauth(Language.EN) is False
+    assert user.claim_with_verified_oauth(language=Language.EN) is False
 
     assert (user.language, user.time_zone) == (Language.ES, MEXICO)

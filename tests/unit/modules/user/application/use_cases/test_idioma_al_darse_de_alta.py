@@ -250,22 +250,6 @@ async def test_apple_login_into_existing_account_keeps_its_language():
     assert UserId(str(respuesta.user.id)) == cuentas[0].id
 
 
-async def test_apple_login_with_a_link_body_creates_the_account_without_language():
-    """
-    Given: Un cuerpo sin idioma (el de vincular, que no lo lleva)
-    When: Llega al caso de uso de entrar y crea la cuenta
-    Then: Sin idioma, sin fallar
-    """
-    uow = InMemoryUnitOfWork()
-
-    respuesta = await _apple(uow, AppleFalso()).execute(
-        AppleNativeRequestDTO(authorization_code="n-1", nonce=NONCE)
-    )
-
-    assert respuesta.is_new_user
-    assert await _idioma(uow, "ana@example.com") is None
-
-
 async def test_apple_link_bodies_do_not_carry_language():
     """Given los cuerpos de vincular / Then su esquema no tiene `language` (solo entrar)."""
     for cuerpo in (AppleTicketRequestDTO, AppleNativeRequestDTO):

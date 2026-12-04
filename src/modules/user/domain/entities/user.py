@@ -797,7 +797,7 @@ class User:
             self._verification_token_expires_at = None
             self._updated_at = ahora_utc_sin_zona()
 
-    def claim_with_verified_oauth(self, language: Language | None = None) -> bool:
+    def claim_with_verified_oauth(self, *, language: Language | None) -> bool:
         """
         Un proveedor que verificó el correo se queda una cuenta SIN verificar.
 
@@ -1572,6 +1572,7 @@ class User:
             ValueError: Si no llega ninguna
             AccountAnonymizedError: Si la cuenta está borrada
         """
+        # Defensa en profundidad: el cuerpo de la ruta ya lo exige (UpdatePreferencesBodyDTO)
         if language is None and time_zone is None:
             raise ValueError("At least one preference (language or time_zone) is required")
         if self.is_anonymized:

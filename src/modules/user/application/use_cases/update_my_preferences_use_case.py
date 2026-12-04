@@ -29,9 +29,7 @@ class UpdateMyPreferencesUseCase:
         ignora y el idioma se guarda. Sola, es un error (ADR-064).
 
         Raises:
-            InvalidLanguageError: Si el idioma no es «es» ni «en»
             InvalidTimeZoneError: Si la zona es lo único que llega y no se conoce
-            ValueError: Si no llega ninguna de las dos (lo dice la entidad)
             UserNotFoundError: Si la cuenta no existe o está borrada (anonimizada)
         """
         language = idioma_de(request.language)

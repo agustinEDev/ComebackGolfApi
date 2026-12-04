@@ -313,7 +313,7 @@ class ResuelveLaCuentaExterna:
         con el idioma de este acceso en vez de las preferencias de quien la creó (ADR-064).
         """
         cerrado = None
-        if user.claim_with_verified_oauth(language):
+        if user.claim_with_verified_oauth(language=language):
             cerrado = await cierra_lo_que_no_se_probo(
                 self._uow, user.id, salvo=(identidad.provider, identidad.subject)
             )
