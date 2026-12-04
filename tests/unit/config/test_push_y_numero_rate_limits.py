@@ -25,3 +25,10 @@ def test_push_token_routes_are_limited_to_20_per_minute():
     rutas = "src.modules.user.infrastructure.api.v1.push_routes"
     assert _limites(f"{rutas}.register_my_push_token") == ["20 per 1 minute"]
     assert _limites(f"{rutas}.delete_my_push_token") == ["20 per 1 minute"]
+
+
+def test_preferences_route_is_limited_to_20_per_minute():
+    """Given la ruta de las preferencias de la cuenta (ADR-064) / Then 20 por minuto."""
+    assert _limites(
+        "src.modules.user.infrastructure.api.v1.preferences_routes.update_my_preferences"
+    ) == ["20 per 1 minute"]
