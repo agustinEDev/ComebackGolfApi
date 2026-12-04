@@ -268,7 +268,7 @@ async def test_t11_only_tokens_of_revoked_devices_are_removed(db_session):
             text("UPDATE user_devices SET last_used_at = :u, is_active = :a WHERE id = :id"),
             {"u": ahora - timedelta(hours=horas), "a": not revocado, "id": str(device.id.value)},
         )
-        await repo.save_for_device(device.id, PushToken.crear("IOS", f"tok{i}", None), AHORA)
+        await repo.save_for_device(device.id, PushToken.crear("IOS", f"{i:02d}" * 32, None), AHORA)
         dispositivos.append(device)
 
     quitados = await repo.delete_for_revoked_devices()
