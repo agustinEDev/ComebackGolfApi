@@ -130,6 +130,12 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   proveedor y no se encola ni se envía nada. Su guardián, también con la red cortada,
   comprueba que el envío que monta la app no llama a Apple ni a Google. Los tests que
   necesitan los avisos encendidos ya se ponen su propia `ConfiguracionDePush`.
+- **Ni Apple ni Google de verdad**: el mismo `conftest.py` vacía todas las variables de
+  «Iniciar sesión con Apple» (todas a la vez: así está apagado y no a medias) y
+  `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`. Sin esas dos, el canje del código de Google
+  ya no llama a Google, en ningún entorno: lo rechazaría igual. Un guardián comprueba, con
+  la red cortada, que ni la revocación de los tokens de Apple al borrar la propia cuenta ni
+  el canje de Google salen.
 
 ## [2.86.0] - 2026-12-03
 

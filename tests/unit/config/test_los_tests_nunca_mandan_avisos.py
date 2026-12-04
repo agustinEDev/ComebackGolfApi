@@ -9,7 +9,6 @@ falla. Los tests que necesitan los avisos encendidos se ponen su ConfiguracionDe
 
 import os
 
-import httpx
 import pytest
 
 from src.config.envio_de_avisos import envio_activado, sender_de
@@ -18,19 +17,6 @@ from src.modules.user.application.ports.push_sender_port import MensajePush, Res
 from src.modules.user.domain.value_objects.push_token import PushToken
 
 CLAVES_DE_PUSH = ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_JSON")
-
-
-@pytest.fixture
-def salidas_a_la_red(monkeypatch):
-    """Corta la red de httpx y apunta cada intento: la lista debe quedar vacía."""
-    intentos: list[str] = []
-
-    async def _sin_red(self, request, **kwargs):
-        intentos.append(str(request.url))
-        raise httpx.ConnectError("Network blocked in this test")
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", _sin_red)
-    return intentos
 
 
 @pytest.mark.parametrize("clave", CLAVES_DE_PUSH)

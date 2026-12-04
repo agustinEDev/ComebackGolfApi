@@ -46,6 +46,23 @@ os.environ["EMAIL_TRANSPORT"] = "mailgun"
 for _clave_de_push in ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_JSON"):
     os.environ[_clave_de_push] = ""
 
+# Ni Apple ni Google de verdad: sin «Iniciar sesión con Apple» (todas sus variables vacías,
+# no a medias, para que configuracion_de_apple lo vea apagado y no lo rechace) no se canjea
+# ni se revoca nada en appleid.apple.com; sin las credenciales de Google, su canje ni lo
+# intenta. Un test que los necesita encendidos se pone su propia configuración falsa
+for _clave_de_identidad in (
+    "APPLE_TEAM_ID",
+    "APPLE_KEY_ID",
+    "APPLE_PRIVATE_KEY",
+    "APPLE_SERVICES_ID",
+    "APPLE_BUNDLE_ID",
+    "APPLE_REDIRECT_URI",
+    "APPLE_TOKEN_KEY",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+):
+    os.environ[_clave_de_identidad] = ""
+
 # bcrypt con 4 rondas en los tests (~5 ms por hash frente a ~200 ms con las 12 de
 # producción). Lo lee src/config/contrasenas.py al instalar el hasher; antes lo
 # decidía el dominio mirando TESTING (auditoría de arquitectura del 9 nov 2026, B2)
@@ -650,6 +667,26 @@ async def get_user_by_email(client: AsyncClient, email: str):
 # ======================================================================================
 # Para tests de integración, mockeamos los servicios en src.config.dependencies para evitar
 # llamadas reales a Mailgun y mantener los tests rápidos y sin límites de API.
+
+
+@pytest.fixture
+def salidas_a_la_red(monkeypatch):
+    """
+    Corta la red de httpx y apunta cada intento: la lista debe quedar vacía.
+
+    Solo cubre httpx (correo, avisos al móvil, Apple, Google): lo que hable por otra
+    librería (urllib, el JWKS de PyJWT) no pasa por aquí.
+    """
+    import httpx
+
+    intentos: list[str] = []
+
+    async def _sin_red(self, request, **kwargs):
+        intentos.append(str(request.url))
+        raise httpx.ConnectError("Network blocked in this test")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", _sin_red)
+    return intentos
 
 
 @pytest.fixture(autouse=True)

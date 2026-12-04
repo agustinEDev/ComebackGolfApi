@@ -10,7 +10,6 @@ Aquí se comprueba, con la red cortada: si una pieza intentara salir, se apunta 
 import os
 from unittest.mock import MagicMock
 
-import httpx
 import pytest
 
 from src.config.dependencies import get_buzon_de_la_app
@@ -29,19 +28,6 @@ from src.shared.infrastructure.email.envio_de_correo import (
 )
 
 CLAVES_DE_CORREO = ("MAILGUN_API_KEY", "RESEND_API_KEY", "BREVO_API_KEY")
-
-
-@pytest.fixture
-def salidas_a_la_red(monkeypatch):
-    """Corta la red de httpx y apunta cada intento: la lista debe quedar vacía."""
-    intentos: list[str] = []
-
-    async def _sin_red(self, request, **kwargs):
-        intentos.append(str(request.url))
-        raise httpx.ConnectError("Network blocked in this test")
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", _sin_red)
-    return intentos
 
 
 @pytest.mark.parametrize("clave", CLAVES_DE_CORREO)
