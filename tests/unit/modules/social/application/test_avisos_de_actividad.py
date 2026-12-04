@@ -482,3 +482,26 @@ class TestQuienTerminaYLoRetirado:
         await avisos.tournament_cancelled("c-1")
 
         assert [(a.user_id, a.kind) for a in buzon.avisos] == [(ANA, PushKind.BADGE)]
+
+    async def test_publishing_also_queues_what_was_withdrawn_in_its_transaction(self):
+        """
+        Given: Un aviso de Ana retirado en la misma transacción que publica otro de Luis
+               (como `_sustituir`: se borra lo viejo y entra lo nuevo)
+        When: Se publica
+        Then: Además de la ALERT de Luis, el BADGE de Ana por lo retirado
+        """
+        uow = InMemorySocialUnitOfWork()
+        await uow.activity_events.add_many(
+            [_evento(ANA, ActivityEventType.ENROLLMENT_APPROVED, TORNEO, "c-7")]
+        )
+        await uow.activity_events.delete_from_source("c-7", [ActivityEventType.ENROLLMENT_APPROVED])
+        buzon = BuzonQueApunta()
+
+        await publica_y_avisa(
+            uow, buzon, [_evento(LUIS, ActivityEventType.ENROLLMENT_APPROVED, TORNEO, "c-8")]
+        )
+
+        assert {(a.user_id, a.kind) for a in buzon.avisos} == {
+            (ANA, PushKind.BADGE),
+            (LUIS, PushKind.ALERT),
+        }

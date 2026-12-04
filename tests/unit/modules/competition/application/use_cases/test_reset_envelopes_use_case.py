@@ -153,6 +153,42 @@ def _resetear(uow):
 
 
 class TestRehacerLosSobres:
+    async def test_entregar_y_rehacer_encolan_el_numero_de_capitanes_y_jugadores(self):
+        """
+        Given: Una sesión de Ryder por sobres y un buzón (ADR-063)
+        When: Un capitán entrega su sobre, y luego se rehacen con los partidos ya salidos
+        Then: Cada vez se encola el número del organizador, los capitanes y, al rehacer,
+              de los jugadores de los partidos que se van
+        """
+
+        class Buzon:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        uow, _, round_id, equipo_a, equipo_b = await _montar()
+        al_entregar = Buzon()
+        await SubmitEnvelopeUseCase(uow, _RepoUsuarios(), buzon=al_entregar).execute(
+            round_id.value, equipo_a[0], [[str(uid.value)] for uid in equipo_a]
+        )
+        assert equipo_a[0] in {x.user_id for x in al_entregar.avisos}
+        await SubmitEnvelopeUseCase(uow, _RepoUsuarios()).execute(
+            round_id.value, equipo_b[0], [[str(uid.value)] for uid in equipo_b]
+        )
+        await _generar_partidos(uow, round_id, equipo_a, equipo_b)
+        al_rehacer = Buzon()
+
+        await ResetEnvelopesUseCase(uow, _RepoUsuarios(), buzon=al_rehacer).execute(
+            round_id.value, equipo_a[0]
+        )
+
+        assert {x.user_id for x in al_rehacer.avisos} >= set(equipo_a) | set(equipo_b)
+
     async def test_se_van_los_sobres_y_los_partidos_y_la_sesion_vuelve_a_esperarlos(self):
         """Rehacer el proceso entero, que es de lo que se trata."""
         uow, _, round_id, equipo_a, equipo_b = await _montar()

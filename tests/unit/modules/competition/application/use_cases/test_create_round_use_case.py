@@ -142,6 +142,46 @@ class TestCreateRoundUseCase:
         assert response.status == "PENDING_TEAMS"
         assert response.created_at is not None
 
+    async def test_create_round_badges_the_organizer(
+        self,
+        uow: InMemoryUnitOfWork,
+        creator_id: UserId,
+        golf_course_id: GolfCourseId,
+    ):
+        """
+        Given: Una competición cerrada con su campo y un buzón (ADR-063)
+        When: El organizador crea una ronda
+        Then: Se encola su BADGE: una sesión más que espera sus partidos
+        """
+
+        class Buzon:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        competition = await self._create_closed_competition_with_course(
+            uow, creator_id, golf_course_id
+        )
+        buzon = Buzon()
+
+        await CreateRoundUseCase(uow=uow, buzon=buzon).execute(
+            CreateRoundRequestDTO(
+                competition_id=competition.id.value,
+                golf_course_id=golf_course_id.value,
+                round_date=date(2026, 6, 1),
+                session_type="MORNING",
+                match_format="SINGLES",
+            ),
+            creator_id,
+        )
+
+        assert [x.user_id for x in buzon.avisos] == [creator_id]
+
     async def test_should_fail_when_competition_not_found(
         self,
         uow: InMemoryUnitOfWork,

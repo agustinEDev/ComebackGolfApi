@@ -113,3 +113,34 @@ class TestNumeroDelIconoDeLaPartida:
         )
 
         assert {a.user_id for a in buzon.avisos} == {ana.id, luis}
+
+
+class TestQuienTermina:
+    async def test_complete_passes_who_pressed_finish_to_the_publication(self, qm_uow, user_uow):
+        """
+        Given: Una partida en juego de Ana contra Luis
+        When: Ana pulsa «Terminar»
+        Then: La publicación sabe que la terminó Ana (para no sonarle, ADR-063)
+        """
+        from src.modules.quick_match.application.use_cases.complete_quick_match_use_case import (
+            CompleteQuickMatchUseCase,
+        )
+
+        class Publicador:
+            def __init__(self):
+                self.llamadas = []
+
+            async def publish(self, quick_match_id, published_at=None, finished_by=None):
+                self.llamadas.append((quick_match_id, finished_by))
+                return 0
+
+        ana = await create_user(user_uow, "ana-termina@test.com")
+        qm = await _partida(qm_uow, ana.id, UserId(uuid4()))
+        await _empieza(qm_uow, user_uow, BuzonQueApunta(), qm, ana.id)
+        publicador = Publicador()
+
+        await CompleteQuickMatchUseCase(qm_uow, user_uow, publicador).execute(
+            str(qm.id.value), str(ana.id.value)
+        )
+
+        assert publicador.llamadas == [(str(qm.id.value), ana.id)]

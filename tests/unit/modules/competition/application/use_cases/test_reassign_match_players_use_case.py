@@ -65,6 +65,19 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 pytestmark = pytest.mark.asyncio
 
 
+class _BuzonQueApunta:
+    """Apunta lo que se encola (ADR-063)."""
+
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
 class TestReassignMatchPlayersUseCase:
     """Suite de tests para el caso de uso ReassignMatchPlayersUseCase."""
 
@@ -226,10 +239,12 @@ class TestReassignMatchPlayersUseCase:
             await uow.rounds.add(round_entity)
             await uow.matches.add(match)
 
+        buzon = _BuzonQueApunta()
         use_case = ReassignMatchPlayersUseCase(
             uow=uow,
             golf_course_repository=gc_repo,
             user_repository=user_repo,
+            buzon=buzon,
         )
 
         # Reasignar: player2 (Team A) vs player4 (Team B)
@@ -256,6 +271,8 @@ class TestReassignMatchPlayersUseCase:
             (player2, player4),
             (player4, player2),
         }
+        # ADR-063: los que salen y los que entran
+        assert {x.user_id for x in buzon.avisos} >= {player2, player4}
 
     async def _partido_listo_para_reasignar(self, uow, creator_id, golf_course_id):
         """Un partido SCHEDULED (1 contra 3) y la petición de cambiarlo por 2 contra 4."""

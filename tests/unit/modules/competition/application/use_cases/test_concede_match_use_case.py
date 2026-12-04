@@ -137,6 +137,9 @@ class TestConcedeMatchHappyPath:
             async def encola(self, avisos):
                 self.avisos.extend(avisos)
 
+            async def traslada_origenes(self, de_a):
+                return None
+
         a, b = _make_player(), _make_player()
         match, mock_round, mock_comp = _setup(uow, a, b, UserId.generate())
         await uow.matches.add(match)

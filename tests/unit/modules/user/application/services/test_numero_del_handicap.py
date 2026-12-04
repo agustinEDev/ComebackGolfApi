@@ -24,6 +24,9 @@ class BuzonQueApunta:
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
+    async def traslada_origenes(self, de_a):
+        return None
+
 
 async def _escena(handicap=None):
     uow = InMemoryUnitOfWork()

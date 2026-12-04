@@ -75,6 +75,19 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 pytestmark = pytest.mark.asyncio
 
 
+class _BuzonQueApunta:
+    """Apunta lo que se encola (ADR-063)."""
+
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
 class TestGenerateMatchesUseCase:
     """Suite de tests para el caso de uso GenerateMatchesUseCase."""
 
@@ -228,8 +241,9 @@ class TestGenerateMatchesUseCase:
         )
         await self._create_teams_and_enrollments(uow, competition, 2, 2)
 
+        buzon = _BuzonQueApunta()
         use_case = GenerateMatchesUseCase(
-            uow=uow, golf_course_repository=gc_repo, user_repository=user_repo
+            uow=uow, golf_course_repository=gc_repo, user_repository=user_repo, buzon=buzon
         )
         request = GenerateMatchesRequestDTO(round_id=round_entity.id.value)
 
@@ -240,6 +254,9 @@ class TestGenerateMatchesUseCase:
         assert response.matches_generated == 2
         assert response.round_status == "SCHEDULED"
         assert response.round_id == round_entity.id.value
+        # ADR-063: el organizador y los cuatro jugadores de los partidos nuevos
+        assert creator_id in {x.user_id for x in buzon.avisos}
+        assert len(buzon.avisos) == 5
 
     @pytest.mark.parametrize("a_mano", [False, True])
     async def test_generar_bloquea_a_los_jugadores_antes_de_guardar_cada_partido(

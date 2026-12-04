@@ -176,6 +176,9 @@ class _BuzonQueApunta:
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
+    async def traslada_origenes(self, de_a):
+        return None
+
 
 async def test_handing_in_badges_every_player_of_the_group():
     """
