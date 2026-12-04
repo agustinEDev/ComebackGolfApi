@@ -720,3 +720,25 @@ async def test_q26_leases_are_judged_by_the_database_clock(db_session):
     _, otra_vez = await repo.reclama(adelantado, adelantado + timedelta(minutes=3), 10)
 
     assert otra_vez == []
+
+
+async def test_q27_one_friend_request_alert_per_pair_and_day(db_session):
+    """
+    Q27. Given una solicitud de Luis a Ana que ya sonó
+    When: Luis la repite a las 5 h, y a las 25 h
+    Then: La de las 5 h solo cambia el número; la de las 25 h vuelve a sonar
+    """
+    ana = await _cuenta(db_session, "q27a@example.com", "d4" * 32)
+    luis = await _cuenta(db_session, "q27l@example.com")
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    solicitud = AvisoPush.alerta(ana.id, PushReason.FRIEND_REQUEST, actor_id=luis.id)
+
+    for horas in (0, 5, 25):
+        await con_reloj(repo, AHORA + timedelta(hours=horas)).encola([solicitud])
+
+    tipos = (
+        (await db_session.execute(text("select kind from push_outbox order by created_at")))
+        .scalars()
+        .all()
+    )
+    assert tipos == ["ALERT", "BADGE", "ALERT"]
