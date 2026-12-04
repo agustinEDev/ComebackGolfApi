@@ -128,6 +128,7 @@ from src.modules.user.infrastructure.api.v1 import (  # noqa: E402
     device_routes,
     google_auth_routes,
     handicap_routes,
+    preferences_routes,
     push_routes,
     user_routes,
 )
@@ -607,6 +608,13 @@ app.include_router(
     device_routes.router,
     prefix="/api/v1",
     tags=["Devices"],
+)
+
+# Las preferencias de la cuenta (ADR-064): idioma y zona horaria
+app.include_router(
+    preferences_routes.router,
+    prefix="/api/v1/users",
+    tags=["Users"],
 )
 
 # Los avisos al móvil (ADR-063): el token del dispositivo de la sesión

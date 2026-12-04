@@ -19,6 +19,8 @@ NOMBRES_DE_ANTES = (
     # El token de avisos del dispositivo de la sesión (ADR-063, 3 dic 2026)
     "get_register_push_token_use_case",
     "get_delete_push_token_use_case",
+    # Las preferencias de la cuenta: idioma y zona horaria (ADR-064, 4 dic 2026)
+    "get_update_my_preferences_use_case",
     # La cola de avisos al móvil, sobre la sesión de la petición (ADR-063, 4 dic 2026)
     "get_buzon_de_avisos",
     "buzon_sobre",
