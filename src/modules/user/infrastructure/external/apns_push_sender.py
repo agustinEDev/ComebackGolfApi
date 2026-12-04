@@ -43,6 +43,31 @@ RAZONES_DE_DISPOSITIVO_INVALIDO = frozenset(
     {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"}
 )
 RAZONES_DEL_JWT = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
+RUTA_DEL_DISPOSITIVO = "/3/device/"
+
+
+class _SinElDispositivo(logging.Filter):
+    """
+    httpx escribe en su log cada URL que pide (INFO), y la de APNs lleva el token del
+    dispositivo: se tapa antes de que salga (caso 13 de la tabla). El resto, tal cual.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and any(
+            RUTA_DEL_DISPOSITIVO in str(a) for a in record.args
+        ):
+            record.args = tuple(
+                str(a).split(RUTA_DEL_DISPOSITIVO)[0] + RUTA_DEL_DISPOSITIVO + "***"
+                if RUTA_DEL_DISPOSITIVO in str(a)
+                else a
+                for a in record.args
+            )
+        return True
+
+
+_FILTRO = _SinElDispositivo()
+if _FILTRO not in logging.getLogger("httpx").filters:
+    logging.getLogger("httpx").addFilter(_FILTRO)
 
 
 class ApnsPushSender:
@@ -124,7 +149,7 @@ class ApnsPushSender:
             cabeceras["apns-collapse-id"] = "badge"
         try:
             respuesta = await self._http().post(
-                f"{host}/3/device/{token.value}",
+                f"{host}{RUTA_DEL_DISPOSITIVO}{token.value}",
                 json=self._cuerpo(mensaje),
                 headers=cabeceras,
             )
