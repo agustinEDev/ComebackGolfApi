@@ -36,6 +36,9 @@ class BuzonQueApunta:
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
+    async def traslada_origenes(self, de_a):
+        self.traslados = dict(de_a)
+
 
 async def _partida(qm_uow, creator_id, rival_id):
     qm = QuickMatch.create(

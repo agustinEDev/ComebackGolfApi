@@ -11,11 +11,12 @@ de destinatarios pasarían del tope de parámetros de asyncpg y desharían la ca
 van en un array (`= ANY`) y las filas, en lotes.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    UUID as UUID_DE_LA_TABLA,
     String,
     any_,
     bindparam,
@@ -36,7 +37,11 @@ from src.modules.user.application.ports.causas_de_los_avisos_port import (
     SIN_CAUSAS_RETIRADAS,
     ICausasDeLosAvisos,
 )
-from src.modules.user.domain.entities.aviso_en_cola import AvisoEnCola, OutboxStatus
+from src.modules.user.domain.entities.aviso_en_cola import (
+    AvisoEnCola,
+    OutboxStatus,
+    un_numero_esperando,
+)
 from src.modules.user.domain.repositories.push_outbox_repository_interface import (
     PushOutboxRepositoryInterface,
 )
@@ -169,6 +174,21 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
             )
         return len(alertas) + len(numeros)
 
+    async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
+        """Las alertas pendientes de cada evento viejo pasan a su sustituto."""
+        c = push_outbox_table.c
+        for viejo, nuevo in de_a.items():
+            await self._session.execute(
+                update(push_outbox_table)
+                .where(
+                    c.source_kind == PushSource.ACTIVITY_EVENT.value,
+                    c.source_id == viejo,
+                    c.status == OutboxStatus.PENDING.value,
+                )
+                .values(source_id=nuevo)
+                .execution_options(synchronize_session=False)
+            )
+
     async def _con_tokens(self, usuarios: set[UserId]) -> set[UserId]:
         dispositivos = user_devices_table.c
         filas = await self._session.execute(
@@ -273,13 +293,37 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         """
         if not avisos:
             return 0
+        c = push_outbox_table.c
+        # Primero, bloquear las que siguen siendo de esta vuelta: quien perdió el plazo no
+        # cambia nada (ni el número que espera de nadie)
+        nuestras = set(
+            (
+                await self._session.execute(
+                    select(c.id)
+                    .where(
+                        c.id
+                        == any_(
+                            bindparam(
+                                "mias", value=[a.id for a in avisos], type_=ARRAY(UUID_DE_LA_TABLA)
+                            )
+                        ),
+                        c.lease_id == lease_id,
+                    )
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        avisos = un_numero_esperando([a for a in avisos if a.id in nuestras], self.reloj())
+        if not avisos:
+            return 0
         vuelven = {
             str(a.user_id.value)
             for a in avisos
             if a.kind is PushKind.BADGE and a.status is OutboxStatus.PENDING
         }
         if vuelven:
-            c = push_outbox_table.c
             await self._session.execute(
                 delete(push_outbox_table)
                 .where(

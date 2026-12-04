@@ -13,6 +13,7 @@ países de habla hispana, y sin país; inglés en los demás). **La zona**: tamp
 una; todas las cuentas usan la de Madrid.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -54,14 +55,26 @@ def idioma_del_pais(country_code: str | None) -> str:
     return "en"
 
 
+# «09:10» o «09:10:00», solo con cifras ASCII (isdigit admite otras de Unicode), de 0 a 23
+_HORA = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])(?::[0-5][0-9])?")
+# Algo con forma de correo, que nunca sale en un aviso (aunque lo lleve un nombre)
+_CORREO = re.compile(r"\S+@\S+\.\S+")
+
+
 def _hora(tee_time: str | None) -> str | None:
     """«09:10» → «9:10»; None si no hay o no se entiende."""
-    if not tee_time or ":" not in tee_time:
+    encaja = _HORA.fullmatch(tee_time or "")
+    if encaja is None:
         return None
-    horas, minutos = tee_time.split(":", 1)
-    if not (horas.isdigit() and minutos[:2].isdigit()):
+    return f"{int(encaja.group(1))}:{encaja.group(2)}"
+
+
+def _sin_correos(texto: str | None) -> str | None:
+    """El texto sin nada con forma de correo; vacío, None."""
+    if not texto:
         return None
-    return f"{int(horas)}:{minutos[:2]}"
+    limpio = " ".join(_CORREO.sub(" ", texto).split())
+    return limpio or None
 
 
 def _dia(round_date: str | None, idioma: str) -> str | None:
@@ -144,7 +157,8 @@ def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
     reason: PushReason, datos: Mapping[str, str], idioma: str, actor: str, cuantos: int
 ) -> str:
     es = idioma == "es"
-    t = datos.get("competition_name") or ("tu torneo" if es else "your tournament")
+    # El nombre de un torneo lo escribe su organizador: sin un correo, aunque lo lleve
+    t = _sin_correos(datos.get("competition_name")) or ("tu torneo" if es else "your tournament")
     n = datos.get("count")
     simples = {
         PushReason.INVITED_TO_TOURNAMENT: (

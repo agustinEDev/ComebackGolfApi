@@ -202,9 +202,11 @@ class ApnsPushSender:
 def _razon(respuesta: httpx.Response) -> str:
     """El `reason` de Apple, solo si es una palabra conocida (para el log)."""
     try:
-        razon = respuesta.json().get("reason", "")
+        cuerpo = respuesta.json()
     except ValueError:
         return ""
+    # Un cuerpo que no es un objeto (una lista, un número) no dice ninguna razón
+    razon = cuerpo.get("reason", "") if isinstance(cuerpo, dict) else ""
     return razon if isinstance(razon, str) and razon.isalnum() else ""
 
 

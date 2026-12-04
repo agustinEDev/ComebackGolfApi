@@ -732,6 +732,9 @@ async def test_closing_queues_the_badges_and_republishing_the_same_queues_none(
         async def encola(self, avisos):
             self.avisos.extend(avisos)
 
+        async def traslada_origenes(self, de_a):
+            self.traslados = dict(de_a)
+
     player = await _create_user(user_uow)
     rival = await _create_user(user_uow)
     course = await _create_course(golf_course_uow, player.id)

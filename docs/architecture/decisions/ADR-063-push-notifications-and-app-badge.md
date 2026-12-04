@@ -58,18 +58,22 @@ token, nor caused by someone in a block with them. Params come from a closed lis
 - `BADGE` (silent): anything else that changes the number. No actor (it only refreshes
   the recipient's own number); one waits per user (partial unique index): a new one merges
   into it and locks it until its cause commits. A notice replacing an identical one
-  (another RFEG pass) and a friend request repeated within 24 h only refresh the number.
+  (another RFEG pass) and a friend request repeated within 24 h only refresh the number;
+  the replacement takes over the pending alerts of the one it replaces (same transaction).
 
 **The sender.** Every 10 s, under an advisory lock, claims whole users, those with alerts
 first (`SKIP LOCKED`, 3-minute lease by the database clock; a minute must be left before
 each user and each send; 10 s per query) and sends with
-nothing locked; rows are given back only under their own lease, a user whose part fails
+nothing locked; rows are given back only under their own lease (locked and checked
+first; at most one number per user waits again, the rest are dropped), a user whose part fails
 gets one failure without stopping the pass, and what reached a device is never resent. An
 alert whose source is gone (event withdrawn, request answered) or whose actor is now in a
 block with the recipient does not sound. Blocks and sources come from the social module
 through a port (`ICausasDeLosAvisos`); ids travel as one array and rows in batches. Per user: one alert, or «Tienes N novedades» (N units) to Activity, or only the
 number, **computed when sending**. An alert older than 12 h is dropped, unless quiet hours
-held it: from 23:00 to 08:00 (Madrid; accounts store no zone) alerts wait. A silent number
+held it: from 23:00 to 08:00 (Madrid; accounts store no zone) alerts wait, checked again
+right before each audible send. A provider gets the alert's own 12 h expiry (10 more minutes
+from the send only for one held by quiet hours). A silent number
 equal to the last one that device got (`push_tokens.last_badge`, reset when a token is
 saved) is not sent again; an alert always carries it. Retries after 30 s, 2 min, 10 min,
 10 min; dropped at the 5th failure; purged after 7 days. Off in tests.

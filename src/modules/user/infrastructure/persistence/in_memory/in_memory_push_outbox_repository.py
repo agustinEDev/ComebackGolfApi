@@ -1,11 +1,15 @@
 """La cola de avisos al móvil en memoria, para los tests unitarios (ADR-063)."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from src.modules.user.domain.entities.aviso_en_cola import AvisoEnCola, OutboxStatus
+from src.modules.user.domain.entities.aviso_en_cola import (
+    AvisoEnCola,
+    OutboxStatus,
+    un_numero_esperando,
+)
 from src.modules.user.domain.repositories.push_outbox_repository_interface import (
     PushOutboxRepositoryInterface,
 )
@@ -96,6 +100,12 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
             cuantos += 1
         return cuantos
 
+    async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
+        for fila in self.filas.values():
+            origen = fila.source_id
+            if fila.status is OutboxStatus.PENDING and origen is not None and origen in de_a:
+                fila.source_id = de_a[origen]
+
     async def reclama(
         self, ahora: datetime, hasta: datetime, limite: int
     ) -> tuple[UUID, list[AvisoEnCola]]:
@@ -143,6 +153,11 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
         return ultimos
 
     async def devuelve(self, avisos: Sequence[AvisoEnCola], lease_id: UUID) -> int:
+        # Solo los que siguen siendo de esta vuelta; y un número esperando por usuario
+        avisos = un_numero_esperando(
+            [a for a in avisos if (f := self.filas.get(a.id)) and f.lease_id == lease_id],
+            self.reloj(),
+        )
         guardados = 0
         for aviso in avisos:
             # Un número que vuelve a esperar ocupa el sitio del que llegó mientras tanto

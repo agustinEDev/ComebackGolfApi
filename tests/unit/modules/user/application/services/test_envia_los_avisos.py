@@ -227,21 +227,23 @@ class TestEnviaLosAvisos:
 
     async def test_procesa_badges_only_sends_one_silent_number(self):
         """
-        Given: Dos números del icono encolados en vueltas distintas (E3)
+        Given: Un número reclamado por una vuelta que se cayó (su plazo pasó) y otro que
+               llegó mientras tanto (E3): dos filas pendientes del mismo usuario
         When: Pasa la vuelta
-        Then: Un solo mensaje, sin texto, con el número de ahora
+        Then: Las reclama las dos y sale un solo mensaje, sin texto, con el número de
+              ahora; las dos, enviadas
         """
         uow, ana = await _escena()
         await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
-        _, primera = await uow.push_outbox.reclama(MEDIODIA, MEDIODIA, 10)
-        await uow.push_outbox.devuelve(primera, primera[0].lease_id)
+        await uow.push_outbox.reclama(MEDIODIA, MEDIODIA + timedelta(seconds=1), 10)
         await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        assert len(uow.push_outbox.filas) == 2
         sender = SenderFalso()
 
-        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA), numero=2))
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA + timedelta(seconds=5)), numero=2))
 
         assert [m for _, m in sender.enviados] == [MensajePush(2)]
-        assert set(_estados(uow)) == {OutboxStatus.SENT}
+        assert _estados(uow) == [OutboxStatus.SENT, OutboxStatus.SENT]
 
     async def test_procesa_alert_with_badges_sends_only_the_alert(self):
         """
@@ -1031,3 +1033,104 @@ class TestTerceraRevision:
         await _vuelta(_envio(uow, sender, Reloj(a_las_ocho)))
 
         assert sender.enviados[0][1].caduca == a_las_ocho + timedelta(minutes=10)
+
+
+class TestRevisionDeCodeRabbit:
+    async def test_ordinary_alert_keeps_its_own_expiry(self):
+        """
+        Given: Una alerta encolada hace 11 h 55 min (sin silencio de por medio)
+        When: Sale
+        Then: Caduca a las 12 h de encolarse (dentro de 5 min), no 10 min desde ahora
+        """
+        uow, ana = await _escena()
+        encolada = MEDIODIA - timedelta(hours=11, minutes=55)
+        await con_reloj(uow.push_outbox, encolada).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
+        )
+        sender = SenderFalso()
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        assert sender.enviados[0][1].caduca == encolada + timedelta(hours=12)
+
+    async def test_quiet_hours_starting_before_the_send_defer_the_alert(self):
+        """
+        Given: Una alerta planeada a las 22:59:59 de Madrid, que se envía a las 23:00
+        When: Pasa la vuelta
+        Then: La alerta espera a las 08:00 y sale solo el número
+        """
+        uow, ana = await _escena()
+        antes = datetime(2026, 12, 4, 21, 59, 59)
+        await con_reloj(uow.push_outbox, antes).encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)]
+        )
+        sender = SenderFalso()
+        reloj = Reloj(antes)
+        envio = _envio(uow, sender, reloj)
+        lease_id, avisos = await envio.reclama()
+
+        async def de_noche(user_id):
+            reloj.ahora = datetime(2026, 12, 4, 22, 0, 1)
+            return 4
+
+        envio._numero = type("Numero", (), {"de": staticmethod(de_noche)})()
+        await envio.procesa(lease_id, avisos)
+
+        (fila,) = uow.push_outbox.filas.values()
+        assert [m.es_alerta for _, m in sender.enviados] == [False]
+        assert (fila.status, fila.due_at, fila.quiet_held) == (
+            OutboxStatus.PENDING,
+            datetime(2026, 12, 5, 7, 0),
+            True,
+        )
+
+    async def test_two_returned_badges_of_one_user_leave_one_waiting(self):
+        """
+        Given: Dos números del mismo usuario en una vuelta, los dos fallidos
+        When: Se devuelven
+        Then: Solo uno vuelve a esperar (uno por usuario); el otro, descartado
+        """
+        uow, ana = await _escena()
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        await uow.push_outbox.reclama(MEDIODIA, MEDIODIA + timedelta(seconds=1), 10)
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        lease_id, avisos = await uow.push_outbox.reclama(
+            MEDIODIA + timedelta(seconds=5), MEDIODIA + timedelta(minutes=3), 10
+        )
+        for aviso in avisos:
+            aviso.fallido(MEDIODIA)
+
+        await uow.push_outbox.devuelve(avisos, lease_id)
+
+        assert sorted(_estados(uow)) == [OutboxStatus.DROPPED, OutboxStatus.PENDING]
+
+    async def test_a_stale_lease_cannot_touch_the_waiting_badge(self):
+        """
+        Given: Un número reclamado por una vuelta (L1) y otro que llegó después (espera)
+        When: Otra vuelta, con una marca que no es la suya, lo devuelve como pendiente
+        Then: No cambia nada: el que espera sigue ahí
+        """
+        from uuid import uuid4
+
+        uow, ana = await _escena()
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        _, (reclamado,) = await uow.push_outbox.reclama(
+            MEDIODIA, MEDIODIA + timedelta(minutes=3), 10
+        )
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        reclamado.fallido(MEDIODIA)
+
+        assert await uow.push_outbox.devuelve([reclamado], uuid4()) == 0
+        assert len(uow.push_outbox.filas) == 2
+
+    async def test_inactive_devices_get_nothing(self):
+        """Given el único dispositivo de Ana revocado / When pasa la vuelta / Then nada sale."""
+        uow, ana = await _escena()
+        for dispositivo in list(uow.user_devices._devices.values()):
+            dispositivo._is_active = False
+        await con_reloj(uow.push_outbox, MEDIODIA).encola([AvisoPush.numero(ana.id)])
+        sender = SenderFalso()
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        assert sender.enviados == []

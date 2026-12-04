@@ -120,3 +120,20 @@ class AvisoEnCola:
             and not self.quiet_held
             and self.created_at < ahora - CADUCIDAD_DE_UNA_ALERTA
         )
+
+
+def un_numero_esperando(avisos: list["AvisoEnCola"], ahora: datetime) -> list["AvisoEnCola"]:
+    """
+    De los avisos que se devuelven, como mucho un número de cada usuario vuelve a esperar
+    (la cola solo admite uno sin reclamar): el que antes toca; los demás quedan
+    descartados (ese número lo cubre el que espera, que se calcula al enviar).
+    """
+    esperan: dict[UserId, AvisoEnCola] = {}
+    for aviso in sorted(avisos, key=lambda a: (a.due_at, str(a.id))):
+        if aviso.kind is not PushKind.BADGE or aviso.status is not OutboxStatus.PENDING:
+            continue
+        if aviso.user_id in esperan:
+            aviso.descartado(ahora)
+        else:
+            esperan[aviso.user_id] = aviso
+    return avisos

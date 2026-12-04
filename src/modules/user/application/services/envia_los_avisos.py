@@ -276,6 +276,10 @@ class EnviaLosAvisos:
             # mandarlos otra vez
             if self._reloj() >= limite:
                 break
+            if plan.mensaje.es_alerta and not llegaron and en_silencio(self._reloj(), self._zona):
+                # Empezó el silencio mientras se preparaba: la alerta espera a las 08:00 y
+                # sale solo el número (si aún no llegó a ningún dispositivo)
+                plan = self._al_silencio(plan, self._reloj(), resumen_)
             if (
                 not plan.mensaje.es_alerta
                 and lectura.numeros_enviados.get(token.value) == plan.mensaje.numero
@@ -407,6 +411,19 @@ class EnviaLosAvisos:
             mensaje = MensajePush(cuantos)
         return _Plan(mensaje, [*alertas, *numeros], aplazados)
 
+    def _al_silencio(self, plan: _Plan, ahora: datetime, resumen_: ResumenDelEnvio) -> _Plan:
+        """El plan, con sus alertas para las 08:00 y solo el número para ahora."""
+        hasta = fin_del_silencio(ahora, self._zona)
+        alertas = [a for a in plan.salen if a.es_alerta]
+        for aviso in alertas:
+            aviso.aplazado_por_silencio(hasta)
+        resumen_.aplazados += len(alertas)
+        return _Plan(
+            MensajePush(plan.mensaje.numero),
+            [a for a in plan.salen if not a.es_alerta],
+            [*plan.aplazados, *alertas],
+        )
+
     async def _envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         try:
             return await self._sender.envia(token, mensaje)
@@ -466,5 +483,11 @@ CADUCIDAD_MINIMA = timedelta(minutes=10)
 
 
 def _caduca(alertas: Sequence[AvisoEnCola], ahora: datetime) -> datetime:
-    """Hasta cuándo puede entregarla el proveedor: 12 h desde la más antigua."""
-    return max(min(a.caduca for a in alertas), ahora + CADUCIDAD_MINIMA)
+    """
+    Hasta cuándo puede entregarla el proveedor: 12 h desde la más antigua. Solo si alguna
+    la aplazó el silencio (y puede tener más de 12 h), un rato más desde ahora.
+    """
+    caduca = min(a.caduca for a in alertas)
+    if any(a.quiet_held for a in alertas):
+        return max(caduca, ahora + CADUCIDAD_MINIMA)
+    return caduca

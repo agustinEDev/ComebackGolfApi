@@ -41,7 +41,8 @@ APNs solo habla HTTP/2.
   reenvía), y envía sin nada bloqueado, con el número calculado al enviar, a todos los
   dispositivos del usuario; si lo de un usuario falla, suma un fallo y la vuelta sigue.
   Varias alertas a la vez, una («Tienes N novedades», un grupo cuenta una); de 23:00 a 08:00
-  (hora de Madrid) esperan a las 08:00, y el número sale igual. Una alerta de más de 12 h
+  (hora de Madrid) esperan a las 08:00, y el número sale igual (se mira otra vez justo antes
+  de cada envío con sonido). Una alerta de más de 12 h
   ya no sale (salvo la que aplazó el silencio). El número en silencio solo sale si cambió
   para ese dispositivo (`push_tokens.last_badge`; uno nuevo lo recibe siempre). Con los
   avisos apagados no se encola nada. Reintentos a los 30 s, 2 min y 10 min; al quinto fallo
@@ -49,7 +50,11 @@ APNs solo habla HTTP/2.
   410, solo si se guardó antes de él). Lo enviado y lo descartado se purga a los 7 días.
   APNs directo por HTTP/2 (JWT ES256 cada 50 min, nunca más de uno cada 20 tras un rechazo);
   FCM HTTP v1 (token de acceso de la cuenta de servicio). Una alerta caduca a las 12 h
-  también en el proveedor; el número, al momento. Un token de iOS es hexadecimal. Hosts fijos; en el log, solo cuentas; la ruta del dispositivo, tapada en
+  también en el proveedor (la que aplazó el silencio, 10 minutos desde que sale); el número,
+  al momento. Un aviso igual vuelto a publicar se queda las alertas aún por salir del que
+  sustituye. Quitar una amistad cambia el número de los dos. Una vuelta que perdió su plazo
+  no cambia nada al devolver, y solo vuelve a esperar un número por usuario. El nombre de un
+  torneo sale sin nada con forma de correo. Un token de iOS es hexadecimal. Hosts fijos; en el log, solo cuentas; la ruta del dispositivo, tapada en
   Sentry y fuera de los logs de h2.
 
 - **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`

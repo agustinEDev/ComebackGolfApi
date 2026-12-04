@@ -49,7 +49,8 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
         suyos = []
         for device_id, token in self._tokens.items():
             device = await self._devices.find_by_id(device_id)
-            if device is not None and device.user_id == user_id:
+            # Solo los de dispositivos activos, como en la base de datos
+            if device is not None and device.user_id == user_id and device.is_active:
                 suyos.append(token)
         return suyos
 

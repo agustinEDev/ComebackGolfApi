@@ -51,10 +51,14 @@ TEXTO = "Te han invitado a Torneo Secreto"
 
 
 class SenderQueFalla:
+    def __init__(self):
+        self.llamadas = 0
+
     def acepta(self, plataforma):
         return True
 
     async def envia(self, token, mensaje):
+        self.llamadas += 1
         raise RuntimeError(f"caído con {token.value} y {mensaje.cuerpo}")
 
 
@@ -72,13 +76,18 @@ async def test_s1_a_failing_pass_logs_no_device_nor_text(caplog):
             )
         ]
     )
-    envio = EnviaLosAvisos(uow, SenderQueFalla(), NumeroFalso(), reloj=Reloj(MEDIODIA))
+    # El token de verdad, el guardado (el del test es su nombre)
+    (guardado,) = await uow.push_tokens.find_for_user(ana.id)
+    sender = SenderQueFalla()
+    envio = EnviaLosAvisos(uow, sender, NumeroFalso(), reloj=Reloj(MEDIODIA))
 
     with caplog.at_level(logging.DEBUG):
         lease, avisos = await envio.reclama()
         await envio.procesa(lease, avisos)
 
-    assert SECRETO_DEL_DISPOSITIVO not in caplog.text
+    assert sender.llamadas == 1
+    assert caplog.text
+    assert guardado.value not in caplog.text
     assert "Torneo Secreto" not in caplog.text
 
 
@@ -202,9 +211,16 @@ def test_s4_sentry_breadcrumbs_and_spans_hide_the_apns_device():
         {},
     )
 
-    texto = str(miga) + str(transaccion)
-    assert SECRETO_DEL_DISPOSITIVO not in texto
-    assert "https://api.push.apple.com/3/device/***" in texto
+    tapada = "https://api.push.apple.com/3/device/***"
+    # La miga: la URL y el mensaje tapados; lo demás, igual
+    assert miga["data"] == {"url": tapada, "method": "POST", "status_code": 200}
+    assert miga["message"] == f"POST {tapada}"
+    assert (miga["type"], miga["category"]) == ("http", "httplib")
+    assert SECRETO_DEL_DISPOSITIVO not in str(miga)
+    # La transacción: el span, con su operación, y su descripción y URL tapadas
+    (span,) = transaccion["spans"]
+    assert span == {"op": "http.client", "description": f"POST {tapada}", "data": {"url": tapada}}
+    assert SECRETO_DEL_DISPOSITIVO not in str(transaccion)
 
 
 def test_s4_sentry_init_registers_the_breadcrumb_hook():

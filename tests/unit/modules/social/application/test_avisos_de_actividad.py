@@ -55,6 +55,9 @@ class BuzonQueApunta:
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
+    async def traslada_origenes(self, de_a):
+        self.traslados = dict(de_a)
+
 
 def _evento(user_id, tipo, payload=None, origen="m-1", visible=True) -> ActivityEvent:
     return ActivityEvent.create(
@@ -343,3 +346,38 @@ class TestRepublicarLoMismo:
         (aviso,) = await avisos_de_los_eventos(uow, [evento])
 
         assert (aviso.source_kind, aviso.source_id) == (PushSource.ACTIVITY_EVENT, str(evento.id))
+
+
+class TestLaNoticiaQueVuelve:
+    async def test_a_pending_alert_follows_its_notice_when_republished_unchanged(self):
+        """
+        Given: «3 jugadores sin actualizar» encolado (aún sin salir) para el organizador
+        When: Otra pasada lo vuelve a publicar igual (se borra y entra uno nuevo)
+        Then: La alerta pendiente apunta al evento nuevo: su causa sigue ahí y saldrá
+        """
+        from datetime import date
+
+        from src.modules.social.application.use_cases.publish_competition_notices_use_case import (
+            PublishCompetitionNoticesUseCase,
+            TournamentRef,
+        )
+        from src.modules.user.infrastructure.persistence.in_memory.in_memory_push_outbox_repository import (
+            InMemoryPushOutboxRepository,
+        )
+        from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+            InMemoryUnitOfWork,
+        )
+
+        social = InMemorySocialUnitOfWork()
+        cola = InMemoryPushOutboxRepository(con_tokens={ANA})
+        avisos = PublishCompetitionNoticesUseCase(social, InMemoryUnitOfWork(), cola)
+        torneo = TournamentRef("c-1", "Copa", date(2026, 12, 5), date(2026, 12, 6), True)
+
+        await avisos.handicaps_not_updated(ANA, torneo, 3)
+        await avisos.handicaps_not_updated(ANA, torneo, 3)
+
+        (nuevo,) = await social.activity_events.find_from_source(
+            "c-1", [ActivityEventType.HANDICAPS_NOT_UPDATED]
+        )
+        alertas = [f for f in cola.filas.values() if f.es_alerta]
+        assert [a.source_id for a in alertas] == [str(nuevo.id)]

@@ -8,7 +8,7 @@ los avisos también, y un proveedor caído nunca lo frena (se envían después, 
 Se llama dentro del `async with` de la unidad de trabajo, antes de que confirme.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
@@ -24,12 +24,22 @@ class IBuzonDeAvisos(Protocol):
         """
         ...
 
+    async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
+        """
+        Las alertas aún por salir de un evento de Actividad pasan a apuntar al que lo
+        sustituye (una noticia igual vuelta a publicar): su causa sigue ahí.
+        """
+        ...
+
 
 class SinAvisos:
     """El buzón que no encola nada: el de los tests y lo que no avisa."""
 
     async def encola(self, avisos: Sequence[AvisoPush]) -> int:
         return 0
+
+    async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
+        return None
 
 
 SIN_AVISOS = SinAvisos()

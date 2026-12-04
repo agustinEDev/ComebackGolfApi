@@ -1020,7 +1020,7 @@ class PublishCompetitionNoticesUseCase:
             # En la misma transaccion: el de antes se va y queda el nuevo
             for evento in renuevan:
                 await repo.delete_from_source(evento.source_match_id, [evento.type], evento.user_id)
-            await publica_y_avisa(self._social_uow, self._buzon, eventos, repetidos)
+            await _publica_lo_repetido(self._social_uow, self._buzon, eventos, repetidos)
 
     async def _sustituir(
         self, origen: str, tipo: ActivityEventType, eventos: list[ActivityEvent]
@@ -1037,7 +1037,7 @@ class PublishCompetitionNoticesUseCase:
             # Volver a cerrar con lo mismo (la misma clasificación) no vuelve a sonar
             repetidos = await _repetidos(repo, eventos)
             await repo.delete_from_source(origen, [tipo])
-            await publica_y_avisa(self._social_uow, self._buzon, eventos, repetidos)
+            await _publica_lo_repetido(self._social_uow, self._buzon, eventos, repetidos)
 
     async def _retirar(
         self, origen: str, tipos: list[ActivityEventType], user_id: UserId | None = None
@@ -1063,25 +1063,41 @@ def _sin(payload: dict[str, Any], claves: frozenset[str]) -> dict[str, Any]:
 
 async def _repetidos(
     repo: ActivityEventRepositoryInterface, eventos: Sequence[ActivityEvent]
-) -> set[UUID]:
+) -> dict[UUID, UUID]:
     """
     De los eventos que van a sustituir a otros, los que dicen lo mismo que el que había
-    (mismo jugador, tipo, origen y contenido): se publican igual, pero no vuelven a sonar
-    en el móvil (ADR-063). Se leen antes de borrar lo viejo.
+    (mismo jugador, tipo, origen y contenido), con el id del que había: se publican igual,
+    pero no vuelven a sonar en el móvil (ADR-063). Se leen antes de borrar lo viejo.
+    Devuelve, de cada nuevo repetido, el id del que sustituye.
     """
-    repetidos: set[UUID] = set()
+    repetidos: dict[UUID, UUID] = {}
     for origen, tipo in {(e.source_match_id, e.type) for e in eventos}:
-        antes = {e.user_id: e.payload for e in await repo.find_from_source(origen, [tipo])}
+        antes = {e.user_id: e for e in await repo.find_from_source(origen, [tipo])}
         ignorar = _NO_CUENTAN_PARA_REPETIR.get(tipo, frozenset())
-        repetidos |= {
-            e.id
-            for e in eventos
-            if e.source_match_id == origen
-            and e.type == tipo
-            and e.user_id in antes
-            and _sin(antes[e.user_id], ignorar) == _sin(e.payload, ignorar)
-        }
+        for e in eventos:
+            viejo = antes.get(e.user_id)
+            if (
+                e.source_match_id == origen
+                and e.type == tipo
+                and viejo is not None
+                and _sin(viejo.payload, ignorar) == _sin(e.payload, ignorar)
+            ):
+                repetidos[e.id] = viejo.id
     return repetidos
+
+
+async def _publica_lo_repetido(
+    uow: SocialUnitOfWorkInterface,
+    buzon: IBuzonDeAvisos,
+    eventos: list[ActivityEvent],
+    repetidos: dict[UUID, UUID],
+) -> None:
+    """
+    Publica, sin sonar lo repetido, y pasa a cada evento nuevo las alertas aún por salir
+    del que sustituye: su causa sigue ahí (la misma noticia), y no se pierden.
+    """
+    await publica_y_avisa(uow, buzon, eventos, set(repetidos))
+    await buzon.traslada_origenes({str(viejo): str(nuevo) for nuevo, viejo in repetidos.items()})
 
 
 def _a_quitar(

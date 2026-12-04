@@ -46,6 +46,9 @@ class BuzonQueApunta:
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
+    async def traslada_origenes(self, de_a):
+        self.traslados = dict(de_a)
+
 
 async def _usuario(user_uow, nombre):
     user = User.create(
@@ -124,7 +127,7 @@ class TestAvisosDeAmistad:
         """
         Given: Una solicitud de Luis a Ana (F4)
         When: Luis la cancela
-        Then: Un BADGE para Ana (una solicitud menos), sin actor: solo su número
+        Then: Un BADGE para Ana (una solicitud menos) y otro para Luis, sin actor
         """
         social, usuarios, buzon, ana, luis = escena
         solicitud = await _solicitud(social, usuarios, BuzonQueApunta(), luis, ana)
@@ -134,7 +137,8 @@ class TestAvisosDeAmistad:
         )
 
         assert [(a.user_id, a.kind, a.actor_id) for a in buzon.avisos] == [
-            (ana.id, PushKind.BADGE, None)
+            (ana.id, PushKind.BADGE, None),
+            (luis.id, PushKind.BADGE, None),
         ]
 
     async def test_mark_feed_as_seen_badges_the_user(self, escena):

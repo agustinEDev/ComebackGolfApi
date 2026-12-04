@@ -341,6 +341,16 @@ class TestFcm:
                     }
                 },
             ),
+            # Sin decir qué campo: puede ser el mensaje; el token no se toca
+            httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "status": "INVALID_ARGUMENT",
+                        "details": [{"errorCode": "INVALID_ARGUMENT"}],
+                    }
+                },
+            ),
             httpx.Response(500, json={"error": {"status": "INTERNAL"}}),
             httpx.Response(401, json={"error": {"status": "UNAUTHENTICATED"}}),
         ],
@@ -348,7 +358,7 @@ class TestFcm:
     @respx.mock
     async def test_envia_other_errors_are_a_failure(self, respuesta):
         """
-        Given: Un INVALID_ARGUMENT de otro campo, un 500 o un 401 (P10)
+        Given: Un INVALID_ARGUMENT de otro campo o sin campo, un 500 o un 401 (P10)
         When: Se envía
         Then: FAILED; tras un 401 se pide otro token de acceso
         """
@@ -578,3 +588,29 @@ class TestTerceraRevision:
         finally:
             await apns.cierra()
             await fcm.cierra()
+
+
+class TestCuerposRaros:
+    @pytest.mark.parametrize(
+        ("estado", "resultado"),
+        [(400, ResultadoDelEnvio.FAILED), (410, ResultadoDelEnvio.INVALID_DEVICE)],
+    )
+    @respx.mock
+    async def test_apns_body_that_is_not_an_object_has_no_reason(self, estado, resultado):
+        """
+        Given: APNs responde con un JSON que no es un objeto (una lista)
+        When: Se envía
+        Then: Sin razón ni excepción: un 400, fallo; un 410, inválido desde el envío
+        """
+        respx.post(url__startswith="https://api.push.apple.com/").mock(
+            return_value=httpx.Response(estado, json=["raro"])
+        )
+        reloj = Reloj()
+
+        entrega = await _apns(reloj).envia(IOS, ALERTA)
+
+        assert entrega.resultado is resultado
+        if resultado is ResultadoDelEnvio.INVALID_DEVICE:
+            assert entrega.invalido_desde == datetime.fromtimestamp(reloj.ahora, tz=UTC).replace(
+                tzinfo=None
+            )

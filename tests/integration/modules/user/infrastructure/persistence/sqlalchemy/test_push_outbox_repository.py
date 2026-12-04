@@ -742,3 +742,97 @@ async def test_q27_one_friend_request_alert_per_pair_and_day(db_session):
         .all()
     )
     assert tipos == ["ALERT", "BADGE", "ALERT"]
+
+
+async def test_q28_a_stale_lease_cannot_touch_the_waiting_badge(db_session):
+    """
+    Q28. Given un número reclamado (L1), un nuevo que espera, y la fila reclamada otra vez
+         por otra vuelta (L2)
+    When: La vuelta vieja (L1) lo devuelve como pendiente
+    Then: No cambia nada: el que espera sigue ahí y la reclamada sigue siendo de L2
+    """
+    ana = await _cuenta(db_session, "q28@example.com", "d5" * 32)
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    await con_reloj(repo, AHORA).encola([AvisoPush.numero(ana.id)])
+    vieja, (reclamado,) = await repo.reclama(AHORA, AHORA + timedelta(minutes=3), 10)
+    await db_session.execute(
+        text("update push_outbox set leased_until = leased_until - interval '1 hour'")
+    )
+    nueva, _ = await repo.reclama(AHORA, AHORA + timedelta(minutes=3), 10)
+    await con_reloj(repo, AHORA).encola([AvisoPush.numero(ana.id)])
+    reclamado.fallido(AHORA)
+
+    assert await repo.devuelve([reclamado], vieja) == 0
+
+    filas = (
+        (
+            await db_session.execute(
+                text("select lease_id from push_outbox order by created_at, lease_id")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sorted(str(f) for f in filas) == sorted([str(nueva), "None"])
+
+
+async def test_q29_two_returned_badges_of_one_user_leave_one_waiting(db_session):
+    """
+    Q29. Given dos números del mismo usuario reclamados en una vuelta, los dos fallidos
+    When: Se devuelven
+    Then: Uno vuelve a esperar y el otro queda descartado (el índice único se respeta)
+    """
+    ana = await _cuenta(db_session, "q29@example.com", "d6" * 32)
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    await con_reloj(repo, AHORA).encola([AvisoPush.numero(ana.id)])
+    await repo.reclama(AHORA, AHORA + timedelta(minutes=3), 10)
+    await db_session.execute(
+        text("update push_outbox set leased_until = leased_until - interval '1 hour'")
+    )
+    await con_reloj(repo, AHORA).encola([AvisoPush.numero(ana.id)])
+    lease, avisos = await repo.reclama(AHORA, AHORA + timedelta(minutes=3), 10)
+    assert len(avisos) == 2
+    for aviso in avisos:
+        aviso.fallido(AHORA)
+
+    assert await repo.devuelve(avisos, lease) == 2
+
+    estados = sorted(
+        (await db_session.execute(text("select status from push_outbox"))).scalars().all()
+    )
+    assert estados == ["DROPPED", "PENDING"]
+
+
+async def test_q30_pending_alerts_follow_their_republished_event(db_session):
+    """
+    Q30. Given dos alertas pendientes del evento viejo y una ya enviada
+    When: El evento se sustituye por uno igual
+    Then: Las pendientes pasan al nuevo; la enviada se queda como estaba
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+    ana = await _cuenta(db_session, "q30@example.com", "d7" * 32)
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    alerta = AvisoPush.alerta(
+        ana.id,
+        PushReason.HANDICAPS_NOT_UPDATED,
+        TORNEO,
+        source=(PushSource.ACTIVITY_EVENT, "11111111-1111-1111-1111-111111111111"),
+    )
+    await con_reloj(repo, AHORA).encola([alerta, alerta, alerta])
+    await db_session.execute(
+        text(
+            "update push_outbox set status = 'SENT' where id = (select min(id::text)::uuid from push_outbox)"
+        )
+    )
+
+    await repo.traslada_origenes(
+        {"11111111-1111-1111-1111-111111111111": "22222222-2222-2222-2222-222222222222"}
+    )
+
+    filas = (await db_session.execute(text("select status, source_id from push_outbox"))).all()
+    assert sorted((f.status, f.source_id) for f in filas) == [
+        ("PENDING", "22222222-2222-2222-2222-222222222222"),
+        ("PENDING", "22222222-2222-2222-2222-222222222222"),
+        ("SENT", "11111111-1111-1111-1111-111111111111"),
+    ]

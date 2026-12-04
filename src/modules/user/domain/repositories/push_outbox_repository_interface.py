@@ -7,7 +7,7 @@ deshace, el aviso también. La lee la tarea periódica de envío, que reclama fi
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -28,6 +28,10 @@ class PushOutboxRepositoryInterface(ABC):
         confirmar). Una solicitud de amistad repetida en 24 h, solo el número. Devuelve
         cuántos encoló o juntó.
         """
+
+    @abstractmethod
+    async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
+        """Las alertas pendientes de un evento de Actividad pasan al que lo sustituye."""
 
     @abstractmethod
     async def reclama(

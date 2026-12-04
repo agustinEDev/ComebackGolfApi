@@ -161,3 +161,52 @@ class TestTextosDeLosAvisos:
         Then: Español sin país o en uno de habla hispana; inglés en los demás
         """
         assert idioma_del_pais(pais) == idioma
+
+
+# «09:10» con cifras arábigo-índicas: isdigit las acepta, la hora no
+_ARABES = "".join(map(chr, (0x660, 0x669))) + ":" + "".join(map(chr, (0x661, 0x660)))
+
+
+class TestRevisionDeLosTextos:
+    @pytest.mark.parametrize(
+        ("hora", "sale"),
+        [
+            ("09:10", "sábado 9:10"),
+            ("09:10:00", "sábado 9:10"),
+            (_ARABES, "sábado"),
+            ("25:00", "sábado"),
+            ("9.10", "sábado"),
+        ],
+    )
+    def test_tee_time_only_ascii_hours_are_read(self, hora, sale):
+        """
+        Given: Una hora de salida en varios formatos (cifras árabes, imposible, con punto)
+        When: Se redacta la salida
+        Then: Solo se lee la hora con cifras ASCII; si no se entiende, solo el día
+        """
+        texto = redacta(
+            PushReason.TEE_TIME_ASSIGNED,
+            {**TORNEO, "round_date": "2026-12-05", "tee_time": hora},
+            "es",
+        )
+
+        assert texto.cuerpo == f"Tu salida en Copa: {sale}"
+
+    @pytest.mark.parametrize(
+        ("nombre", "queda"),
+        [
+            ("Copa info@club.com", "Te han invitado a Copa"),
+            ("ana.perez@gmail.com", "Te han invitado a tu torneo"),
+            ("Copa (contacto: x@y.es) 2026", "Te han invitado a Copa (contacto: 2026"),
+        ],
+    )
+    def test_competition_name_never_carries_an_email(self, nombre, queda):
+        """
+        Given: Un torneo cuyo nombre lleva un correo
+        When: Se redacta su aviso
+        Then: El correo no sale (sin él, el nombre o el genérico)
+        """
+        texto = redacta(PushReason.INVITED_TO_TOURNAMENT, {"competition_name": nombre}, "es")
+
+        assert "@" not in texto.cuerpo
+        assert texto.cuerpo == queda
