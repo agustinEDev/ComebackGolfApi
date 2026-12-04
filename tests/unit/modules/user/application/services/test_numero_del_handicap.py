@@ -57,3 +57,61 @@ async def test_setting_or_removing_the_handicap_badges_only_when_the_gap_changes
     assert [(a.user_id, a.kind) for a in buzon.avisos] == (
         [(user.id, PushKind.BADGE)] if avisa else []
     )
+
+
+async def test_every_handicap_path_badges_when_the_missing_one_is_set():
+    """
+    Given: Cuatro cuentas sin hándicap
+    When: Se lo pone la RFEG (al pedirlo, al refrescarlo, en lote) o un admin
+    Then: Cada camino encola el BADGE de su cuenta, en su transacción
+    """
+    from unittest.mock import AsyncMock, Mock
+
+    from src.modules.user.application.dto.admin_dto import AdminUpdateUserRequestDTO
+    from src.modules.user.application.dto.user_dto import RefreshOwnHandicapRequestDTO
+    from src.modules.user.application.use_cases.admin_update_user_use_case import (
+        AdminUpdateUserUseCase,
+    )
+    from src.modules.user.application.use_cases.refresh_own_handicap_use_case import (
+        RefreshOwnHandicapUseCase,
+    )
+    from src.modules.user.application.use_cases.update_multiple_handicaps_use_case import (
+        UpdateMultipleHandicapsUseCase,
+    )
+    from src.modules.user.application.use_cases.update_user_handicap_use_case import (
+        UpdateUserHandicapUseCase,
+    )
+    from tests.fakes.mock_handicap_service import MockHandicapService
+
+    rfeg = MockHandicapService(default=12.5)
+
+    async def una_cuenta(email, pais=None):
+        uow = InMemoryUnitOfWork()
+        user = User.create("Ana", "Pérez", email, "P@ssw0rd123!", country_code_str=pais)
+        await uow.users.save(user)
+        return uow, user, BuzonQueApunta()
+
+    uow, user, buzon = await una_cuenta("rfeg@example.com")
+    await UpdateUserHandicapUseCase(uow, rfeg, buzon=buzon).execute(user.id)
+    pedido = buzon.avisos
+
+    uow, user, buzon = await una_cuenta("refresca@example.com", "ES")
+    await RefreshOwnHandicapUseCase(uow, rfeg, buzon=buzon).execute(
+        RefreshOwnHandicapRequestDTO(user_id=user.id.value)
+    )
+    refrescado = buzon.avisos
+
+    uow, user, buzon = await una_cuenta("lote@example.com")
+    await UpdateMultipleHandicapsUseCase(uow, rfeg, buzon=buzon).execute([user.id])
+    en_lote = buzon.avisos
+
+    uow, user, buzon = await una_cuenta("admin@example.com")
+    await AdminUpdateUserUseCase(
+        uow, email_service=AsyncMock(), security_audit=Mock(), buzon=buzon
+    ).execute(
+        str(user.id.value), AdminUpdateUserRequestDTO(handicap=12.5), actor_user_id="admin-id"
+    )
+    del_admin = buzon.avisos
+
+    for avisos in (pedido, refrescado, en_lote, del_admin):
+        assert [a.kind for a in avisos] == [PushKind.BADGE]

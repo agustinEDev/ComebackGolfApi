@@ -119,3 +119,34 @@ async def test_retirarse_bloquea_la_fila_de_la_competicion():
     await _retirar(uow, inscripciones[carla], carla)
 
     assert llamadas == [comp_id]
+
+
+async def test_withdrawing_badges_the_player_the_organizer_and_the_captains():
+    """
+    Given: Ana, Bea y Carla inscritas, Ana y Bea capitanas, y un buzón (ADR-063)
+    When: Carla se da de baja
+    Then: Se encola un BADGE, sin actor, para Carla, el organizador y las capitanas
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+    class Buzon:
+        def __init__(self):
+            self.avisos = []
+
+        async def encola(self, avisos):
+            self.avisos.extend(avisos)
+
+        async def traslada_origenes(self, de_a):
+            return None
+
+    uow, comp_id, inscripciones, (ana, bea, carla) = await _con_capitanes()
+    async with uow:
+        organizador = (await uow.competitions.find_by_id(comp_id)).creator_id
+    buzon = Buzon()
+
+    await WithdrawEnrollmentUseCase(uow, buzon=buzon).execute(
+        WithdrawEnrollmentRequestDTO(enrollment_id=inscripciones[carla].id.value), carla
+    )
+
+    assert {a.user_id for a in buzon.avisos} == {carla, organizador, ana, bea}
+    assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in buzon.avisos)

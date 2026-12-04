@@ -1352,3 +1352,37 @@ class TestElOrganizadorNoPisaLosSobres:
         async with uow:
             with pytest.raises(EnvelopesDecideThePairingsError):
                 await EnvelopePairings.decidir(uow, round_id, manual_pairings=[object()])
+
+
+class TestElNumeroAlAbrirLosSobres:
+    async def test_revealing_badges_organizer_captains_and_the_new_matches(self):
+        """
+        Given: Una sesión con el sobre de A entregado y un buzón (ADR-063)
+        When: El organizador los abre (el de B se rellena solo y salen los partidos)
+        Then: Se encola un BADGE, sin actor, para el organizador y los dos capitanes
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+        class Buzon:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        uow, _, round_id, equipo_a, equipo_b = await _montar()
+        organizador = equipo_a[0]
+        await _entregar(uow).execute(
+            round_id.value, organizador, [[str(equipo_a[1].value)], [str(equipo_a[0].value)]]
+        )
+        buzon = Buzon()
+
+        await RevealEnvelopesUseCase(uow, _RepoUsuarios(), _Zona(None), buzon=buzon).execute(
+            round_id.value, organizador
+        )
+
+        assert {a.user_id for a in buzon.avisos} >= {organizador, equipo_a[0], equipo_b[0]}
+        assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in buzon.avisos)
