@@ -31,6 +31,15 @@ os.environ["TESTING"] = "true"
 # un test que apagaba Sentry con init(dsn=None) le mandó los errores de prueba de los demás
 os.environ["SENTRY_DSN"] = ""
 
+# Ni correo de verdad: sin las claves de Mailgun, Resend y Brevo, y por mailgun (no por el
+# Mailpit del Kind), el envío se corta antes de la red. Lo mismo que con Sentry: antes de
+# load_dotenv, que no pisa una variable ya puesta. El 4 dic 2026 los tests de integración
+# mandaron correos reales (el aviso al buzón «[Cuenta] Account deleted by its owner») con
+# las claves del .env local
+for _clave_de_correo in ("MAILGUN_API_KEY", "RESEND_API_KEY", "BREVO_API_KEY"):
+    os.environ[_clave_de_correo] = ""
+os.environ["EMAIL_TRANSPORT"] = "mailgun"
+
 # bcrypt con 4 rondas en los tests (~5 ms por hash frente a ~200 ms con las 12 de
 # producción). Lo lee src/config/contrasenas.py al instalar el hasher; antes lo
 # decidía el dominio mirando TESTING (auditoría de arquitectura del 9 nov 2026, B2)

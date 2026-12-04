@@ -117,6 +117,15 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   igual. «Las plazas asignadas» lee sus competiciones y franjas de una vez, no una por
   competición.
 
+### Fixed
+
+- **Los tests ya no pueden mandar correos de verdad**: el 4 dic 2026 los de integración
+  mandaron avisos reales (el del buzón «[Cuenta] Account deleted by its owner») con las
+  claves del `.env` local. Como con `SENTRY_DSN`, `tests/conftest.py` vacía
+  `MAILGUN_API_KEY`, `RESEND_API_KEY` y `BREVO_API_KEY` y fija `EMAIL_TRANSPORT=mailgun` (nunca
+  el Mailpit del Kind) antes de cargar el `.env`. Un guardián lo comprueba con la red
+  cortada: el envío de la app, el buzón y los avisos del borrado no salen.
+
 ## [2.86.0] - 2026-12-03
 
 «Iniciar sesión con Apple» completo (ADR-060, ADR-061, ADR-062). **Sale junto con la web 2.100.0, la API primero**: desde esta versión vincular o desvincular Google o Apple pide confirmar también a las cuentas sin contraseña (el código por correo de la web). Las rutas de Apple responden 404 mientras falte su configuración en Render.
