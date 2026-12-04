@@ -28,10 +28,14 @@ APNs solo habla HTTP/2.
   retirada, un partido que se abre, se anota o se cierra, una solicitud de inscripción que
   llega o se resuelve y una partida rápida que empieza o se cancela. Nada para quien no tiene
   token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
-  denuncia en el texto.
+  denuncia en el texto. Al enviarla, una alerta ya no suena si su origen se fue (el aviso
+  retirado, la solicitud contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro
+  igual (otra pasada de la RFEG, la misma clasificación) solo cambia el número. Cerrar un
+  torneo y apagar la publicación en Actividad también cambian el número de quien lo ve.
 - **El envío, cada 10 s**: una tarea del `lifespan` (con APNs o FCM y fuera de los tests)
-  reclama con candado de Postgres, `SKIP LOCKED` y un plazo de 2 minutos (mirado antes de
-  cada envío), y envía sin nada bloqueado, con el número calculado al enviar, a todos los
+  reclama usuarios enteros con candado de Postgres, `SKIP LOCKED` y un plazo de 3 minutos
+  (con un minuto de margen antes de cada usuario y de cada envío; lo que ya llegó nunca se
+  reenvía), y envía sin nada bloqueado, con el número calculado al enviar, a todos los
   dispositivos del usuario; si lo de un usuario falla, suma un fallo y la vuelta sigue.
   Varias alertas a la vez, una («Tienes N novedades», un grupo cuenta una); de 23:00 a 08:00
   (hora de Madrid) esperan a las 08:00, y el número sale igual. Una alerta de más de 12 h

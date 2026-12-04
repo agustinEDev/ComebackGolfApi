@@ -55,12 +55,16 @@ token, nor caused by someone in a block with them. Params come from a closed lis
   (invitation, enrollment, tee time, own results, organizer notices, «player joined»
   grouped per competition for 10 minutes) and a friend request. Its route is **where the
   user acts**: invitations, the tournament schedule, the match, else the competition.
-- `BADGE` (silent): anything else that changes the number.
+- `BADGE` (silent): anything else that changes the number. It has no actor (it only
+  refreshes the recipient's own number) and is always queued; they collapse when sending.
+  A notice that replaces an identical one (another RFEG pass) only refreshes the number.
 
-**The sender.** Every 10 s, under an advisory lock, claims rows (`SKIP LOCKED`, 2-minute
-lease, checked before each device send) and sends with nothing locked; rows are given back
-only under their own lease, and a user whose part fails gets one failure without stopping
-the pass. Per user: one alert, or «Tienes N novedades» (N units) to Activity, or only the
+**The sender.** Every 10 s, under an advisory lock, claims whole users (`SKIP LOCKED`,
+3-minute lease; a minute must be left before each user and each send) and sends with
+nothing locked; rows are given back only under their own lease, a user whose part fails
+gets one failure without stopping the pass, and what reached a device is never resent. An
+alert whose source is gone (event withdrawn, request answered) or whose actor is now in a
+block with the recipient does not sound. Per user: one alert, or «Tienes N novedades» (N units) to Activity, or only the
 number, **computed when sending**. An alert older than 12 h is dropped, unless quiet hours
 held it: from 23:00 to 08:00 (Madrid; accounts store no zone) alerts wait. A silent number
 equal to the last one that device got (`push_tokens.last_badge`, reset when a token is
