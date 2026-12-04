@@ -30,16 +30,23 @@ created by that request stores it; signing in to an existing one leaves it alone
 
 **`PATCH /api/v1/users/me/preferences`** `{language?, time_zone?}`: session and CSRF,
 20/minute per user, terms required like any route. At least one; a field not sent (or
-null) is kept, never cleared. A language other than `es`/`en`, an unknown zone or an extra
-field is 422, validated in the route so the error never echoes the input. 200 with both as
-they are now, like the other PATCH routes. The row is locked; an anonymised account is 404.
+null) is kept, never cleared. The language takes the sign-up forms (`ES`, `es-ES`,
+`en_GB`); anything else, an unknown zone (exact case: `europe/madrid` is 422) or an extra
+field is 422, validated in the route so the error echoes neither the value nor an extra
+key's name. One DTO is the body and the use case's input (the account goes apart, like
+`UpdateProfileUseCase`); the use case checks every value again through its value object.
+200 with both as they are now, like the other PATCH routes. The row is locked; an
+anonymised account is 404. Apple's link bodies do not carry `language`.
 
 **Read back** in the user DTO (`/auth/current-user`, login, sign-up, profile and the rest
 that return it): `language` and `time_zone`, null when unset. Additive.
 
 **Push** (ADR-063): the text uses the stored language, else the country rule; quiet hours
 are 23:00–08:00 in the stored zone, else Europe/Madrid, when planning and right before each
-audible send. A tee time keeps the course's time zone.
+audible send. A tee time keeps the course's time zone. An alert already held by quiet hours
+keeps the 08:00 it got, in the zone in force when it was deferred: a later zone change does
+not recalculate it; at that time it is checked again in the new zone and, if it is night
+there, it waits for that zone's 08:00.
 
 **Deletion** (own, admin, Apple) anonymises the row and clears both.
 
@@ -59,5 +66,7 @@ without identity), not sent to Sentry, and not echoed in errors.
 - Additive migration `a9c3e5f7b2d4` (two nullable columns, no default: a catalogue-only
   change). The OpenAPI diff is additive (one route, optional request fields, response
   fields).
+- Out of scope: the new sign-in email is still in Spanish with Spain's time; it could use
+  these preferences later.
 - The web sends `language` at sign-up and calls the PATCH with the browser's zone and
   language (its own PR). Until then every account keeps the old behaviour.

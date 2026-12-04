@@ -429,9 +429,10 @@ vice_captain > paired > enrolled > requested > invited):
 
 **Preferences (ADR-064).** `PATCH /users/me/preferences` takes `{"language": "es"|"en",
 "time_zone": "<IANA name>"}`, at least one; a field not sent (or null) is kept. It answers
-200 with both as they are now (`null` when unset). 422 for no field, an extra field, a
-language other than `es`/`en` or a zone the server's `zoneinfo` does not know (exact case,
-at most 64), without echoing the input. They set the push notifications' language and
+200 with both as they are now (`null` when unset). The language also takes `ES` or a
+regional tag (`es-ES`, `en_GB`). 422 for no field, an extra field, any other language or a
+zone the server's `zoneinfo` does not know (exact case, at most 64), echoing neither the
+value nor an extra field's name. They set the push notifications' language and
 quiet hours (else the country's language and Europe/Madrid). Every user object
 (`/auth/current-user`, login, sign-up...) carries `language` and `time_zone`, null when
 unset. `POST /auth/register`, `/auth/google`, `/auth/apple` and `/auth/apple/native` take
