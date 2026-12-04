@@ -8,9 +8,9 @@ causa. La ruta es interna (la app la comprueba contra las suyas) y lleva a donde
 actúa sobre el aviso (decisión del dueño): la invitación, a las invitaciones; la salida,
 al horario; un resultado, a su partida; lo demás, a la competición.
 
-**El idioma**: los usuarios no guardan uno; se toma del país (español en España y los
-países de habla hispana, y sin país; inglés en los demás). **La zona**: tampoco guardan
-una; todas las cuentas usan la de Madrid.
+**El idioma** (ADR-064): el que guarda la cuenta; sin él (las cuentas de antes), el del
+país (español en España y los países de habla hispana, y sin país; inglés en los demás).
+**La zona** de las horas de silencio: la que guarda la cuenta; sin ella, la de Madrid.
 """
 
 import re
@@ -53,6 +53,13 @@ def idioma_del_pais(country_code: str | None) -> str:
     if country_code is None or country_code.upper() in PAISES_EN_ESPANOL:
         return "es"
     return "en"
+
+
+def idioma_de_la_cuenta(language: str | None, country_code: str | None) -> str:
+    """El idioma que guarda la cuenta; sin él, el de su país (ADR-064)."""
+    if language is not None and language in DIAS:
+        return language
+    return idioma_del_pais(country_code)
 
 
 # «09:10» o «09:10:00», solo con cifras ASCII (isdigit admite otras de Unicode), de 0 a 23

@@ -13,7 +13,8 @@ nada bloqueado. Como el reintento de las revocaciones de Apple, en dos pasos:
 Qué sale de los avisos de un usuario (tabla del 4 dic 2026):
 - «Se ha apuntado» de una competición: si ya salió uno en los últimos 10 minutos, espera
   a que se cumplan y sale entonces junto con los que lleguen («3 jugadores...»).
-- De 23:00 a 08:00 en su hora, las alertas esperan a las 08:00.
+- De 23:00 a 08:00 en su hora (la zona de la cuenta; sin ella, Madrid: ADR-064), las
+  alertas esperan a las 08:00.
 - Una alerta sale con su texto; varias a la vez, una sola: «Tienes N novedades», a
   Actividad. Lleva el número del icono.
 - Sin alerta que mandar, solo el número (los BADGE; o el de las alertas que esperan,
@@ -45,7 +46,7 @@ from src.modules.user.application.ports.push_sender_port import (
 )
 from src.modules.user.application.services.textos_de_los_avisos import (
     ZONA_POR_DEFECTO,
-    idioma_del_pais,
+    idioma_de_la_cuenta,
     redacta,
     resumen,
 )
@@ -155,7 +156,7 @@ class EnviaLosAvisos:
             sender: APNs y FCM, según la plataforma
             numero: El número del icono de ahora mismo
             reloj: La hora de ahora, en UTC y sin zona
-            zona: La de las horas de silencio (las cuentas no guardan una)
+            zona: La de las horas de silencio de las cuentas que no guardan una
             causas: Los bloqueos y si el origen de cada alerta sigue ahí
         """
         self._uow = uow
@@ -266,7 +267,11 @@ class EnviaLosAvisos:
         resumen_.caducados += len(caducados)
         vivos = [a for a in suyos if a not in caducados]
 
-        plan = await self._planea(user, vivos, lectura.nombres, lectura.ultimos_de_grupo, ahora)
+        # Las horas de silencio, en la hora del usuario (ADR-064)
+        zona = self._zona_de(user)
+        plan = await self._planea(
+            user, vivos, lectura.nombres, lectura.ultimos_de_grupo, ahora, zona
+        )
         resumen_.aplazados += len(plan.aplazados)
         invalidos: list[tuple[str, datetime | None]] = []
         llegaron: dict[str, int] = {}
@@ -276,10 +281,10 @@ class EnviaLosAvisos:
             # mandarlos otra vez
             if self._reloj() >= limite:
                 break
-            if plan.mensaje.es_alerta and not llegaron and en_silencio(self._reloj(), self._zona):
+            if plan.mensaje.es_alerta and not llegaron and en_silencio(self._reloj(), zona):
                 # Empezó el silencio mientras se preparaba: la alerta espera a las 08:00 y
                 # sale solo el número (si aún no llegó a ningún dispositivo)
-                plan = self._al_silencio(plan, self._reloj(), resumen_)
+                plan = self._al_silencio(plan, self._reloj(), resumen_, zona)
             if (
                 not plan.mensaje.es_alerta
                 and lectura.numeros_enviados.get(token.value) == plan.mensaje.numero
@@ -361,6 +366,10 @@ class EnviaLosAvisos:
                 ),
             )
 
+    def _zona_de(self, user: User) -> ZoneInfo:
+        """La zona de la cuenta; sin ella, la de por defecto (Madrid). Nunca va al log."""
+        return user.time_zone.zona if user.time_zone is not None else self._zona
+
     async def _planea(
         self,
         user: User,
@@ -368,6 +377,7 @@ class EnviaLosAvisos:
         nombres: dict[UserId, str],
         ultimos: dict[tuple[UserId, str], datetime],
         ahora: datetime,
+        zona: ZoneInfo,
     ) -> _Plan:
         aplazados: list[AvisoEnCola] = []
         alertas: list[AvisoEnCola] = []
@@ -378,15 +388,18 @@ class EnviaLosAvisos:
                 # lleguen, cuando se cumplan
                 aviso.aplazado(ultimo + VENTANA_DEL_GRUPO)
                 aplazados.append(aviso)
-            elif en_silencio(ahora, self._zona):
-                aviso.aplazado_por_silencio(fin_del_silencio(ahora, self._zona))
+            elif en_silencio(ahora, zona):
+                aviso.aplazado_por_silencio(fin_del_silencio(ahora, zona))
                 aplazados.append(aviso)
             else:
                 alertas.append(aviso)
         numeros = [a for a in suyos if not a.es_alerta]
 
         cuantos = await self._numero.de(user.id)
-        idioma = idioma_del_pais(user.country_code.value if user.country_code else None)
+        idioma = idioma_de_la_cuenta(
+            user.language.value if user.language else None,
+            user.country_code.value if user.country_code else None,
+        )
         # Las de un mismo grupo cuentan como una alerta (la agrupada)
         unidades: dict[str, list[AvisoEnCola]] = {}
         for aviso in alertas:
@@ -411,9 +424,11 @@ class EnviaLosAvisos:
             mensaje = MensajePush(cuantos)
         return _Plan(mensaje, [*alertas, *numeros], aplazados)
 
-    def _al_silencio(self, plan: _Plan, ahora: datetime, resumen_: ResumenDelEnvio) -> _Plan:
-        """El plan, con sus alertas para las 08:00 y solo el número para ahora."""
-        hasta = fin_del_silencio(ahora, self._zona)
+    def _al_silencio(
+        self, plan: _Plan, ahora: datetime, resumen_: ResumenDelEnvio, zona: ZoneInfo
+    ) -> _Plan:
+        """El plan, con sus alertas para las 08:00 (en su hora) y solo el número para ahora."""
+        hasta = fin_del_silencio(ahora, zona)
         alertas = [a for a in plan.salen if a.es_alerta]
         for aviso in alertas:
             aviso.aplazado_por_silencio(hasta)
