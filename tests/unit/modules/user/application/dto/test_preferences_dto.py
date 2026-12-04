@@ -6,7 +6,8 @@ El cuerpo de `PATCH /users/me/preferences` y el idioma del alta (ADR-064).
 | B1   | {language}, {time_zone} o los dos         | vale                                     |
 | B2   | {} o los dos a null                       | error: al menos uno                      |
 | B3   | idioma que no es es/en                    | error                                    |
-| B4   | zona desconocida o de más de 64           | error, sin repetir lo recibido           |
+| B4   | zona de más de 64                         | error (una desconocida la decide el caso |
+|      |                                           | de uso: ver su test)                     |
 | B5   | un campo de más                           | error (extra="forbid")                   |
 | B6   | el esquema del idioma del alta            | un texto opcional, no una lista cerrada  |
 | B7   | «ES», «es-ES», «en_GB», « en »            | «es» / «en», como en el alta             |
@@ -15,7 +16,7 @@ El cuerpo de `PATCH /users/me/preferences` y el idioma del alta (ADR-064).
 import pytest
 from pydantic import ValidationError
 
-from src.modules.user.application.dto.preferences_dto import UpdateMyPreferencesRequestDTO
+from src.modules.user.application.dto.preferences_dto import UpdatePreferencesBodyDTO
 from src.modules.user.application.dto.user_dto import RegisterUserRequestDTO
 
 
@@ -30,7 +31,7 @@ from src.modules.user.application.dto.user_dto import RegisterUserRequestDTO
 )
 def test_body_with_at_least_one_valid_preference_is_accepted(cuerpo):
     """Given un cuerpo con alguna preferencia válida / When se valida / Then vale (B1)."""
-    dto = UpdateMyPreferencesRequestDTO.model_validate(cuerpo)
+    dto = UpdatePreferencesBodyDTO.model_validate(cuerpo)
 
     assert (dto.language, dto.time_zone) == (cuerpo.get("language"), cuerpo.get("time_zone"))
 
@@ -43,7 +44,6 @@ def test_body_with_at_least_one_valid_preference_is_accepted(cuerpo):
         {"language": "fr"},
         {"language": "es-XX-" + "y" * 40},
         {"language": 3},
-        {"time_zone": "Mars/Olympus_Mons"},
         {"time_zone": "Europe/" + "X" * 60},
         {"language": "es", "extra": 1},
     ],
@@ -51,22 +51,16 @@ def test_body_with_at_least_one_valid_preference_is_accepted(cuerpo):
 def test_body_without_preference_or_with_invalid_value_is_rejected(cuerpo):
     """Given un cuerpo sin preferencias o con una que no vale / Then error (B2-B5)."""
     with pytest.raises(ValidationError):
-        UpdateMyPreferencesRequestDTO.model_validate(cuerpo)
+        UpdatePreferencesBodyDTO.model_validate(cuerpo)
 
 
-def test_body_unknown_time_zone_error_does_not_echo_the_input():
+def test_body_unknown_time_zone_passes_the_body_validation():
     """
-    Given: Una zona que no existe, con algo que parece un dato personal
-    When: Se valida y se sacan los errores como los da la ruta (sin input ni contexto)
-    Then: Ningún error repite lo recibido (B4)
+    Given: Una zona que no existe, con forma de zona
+    When: Se valida el cuerpo
+    Then: Pasa: si se ignora o es un 422 lo decide el caso de uso (con o sin idioma)
     """
-    zona = "Calle/Mayor_12"
-    with pytest.raises(ValidationError) as error:
-        UpdateMyPreferencesRequestDTO.model_validate({"time_zone": zona})
-
-    errores = error.value.errors(include_url=False, include_context=False, include_input=False)
-    assert zona not in str(errores)
-    assert "Unknown time zone" in str(errores)
+    assert UpdatePreferencesBodyDTO.model_validate({"time_zone": "Calle/Mayor_12"}).time_zone
 
 
 def test_sign_up_language_schema_is_an_optional_free_string():
@@ -85,4 +79,4 @@ def test_sign_up_language_schema_is_an_optional_free_string():
 )
 def test_body_language_accepts_the_sign_up_forms(enviado, idioma):
     """Given las formas que acepta el alta / When se valida el cambio / Then su idioma (B7)."""
-    assert UpdateMyPreferencesRequestDTO.model_validate({"language": enviado}).language == idioma
+    assert UpdatePreferencesBodyDTO.model_validate({"language": enviado}).language == idioma

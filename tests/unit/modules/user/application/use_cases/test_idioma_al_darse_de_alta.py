@@ -9,6 +9,7 @@ el registro con correo, Google y Apple.
 | I3   | alta sin idioma                                    | sin idioma                      |
 | I4   | entrar con Google o Apple en una cuenta que existe | su idioma no cambia             |
 | I5   | la respuesta del alta                              | lleva `language` y `time_zone`  |
+| I6   | Google se queda una cuenta sin verificar de otro   | su idioma; sin la zona de antes |
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -31,8 +32,10 @@ from src.modules.user.application.services.intenta_las_revocaciones import (
 from src.modules.user.application.use_cases.apple_login_use_case import AppleLoginUseCase
 from src.modules.user.application.use_cases.google_login_use_case import GoogleLoginUseCase
 from src.modules.user.application.use_cases.register_user_use_case import RegisterUserUseCase
+from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.value_objects.email import Email
 from src.modules.user.domain.value_objects.language import Language
+from src.modules.user.domain.value_objects.time_zone import TimeZone
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
@@ -269,3 +272,32 @@ async def test_apple_link_bodies_do_not_carry_language():
         assert "language" not in cuerpo.model_json_schema()["properties"]
     for cuerpo in (AppleTicketLoginRequestDTO, AppleNativeLoginRequestDTO):
         assert "language" in cuerpo.model_json_schema()["properties"]
+
+
+async def test_google_claiming_an_unverified_account_takes_its_language_and_drops_the_zone():
+    """
+    Given: Una cuenta SIN verificar con el correo de Google, creada por otro en español y
+           con la zona de México
+    When: Entra con Google (que verificó el correo) y la web en inglés (I6)
+    Then: Se la queda: en inglés y sin la zona de quien la creó
+    """
+    uow = InMemoryUnitOfWork()
+    otra = User.create(
+        first_name="Otra",
+        last_name="Persona",
+        email_str="oauth@example.com",
+        plain_password="SecureP@ssw0rd123!",
+        language=Language.ES,
+    )
+    otra.update_preferences(time_zone=TimeZone("America/Mexico_City"))
+    async with uow:
+        await uow.users.save(otra)
+    caso, _ = _google(uow)
+
+    respuesta = await caso.execute(_con_google("en"))
+
+    assert not respuesta.is_new_user
+    async with uow:
+        guardada = await uow.users.find_by_id(otra.id)
+    assert guardada is not None
+    assert (guardada.language, guardada.time_zone) == (Language.EN, None)

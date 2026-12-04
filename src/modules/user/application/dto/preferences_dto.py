@@ -10,10 +10,10 @@ DTOs de las preferencias de la cuenta: idioma y zona horaria (ADR-064).
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from src.modules.user.domain.value_objects.language import Language
-from src.modules.user.domain.value_objects.time_zone import MAX_LONGITUD_DE_LA_ZONA, TimeZone
+from src.modules.user.domain.value_objects.time_zone import MAX_LONGITUD_DE_LA_ZONA
 
 
 def _idioma_del_alta(valor: object) -> str | None:
@@ -53,11 +53,11 @@ def _idioma_del_cambio(valor: object) -> object:
     return idioma.value if idioma is not None else valor
 
 
-class UpdateMyPreferencesRequestDTO(BaseModel):
+class UpdatePreferencesBodyDTO(BaseModel):
     """
-    El cuerpo de `PATCH /users/me/preferences`, y lo que recibe el caso de uso con la
-    cuenta de la sesión aparte (como `UpdateProfileUseCase`): lo que se quiere cambiar.
-    La ruta lo valida; el caso de uso vuelve a pasar cada valor por su Value Object.
+    El cuerpo de `PATCH /users/me/preferences`: lo que se quiere cambiar. Lo valida la
+    ruta (forma y al menos uno); si la zona existe lo decide el caso de uso, que sabe qué
+    hacer con una que no (ADR-064).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -74,23 +74,24 @@ class UpdateMyPreferencesRequestDTO(BaseModel):
         max_length=MAX_LONGITUD_DE_LA_ZONA,
         description=(
             "IANA time zone name, exact case, e.g. `Europe/Madrid` (used for the push "
-            "notifications' quiet hours)."
+            "notifications' quiet hours). One the server does not know is ignored when a "
+            "valid language comes with it; alone, it is a 422."
         ),
     )
 
-    @field_validator("time_zone")
-    @classmethod
-    def _zona_conocida(cls, valor: str | None) -> str | None:
-        """Una zona que `zoneinfo` conoce; el error no repite lo recibido."""
-        if valor is not None:
-            TimeZone(valor)
-        return valor
-
     @model_validator(mode="after")
-    def _al_menos_una(self) -> "UpdateMyPreferencesRequestDTO":
+    def _al_menos_una(self) -> "UpdatePreferencesBodyDTO":
         if self.language is None and self.time_zone is None:
             raise ValueError("At least one of language or time_zone is required")
         return self
+
+
+class UpdateMyPreferencesRequestDTO(BaseModel):
+    """Lo que recibe el caso de uso: la cuenta de la sesión (nunca del cuerpo) y lo que cambia."""
+
+    user_id: str = Field(..., min_length=1)
+    language: Literal["es", "en"] | None = None
+    time_zone: str | None = Field(default=None, max_length=MAX_LONGITUD_DE_LA_ZONA)
 
 
 class PreferencesResponseDTO(BaseModel):

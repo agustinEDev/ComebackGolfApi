@@ -17,6 +17,7 @@ from src.config.rate_limit import PREFERENCES_LIMIT, limiter
 from src.modules.user.application.dto.preferences_dto import (
     PreferencesResponseDTO,
     UpdateMyPreferencesRequestDTO,
+    UpdatePreferencesBodyDTO,
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.use_cases.update_my_preferences_use_case import (
@@ -43,10 +44,10 @@ def _sin_lo_recibido(error: ValidationError) -> list[dict]:
     return [dict(d) for d in errores]
 
 
-async def _cuerpo(request: Request) -> UpdateMyPreferencesRequestDTO:
+async def _cuerpo(request: Request) -> UpdatePreferencesBodyDTO:
     """El cuerpo validado; sus errores, sin lo que llegó."""
     try:
-        return UpdateMyPreferencesRequestDTO.model_validate(await request.json())
+        return UpdatePreferencesBodyDTO.model_validate(await request.json())
     except ValidationError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -68,14 +69,15 @@ async def _cuerpo(request: Request) -> UpdateMyPreferencesRequestDTO:
     description=(
         "Stores the language (`es` or `en`) and/or the IANA time zone of the current user. "
         "At least one is required; the one not sent is kept. Returns both as they are now. "
-        "They are used for push notifications (texts and quiet hours). 422 for a language "
-        "other than es/en or a zone unknown to the server, without echoing the input."
+        "They are used for push notifications (texts and quiet hours). A zone unknown to "
+        "the server is ignored when a valid language comes with it; alone it is a 422, as "
+        "is a language other than es/en, never echoing the input."
     ),
     openapi_extra={
         "requestBody": {
             "required": True,
             "content": {
-                "application/json": {"schema": UpdateMyPreferencesRequestDTO.model_json_schema()}
+                "application/json": {"schema": UpdatePreferencesBodyDTO.model_json_schema()}
             },
         }
     },
@@ -94,7 +96,13 @@ async def update_my_preferences(
     """Cambia las preferencias de la cuenta de la sesión."""
     cuerpo = await _cuerpo(request)
     try:
-        return await use_case.execute(str(current_user.id), cuerpo)
+        return await use_case.execute(
+            UpdateMyPreferencesRequestDTO(
+                user_id=str(current_user.id),
+                language=cuerpo.language,
+                time_zone=cuerpo.time_zone,
+            )
+        )
     except UserNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"

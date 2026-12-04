@@ -797,14 +797,16 @@ class User:
             self._verification_token_expires_at = None
             self._updated_at = ahora_utc_sin_zona()
 
-    def claim_with_verified_oauth(self) -> bool:
+    def claim_with_verified_oauth(self, language: Language | None = None) -> bool:
         """
         Un proveedor que verificó el correo se queda una cuenta SIN verificar.
 
         Esa cuenta la pudo crear cualquiera con este correo (pre-captura): su
         contraseña nunca se demostró del dueño del correo, así que se quita, y la
         cuenta queda verificada. El que llama cierra sus sesiones. El dueño puede
-        ponerse contraseña con «Olvidé mi contraseña».
+        ponerse contraseña con «Olvidé mi contraseña». Las preferencias que puso quien
+        la creó tampoco valen (ADR-064): el idioma pasa a ser el de este acceso (o
+        ninguno) y la zona se quita.
 
         Returns:
             True si se la quedó; False si ya estaba verificada (no cambia nada)
@@ -817,6 +819,8 @@ class User:
         self._password_reset_token = None
         self._reset_token_expires_at = None
         self.cancel_email_change()
+        self._language = language
+        self._time_zone = None
         self.confirm_email_ownership()
         return True
 

@@ -9,7 +9,7 @@ from src.modules.user.domain.errors.user_errors import UserNotFoundError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
-from src.modules.user.domain.value_objects.time_zone import TimeZone
+from src.modules.user.domain.value_objects.time_zone import InvalidTimeZoneError, TimeZone
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -23,24 +23,21 @@ class UpdateMyPreferencesUseCase:
     def __init__(self, uow: UserUnitOfWorkInterface):
         self._uow = uow
 
-    async def execute(
-        self, user_id: str, request: UpdateMyPreferencesRequestDTO
-    ) -> PreferencesResponseDTO:
+    async def execute(self, request: UpdateMyPreferencesRequestDTO) -> PreferencesResponseDTO:
         """
-        Args:
-            user_id: La cuenta de la sesión (nunca del cuerpo)
-            request: Lo que cambia
+        Una zona que `zoneinfo` no conoce no hace perder el idioma que llega con ella: se
+        ignora y el idioma se guarda. Sola, es un error (ADR-064).
 
         Raises:
             InvalidLanguageError: Si el idioma no es «es» ni «en»
-            InvalidTimeZoneError: Si `zoneinfo` no conoce la zona
+            InvalidTimeZoneError: Si la zona es lo único que llega y no se conoce
             ValueError: Si no llega ninguna de las dos (lo dice la entidad)
             UserNotFoundError: Si la cuenta no existe o está borrada (anonimizada)
         """
         language = idioma_de(request.language)
-        time_zone = TimeZone(request.time_zone) if request.time_zone is not None else None
+        time_zone = self._zona(request.time_zone, con_idioma=language is not None)
         async with self._uow:
-            user = await self._uow.users.find_by_id_for_update(UserId(user_id))
+            user = await self._uow.users.find_by_id_for_update(UserId(request.user_id))
             if user is None or user.is_anonymized:
                 raise UserNotFoundError("User not found")
             user.update_preferences(language=language, time_zone=time_zone)
@@ -49,3 +46,15 @@ class UpdateMyPreferencesUseCase:
             language=user.language.value if user.language else None,
             time_zone=user.time_zone.value if user.time_zone else None,
         )
+
+    @staticmethod
+    def _zona(nombre: str | None, *, con_idioma: bool) -> TimeZone | None:
+        """La zona; una desconocida, None si llega con un idioma (si no, el error)."""
+        if nombre is None:
+            return None
+        try:
+            return TimeZone(nombre)
+        except InvalidTimeZoneError:
+            if con_idioma:
+                return None
+            raise

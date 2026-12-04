@@ -26,15 +26,19 @@ value reads as NULL: loading an account (sign-in, the session) never fails for i
 `language`, the one the web is using. It is read leniently: `es`/`en` in any case, or a
 regional tag (`es-ES`, `en_GB`) as its language; **anything else is ignored**, never a 422,
 so a sign-up is not lost over it (schema: an optional string, not an enum). Only an account
-created by that request stores it; signing in to an existing one leaves it alone.
+created by that request stores it; signing in to an existing one leaves it alone, except when
+Google or Apple claims an unverified account (#749): it takes this language (or none) and
+drops the zone that whoever created it had set.
 
 **`PATCH /api/v1/users/me/preferences`** `{language?, time_zone?}`: session and CSRF,
 20/minute per user, terms required like any route. At least one; a field not sent (or
 null) is kept, never cleared. The language takes the sign-up forms (`ES`, `es-ES`,
-`en_GB`); anything else, an unknown zone (exact case: `europe/madrid` is 422) or an extra
-field is 422, validated in the route so the error echoes neither the value nor an extra
-key's name. One DTO is the body and the use case's input (the account goes apart, like
-`UpdateProfileUseCase`); the use case checks every value again through its value object.
+`en_GB`); anything else or an extra field is 422. A zone the server does not know (exact
+case: `europe/madrid` is unknown) is ignored when a valid language comes with it (the
+language is not lost); alone it is 422. Errors echo neither a value nor an extra key's name.
+The route validates the body's shape and builds the use case's request (with the session's
+account, not in the body schema); the use case checks each value through its value object
+and owns the unknown-zone rule.
 200 with both as they are now, like the other PATCH routes. The row is locked; an
 anonymised account is 404. Apple's link bodies do not carry `language`.
 

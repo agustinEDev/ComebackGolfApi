@@ -7,6 +7,8 @@ proveedores falsos (nada sale a la red):
     G1  alta con Google y `language: en`                       | la cuenta, en inglés
     G2  alta con Google y un idioma raro                       | 200, sin idioma
     A1  alta con Apple (ticket) y `language: en-GB`            | la cuenta, en inglés
+    G3  Google se queda una cuenta sin verificar (en español   | en inglés y sin la zona de
+        y con zona) con `language: en`                         |   quien la creó
 """
 
 from unittest.mock import AsyncMock
@@ -23,7 +25,7 @@ from src.config.dependencies import (
 from src.config.rate_limit import limiter
 from src.config.settings import settings
 from src.modules.user.application.ports.google_oauth_service_interface import GoogleUserInfo
-from tests.conftest import sql_en_la_bd_de_test
+from tests.conftest import create_authenticated_user, sql_en_la_bd_de_test
 from tests.unit.modules.user.apple_de_prueba import NONCE, AppleFalso, cifrado
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -104,3 +106,32 @@ async def test_apple_sign_up_with_ticket_stores_the_web_language(client: AsyncCl
     assert r.status_code == 200, r.text
     assert r.json()["user"]["language"] == "en"
     assert await _idioma(apple.email) == ("en", None)
+
+
+async def test_google_claiming_an_unverified_account_resets_its_preferences(
+    client: AsyncClient, google
+):
+    """
+    G3. Given: Una cuenta SIN verificar con el correo que da Google, creada por otro con la
+        web en español y la zona de México
+    When: Entra con Google (correo verificado) y la web en inglés
+    Then: 200 con la misma cuenta, ahora en inglés y sin la zona de quien la creó
+    """
+    otra = await create_authenticated_user(
+        client, "idioma.google@example.com", "V@l1dP@ss123!", "Otra", "Persona", verificar=False
+    )
+    await sql_en_la_bd_de_test(
+        "update users set language = 'es', time_zone = 'America/Mexico_City' where id = :id",
+        id=otra["user"]["id"],
+    )
+    client.cookies.clear()
+
+    r = await client.post(
+        "/api/v1/auth/google",
+        json={"authorization_code": "c", "code_verifier": "v" * 43, "language": "en"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["is_new_user"] is False
+    assert r.json()["user"]["id"] == otra["user"]["id"]
+    assert await _idioma("idioma.google@example.com") == ("en", None)

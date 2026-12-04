@@ -10,6 +10,8 @@ Las preferencias de la cuenta: idioma y zona horaria (ADR-064).
 | P5   | sin ninguna                                   | ValueError; nada cambia                 |
 | P6   | una cuenta anonimizada                        | AccountAnonymizedError                  |
 | P7   | anonimizar                                    | las dos, fuera                          |
+| P8   | un proveedor se queda una cuenta sin verificar| su idioma (o ninguno); sin zona         |
+| P9   | un proveedor vincula una cuenta verificada    | no cambian                              |
 """
 
 from datetime import timedelta
@@ -128,3 +130,41 @@ def test_anonimiza_clears_language_and_time_zone():
 
     assert user.language is None
     assert user.time_zone is None
+
+
+def test_claim_with_verified_oauth_takes_the_new_language_and_drops_the_zone():
+    """
+    Given: Una cuenta SIN verificar que alguien creó en español con la zona de México
+    When: Un proveedor que verificó el correo se la queda, con la web en inglés (P8)
+    Then: Inglés, y sin la zona de quien la creó
+    """
+    user = _cuenta(Language.ES)
+    user.update_preferences(time_zone=MEXICO)
+
+    assert user.claim_with_verified_oauth(Language.EN) is True
+
+    assert user.language is Language.EN
+    assert user.time_zone is None
+
+
+def test_claim_with_verified_oauth_without_language_drops_both():
+    """Given una cuenta sin verificar con preferencias / When se la queda sin idioma (P8)
+    Then: Sin ninguna de las de quien la creó."""
+    user = _cuenta(Language.ES)
+    user.update_preferences(time_zone=MEXICO)
+
+    user.claim_with_verified_oauth()
+
+    assert (user.language, user.time_zone) == (None, None)
+
+
+def test_claim_with_verified_oauth_on_verified_account_changes_nothing():
+    """Given una cuenta verificada con preferencias / When un proveedor la vincula (P9)
+    Then: No es una toma: sus preferencias siguen."""
+    user = _cuenta(Language.ES)
+    user.update_preferences(time_zone=MEXICO)
+    user.confirm_email_ownership()
+
+    assert user.claim_with_verified_oauth(Language.EN) is False
+
+    assert (user.language, user.time_zone) == (Language.ES, MEXICO)

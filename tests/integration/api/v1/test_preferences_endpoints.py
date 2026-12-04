@@ -13,6 +13,8 @@ Las preferencias de la cuenta contra Postgres (ADR-064).
     P4  PATCH con un campo de más / sin JSON                    | 422; el nombre del campo de
                                                                 |   más tampoco sale
     P6  idioma como en el alta («ES», «es-ES», «en_GB»)         | 200 con «es» / «en»
+    P7  idioma válido con una zona que no existe                | 200: el idioma se guarda, la
+                                                                |   zona se ignora (sin eco)
     P5  sin sesión                                              | 401
     D1  borrar la propia cuenta                                 | las dos columnas, a NULL
 """
@@ -120,7 +122,6 @@ async def test_patch_only_time_zone_keeps_the_language(client: AsyncClient):
         {"language": None, "time_zone": None},
         {"language": "fr"},
         {"time_zone": "Calle/Mayor_12"},
-        {"language": "en", "time_zone": "europe/madrid"},
         {"time_zone": "europe/madrid"},
         {"language": "klingon-KL"},
         {"time_zone": "Europe/" + "Z" * 60},
@@ -170,6 +171,24 @@ async def test_patch_language_accepts_the_sign_up_forms(client: AsyncClient, env
     assert r.status_code == 200, r.text
     assert r.json()["language"] == guardado
     assert await _fila("pref_p6@example.com") == (guardado, None)
+
+
+@pytest.mark.parametrize("zona", ["europe/madrid", "Calle/Mayor_12"])
+async def test_patch_language_with_unknown_zone_keeps_the_language(client: AsyncClient, zona):
+    """
+    P7. Given: Una cuenta en español con la zona de Tokio
+    When: PATCH con inglés y una zona que el servidor no conoce
+    Then: 200: el inglés se guarda y la zona se ignora (sigue la de Tokio), sin repetirla
+    """
+    await _con_sesion(client, "pref_p7@example.com")
+    await client.patch(RUTA, json={"language": "es", "time_zone": "Asia/Tokyo"})
+
+    r = await client.patch(RUTA, json={"language": "en", "time_zone": zona})
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"language": "en", "time_zone": "Asia/Tokyo"}
+    assert zona not in r.text
+    assert await _fila("pref_p7@example.com") == ("en", "Asia/Tokyo")
 
 
 async def test_patch_without_session_is_401(client: AsyncClient):

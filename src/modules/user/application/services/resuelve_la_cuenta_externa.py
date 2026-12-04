@@ -147,7 +147,8 @@ class ResuelveLaCuentaExterna:
     ) -> CuentaResuelta:
         """
         La cuenta de esa identidad, en una transacción; tras ella, sus avisos y su log.
-        `language`, el de la web: solo lo guarda una cuenta que se crea ahora (ADR-064).
+        `language`, el de la web: lo guarda una cuenta que se crea ahora, o una sin
+        verificar que el proveedor se queda (ADR-064).
 
         Raises:
             CorreoExternoAusenteError: Sin vínculo y sin correo
@@ -260,7 +261,7 @@ class ResuelveLaCuentaExterna:
                     )
                 ):
                     raise CuentaYaVinculadaConOtraIdentidadError(identidad.provider, user.id)
-                cerrado = await self._vincula(user, identidad, token_cifrado)
+                cerrado = await self._vincula(user, identidad, token_cifrado, language)
                 return CuentaResuelta(user, False, True, cerrado)
 
             return CuentaResuelta(
@@ -297,17 +298,22 @@ class ResuelveLaCuentaExterna:
         await self._uow.oauth_accounts.save(actual)
 
     async def _vincula(
-        self, user: User, identidad: IdentidadExterna, token_cifrado: str | None
+        self,
+        user: User,
+        identidad: IdentidadExterna,
+        token_cifrado: str | None,
+        language: Language | None,
     ) -> LoCerrado | None:
         """
         Vincula la identidad a la cuenta de su correo, dentro de la transacción.
 
         Una cuenta SIN verificar la pudo crear cualquiera con este correo: el proveedor,
         que lo verificó, se la queda; sin la contraseña que nunca se demostró, sin sus
-        sesiones de antes ni los vínculos que dejó quien la creó (pre-captura, #749).
+        sesiones de antes ni los vínculos que dejó quien la creó (pre-captura, #749), y
+        con el idioma de este acceso en vez de las preferencias de quien la creó (ADR-064).
         """
         cerrado = None
-        if user.claim_with_verified_oauth():
+        if user.claim_with_verified_oauth(language):
             cerrado = await cierra_lo_que_no_se_probo(
                 self._uow, user.id, salvo=(identidad.provider, identidad.subject)
             )
