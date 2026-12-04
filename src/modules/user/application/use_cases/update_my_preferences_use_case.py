@@ -23,8 +23,14 @@ class UpdateMyPreferencesUseCase:
     def __init__(self, uow: UserUnitOfWorkInterface):
         self._uow = uow
 
-    async def execute(self, request: UpdateMyPreferencesRequestDTO) -> PreferencesResponseDTO:
+    async def execute(
+        self, user_id: str, request: UpdateMyPreferencesRequestDTO
+    ) -> PreferencesResponseDTO:
         """
+        Args:
+            user_id: La cuenta de la sesión (nunca del cuerpo)
+            request: Lo que cambia
+
         Raises:
             InvalidLanguageError: Si el idioma no es «es» ni «en»
             InvalidTimeZoneError: Si `zoneinfo` no conoce la zona
@@ -34,7 +40,7 @@ class UpdateMyPreferencesUseCase:
         language = idioma_de(request.language)
         time_zone = TimeZone(request.time_zone) if request.time_zone is not None else None
         async with self._uow:
-            user = await self._uow.users.find_by_id_for_update(UserId(request.user_id))
+            user = await self._uow.users.find_by_id_for_update(UserId(user_id))
             if user is None or user.is_anonymized:
                 raise UserNotFoundError("User not found")
             user.update_preferences(language=language, time_zone=time_zone)

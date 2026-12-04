@@ -42,20 +42,39 @@ def idioma_de(codigo: str | None) -> Language | None:
     return Language.from_code(codigo) if codigo is not None else None
 
 
-class UpdatePreferencesBodyDTO(BaseModel):
-    """El cuerpo de `PATCH /users/me/preferences`: lo que se quiere cambiar."""
+def _idioma_del_cambio(valor: object) -> object:
+    """
+    Las mismas formas que el alta («ES», «es-ES», «en_GB» → «es»/«en»); lo demás pasa tal
+    cual y la lista cerrada lo rechaza (422): aquí sí se pide un idioma.
+    """
+    if valor is None:
+        return None
+    idioma = Language.from_web(valor)
+    return idioma.value if idioma is not None else valor
+
+
+class UpdateMyPreferencesRequestDTO(BaseModel):
+    """
+    El cuerpo de `PATCH /users/me/preferences`, y lo que recibe el caso de uso con la
+    cuenta de la sesión aparte (como `UpdateProfileUseCase`): lo que se quiere cambiar.
+    La ruta lo valida; el caso de uso vuelve a pasar cada valor por su Value Object.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    language: Literal["es", "en"] | None = Field(
-        default=None, description="The account language: `es` or `en`."
+    language: Annotated[Literal["es", "en"] | None, BeforeValidator(_idioma_del_cambio)] = Field(
+        default=None,
+        description=(
+            "The account language: `es` or `en` (also `ES`, or a regional tag such as "
+            "`es-ES` or `en_GB`, read as its language)."
+        ),
     )
     time_zone: str | None = Field(
         default=None,
         max_length=MAX_LONGITUD_DE_LA_ZONA,
         description=(
-            "IANA time zone name, e.g. `Europe/Madrid` (used for the push notifications' "
-            "quiet hours)."
+            "IANA time zone name, exact case, e.g. `Europe/Madrid` (used for the push "
+            "notifications' quiet hours)."
         ),
     )
 
@@ -68,18 +87,10 @@ class UpdatePreferencesBodyDTO(BaseModel):
         return valor
 
     @model_validator(mode="after")
-    def _al_menos_una(self) -> "UpdatePreferencesBodyDTO":
+    def _al_menos_una(self) -> "UpdateMyPreferencesRequestDTO":
         if self.language is None and self.time_zone is None:
             raise ValueError("At least one of language or time_zone is required")
         return self
-
-
-class UpdateMyPreferencesRequestDTO(BaseModel):
-    """Lo que recibe el caso de uso: la cuenta de la sesión y lo que cambia."""
-
-    user_id: str = Field(..., min_length=1)
-    language: Literal["es", "en"] | None = None
-    time_zone: str | None = Field(default=None, max_length=MAX_LONGITUD_DE_LA_ZONA)
 
 
 class PreferencesResponseDTO(BaseModel):

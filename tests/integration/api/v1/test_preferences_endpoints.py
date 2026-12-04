@@ -10,7 +10,9 @@ Las preferencias de la cuenta contra Postgres (ADR-064).
     P2  PATCH solo la zona                                      | el idioma sigue
     P3  PATCH {} / idioma «fr» / zona que no existe / > 64      | 422 sin repetir lo recibido;
                                                                 |   nada cambia
-    P4  PATCH con un campo de más / sin JSON                    | 422
+    P4  PATCH con un campo de más / sin JSON                    | 422; el nombre del campo de
+                                                                |   más tampoco sale
+    P6  idioma como en el alta («ES», «es-ES», «en_GB»)         | 200 con «es» / «en»
     P5  sin sesión                                              | 401
     D1  borrar la propia cuenta                                 | las dos columnas, a NULL
 """
@@ -119,6 +121,8 @@ async def test_patch_only_time_zone_keeps_the_language(client: AsyncClient):
         {"language": "fr"},
         {"time_zone": "Calle/Mayor_12"},
         {"language": "en", "time_zone": "europe/madrid"},
+        {"time_zone": "europe/madrid"},
+        {"language": "klingon-KL"},
         {"time_zone": "Europe/" + "Z" * 60},
     ],
 )
@@ -143,7 +147,8 @@ async def test_patch_invalid_body_is_422_without_echo_and_changes_nothing(
 
 
 @pytest.mark.parametrize(
-    "contenido", [b'{"language": "en", "device": "x"}', b"no es json", b"[1, 2]"]
+    "contenido",
+    [b'{"language": "en", "campo_secreto_de_mas": "x"}', b"no es json", b"[1, 2]"],
 )
 async def test_patch_extra_field_or_not_json_is_422(client: AsyncClient, contenido):
     """P4. Given un campo de más, algo que no es JSON o una lista / Then 422."""
@@ -152,6 +157,19 @@ async def test_patch_extra_field_or_not_json_is_422(client: AsyncClient, conteni
     r = await client.patch(RUTA, content=contenido, headers={"Content-Type": "application/json"})
 
     assert r.status_code == 422, r.text
+    assert "campo_secreto_de_mas" not in r.text
+
+
+@pytest.mark.parametrize(("enviado", "guardado"), [("ES", "es"), ("es-ES", "es"), ("en_GB", "en")])
+async def test_patch_language_accepts_the_sign_up_forms(client: AsyncClient, enviado, guardado):
+    """P6. Given las formas de idioma del alta / When PATCH / Then 200 con su idioma."""
+    await _con_sesion(client, "pref_p6@example.com")
+
+    r = await client.patch(RUTA, json={"language": enviado})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["language"] == guardado
+    assert await _fila("pref_p6@example.com") == (guardado, None)
 
 
 async def test_patch_without_session_is_401(client: AsyncClient):

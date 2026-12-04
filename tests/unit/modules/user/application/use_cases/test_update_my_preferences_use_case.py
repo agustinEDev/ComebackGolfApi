@@ -56,15 +56,26 @@ async def _guardado(uow, user) -> User:
     return guardado
 
 
-def _pide(user: User, **cambios) -> UpdateMyPreferencesRequestDTO:
-    return UpdateMyPreferencesRequestDTO.model_construct(user_id=str(user.id.value), **cambios)
+class _Caso:
+    """El caso de uso con la cuenta de la sesión aparte, como lo llama la ruta."""
+
+    def __init__(self, uow):
+        self._caso = UpdateMyPreferencesUseCase(uow)
+
+    async def execute(self, pedido: tuple[str, UpdateMyPreferencesRequestDTO]):
+        return await self._caso.execute(*pedido)
+
+
+def _pide(user: User, **cambios) -> tuple[str, UpdateMyPreferencesRequestDTO]:
+    # Sin validar (model_construct): el caso de uso no se fía de que llegue validado
+    return str(user.id.value), UpdateMyPreferencesRequestDTO.model_construct(**cambios)
 
 
 async def test_execute_language_and_time_zone_stores_and_returns_both():
     """Given una cuenta en español / When pide inglés y México / Then las dos (U1)."""
     uow, user = await _escena()
 
-    respuesta = await UpdateMyPreferencesUseCase(uow).execute(
+    respuesta = await _Caso(uow).execute(
         _pide(user, language="en", time_zone="America/Mexico_City")
     )
 
@@ -78,9 +89,7 @@ async def test_execute_only_time_zone_keeps_the_language():
     """Given una cuenta en español / When pide solo una zona / Then el idioma sigue (U2)."""
     uow, user = await _escena()
 
-    respuesta = await UpdateMyPreferencesUseCase(uow).execute(
-        _pide(user, language=None, time_zone="Asia/Tokyo")
-    )
+    respuesta = await _Caso(uow).execute(_pide(user, language=None, time_zone="Asia/Tokyo"))
 
     assert (respuesta.language, respuesta.time_zone) == ("es", "Asia/Tokyo")
 
@@ -89,9 +98,7 @@ async def test_execute_only_language_keeps_the_time_zone():
     """Given una cuenta con zona / When pide solo el idioma / Then la zona sigue (U3)."""
     uow, user = await _escena(language=None, zona="Asia/Tokyo")
 
-    respuesta = await UpdateMyPreferencesUseCase(uow).execute(
-        _pide(user, language="en", time_zone=None)
-    )
+    respuesta = await _Caso(uow).execute(_pide(user, language="en", time_zone=None))
 
     assert (respuesta.language, respuesta.time_zone) == ("en", "Asia/Tokyo")
 
@@ -102,7 +109,7 @@ async def test_execute_without_any_preference_raises_and_saves_nothing():
     antes = (await _guardado(uow, user)).updated_at
 
     with pytest.raises(ValueError, match="At least one"):
-        await UpdateMyPreferencesUseCase(uow).execute(_pide(user, language=None, time_zone=None))
+        await _Caso(uow).execute(_pide(user, language=None, time_zone=None))
 
     assert (await _guardado(uow, user)).updated_at == antes
 
@@ -125,7 +132,7 @@ async def test_execute_invalid_value_raises_and_saves_nothing(cambios, error):
     uow, user = await _escena()
 
     with pytest.raises(error):
-        await UpdateMyPreferencesUseCase(uow).execute(_pide(user, **cambios))
+        await _Caso(uow).execute(_pide(user, **cambios))
 
     guardado = await _guardado(uow, user)
     assert guardado.language is Language.ES
@@ -138,7 +145,7 @@ async def test_execute_unknown_user_raises_not_found():
 
     with pytest.raises(UserNotFoundError):
         await UpdateMyPreferencesUseCase(uow).execute(
-            UpdateMyPreferencesRequestDTO(user_id=str(UserId.generate().value), language="en")
+            str(UserId.generate().value), UpdateMyPreferencesRequestDTO(language="en")
         )
 
 
@@ -150,4 +157,4 @@ async def test_execute_anonymized_user_raises_not_found():
         await uow.users.save(user)
 
     with pytest.raises(UserNotFoundError):
-        await UpdateMyPreferencesUseCase(uow).execute(_pide(user, language="en", time_zone=None))
+        await _Caso(uow).execute(_pide(user, language="en", time_zone=None))
