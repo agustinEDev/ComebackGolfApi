@@ -7,10 +7,12 @@ from src.modules.social.domain.value_objects.activity_audience import (
     types_seen_by_author,
     types_seen_by_friends,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.errors.user_errors import UserNotFoundError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -36,9 +38,12 @@ class SetActivitySharingUseCase:
         self,
         user_uow: UserUnitOfWorkInterface,
         social_uow: SocialUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._user_uow = user_uow
         self._social_uow = social_uow
+        # Lo que deja de ver cada amigo cambia su número (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, user_id_raw: str, enabled: bool) -> int:
         """
@@ -68,4 +73,7 @@ class SetActivitySharingUseCase:
         async with self._social_uow:
             borrados = await self._social_uow.activity_events.delete_for_user(user_id, solo_amigos)
             ocultos = await self._social_uow.activity_events.hide_from_friends(user_id, de_ambos)
+            if borrados or ocultos:
+                amigos = await self._social_uow.friendships.find_friend_ids(user_id)
+                await self._buzon.encola([AvisoPush.numero(amigo) for amigo in amigos])
         return borrados + ocultos

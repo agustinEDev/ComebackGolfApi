@@ -289,3 +289,57 @@ class TestActorMalFormado:
 
         assert nuevos == [evento]
         assert [(a.reason, a.actor_id) for a in buzon.avisos] == [(PushReason.PLAYER_JOINED, None)]
+
+
+class TestRepublicarLoMismo:
+    async def _avisos(self):
+        from datetime import date
+
+        from src.modules.social.application.use_cases.publish_competition_notices_use_case import (
+            PublishCompetitionNoticesUseCase,
+            StandingRef,
+            TournamentRef,
+        )
+        from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+            InMemoryUnitOfWork,
+        )
+
+        buzon = BuzonQueApunta()
+        avisos = PublishCompetitionNoticesUseCase(
+            InMemorySocialUnitOfWork(), InMemoryUnitOfWork(), buzon
+        )
+        torneo = TournamentRef("c-1", "Copa", date(2026, 12, 5), date(2026, 12, 6), True)
+        return avisos, buzon, torneo, StandingRef
+
+    async def test_handicaps_not_updated_again_with_another_count_only_badges(self):
+        """
+        Given: «3 jugadores sin actualizar con la RFEG» ya avisado al organizador
+        When: Otra pasada lo vuelve a publicar con 2, y otra igual
+        Then: La primera vez suena; las otras, solo el número (es el mismo aviso)
+        """
+        avisos, buzon, torneo, _ = await self._avisos()
+
+        await avisos.handicaps_not_updated(ANA, torneo, 3)
+        await avisos.handicaps_not_updated(ANA, torneo, 2)
+        await avisos.handicaps_not_updated(ANA, torneo, 2)
+
+        assert [a.kind for a in buzon.avisos] == [
+            PushKind.ALERT,
+            PushKind.BADGE,
+            PushKind.BADGE,
+        ]
+
+    async def test_every_alert_names_its_activity_event(self):
+        """
+        Given: Una invitación publicada
+        When: Se calcula su aviso
+        Then: Lleva el evento como origen (si se retira antes de salir, no suena)
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+        uow = InMemorySocialUnitOfWork()
+        evento = _evento(ANA, ActivityEventType.INVITED_TO_TOURNAMENT, TORNEO, "inv-1")
+
+        (aviso,) = await avisos_de_los_eventos(uow, [evento])
+
+        assert (aviso.source_kind, aviso.source_id) == (PushSource.ACTIVITY_EVENT, str(evento.id))

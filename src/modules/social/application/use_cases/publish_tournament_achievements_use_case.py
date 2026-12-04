@@ -24,7 +24,7 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
     GolfCourseUnitOfWorkInterface,
 )
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
-from src.modules.social.application.avisos_de_actividad import publica_y_avisa
+from src.modules.social.application.avisos_de_actividad import avisa_de_lo_nuevo, publica_y_avisa
 from src.modules.social.application.exclusive_achievements import (
     PLAYED_AT,
     PlayedRound,
@@ -220,7 +220,11 @@ class PublishTournamentAchievementsUseCase:
                         eventos,
                         is_own=lambda e: e.payload.get("competition_id") == competition_id_raw,
                     )
-                    await repo.replace_for_competition(competition_id_raw, _LOGROS, eventos)
+                    nuevos = await repo.replace_for_competition(
+                        competition_id_raw, _LOGROS, eventos
+                    )
+                    # Lo que entró de verdad avisa al móvil, en esta misma transacción
+                    await avisa_de_lo_nuevo(self._social_uow, self._buzon, nuevos or [])
                     return len(eventos)
 
         logger.warning(

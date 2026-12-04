@@ -27,7 +27,7 @@ from src.modules.user.application.services.cuenta_activa import bloquea_la_cuent
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
-from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushReason
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushReason, PushSource
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.email_masking import mask_email as _mask_email
 
@@ -97,7 +97,15 @@ class SendFriendRequestUseCase:
                 ) from None
             # «Ana quiere ser tu amigo», al móvil del destinatario (caso 5 de la tabla)
             await self._buzon.encola(
-                [AvisoPush.alerta(addressee_id, PushReason.FRIEND_REQUEST, actor_id=requester_id)]
+                [
+                    AvisoPush.alerta(
+                        addressee_id,
+                        PushReason.FRIEND_REQUEST,
+                        actor_id=requester_id,
+                        # Si deja de estar pendiente antes de salir, ya no suena
+                        source=(PushSource.FRIEND_REQUEST, str(friendship.id.value)),
+                    )
+                ]
             )
 
         return await self._build_response(friendship)

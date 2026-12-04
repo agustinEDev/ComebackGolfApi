@@ -326,7 +326,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         nuevos = {(e.user_id, e.source_match_id, e.type): e for e in events}
 
         def _sobra(e: ActivityEvent) -> bool:
@@ -342,7 +342,8 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
             )
 
         self._borrar(_sobra)
-        await self.add_many(events)
+        # Lo que entró de verdad (lo igual no se tocó): lo que avisa al móvil
+        return await self.add_many(events)
 
     async def hide_from_friends(self, user_id: UserId, types: Collection[ActivityEventType]) -> int:
         ocultos = 0

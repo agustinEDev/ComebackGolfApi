@@ -148,3 +148,61 @@ class TestAvisosDeAmistad:
         await MarkFeedAsSeenUseCase(usuarios, buzon=buzon).execute(str(ana.id.value))
 
         assert [(a.user_id, a.kind) for a in buzon.avisos] == [(ana.id, PushKind.BADGE)]
+
+
+class TestOrigenYCompartir:
+    async def test_friend_request_alert_names_its_request(self, escena):
+        """
+        Given: Luis y Ana
+        When: Luis manda la solicitud
+        Then: La ALERT lleva la solicitud como origen (contestada o cancelada, no suena)
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+        social, usuarios, buzon, ana, luis = escena
+
+        solicitud = await _solicitud(social, usuarios, buzon, luis, ana)
+
+        (aviso,) = buzon.avisos
+        assert (aviso.source_kind, aviso.source_id) == (
+            PushSource.FRIEND_REQUEST,
+            str(solicitud.id),
+        )
+
+    async def test_turning_sharing_off_badges_every_friend(self, escena):
+        """
+        Given: Ana, amiga de Luis, con un logro que él ve
+        When: Ana apaga la publicación
+        Then: Un BADGE para Luis: deja de verlo y su número cambia
+        """
+        from datetime import datetime
+
+        from src.modules.social.application.use_cases.set_activity_sharing_use_case import (
+            SetActivitySharingUseCase,
+        )
+        from src.modules.social.domain.entities.activity_event import ActivityEvent
+        from src.modules.social.domain.value_objects.activity_event_type import (
+            ActivityEventType,
+        )
+
+        social, usuarios, buzon, ana, luis = escena
+        solicitud = await _solicitud(social, usuarios, BuzonQueApunta(), luis, ana)
+        await RespondFriendRequestUseCase(social, usuarios).execute(
+            RespondFriendRequestRequestDTO(
+                friendship_id=solicitud.id, user_id=ana.id.value, action="ACCEPT"
+            )
+        )
+        await social.activity_events.add_many(
+            [
+                ActivityEvent.create(
+                    user_id=ana.id,
+                    type=ActivityEventType.BIRDIE,
+                    occurred_at=datetime(2026, 12, 4),
+                    source_match_id="m-1",
+                )
+            ]
+        )
+
+        await SetActivitySharingUseCase(usuarios, social, buzon).execute(str(ana.id.value), False)
+
+        assert [(a.user_id, a.kind) for a in buzon.avisos] == [(luis.id, PushKind.BADGE)]

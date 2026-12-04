@@ -8,13 +8,17 @@ vuelve a sonar).
 
 - **ALERT** a su destinatario: los avisos que son asunto suyo (invitación, inscripción,
   salida, resultado, avisos al organizador), con los datos de su texto y su ruta.
+- Una alerta lleva su evento como origen: si el evento se retira antes de enviarla (o
+  hay un bloqueo de después), ya no suena. Y un aviso que sustituye a otro igual (se
+  vuelve a publicar lo mismo) no vuelve a sonar: solo el número (`repetidos`).
 - **BADGE** a su autor por lo demás que ve de sí mismo (sus logros: sin sonido, decisión
   del dueño), y a cada amigo por lo que ven los amigos (audiencia FRIENDS o BOTH, si se
   publicó visible), con el autor como causa: quien le bloqueó no recibe nada.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
+from uuid import UUID
 
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
@@ -27,6 +31,7 @@ from src.modules.user.domain.value_objects.aviso_push import (
     MAX_LONGITUD_DE_UN_DATO,
     AvisoPush,
     PushReason,
+    PushSource,
 )
 from src.modules.user.domain.value_objects.user_id import InvalidUserIdError, UserId
 
@@ -96,20 +101,26 @@ def _actor(evento: ActivityEvent) -> UserId | None:
 
 
 async def avisos_de_los_eventos(
-    uow: SocialUnitOfWorkInterface, eventos: Sequence[ActivityEvent]
+    uow: SocialUnitOfWorkInterface,
+    eventos: Sequence[ActivityEvent],
+    repetidos: Collection[UUID] = (),
 ) -> list[AvisoPush]:
-    """Los avisos de unos eventos recién publicados, con la unidad de trabajo abierta."""
+    """
+    Los avisos de unos eventos recién publicados, con la unidad de trabajo abierta. Los de
+    `repetidos` (sustituyen a uno igual) no suenan: su número, sí.
+    """
     avisos: list[AvisoPush] = []
     amigos_de: dict[UserId, list[UserId]] = {}
     for evento in eventos:
         publico = audience_of(evento.type)
-        if evento.type in SUENAN:
+        if evento.type in SUENAN and evento.id not in repetidos:
             avisos.append(
                 AvisoPush.alerta(
                     evento.user_id,
                     PushReason(evento.type.value),
                     _datos(evento),
                     actor_id=_actor(evento),
+                    source=(PushSource.ACTIVITY_EVENT, str(evento.id)),
                 )
             )
         elif publico.seen_by_author:
@@ -126,12 +137,23 @@ async def publica_y_avisa(
     uow: SocialUnitOfWorkInterface,
     buzon: IBuzonDeAvisos,
     eventos: list[ActivityEvent],
+    repetidos: Collection[UUID] = (),
 ) -> list[ActivityEvent]:
     """
     Publica los eventos y encola sus avisos en la misma transacción (la de `uow`, ya
     abierta). Devuelve los que entraron.
     """
     nuevos = await uow.activity_events.add_many(eventos) or []
-    if nuevos:
-        await buzon.encola(await avisos_de_los_eventos(uow, nuevos))
+    await avisa_de_lo_nuevo(uow, buzon, nuevos, repetidos)
     return nuevos
+
+
+async def avisa_de_lo_nuevo(
+    uow: SocialUnitOfWorkInterface,
+    buzon: IBuzonDeAvisos,
+    nuevos: Sequence[ActivityEvent],
+    repetidos: Collection[UUID] = (),
+) -> None:
+    """Encola los avisos de lo que acaba de entrar (lo publique quien lo publique)."""
+    if nuevos:
+        await buzon.encola(await avisos_de_los_eventos(uow, nuevos, repetidos))

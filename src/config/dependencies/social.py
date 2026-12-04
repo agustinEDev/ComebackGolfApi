@@ -369,6 +369,7 @@ def get_mark_feed_as_seen_use_case(
 def get_set_activity_sharing_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> SetActivitySharingUseCase:
     """Proveedor del caso de uso SetActivitySharingUseCase."""
-    return SetActivitySharingUseCase(user_uow, social_uow)
+    return SetActivitySharingUseCase(user_uow, social_uow, buzon)

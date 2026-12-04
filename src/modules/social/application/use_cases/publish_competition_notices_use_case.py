@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
+from uuid import UUID
 
 from src.modules.social.application.avisos_de_actividad import publica_y_avisa
 from src.modules.social.application.exclusive_achievements import lock_players
@@ -1009,16 +1010,17 @@ class PublishCompetitionNoticesUseCase:
         # Una fecha para todos y el interruptor de cada uno, de ahora mismo
         eventos = await stamp_for_publication(self._user_uow, eventos)
         async with self._social_uow:
+            repo = self._social_uow.activity_events
+            # Los que sustituyen a uno igual no vuelven a sonar (se leen antes de borrar)
+            renuevan = [e for e in eventos if e.type in _SE_RENUEVAN]
+            repetidos = await _repetidos(repo, renuevan)
             if retirar is not None:
                 origen, tipos, quien = retirar
-                await self._social_uow.activity_events.delete_from_source(origen, tipos, quien)
+                await repo.delete_from_source(origen, tipos, quien)
             # En la misma transaccion: el de antes se va y queda el nuevo
-            for evento in eventos:
-                if evento.type in _SE_RENUEVAN:
-                    await self._social_uow.activity_events.delete_from_source(
-                        evento.source_match_id, [evento.type], evento.user_id
-                    )
-            await publica_y_avisa(self._social_uow, self._buzon, eventos)
+            for evento in renuevan:
+                await repo.delete_from_source(evento.source_match_id, [evento.type], evento.user_id)
+            await publica_y_avisa(self._social_uow, self._buzon, eventos, repetidos)
 
     async def _sustituir(
         self, origen: str, tipo: ActivityEventType, eventos: list[ActivityEvent]
@@ -1031,8 +1033,11 @@ class PublishCompetitionNoticesUseCase:
         """
         eventos = await stamp_for_publication(self._user_uow, eventos)
         async with self._social_uow:
-            await self._social_uow.activity_events.delete_from_source(origen, [tipo])
-            await publica_y_avisa(self._social_uow, self._buzon, eventos)
+            repo = self._social_uow.activity_events
+            # Volver a cerrar con lo mismo (la misma clasificación) no vuelve a sonar
+            repetidos = await _repetidos(repo, eventos)
+            await repo.delete_from_source(origen, [tipo])
+            await publica_y_avisa(self._social_uow, self._buzon, eventos, repetidos)
 
     async def _retirar(
         self, origen: str, tipos: list[ActivityEventType], user_id: UserId | None = None
@@ -1045,6 +1050,38 @@ class PublishCompetitionNoticesUseCase:
             await self._social_uow.activity_events.delete_from_source(origen, tipos, user_id)
             if user_id is not None:
                 await self._buzon.encola([AvisoPush.numero(user_id)])
+
+
+# Lo que puede cambiar sin que el aviso sea otro: los hándicaps sin actualizar de otra
+# pasada de la RFEG son el mismo aviso aunque cambie cuántos (solo el número)
+_NO_CUENTAN_PARA_REPETIR = {ActivityEventType.HANDICAPS_NOT_UPDATED: frozenset({"count"})}
+
+
+def _sin(payload: dict[str, Any], claves: frozenset[str]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if k not in claves}
+
+
+async def _repetidos(
+    repo: ActivityEventRepositoryInterface, eventos: Sequence[ActivityEvent]
+) -> set[UUID]:
+    """
+    De los eventos que van a sustituir a otros, los que dicen lo mismo que el que había
+    (mismo jugador, tipo, origen y contenido): se publican igual, pero no vuelven a sonar
+    en el móvil (ADR-063). Se leen antes de borrar lo viejo.
+    """
+    repetidos: set[UUID] = set()
+    for origen, tipo in {(e.source_match_id, e.type) for e in eventos}:
+        antes = {e.user_id: e.payload for e in await repo.find_from_source(origen, [tipo])}
+        ignorar = _NO_CUENTAN_PARA_REPETIR.get(tipo, frozenset())
+        repetidos |= {
+            e.id
+            for e in eventos
+            if e.source_match_id == origen
+            and e.type == tipo
+            and e.user_id in antes
+            and _sin(antes[e.user_id], ignorar) == _sin(e.payload, ignorar)
+        }
+    return repetidos
 
 
 def _a_quitar(

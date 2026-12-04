@@ -600,7 +600,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         tabla = activity_events_table.c
         if types:
             filas = (
@@ -630,7 +630,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             ]
             if sobran:
                 await self._borrar(delete(activity_events_table).where(tabla.id.in_(sobran)))
-        await self.add_many(events)
+        # Lo que entró de verdad (lo igual no se tocó): lo que avisa al móvil
+        return await self.add_many(events)
 
     async def hide_from_friends(self, user_id: UserId, types: Collection[ActivityEventType]) -> int:
         if not types:

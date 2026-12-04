@@ -312,7 +312,7 @@ class ActivityEventRepositoryInterface(ABC):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         """
         Deja de esos tipos, para esa competicion (`payload.competition_id`),
         exactamente `events`: borra lo que ya no esta o ha cambiado (otro
