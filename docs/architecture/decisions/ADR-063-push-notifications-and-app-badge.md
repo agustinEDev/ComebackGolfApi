@@ -48,31 +48,37 @@ the phone keeps getting notifications, and tapping one leads to sign in. Never l
 returned. **Accepted risk:** a token PUT from another account moves there (logged as a
 security event); it is not guessable and the provider binds it to its device.
 
-**The outbox.** Table `push_outbox`, written **in the same transaction** as its cause, so a
-rollback sends nothing and a provider outage never blocks the cause:
+**The outbox** (owner's table, 4 Dec 2026). Table `push_outbox`, written **in the same
+transaction** as its cause (a port on the cause's session; Activity through one hook,
+`publica_y_avisa`, for the events actually inserted), so a rollback sends nothing and a
+provider outage never blocks the cause:
 
-- `ALERT` (sound and banner): the Activity events addressed to the user themselves
-  (audience `SELF`: invitation, enrollment approved/rejected/closed, place from the waiting
-  list, tee time, own match result, notices to the organizer) and a friend request received.
-- `BADGE` (silent, only the number): anything else that changes it (a friend's
-  achievement, an invitation answered, a hole validated, Activity seen, a match opening or
-  closing). Several pending `BADGE` rows of one user are sent as one.
+- `ALERT` (sound, text in Spanish or English by the account's country, an internal route):
+  the user's own notices (invitation, enrollment, tee time, own results, organizer notices,
+  «player joined» grouped per competition for 10 minutes) and a friend request.
+- `BADGE` (silent): anything else that changes the number (friends' events, own
+  achievements, Activity seen, an invitation answered, a match opened, scored or closed,
+  a request to approve, a quick match started or cancelled).
 
-Nothing is queued for a user who has no token, nor from someone who blocked them.
+Nothing is queued for a user without a token, nor caused by someone in a block with them.
+Params come from a closed list: never a handicap, an email or a report.
 
-**The sender.** A periodic job in the `lifespan`, like the quick match closing: every 10 s,
-under a Postgres advisory lock, claims rows with `SKIP LOCKED` and a 2-minute lease,
-**computes the number when sending** (never stale), and sends to every token of the user.
-Retries after 30 s, 2 min and 10 min; dropped at the 5th failure (an hour-old alert is
-noise); sent and dropped rows purged after 7 days. Off in tests.
+**The sender.** A periodic job in the `lifespan`: every 10 s, under a Postgres advisory
+lock, claims rows (`SKIP LOCKED`, 2-minute lease) and sends with nothing locked; a row is
+given back only under its own lease. Per user and pass: one alert, or one «Tienes N
+novedades» to Activity if several, or only the number, **computed when sending**, to every
+device. Alerts wait from 23:00 to 08:00 (Madrid: accounts store no time zone); the number
+still goes. Retries after 30 s, 2 min, 10 min and 10 min; dropped at the 5th failure;
+purged after 7 days. Off in tests.
 
 **The providers** (ports in `application`, adapters in `infrastructure`):
 
 - iOS: **APNs directly** over HTTP/2, a provider JWT (ES256, cached 50 min) signed with a
   **new .p8 key only for APNs** (`APNS_KEY_ID`, `APNS_PRIVATE_KEY`, never Sign in with
   Apple's; `APPLE_TEAM_ID`), topic
-  `APPLE_BUNDLE_ID`. Alert: `aps.alert`, `aps.badge`, `aps.sound`; silent: `aps.badge` only.
-  Nothing for iOS goes through Google.
+  `APPLE_BUNDLE_ID`. Alert: `aps.alert`, `aps.badge`, `aps.sound`, priority 10; silent:
+  `aps.badge` only, priority 5 (push type `alert`: `background` is for content-available).
+  410 or `BadDeviceToken` drops the token. Nothing for iOS goes through Google.
 - Android: **FCM HTTP v1** with a service account (`FCM_SERVICE_ACCOUNT_JSON`): a
   notification with `notification_count`, or a data message when silent.
 - Off (404) while both are missing; with one, only its platform's tokens. A half or
@@ -91,9 +97,8 @@ carries only an **internal route** to open, checked by the app against its own r
 
 ## Consequences
 
-- In two parts. **This one**: the tokens and the badge, with two additive migrations
-  (`push_tokens`, and GIN indexes on the match players, built concurrently). **Next**: the
-  outbox (`push_outbox`), the sender and the APNs/FCM adapters.
+- Three additive migrations: `push_tokens`, GIN indexes on the match players (built
+  concurrently) and `push_outbox`. New dependency: `httpx[http2]` (h2, MIT).
 - Manual steps: Push Notifications on the App ID and a new APNs key; a Firebase project for
   Android only; `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `FCM_SERVICE_ACCOUNT_JSON` in Render
   (the Apple team and bundle ids are already there); review both stores' privacy answers.

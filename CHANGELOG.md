@@ -7,13 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Avisos al móvil, primera parte (ADR-063): los tokens de cada dispositivo y el número del
-icono. Aún no se manda ningún aviso (la cola y el envío por APNs y FCM son la segunda
-parte). Dos migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`, que la release
-anterior no conoce) y `d5a9b3e7f2c4` (índices GIN de los jugadores de un partido, creados
-CONCURRENTLY: no bloquean escrituras).
+Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la
+cola y el envío por APNs y FCM. Tres migraciones, aditivas: `c4f8a2d6e1b9` (la tabla
+`push_tokens`, que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los
+jugadores de un partido, creados CONCURRENTLY: no bloquean escrituras) y `e7b1c3d5f9a2` (la
+tabla `push_outbox`). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe, MIT), porque
+APNs solo habla HTTP/2.
 
 ### Added
+
+- **La cola de avisos al móvil (ADR-063)**: tabla `push_outbox`, escrita en la misma
+  transacción que lo que causa el aviso (si se deshace, no se manda nada; un proveedor caído
+  nunca lo frena). Suenan (con texto en español o inglés según el país de la cuenta y la
+  ruta interna de su tarjeta de Actividad): la invitación y «ya puedes aceptarla», lo de la
+  inscripción, la salida («Tu salida en X: sábado 9:10»), el resultado de un partido, el
+  puesto final y la partida rápida propios, la solicitud de amistad y los avisos al
+  organizador («3 jugadores se han apuntado a X», agrupados 10 minutos). En silencio, solo el
+  número: lo de los amigos, los logros propios, Actividad vista, una invitación contestada o
+  retirada, un partido que se abre, se anota o se cierra, una solicitud de inscripción que
+  llega o se resuelve y una partida rápida que empieza o se cancela. Nada para quien no tiene
+  token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
+  denuncia en el texto.
+- **El envío, cada 10 s**: una tarea del `lifespan` (con APNs o FCM y fuera de los tests)
+  reclama con candado de Postgres, `SKIP LOCKED` y un plazo de 2 minutos, y envía sin nada
+  bloqueado, con el número calculado al enviar, a todos los dispositivos del usuario. Varias
+  alertas a la vez, una («Tienes N novedades»); de 23:00 a 08:00 (hora de Madrid) esperan a
+  las 08:00, y el número sale igual. Reintentos a los 30 s, 2 min y 10 min; al quinto fallo
+  se descarta. Un dispositivo que Apple o Google dan por perdido pierde su token. Lo enviado
+  y lo descartado se purga a los 7 días. APNs directo por HTTP/2 (JWT ES256 cada 50 min);
+  FCM HTTP v1 (token de acceso de la cuenta de servicio). Hosts fijos; en el log, solo
+  cuentas.
 
 - **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
   (sesión y CSRF) guarda el token de APNs (iOS, con su entorno `production` o `sandbox`) o de
