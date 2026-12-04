@@ -1,0 +1,284 @@
+"""
+El envío de la cola de avisos al móvil (ADR-063), sin llamar a Apple ni a Google con
+nada bloqueado. Como el reintento de las revocaciones de Apple, en dos pasos:
+
+1. `reclama`: en una transacción corta (y con el candado de la tarea), toma los que tocan
+   (`SKIP LOCKED`) y los marca como suyos 2 minutos. Ningún otro proceso los toca
+   mientras; si este se cae, vuelven a tocar al acabar el plazo.
+2. `procesa`: sin transacción abierta, usuario a usuario: decide qué sale, calcula su
+   número **ahora**, lo manda a cada uno de sus dispositivos y guarda cómo quedó cada
+   aviso en su transacción corta, solo si sigue siendo suyo. Si se le acaba el plazo, los
+   que quedan se sueltan sin tocar.
+
+Qué sale de los avisos de un usuario (tabla del 4 dic 2026):
+- «Se ha apuntado» de una competición: si ya salió uno en los últimos 10 minutos, espera
+  a que se cumplan y sale entonces junto con los que lleguen («3 jugadores...»).
+- De 23:00 a 08:00 en su hora, las alertas esperan a las 08:00.
+- Una alerta sale con su texto; varias a la vez, una sola: «Tienes N novedades», a
+  Actividad. Lleva el número del icono.
+- Sin alerta que mandar, solo el número (los BADGE; o el de las alertas que esperan,
+  que ya lo cambian): uno por usuario y vuelta, cada 10 s como mucho.
+
+Lo que dijo cada dispositivo: si llegó a alguno, enviado. Uno que ya no vale (APNs 410,
+FCM UNREGISTERED) pierde su token. Si no llegó a ninguno y alguno falló, un fallo (se
+reintenta); si no había ninguno que valiera, descartado. En el log, solo cuentas: nunca
+un token ni un texto.
+"""
+
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from src.modules.user.application.ports.numero_del_icono_port import INumeroDelIcono
+from src.modules.user.application.ports.push_sender_port import (
+    IPushSender,
+    MensajePush,
+    ResultadoDelEnvio,
+)
+from src.modules.user.application.services.textos_de_los_avisos import (
+    ZONA_POR_DEFECTO,
+    idioma_del_pais,
+    redacta,
+    resumen,
+)
+from src.modules.user.domain.entities.aviso_en_cola import AvisoEnCola
+from src.modules.user.domain.entities.user import User
+from src.modules.user.domain.repositories.user_unit_of_work_interface import (
+    UserUnitOfWorkInterface,
+)
+from src.modules.user.domain.services.horas_de_silencio import en_silencio, fin_del_silencio
+from src.modules.user.domain.value_objects.push_token import PushToken
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+logger = logging.getLogger(__name__)
+
+TANDA = 200
+PLAZO_DE_LA_RECLAMACION = timedelta(minutes=2)
+# Lo que se deja de margen antes de que acabe el plazo: lo que quede se suelta
+MARGEN_DEL_PLAZO = timedelta(seconds=30)
+VENTANA_DEL_GRUPO = timedelta(minutes=10)
+CONSERVA_LOS_TERMINADOS = timedelta(days=7)
+
+
+@dataclass
+class ResumenDelEnvio:
+    """Cuentas de una vuelta, para el log."""
+
+    alertas: int = 0
+    numeros: int = 0
+    aplazados: int = 0
+    fallidos: int = 0
+    descartados: int = 0
+    dispositivos_quitados: int = 0
+    soltados: int = 0
+
+
+@dataclass
+class _Plan:
+    """Lo que sale ahora para un usuario y lo que espera."""
+
+    mensaje: MensajePush | None
+    salen: list[AvisoEnCola]
+    aplazados: list[AvisoEnCola]
+
+
+class EnviaLosAvisos:
+    """Una vuelta sobre la cola de avisos."""
+
+    def __init__(
+        self,
+        uow: UserUnitOfWorkInterface,
+        sender: IPushSender,
+        numero: INumeroDelIcono,
+        reloj: Callable[[], datetime] = ahora_utc_sin_zona,
+        zona: ZoneInfo = ZONA_POR_DEFECTO,
+    ):
+        """
+        Args:
+            uow: La unidad de trabajo de usuarios (la cola, los tokens, las cuentas)
+            sender: APNs y FCM, según la plataforma
+            numero: El número del icono de ahora mismo
+            reloj: La hora de ahora, en UTC y sin zona
+            zona: La de las horas de silencio (las cuentas no guardan una)
+        """
+        self._uow = uow
+        self._sender = sender
+        self._numero = numero
+        self._reloj = reloj
+        self._zona = zona
+
+    async def reclama(self) -> tuple[UUID, list[AvisoEnCola]]:
+        """Los que tocan, marcados como de esta vuelta, en una transacción corta."""
+        ahora = self._reloj()
+        async with self._uow:
+            return await self._uow.push_outbox.reclama(
+                ahora, ahora + PLAZO_DE_LA_RECLAMACION, TANDA
+            )
+
+    async def purga(self) -> int:
+        """Los enviados y descartados de hace más de 7 días, fuera."""
+        async with self._uow:
+            return await self._uow.push_outbox.purga(self._reloj() - CONSERVA_LOS_TERMINADOS)
+
+    async def procesa(self, lease_id: UUID, avisos: Sequence[AvisoEnCola]) -> ResumenDelEnvio:
+        """Usuario a usuario; lo que no da tiempo a mandar se suelta sin tocar."""
+        resumen_ = ResumenDelEnvio()
+        limite = self._reloj() + PLAZO_DE_LA_RECLAMACION - MARGEN_DEL_PLAZO
+        por_usuario: dict[UserId, list[AvisoEnCola]] = {}
+        for aviso in avisos:
+            por_usuario.setdefault(aviso.user_id, []).append(aviso)
+        pendientes = list(por_usuario.items())
+        for indice, (user_id, suyos) in enumerate(pendientes):
+            if self._reloj() >= limite:
+                quedan = [a for _, resto in pendientes[indice:] for a in resto]
+                async with self._uow:
+                    resumen_.soltados = await self._uow.push_outbox.devuelve(quedan, lease_id)
+                break
+            await self._de_un_usuario(user_id, suyos, lease_id, resumen_)
+        return resumen_
+
+    async def _de_un_usuario(
+        self,
+        user_id: UserId,
+        suyos: list[AvisoEnCola],
+        lease_id: UUID,
+        resumen_: ResumenDelEnvio,
+    ) -> None:
+        ahora = self._reloj()
+        user, tokens, nombres, ultimos = await self._lee(user_id, suyos, ahora)
+        tokens = [t for t in tokens if self._sender.acepta(t.platform)]
+        if user is None or not tokens:
+            # Sin dispositivo al que mandarlo: no hay nada que reintentar
+            for aviso in suyos:
+                aviso.descartado(ahora)
+            resumen_.descartados += len(suyos)
+            await self._guarda(suyos, lease_id, [])
+            return
+
+        plan = await self._planea(user, suyos, nombres, ultimos, ahora)
+        resumen_.aplazados += len(plan.aplazados)
+        invalidos: list[str] = []
+        if plan.mensaje is not None:
+            resultados = [await self._envia(t, plan.mensaje) for t in tokens]
+            invalidos = [
+                t.value
+                for t, r in zip(tokens, resultados, strict=True)
+                if r is ResultadoDelEnvio.INVALID_DEVICE
+            ]
+            resumen_.dispositivos_quitados += len(invalidos)
+            self._apunta(plan, resultados, ahora, resumen_)
+        await self._guarda(suyos, lease_id, invalidos)
+
+    async def _lee(
+        self, user_id: UserId, suyos: list[AvisoEnCola], ahora: datetime
+    ) -> tuple[User | None, list[PushToken], dict[UserId, str], dict[tuple[UserId, str], datetime]]:
+        """La cuenta, sus tokens, los nombres de quien causó sus alertas y sus grupos."""
+        actores = list({a.actor_id for a in suyos if a.es_alerta and a.actor_id})
+        grupos = {(user_id, a.group_key) for a in suyos if a.group_key}
+        async with self._uow:
+            user = await self._uow.users.find_by_id(user_id)
+            tokens = await self._uow.push_tokens.find_for_user(user_id)
+            nombres = {
+                u.id: u.display_name for u in await self._uow.users.find_by_ids(actores)
+            }
+            ultimos = await self._uow.push_outbox.enviados_desde(
+                grupos, ahora - VENTANA_DEL_GRUPO
+            )
+        return user, tokens, nombres, ultimos
+
+    async def _planea(
+        self,
+        user: User,
+        suyos: list[AvisoEnCola],
+        nombres: dict[UserId, str],
+        ultimos: dict[tuple[UserId, str], datetime],
+        ahora: datetime,
+    ) -> _Plan:
+        aplazados: list[AvisoEnCola] = []
+        alertas: list[AvisoEnCola] = []
+        for aviso in (a for a in suyos if a.es_alerta):
+            ultimo = ultimos.get((user.id, aviso.group_key)) if aviso.group_key else None
+            if ultimo is not None and ultimo + VENTANA_DEL_GRUPO > ahora:
+                # Ya salió uno de su grupo hace menos de 10 minutos: junto con los que
+                # lleguen, cuando se cumplan
+                aviso.aplazado(ultimo + VENTANA_DEL_GRUPO)
+                aplazados.append(aviso)
+            elif en_silencio(ahora, self._zona):
+                aviso.aplazado(fin_del_silencio(ahora, self._zona))
+                aplazados.append(aviso)
+            else:
+                alertas.append(aviso)
+        numeros = [a for a in suyos if not a.es_alerta]
+
+        cuantos = await self._numero.de(user.id)
+        idioma = idioma_del_pais(user.country_code.value if user.country_code else None)
+        # Las de un mismo grupo cuentan como una alerta (la agrupada)
+        unidades: dict[str, list[AvisoEnCola]] = {}
+        for aviso in alertas:
+            unidades.setdefault(aviso.group_key or str(aviso.id), []).append(aviso)
+        if len(unidades) == 1:
+            (juntas,) = unidades.values()
+            primera = juntas[0]
+            assert primera.reason is not None  # noqa: S101 - una alerta siempre lo tiene
+            texto = redacta(
+                primera.reason,
+                primera.params,
+                idioma,
+                actor=nombres.get(primera.actor_id) if primera.actor_id else None,
+                cuantos=len(juntas),
+            )
+            mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
+        elif unidades:
+            texto = resumen(len(alertas), idioma)
+            mensaje = MensajePush(cuantos, texto.cuerpo, texto.ruta)
+        else:
+            # Sin alerta que mandar ahora: el número, que también cambian las que esperan
+            mensaje = MensajePush(cuantos)
+        return _Plan(mensaje, [*alertas, *numeros], aplazados)
+
+    async def _envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+        try:
+            return await self._sender.envia(token, mensaje)
+        except Exception as error:
+            # El adaptador no debería lanzar; si lo hace, un fallo más (sin el token)
+            logger.warning("Push provider call raised %s", type(error).__name__)
+            return ResultadoDelEnvio.FAILED
+
+    @staticmethod
+    def _apunta(
+        plan: _Plan,
+        resultados: list[ResultadoDelEnvio],
+        ahora: datetime,
+        resumen_: ResumenDelEnvio,
+    ) -> None:
+        """Llegó a alguno: enviados. Si no, un fallo; o descartados si ninguno valía."""
+        if ResultadoDelEnvio.SENT in resultados:
+            for aviso in plan.salen:
+                aviso.enviado(ahora)
+            if plan.mensaje is not None and plan.mensaje.es_alerta:
+                resumen_.alertas += 1
+            else:
+                resumen_.numeros += 1
+            return
+        if ResultadoDelEnvio.FAILED in resultados:
+            for aviso in plan.salen:
+                aviso.fallido(ahora)
+            resumen_.fallidos += len(plan.salen)
+            resumen_.descartados += sum(1 for a in plan.salen if a.finished_at is not None)
+            return
+        for aviso in plan.salen:
+            aviso.descartado(ahora)
+        resumen_.descartados += len(plan.salen)
+
+    async def _guarda(
+        self, suyos: list[AvisoEnCola], lease_id: UUID, invalidos: list[str]
+    ) -> None:
+        """En una transacción corta: los tokens que ya no valen y cómo quedó cada aviso."""
+        async with self._uow:
+            for valor in invalidos:
+                await self._uow.push_tokens.delete_by_value(valor)
+            await self._uow.push_outbox.devuelve(suyos, lease_id)
