@@ -19,6 +19,7 @@ El envío de la cola de avisos al móvil (ADR-063, tabla del dueño del 4 dic 20
     E14 purga                                          | los terminados hace > 7 días
 """
 
+import logging
 from datetime import datetime, timedelta
 
 import pytest
@@ -832,7 +833,7 @@ class TestSegundaRevision:
         assert len(sender.enviados) == 1
         assert (fila.status, fila.attempts) == (OutboxStatus.SENT, 0)
 
-    async def test_delivered_and_saving_always_fails_is_never_a_failure(self):
+    async def test_delivered_and_saving_always_fails_is_never_a_failure(self, caplog):
         """
         Given: Una alerta que llega y un guardado que siempre falla
         When: Pasa la vuelta
@@ -847,11 +848,15 @@ class TestSegundaRevision:
             raise RuntimeError("se cayó la base")
 
         uow.push_outbox.devuelve = devuelve_roto
-        resumen = await _vuelta(_envio(uow, SenderFalso(), Reloj(MEDIODIA)))
+        with caplog.at_level(logging.WARNING):
+            resumen = await _vuelta(_envio(uow, SenderFalso(), Reloj(MEDIODIA)))
 
         (fila,) = uow.push_outbox.filas.values()
         assert (fila.attempts, fila.lease_id is not None) == (0, True)
         assert resumen.usuarios_fallidos == 1
+        # Como entregado sin guardar, no como un fallo que se apuntaría para reenviar
+        assert "delivered but its state could not be saved" in caplog.text
+        assert "Push pass failed for one user" not in caplog.text
 
     async def test_procesa_uses_the_real_lease_end_not_its_own_start(self):
         """
