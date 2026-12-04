@@ -1,0 +1,137 @@
+"""
+Un aviso al móvil por encolar (ADR-063): a quién, de qué tipo, por qué y con qué datos.
+
+- **ALERT**: suena y se ve, con su texto en el idioma del usuario y la ruta interna que
+  abre. El texto no se guarda: se redacta al enviar, con su motivo y sus datos.
+- **BADGE**: silencioso, solo el número del icono, que se calcula al enviar.
+
+Los datos son solo los que el texto y la ruta necesitan, de una lista cerrada: nunca un
+hándicap, un correo ni el motivo de una denuncia. El nombre de quien lo causa tampoco va:
+sale de su cuenta al enviar (`actor_id`), que es además el que se mira contra los
+bloqueos.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+
+from .user_id import UserId
+
+
+class PushKind(StrEnum):
+    """Con sonido y texto, o solo el número."""
+
+    ALERT = "ALERT"
+    BADGE = "BADGE"
+
+
+class PushReason(StrEnum):
+    """
+    Por qué suena un aviso (tabla del dueño del 4 dic 2026). Los de Actividad se llaman
+    como su tipo de evento; la solicitud de amistad no es de Actividad.
+    """
+
+    INVITED_TO_TOURNAMENT = "INVITED_TO_TOURNAMENT"
+    INVITATION_ACCEPTABLE_AGAIN = "INVITATION_ACCEPTABLE_AGAIN"
+    ENROLLMENT_APPROVED = "ENROLLMENT_APPROVED"
+    ENROLLMENT_REJECTED = "ENROLLMENT_REJECTED"
+    ENROLLMENT_REQUEST_CLOSED = "ENROLLMENT_REQUEST_CLOSED"
+    ENROLLMENT_REMOVED = "ENROLLMENT_REMOVED"
+    ENROLLMENT_CONFIRMED = "ENROLLMENT_CONFIRMED"
+    PLACE_FROM_WAITING_LIST = "PLACE_FROM_WAITING_LIST"
+    ENROLLMENT_NO_PLACE = "ENROLLMENT_NO_PLACE"
+    TEE_TIME_ASSIGNED = "TEE_TIME_ASSIGNED"
+    TEE_WINDOW_REMOVED = "TEE_WINDOW_REMOVED"
+    TOURNAMENT_MATCH_RESULT = "TOURNAMENT_MATCH_RESULT"
+    TOURNAMENT_FINAL_STANDING = "TOURNAMENT_FINAL_STANDING"
+    QUICK_MATCH_FINISHED = "QUICK_MATCH_FINISHED"
+    FRIEND_REQUEST = "FRIEND_REQUEST"
+    PLAYER_JOINED = "PLAYER_JOINED"
+    ENROLLMENTS_CLOSED = "ENROLLMENTS_CLOSED"
+    ENROLLMENT_CLOSE_BLOCKED = "ENROLLMENT_CLOSE_BLOCKED"
+    HANDICAPS_NOT_UPDATED = "HANDICAPS_NOT_UPDATED"
+    RFEG_HANDICAP_NOT_FOUND = "RFEG_HANDICAP_NOT_FOUND"
+    TEAMS_UNDONE_BY_ENTRY = "TEAMS_UNDONE_BY_ENTRY"
+
+
+# Lo único que puede llevar un aviso: lo que su texto y su ruta necesitan. Una lista
+# cerrada para que un dato personal (un hándicap, un correo) no se cuele nunca
+CLAVES_PERMITIDAS = frozenset(
+    {
+        "competition_id",
+        "competition_name",
+        "round_date",
+        "tee_time",
+        "changed",
+        "match_id",
+        "quick_match_id",
+        "outcome",
+        "score",
+        "position",
+        "total_players",
+        "count",
+    }
+)
+MAX_LONGITUD_DE_UN_DATO = 200
+
+# Los que se agrupan por competición: el primero sale ya; los que llegan en los 10
+# minutos siguientes, juntos («3 jugadores se han apuntado»)
+SE_AGRUPAN = frozenset({PushReason.PLAYER_JOINED})
+
+
+class AvisoPushInvalidoError(ValueError):
+    """Un aviso con datos que no puede llevar."""
+
+
+@dataclass(frozen=True)
+class AvisoPush:
+    """Un aviso para un usuario. Se crea con `alerta` o con `numero`."""
+
+    user_id: UserId
+    kind: PushKind
+    reason: PushReason | None = None
+    params: Mapping[str, str] = field(default_factory=dict)
+    actor_id: UserId | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.user_id, UserId):
+            raise AvisoPushInvalidoError("user_id must be a UserId")
+        if (self.kind is PushKind.ALERT) != (self.reason is not None):
+            raise AvisoPushInvalidoError("an ALERT has a reason and a BADGE has none")
+        if self.kind is PushKind.BADGE and self.params:
+            raise AvisoPushInvalidoError("a BADGE carries no params")
+        ajenas = set(self.params) - CLAVES_PERMITIDAS
+        if ajenas:
+            raise AvisoPushInvalidoError(f"params not allowed: {sorted(ajenas)}")
+        for valor in self.params.values():
+            if not isinstance(valor, str) or len(valor) > MAX_LONGITUD_DE_UN_DATO:
+                raise AvisoPushInvalidoError("params are short strings")
+        if self.actor_id == self.user_id:
+            # Uno no se bloquea a sí mismo: sin actor, no hay nada que mirar
+            object.__setattr__(self, "actor_id", None)
+        object.__setattr__(self, "params", MappingProxyType(dict(self.params)))
+
+    @classmethod
+    def alerta(
+        cls,
+        user_id: UserId,
+        reason: PushReason,
+        params: Mapping[str, object | None] | None = None,
+        actor_id: UserId | None = None,
+    ) -> "AvisoPush":
+        """Una alerta; los datos vacíos (None) no se guardan y los demás, como texto."""
+        limpios = {k: str(v) for k, v in (params or {}).items() if v is not None and v != ""}
+        return cls(user_id, PushKind.ALERT, reason, limpios, actor_id)
+
+    @classmethod
+    def numero(cls, user_id: UserId, actor_id: UserId | None = None) -> "AvisoPush":
+        """Solo el número del icono, que se calcula al enviar."""
+        return cls(user_id, PushKind.BADGE, None, {}, actor_id)
+
+    @property
+    def group_key(self) -> str | None:
+        """La clave con la que se agrupa (por competición), o None si va solo."""
+        if self.reason in SE_AGRUPAN and self.params.get("competition_id"):
+            return f"{self.reason}:{self.params['competition_id']}"
+        return None

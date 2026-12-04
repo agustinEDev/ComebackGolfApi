@@ -333,6 +333,11 @@ def start_mappers():
         start_mappers as start_password_history_mappers,
     )
 
+    # La cola de avisos al móvil (ADR-063): sin entidad, solo su metadata
+    from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_mapper import (  # noqa: PLC0415, F401
+        push_outbox_table,
+    )
+
     # La tabla de los tokens de avisos (ADR-063): sin entidad, solo su metadata
     from src.modules.user.infrastructure.persistence.sqlalchemy.push_token_mapper import (  # noqa: PLC0415, F401
         push_tokens_table,

@@ -42,6 +42,20 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
             return None
         return self._tokens.get(device_id)
 
+    async def find_for_user(self, user_id: UserId) -> list[PushToken]:
+        suyos = []
+        for device_id, token in self._tokens.items():
+            device = await self._devices.find_by_id(device_id)
+            if device is not None and device.user_id == user_id:
+                suyos.append(token)
+        return suyos
+
+    async def delete_by_value(self, value: str) -> int:
+        quitar = [d for d, t in self._tokens.items() if t.value == value]
+        for device_id in quitar:
+            del self._tokens[device_id]
+        return len(quitar)
+
     async def delete_for_device(self, device_id: UserDeviceId) -> int:
         return 1 if self._tokens.pop(device_id, None) is not None else 0
 

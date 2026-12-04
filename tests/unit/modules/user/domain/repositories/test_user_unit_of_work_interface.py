@@ -123,6 +123,11 @@ class TestUserUnitOfWorkInterface:
 
                 return MagicMock()
 
+            @property
+            def push_outbox(self):
+
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -257,6 +262,11 @@ class TestUserUnitOfWorkContractCompliance:
 
                 return MagicMock()
 
+            @property
+            def push_outbox(self):
+
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -353,6 +363,11 @@ class TestUserUnitOfWorkContractCompliance:
 
                 return MagicMock()
 
+            @property
+            def push_outbox(self):
+
+                return MagicMock()
+
             async def __aenter__(self):
                 self._active = True
                 return self
@@ -438,6 +453,11 @@ class TestUserUnitOfWorkIntegration:
 
             @property
             def push_tokens(self):
+
+                return MagicMock()
+
+            @property
+            def push_outbox(self):
 
                 return MagicMock()
 

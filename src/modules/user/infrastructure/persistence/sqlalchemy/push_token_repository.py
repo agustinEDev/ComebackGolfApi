@@ -95,13 +95,29 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
         ).first()
         if fila is None:
             return None
-        return PushToken(
-            platform=PushPlatform(fila.platform),
-            value=fila.token,
-            apns_environment=ApnsEnvironment(fila.apns_environment)
-            if fila.apns_environment
-            else None,
+        return _token_de_la_fila(fila)
+
+    async def find_for_user(self, user_id: UserId) -> list[PushToken]:
+        """Los de sus dispositivos activos (los revocados ya no reciben nada)."""
+        tabla = push_tokens_table.c
+        dispositivos = user_devices_table.c
+        filas = (
+            await self._session.execute(
+                select(tabla.platform, tabla.token, tabla.apns_environment)
+                .join(user_devices_table, dispositivos.id == tabla.device_id)
+                .where(dispositivos.user_id == user_id, dispositivos.is_active.is_(True))
+                .order_by(tabla.device_id)
+            )
+        ).all()
+        return [_token_de_la_fila(fila) for fila in filas]
+
+    async def delete_by_value(self, value: str) -> int:
+        resultado = await self._session.execute(
+            delete(push_tokens_table)
+            .where(push_tokens_table.c.token == value)
+            .execution_options(synchronize_session=False)
         )
+        return filas_afectadas(resultado) or 0
 
     async def delete_for_device(self, device_id: UserDeviceId) -> int:
         resultado = await self._session.execute(
@@ -128,3 +144,11 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
             .execution_options(synchronize_session=False)
         )
         return filas_afectadas(resultado) or 0
+
+
+def _token_de_la_fila(fila) -> PushToken:
+    return PushToken(
+        platform=PushPlatform(fila.platform),
+        value=fila.token,
+        apns_environment=ApnsEnvironment(fila.apns_environment) if fila.apns_environment else None,
+    )

@@ -1,0 +1,82 @@
+"""
+La tabla `push_outbox` (ADR-063): la cola de avisos al móvil.
+
+Cada fila nace en la transacción de lo que la causa y la vacía la tarea de envío. Cuelga
+de `users` con borrado en cascada: una cuenta que se borra no deja avisos por enviar. No
+hay entidad mapeada: el repositorio lee y escribe la tabla y devuelve `AvisoEnCola`.
+"""
+
+from sqlalchemy import (
+    UUID,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Table,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.infrastructure.persistence.sqlalchemy.base import metadata
+from src.shared.infrastructure.persistence.sqlalchemy.tipos_de_id import tipo_de_id
+
+OutboxUserIdDecorator = tipo_de_id(UserId)
+
+push_outbox_table = Table(
+    "push_outbox",
+    metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "user_id",
+        OutboxUserIdDecorator,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("kind", String(10), nullable=False),
+    # El motivo de una ALERT (su texto); NULL en un BADGE
+    Column("reason", String(40), nullable=True),
+    # Solo los datos del texto y la ruta, de una lista cerrada (AvisoPush)
+    Column("params", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    # Quien lo causó, para los bloqueos y su nombre en el texto; sin clave ajena: su
+    # cuenta puede irse y el aviso sigue valiendo
+    Column("actor_id", String(36), nullable=True),
+    Column("group_key", String(80), nullable=True),
+    Column("status", String(10), nullable=False),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("due_at", DateTime, nullable=False),
+    Column("lease_id", UUID(as_uuid=True), nullable=True),
+    Column("leased_until", DateTime, nullable=True),
+    Column("created_at", DateTime, nullable=False),
+    Column("finished_at", DateTime, nullable=True),
+    # Las de la migración e7b1c3d5f9a2, también aquí: los tests ven lo mismo que producción
+    CheckConstraint("kind IN ('ALERT', 'BADGE')", name="ck_push_outbox_kind"),
+    CheckConstraint("status IN ('PENDING', 'SENT', 'DROPPED')", name="ck_push_outbox_status"),
+    CheckConstraint(
+        "(kind = 'ALERT' AND reason IS NOT NULL) OR (kind = 'BADGE' AND reason IS NULL)",
+        name="ck_push_outbox_reason",
+    ),
+    # Lo que la vuelta reclama: los pendientes por su hora
+    Index(
+        "ix_push_outbox_pending_due",
+        "due_at",
+        postgresql_where=text("status = 'PENDING'"),
+    ),
+    # El último enviado de un grupo («se ha apuntado» de una competición)
+    Index(
+        "ix_push_outbox_group_sent",
+        "user_id",
+        "group_key",
+        "finished_at",
+        postgresql_where=text("status = 'SENT' AND group_key IS NOT NULL"),
+    ),
+    # La purga de los terminados
+    Index(
+        "ix_push_outbox_finished",
+        "finished_at",
+        postgresql_where=text("status <> 'PENDING'"),
+    ),
+)

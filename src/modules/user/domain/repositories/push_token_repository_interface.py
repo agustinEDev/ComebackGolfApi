@@ -36,6 +36,17 @@ class PushTokenRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def find_for_user(self, user_id: UserId) -> list[PushToken]:
+        """Los tokens de todos los dispositivos de la cuenta (el envío los usa todos)."""
+
+    @abstractmethod
+    async def delete_by_value(self, value: str) -> int:
+        """
+        Quita ese token, esté en el dispositivo que esté: el proveedor dijo que ya no
+        vale (APNs 410, FCM UNREGISTERED). Devuelve cuántos quitó (0 o 1).
+        """
+
+    @abstractmethod
     async def delete_for_device(self, device_id: UserDeviceId) -> int:
         """Quita el token del dispositivo. Devuelve cuántos quitó (0 o 1)."""
 
