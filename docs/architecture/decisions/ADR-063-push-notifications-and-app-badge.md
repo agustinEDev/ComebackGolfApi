@@ -47,20 +47,27 @@ returned. **Accepted risk:** a token PUT from another account moves there (logge
 security event); it is not guessable and the provider binds it to its device.
 
 **The outbox** (owner's table, 4 Dec 2026). Table `push_outbox`, written **in the same
-transaction** as its cause (a port on the cause's session; Activity through one hook for
-the events actually inserted), so a rollback sends nothing and a provider outage never
-blocks the cause. Nothing is queued while no provider is configured, for a user without a
-token, nor caused by someone in a block with them. Params come from a closed list.
+transaction** as its cause (a port on the cause's session; Activity through one hook for the
+events it actually inserts and every one it withdraws, by competition too), so a rollback
+sends nothing and a provider outage never blocks the cause. Nothing is queued while no
+provider is configured, for a user without a token, nor caused by someone in a block with
+them. Params come from a closed list.
 
-- `ALERT` (sound, in the account's language, else Spanish or English by its country; ADR-064): the user's own notices
-  (invitation, enrollment, tee time, own results, organizer notices, «player joined»
-  grouped per competition for 10 minutes) and a friend request. Its route is **where the
-  user acts**: invitations, the tournament schedule, the match, else the competition.
-- `BADGE` (silent): anything else that changes the number. No actor (it only refreshes
-  the recipient's own number); one waits per user (partial unique index): a new one merges
-  into it and locks it until its cause commits. A notice replacing an identical one
-  (another RFEG pass) and a friend request repeated within 24 h only refresh the number;
-  the replacement takes over the pending alerts of the one it replaces (same transaction).
+- `ALERT` (sound, in the account's language, else Spanish or English by its country;
+  ADR-064): the user's own notices (invitation, enrollment, tee time, own results, organizer
+  notices, «player joined» grouped per competition for 10 minutes) and a friend request. Its
+  route is **where the user acts**: invitations, the tournament schedule, the match, else
+  the competition. Who pressed «Terminar» gets only the number of their quick match result.
+- `BADGE` (silent; no actor: it only refreshes the recipient's own number): anything else
+  that changes it (friends' events, own achievements, Activity seen or withdrawn,
+  friendships and blocks, invitations, requests, enrollments, every scoring change,
+  envelopes, rounds, generated matches, a handicap set or cleared). A job (every minute)
+  adds what changes with nothing written, once each: scoring that opens by itself and
+  invitations that expire (a marker table in the same transaction, `ON CONFLICT DO NOTHING`,
+  purged after 7 days). One waits per user (partial unique index): a new one merges into it
+  and locks it until its cause commits. A notice replacing an identical one (another RFEG
+  pass) and a friend request repeated within 24 h only refresh the number; the replacement
+  takes over the pending alerts of the one it replaces.
 
 **The sender.** Every 10 s, under an advisory lock, claims whole users, those with alerts
 first (`SKIP LOCKED`, 3-minute lease by the database clock; a minute must be left before
@@ -96,13 +103,15 @@ saved) is not sent again; an alert always carries it. Retries after 30 s, 2 min,
 - **FCM for both**: one sender, but Google would see every iOS notification. **Sending
   inside the request**: a slow or failing provider would slow or fail the cause.
 - **A generic text** («Tienes novedades»): more private, much less useful (owner's choice).
-  **Web Push for the PWA and browsers**: a third channel; later.
+  **Web Push for the PWA and browsers**: a third channel; later. **A column on
+  `invitations`** for the expiry marker: an ALTER on a live table for a job's bookkeeping.
 
 ## Consequences
 
-- Three additive migrations: `push_tokens`, GIN indexes on the match players (built
-  concurrently) and `push_outbox` (with `push_tokens.last_badge`). New dependency:
-  `httpx[http2]` (h2, MIT). Device paths are masked in Sentry and the h2 logs.
+- Five additive migrations: `push_tokens`, GIN indexes on the match players (built
+  concurrently), `push_outbox` (with `push_tokens.last_badge`) and the two marker tables.
+  New dependency: `httpx[http2]` (h2, MIT). Device paths are masked in Sentry and the h2
+  logs.
 - Manual steps: Push Notifications on the App ID and a new APNs key; a Firebase project for
   Android only; `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `FCM_SERVICE_ACCOUNT_JSON` in Render
   (the Apple team and bundle ids are already there); review both stores' privacy answers.
