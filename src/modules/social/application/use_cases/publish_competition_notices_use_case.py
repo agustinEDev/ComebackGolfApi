@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
 
+from src.modules.social.application.avisos_de_actividad import publica_y_avisa
 from src.modules.social.application.exclusive_achievements import lock_players
 from src.modules.social.application.publication import stamp_for_publication
 from src.modules.social.domain.entities.activity_event import ActivityEvent
@@ -15,9 +16,11 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -245,9 +248,16 @@ class PublishCompetitionNoticesUseCase:
     despues no lo destapa.
     """
 
-    def __init__(self, social_uow: SocialUnitOfWorkInterface, user_uow: UserUnitOfWorkInterface):
+    def __init__(
+        self,
+        social_uow: SocialUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
+    ):
         self._social_uow = social_uow
         self._user_uow = user_uow
+        # Los avisos al móvil, en la transacción que publica (ADR-063)
+        self._buzon = buzon
 
     # === Inscripcion ===
 
@@ -359,6 +369,8 @@ class PublishCompetitionNoticesUseCase:
         # Un solo borrado para todo el lote y sus dos tipos, no uno por invitacion
         async with self._social_uow:
             await self._social_uow.activity_events.delete_pairs_of(_DE_INVITACION, invitations)
+            # Ya no piden nada: su número del icono baja (ADR-063)
+            await self._buzon.encola([AvisoPush.numero(user_id) for user_id, _ in invitations])
 
     async def invitations_acceptable_again(
         self, tournament: TournamentRef, invitations: Sequence[tuple[UserId, str]]
@@ -920,6 +932,7 @@ class PublishCompetitionNoticesUseCase:
                 sin_salida=[user_id for user_id in quitar if user_id not in ahora],
                 vuelven=[user_id for user_id in ahora if user_id in retirados],
                 nuevos=nuevos,
+                publicar=lambda nuevos: publica_y_avisa(self._social_uow, self._buzon, nuevos),
             )
 
     def _salida(
@@ -1005,7 +1018,7 @@ class PublishCompetitionNoticesUseCase:
                     await self._social_uow.activity_events.delete_from_source(
                         evento.source_match_id, [evento.type], evento.user_id
                     )
-            await self._social_uow.activity_events.add_many(eventos)
+            await publica_y_avisa(self._social_uow, self._buzon, eventos)
 
     async def _sustituir(
         self, origen: str, tipo: ActivityEventType, eventos: list[ActivityEvent]
@@ -1019,13 +1032,19 @@ class PublishCompetitionNoticesUseCase:
         eventos = await stamp_for_publication(self._user_uow, eventos)
         async with self._social_uow:
             await self._social_uow.activity_events.delete_from_source(origen, [tipo])
-            await self._social_uow.activity_events.add_many(eventos)
+            await publica_y_avisa(self._social_uow, self._buzon, eventos)
 
     async def _retirar(
         self, origen: str, tipos: list[ActivityEventType], user_id: UserId | None = None
     ) -> None:
+        """
+        Retira esos avisos; si son de alguien, su número del icono baja: se le avisa en
+        silencio en la misma transacción (ADR-063).
+        """
         async with self._social_uow:
             await self._social_uow.activity_events.delete_from_source(origen, tipos, user_id)
+            if user_id is not None:
+                await self._buzon.encola([AvisoPush.numero(user_id)])
 
 
 def _a_quitar(
@@ -1054,6 +1073,7 @@ async def _escribir_salidas(
     sin_salida: list[UserId],
     vuelven: list[UserId],
     nuevos: list[ActivityEvent],
+    publicar: Callable[[list[ActivityEvent]], Awaitable[list[ActivityEvent]]],
 ) -> None:
     """Retira, recuerda a quien se queda sin salida, olvida a quien vuelve y publica."""
     if quitar:
@@ -1063,4 +1083,4 @@ async def _escribir_salidas(
     if vuelven:
         await eventos.forget_withdrawn_tee_times(round_id, vuelven)
     if nuevos:
-        await eventos.add_many(nuevos)
+        await publicar(nuevos)

@@ -17,16 +17,19 @@ from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 class IBuzonDeAvisos(Protocol):
     """Encola avisos en la transacción abierta."""
 
-    async def encola(self, avisos: Sequence[AvisoPush]) -> None:
-        """Los de quien no tiene tokens, o causados por alguien bloqueado, no entran."""
+    async def encola(self, avisos: Sequence[AvisoPush]) -> int:
+        """
+        Los de quien no tiene tokens, o causados por alguien bloqueado, no entran.
+        Devuelve cuántos entraron.
+        """
         ...
 
 
 class SinAvisos:
     """El buzón que no encola nada: el de los tests y lo que no avisa."""
 
-    async def encola(self, avisos: Sequence[AvisoPush]) -> None:
-        return None
+    async def encola(self, avisos: Sequence[AvisoPush]) -> int:
+        return 0
 
 
 SIN_AVISOS = SinAvisos()

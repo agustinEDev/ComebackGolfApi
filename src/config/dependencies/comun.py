@@ -129,6 +129,7 @@ from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     IAppleSignInService,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
 from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
@@ -170,6 +171,9 @@ from src.modules.user.infrastructure.external.rfeg_handicap_service import (
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
     SQLAlchemyDatosPersonalesDeUsuario,
+)
+from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_repository import (
+    SQLAlchemyPushOutboxRepository,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
     SQLAlchemyUnitOfWork,
@@ -483,6 +487,16 @@ def get_golf_course_uow(
     return SQLAlchemyGolfCourseUnitOfWork(session)
 
 
+def get_buzon_de_avisos(
+    session: AsyncSession = Depends(get_db_session),
+) -> IBuzonDeAvisos:
+    """
+    La cola de avisos al móvil sobre la sesión de la petición (ADR-063): la misma que la
+    de las unidades de trabajo del caso de uso, así que el aviso entra con lo que lo causa.
+    """
+    return SQLAlchemyPushOutboxRepository(session)
+
+
 def get_social_uow(
     session: AsyncSession = Depends(get_db_session),
 ) -> SocialUnitOfWorkInterface:
@@ -603,6 +617,8 @@ class ActivityUnitsOfWork:
     quick_match: QuickMatchUnitOfWorkInterface
     golf_course: GolfCourseUnitOfWorkInterface
     social: SocialUnitOfWorkInterface
+    # Los avisos al móvil, sobre la misma sesión que publica (ADR-063)
+    buzon: IBuzonDeAvisos
 
     @property
     def differentials(self) -> PlayerDifferentialsInterface:
@@ -625,6 +641,7 @@ def get_activity_units_of_work(
         quick_match=SQLAlchemyQuickMatchUnitOfWork(session),
         golf_course=SQLAlchemyGolfCourseUnitOfWork(session),
         social=SQLAlchemySocialUnitOfWork(session),
+        buzon=SQLAlchemyPushOutboxRepository(session),
     )
 
 
@@ -639,6 +656,7 @@ def get_publish_round_achievements_use_case(
         user_uow=uows.user,
         differentials=uows.differentials,
         history=uows.history,
+        buzon=uows.buzon,
     )
 
 
@@ -653,6 +671,7 @@ def get_publish_tournament_achievements_use_case(
         user_uow=uows.user,
         differentials=uows.differentials,
         history=uows.history,
+        buzon=uows.buzon,
     )
 
 
@@ -661,7 +680,7 @@ def get_publish_quick_match_result_use_case(
 ) -> PublishQuickMatchResultUseCase:
     """Proveedor del caso de uso PublishQuickMatchResultUseCase (BE-2)."""
     return PublishQuickMatchResultUseCase(
-        uows.social, uows.quick_match, uows.golf_course, uows.user
+        uows.social, uows.quick_match, uows.golf_course, uows.user, buzon=uows.buzon
     )
 
 
@@ -669,7 +688,7 @@ def get_publish_competition_notices_use_case(
     uows: ActivityUnitsOfWork = Depends(get_activity_units_of_work),
 ) -> PublishCompetitionNoticesUseCase:
     """Proveedor del caso de uso PublishCompetitionNoticesUseCase (BE-2)."""
-    return PublishCompetitionNoticesUseCase(uows.social, uows.user)
+    return PublishCompetitionNoticesUseCase(uows.social, uows.user, uows.buzon)
 
 
 def get_competition_activity_publisher(

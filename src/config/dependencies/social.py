@@ -6,6 +6,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.dependencies.comun import (
+    get_buzon_de_avisos,
     get_buzon_de_la_app,
     get_competition_uow,
     get_db_session,
@@ -130,6 +131,7 @@ from src.modules.social.infrastructure.adapters.shared_games_adapter import (
 from src.modules.social.infrastructure.adapters.tournament_visibility_adapter import (
     TournamentVisibilityAdapter,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.application.ports.image_processor_interface import IImageProcessor
 from src.modules.user.application.use_cases.get_player_stats_use_case import (
     GetPlayerStatsUseCase,
@@ -143,24 +145,27 @@ def get_send_friend_request_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     email_service: ISocialEmailService = Depends(get_social_email_service),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> SendFriendRequestUseCase:
     """Proveedor del caso de uso SendFriendRequestUseCase."""
-    return SendFriendRequestUseCase(uow, user_uow, email_service)
+    return SendFriendRequestUseCase(uow, user_uow, email_service, buzon)
 
 
 def get_respond_friend_request_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RespondFriendRequestUseCase:
     """Proveedor del caso de uso RespondFriendRequestUseCase."""
-    return RespondFriendRequestUseCase(uow, user_uow)
+    return RespondFriendRequestUseCase(uow, user_uow, buzon)
 
 
 def get_remove_friend_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RemoveFriendUseCase:
     """Proveedor del caso de uso RemoveFriendUseCase."""
-    return RemoveFriendUseCase(uow)
+    return RemoveFriendUseCase(uow, buzon)
 
 
 def get_block_user_use_case(
@@ -355,9 +360,10 @@ def get_my_badge_use_case(
 
 def get_mark_feed_as_seen_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> MarkFeedAsSeenUseCase:
     """Proveedor del caso de uso MarkFeedAsSeenUseCase."""
-    return MarkFeedAsSeenUseCase(user_uow)
+    return MarkFeedAsSeenUseCase(user_uow, buzon=buzon)
 
 
 def get_set_activity_sharing_use_case(

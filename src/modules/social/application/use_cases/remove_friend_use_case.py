@@ -10,6 +10,8 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
 )
 from src.modules.social.domain.value_objects.friendship_id import FriendshipId
 from src.modules.social.domain.value_objects.friendship_status import FriendshipStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -25,8 +27,9 @@ class RemoveFriendUseCase:
       dos, solo se quita el suyo y el del otro sigue (SB-02)
     """
 
-    def __init__(self, uow: SocialUnitOfWorkInterface):
+    def __init__(self, uow: SocialUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         self._uow = uow
+        self._buzon = buzon
 
     async def execute(self, friendship_id_raw: str, user_id_raw: str) -> None:
         friendship_id = FriendshipId(friendship_id_raw)
@@ -51,6 +54,9 @@ class RemoveFriendUseCase:
                 raise NotFriendshipParticipantError("You are not a participant of this friendship.")
 
             await self._uow.friendships.remove(friendship)
+            # Una solicitud o una amistad menos: cambia el número del otro (ADR-063)
+            otro = friendship.other_user_id(user_id)
+            await self._buzon.encola([AvisoPush.numero(otro, actor_id=user_id)])
 
     async def _desbloquea(self, friendship: Friendship, user_id: UserId) -> None:
         """
