@@ -4,8 +4,9 @@ Los textos de los avisos al móvil y la ruta interna que abren (ADR-063, tabla d
 Se redactan al enviar, en el idioma del usuario, con el motivo y los datos de la cola.
 Nunca llevan un hándicap, un correo ni el motivo de una denuncia: solo lo que dicen los
 datos (de una lista cerrada, `AvisoPush`) y el nombre con el que la app pinta a quien lo
-causa. La ruta es interna (la app la comprueba contra las suyas) y es la misma a la que
-lleva la tarjeta de Actividad.
+causa. La ruta es interna (la app la comprueba contra las suyas) y lleva a donde se
+actúa sobre el aviso (decisión del dueño): la invitación, a las invitaciones; la salida,
+al horario; un resultado, a su partida; lo demás, a la competición.
 
 **El idioma**: los usuarios no guardan uno; se toma del país (español en España y los
 países de habla hispana, y sin país; inglés en los demás). **La zona**: tampoco guardan
@@ -77,7 +78,11 @@ def _cuando(datos: Mapping[str, str], idioma: str) -> str:
 
 
 def _ruta(reason: PushReason, datos: Mapping[str, str]) -> str:  # noqa: PLR0911 - una por motivo
-    """La de la tarjeta de Actividad del mismo aviso; sin sus datos, Actividad."""
+    """
+    Donde se actúa sobre el aviso (decisión del dueño): la invitación, en las
+    invitaciones; la salida o la franja, en el horario del torneo; un resultado, en su
+    partida; lo demás, en la competición. Sin sus datos, Actividad.
+    """
     competicion = datos.get("competition_id")
     if reason in (PushReason.INVITED_TO_TOURNAMENT, PushReason.INVITATION_ACCEPTABLE_AGAIN):
         return RUTA_DE_INVITACIONES

@@ -10,22 +10,19 @@
 
 ## Context
 
-The iOS and Android apps load the website. App Review may reject an app that adds nothing
-native (guideline 4.2), and players want to know about invitations, tee times and results
-without opening it. The website already counts what is new in Activity, but a WebView cannot
-set the iOS icon number, and with the app closed only a push can change it.
+The apps load the website. App Review may reject an app that adds nothing native (4.2),
+and players want to know about invitations, tee times and results without opening it. A
+WebView cannot set the iOS icon number; with the app closed only a push can change it.
 
 ## Decision
 
-Owner decisions, 3 Dec 2026.
-
-**The number** (`GET /api/v1/users/me/badge`, session), capped at 99: the Activity
+**The number** (owner, 3 Dec 2026; `GET /api/v1/users/me/badge`), capped at 99: the Activity
 `unseen_count` (the feed's rule) **plus one per thing waiting for the user**, the same as
 the dashboard's «Requiere tu atención»: tournament invitations not answered (pending, not
 expired), each match open for scoring today (in progress, or scheduled for today in the
 course's time and past its opening hour, the own scorecard not handed in) or with rival
-holes to validate, counted **once
-per match**, quick matches in progress, each own competition with requests to approve,
+holes to validate, counted **once per match**, quick matches in progress, each own
+competition with requests to approve,
 envelopes to deliver, sessions without matches, places assigned from the waiting list,
 handicaps not updated with the RFEG, pending friend requests (one in all, like the card)
 and a missing handicap. Something pending is counted **once**: its unseen Activity entry
@@ -49,44 +46,38 @@ returned. **Accepted risk:** a token PUT from another account moves there (logge
 security event); it is not guessable and the provider binds it to its device.
 
 **The outbox** (owner's table, 4 Dec 2026). Table `push_outbox`, written **in the same
-transaction** as its cause (a port on the cause's session; Activity through one hook,
-`publica_y_avisa`, for the events actually inserted), so a rollback sends nothing and a
-provider outage never blocks the cause:
+transaction** as its cause (a port on the cause's session; Activity through one hook for
+the events actually inserted), so a rollback sends nothing and a provider outage never
+blocks the cause. Nothing is queued while no provider is configured, for a user without a
+token, nor caused by someone in a block with them. Params come from a closed list.
 
-- `ALERT` (sound, text in Spanish or English by the account's country, an internal route):
-  the user's own notices (invitation, enrollment, tee time, own results, organizer notices,
-  «player joined» grouped per competition for 10 minutes) and a friend request.
-- `BADGE` (silent): anything else that changes the number (friends' events, own
-  achievements, Activity seen, an invitation answered, a match opened, scored or closed,
-  a request to approve, a quick match started or cancelled).
+- `ALERT` (sound, Spanish or English by the account's country): the user's own notices
+  (invitation, enrollment, tee time, own results, organizer notices, «player joined»
+  grouped per competition for 10 minutes) and a friend request. Its route is **where the
+  user acts**: invitations, the tournament schedule, the match, else the competition.
+- `BADGE` (silent): anything else that changes the number.
 
-Nothing is queued for a user without a token, nor caused by someone in a block with them.
-Params come from a closed list: never a handicap, an email or a report.
+**The sender.** Every 10 s, under an advisory lock, claims rows (`SKIP LOCKED`, 2-minute
+lease, checked before each device send) and sends with nothing locked; rows are given back
+only under their own lease, and a user whose part fails gets one failure without stopping
+the pass. Per user: one alert, or «Tienes N novedades» (N units) to Activity, or only the
+number, **computed when sending**. An alert older than 12 h is dropped, unless quiet hours
+held it: from 23:00 to 08:00 (Madrid; accounts store no zone) alerts wait. A silent number
+equal to the last one that device got (`push_tokens.last_badge`, reset when a token is
+saved) is not sent again; an alert always carries it. Retries after 30 s, 2 min, 10 min,
+10 min; dropped at the 5th failure; purged after 7 days. Off in tests.
 
-**The sender.** A periodic job in the `lifespan`: every 10 s, under a Postgres advisory
-lock, claims rows (`SKIP LOCKED`, 2-minute lease) and sends with nothing locked; a row is
-given back only under its own lease. Per user and pass: one alert, or one «Tienes N
-novedades» to Activity if several, or only the number, **computed when sending**, to every
-device. Alerts wait from 23:00 to 08:00 (Madrid: accounts store no time zone); the number
-still goes. Retries after 30 s, 2 min, 10 min and 10 min; dropped at the 5th failure;
-purged after 7 days. Off in tests.
+**The payload** (what the apps read):
 
-**The providers** (ports in `application`, adapters in `infrastructure`):
-
-- iOS: **APNs directly** over HTTP/2, a provider JWT (ES256, cached 50 min) signed with a
-  **new .p8 key only for APNs** (`APNS_KEY_ID`, `APNS_PRIVATE_KEY`, never Sign in with
-  Apple's; `APPLE_TEAM_ID`), topic
-  `APPLE_BUNDLE_ID`. Alert: `aps.alert`, `aps.badge`, `aps.sound`, priority 10; silent:
-  `aps.badge` only, priority 5 (push type `alert`: `background` is for content-available).
-  410 or `BadDeviceToken` drops the token. Nothing for iOS goes through Google.
-- Android: **FCM HTTP v1** with a service account (`FCM_SERVICE_ACCOUNT_JSON`): a
-  notification with `notification_count`, or a data message when silent.
-- Off (404) while both are missing; with one, only its platform's tokens. A half or
-  malformed provider does not start outside development, like Sign in with Apple.
-
-**The text** is in the user's language, with detail («Te han invitado a Torneo de
-Navidad», «Tu salida: sábado 9:10») and never a handicap, an email or a report. The payload
-carries only an **internal route** to open, checked by the app against its own routes.
+- iOS (APNs, HTTP/2, provider JWT ES256 cached 50 min, a **.p8 only for APNs**, topic
+  `APPLE_BUNDLE_ID`): alert `{"aps": {"alert": {"body"}, "badge", "sound": "default"},
+  "route"}`, priority 10; silent `{"aps": {"badge"}}`, priority 5, push type `alert`.
+- Android (FCM HTTP v1, service account): alert `notification.body`,
+  `android.notification.notification_count`, `data.route`, `data.badge` (a string);
+  silent: data only, `data.badge`.
+- 410 (only if the token was saved before its `timestamp`), `BadDeviceToken`,
+  `UNREGISTERED`, `SENDER_ID_MISMATCH` drop the token. Off (404) while both providers are
+  missing; a half provider does not start outside development. Hosts are fixed in code.
 
 ## Alternatives Considered
 
@@ -98,7 +89,8 @@ carries only an **internal route** to open, checked by the app against its own r
 ## Consequences
 
 - Three additive migrations: `push_tokens`, GIN indexes on the match players (built
-  concurrently) and `push_outbox`. New dependency: `httpx[http2]` (h2, MIT).
+  concurrently) and `push_outbox` (with `push_tokens.last_badge`). New dependency:
+  `httpx[http2]` (h2, MIT). Device paths are masked in Sentry and the h2 logs.
 - Manual steps: Push Notifications on the App ID and a new APNs key; a Firebase project for
   Android only; `APNS_KEY_ID`, `APNS_PRIVATE_KEY` and `FCM_SERVICE_ACCOUNT_JSON` in Render
   (the Apple team and bundle ids are already there); review both stores' privacy answers.

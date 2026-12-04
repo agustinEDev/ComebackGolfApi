@@ -19,7 +19,8 @@ APNs solo habla HTTP/2.
 - **La cola de avisos al móvil (ADR-063)**: tabla `push_outbox`, escrita en la misma
   transacción que lo que causa el aviso (si se deshace, no se manda nada; un proveedor caído
   nunca lo frena). Suenan (con texto en español o inglés según el país de la cuenta y la
-  ruta interna de su tarjeta de Actividad): la invitación y «ya puedes aceptarla», lo de la
+  ruta interna donde se actúa: las invitaciones, el horario del torneo, la partida, la
+  competición): la invitación y «ya puedes aceptarla», lo de la
   inscripción, la salida («Tu salida en X: sábado 9:10»), el resultado de un partido, el
   puesto final y la partida rápida propios, la solicitud de amistad y los avisos al
   organizador («3 jugadores se han apuntado a X», agrupados 10 minutos). En silencio, solo el
@@ -29,14 +30,19 @@ APNs solo habla HTTP/2.
   token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
   denuncia en el texto.
 - **El envío, cada 10 s**: una tarea del `lifespan` (con APNs o FCM y fuera de los tests)
-  reclama con candado de Postgres, `SKIP LOCKED` y un plazo de 2 minutos, y envía sin nada
-  bloqueado, con el número calculado al enviar, a todos los dispositivos del usuario. Varias
-  alertas a la vez, una («Tienes N novedades»); de 23:00 a 08:00 (hora de Madrid) esperan a
-  las 08:00, y el número sale igual. Reintentos a los 30 s, 2 min y 10 min; al quinto fallo
-  se descarta. Un dispositivo que Apple o Google dan por perdido pierde su token. Lo enviado
-  y lo descartado se purga a los 7 días. APNs directo por HTTP/2 (JWT ES256 cada 50 min);
-  FCM HTTP v1 (token de acceso de la cuenta de servicio). Hosts fijos; en el log, solo
-  cuentas.
+  reclama con candado de Postgres, `SKIP LOCKED` y un plazo de 2 minutos (mirado antes de
+  cada envío), y envía sin nada bloqueado, con el número calculado al enviar, a todos los
+  dispositivos del usuario; si lo de un usuario falla, suma un fallo y la vuelta sigue.
+  Varias alertas a la vez, una («Tienes N novedades», un grupo cuenta una); de 23:00 a 08:00
+  (hora de Madrid) esperan a las 08:00, y el número sale igual. Una alerta de más de 12 h
+  ya no sale (salvo la que aplazó el silencio). El número en silencio solo sale si cambió
+  para ese dispositivo (`push_tokens.last_badge`; uno nuevo lo recibe siempre). Con los
+  avisos apagados no se encola nada. Reintentos a los 30 s, 2 min y 10 min; al quinto fallo
+  se descarta. Un dispositivo que Apple o Google dan por perdido pierde su token (tras un
+  410, solo si se guardó antes de él). Lo enviado y lo descartado se purga a los 7 días.
+  APNs directo por HTTP/2 (JWT ES256 cada 50 min); FCM HTTP v1 (token de acceso de la cuenta
+  de servicio). Hosts fijos; en el log, solo cuentas; la ruta del dispositivo, tapada en
+  Sentry y fuera de los logs de h2.
 
 - **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
   (sesión y CSRF) guarda el token de APNs (iOS, con su entorno `production` o `sandbox`) o de

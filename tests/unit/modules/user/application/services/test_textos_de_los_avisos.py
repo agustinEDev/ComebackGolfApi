@@ -1,7 +1,7 @@
 """
 Los textos de los avisos y sus rutas (ADR-063, tabla del dueño del 4 dic 2026).
 
-- 1-6. Cada motivo, su texto en español o inglés y la ruta de su tarjeta de Actividad.
+- 1-6. Cada motivo, su texto en español o inglés y la ruta donde se actúa sobre él.
 - 3. La salida, con el día y la hora del campo: «sábado 9:10».
 - 13. Nunca un hándicap ni un correo: solo lo que dicen los datos y el nombre.
 """
@@ -100,7 +100,7 @@ class TestTextosDeLosAvisos:
         """
         Given: Un motivo con sus datos
         When: Se redacta en español
-        Then: Su texto y la ruta de su tarjeta de Actividad
+        Then: Su texto y la ruta donde se actúa sobre él
         """
         texto = redacta(motivo, datos, "es")
 
