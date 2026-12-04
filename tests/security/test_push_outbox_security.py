@@ -229,4 +229,4 @@ def test_s5_h2_and_hpack_never_log_below_warning():
     import src.modules.user.infrastructure.external.apns_push_sender  # noqa: F401
 
     for nombre in ("h2", "hpack"):
-        assert logging.getLogger(nombre).getEffectiveLevel() >= logging.WARNING
+        assert logging.getLogger(nombre).level >= logging.WARNING

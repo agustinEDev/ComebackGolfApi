@@ -717,3 +717,24 @@ class TestElTokenQueVuelve:
 
         quedan = await uow.push_tokens.find_for_user(ana.id)
         assert (quedan == []) is se_quita
+
+    async def test_procesa_token_saved_again_gets_the_number_again(self):
+        """
+        Given: El número 4 ya en el dispositivo de Ana
+        When: La app vuelve a guardar el token (reinstalada) y llega un BADGE aún en 4
+        Then: Sale otra vez: un token guardado recibe el número
+        """
+        uow, ana = await _escena()
+        sender = SenderFalso()
+        envio = _envio(uow, sender, Reloj(MEDIODIA))
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await _vuelta(envio)
+        (dispositivo,) = list(uow.push_tokens._tokens)
+        await uow.push_tokens.save_for_device(
+            dispositivo, PushToken.crear("IOS", "ios-token-1", None), MEDIODIA
+        )
+
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await _vuelta(envio)
+
+        assert [m.numero for _, m in sender.enviados] == [4, 4]
