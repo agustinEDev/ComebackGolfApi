@@ -48,6 +48,8 @@ RAZONES_DE_DISPOSITIVO_INVALIDO = frozenset(
     {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"}
 )
 RAZONES_DEL_JWT = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
+# Apple no deja firmar otro más a menudo (TooManyProviderTokenUpdates)
+MINIMO_ENTRE_FIRMAS_S = 20 * 60
 RUTA_DEL_DISPOSITIVO = "/3/device/"
 
 
@@ -119,8 +121,9 @@ class ApnsPushSender:
     def _http(self) -> httpx.AsyncClient:
         """Una conexión HTTP/2 para todo el proceso (Apple pide reutilizarla)."""
         if self._cliente is None:
+            # Sin variables de entorno (proxies, certificados): solo los hosts fijos
             self._cliente = httpx.AsyncClient(
-                http2=True, timeout=TIEMPO_LIMITE, follow_redirects=False
+                http2=True, timeout=TIEMPO_LIMITE, follow_redirects=False, trust_env=False
             )
         return self._cliente
 
@@ -156,6 +159,13 @@ class ApnsPushSender:
         }
         if not mensaje.es_alerta:
             cabeceras["apns-collapse-id"] = "badge"
+        # La alerta, hasta que caduca (12 h); el número, solo ahora: el siguiente lo pondrá
+        cabeceras["apns-expiration"] = (
+            str(int(mensaje.caduca.replace(tzinfo=UTC).timestamp()))
+            if mensaje.es_alerta and mensaje.caduca
+            else "0"
+        )
+        inicio = datetime.fromtimestamp(self._reloj(), tz=UTC).replace(tzinfo=None)
         try:
             respuesta = await self._http().post(
                 f"{host}{RUTA_DEL_DISPOSITIVO}{token.value}",
@@ -165,9 +175,9 @@ class ApnsPushSender:
         except httpx.HTTPError as error:
             logger.warning("APNs call failed: %s", type(error).__name__)
             return Entrega(ResultadoDelEnvio.FAILED)
-        return self._resultado(respuesta)
+        return self._resultado(respuesta, inicio)
 
-    def _resultado(self, respuesta: httpx.Response) -> Entrega:
+    def _resultado(self, respuesta: httpx.Response, inicio: datetime) -> Entrega:
         if respuesta.status_code == httpx.codes.OK:
             return Entrega(ResultadoDelEnvio.SENT)
         razon = _razon(respuesta)
@@ -175,10 +185,15 @@ class ApnsPushSender:
             respuesta.status_code == httpx.codes.BAD_REQUEST
             and razon in RAZONES_DE_DISPOSITIVO_INVALIDO
         ):
-            # Desde cuándo (el `timestamp` de un 410): un token guardado después vale
-            return Entrega(ResultadoDelEnvio.INVALID_DEVICE, _desde(respuesta))
-        if razon in RAZONES_DEL_JWT:
-            # Se firma otro en el siguiente envío
+            # Desde cuándo (el `timestamp` de un 410; si no lo dice, desde que se mandó):
+            # un token guardado después vale
+            return Entrega(ResultadoDelEnvio.INVALID_DEVICE, _desde(respuesta) or inicio)
+        if (
+            razon in RAZONES_DEL_JWT
+            and self._jwt is not None
+            and self._reloj() - self._jwt[1] >= MINIMO_ENTRE_FIRMAS_S
+        ):
+            # Se firma otro en el siguiente envío, no más de uno cada 20 minutos
             self._jwt = None
         logger.warning("APNs refused a push: %s %s", respuesta.status_code, razon)
         return Entrega(ResultadoDelEnvio.FAILED)

@@ -102,6 +102,10 @@ def _recorta_los_eventos_de_seguridad(event: Event) -> Event:
 _RUTA_DE_UN_DISPOSITIVO = re.compile(r"(/3/device/)[^/?#\s\"']+")
 
 
+# Los únicos hosts a los que se propagan las trazas: los nuestros
+HOSTS_PROPIOS = [r"^https://([a-z0-9-]+\.)*comebackgolf\.com(/|$)"]
+
+
 def tapa_el_dispositivo(texto: object) -> object:
     """El texto con el token del dispositivo de APNs tapado; lo que no es texto, igual."""
     if isinstance(texto, str):
@@ -248,6 +252,9 @@ def init_sentry() -> None:
         before_send_transaction=before_send_transaction,
         # Sin el token de los dispositivos en las migas de httpx (ADR-063)
         before_breadcrumb=before_breadcrumb,
+        # Las cabeceras de trazas (sentry-trace, baggage) solo a lo nuestro: nunca a
+        # Apple, Google ni ningún otro proveedor
+        trace_propagation_targets=HOSTS_PROPIOS,
         # Metadata
         release=release,  # Misma versión que expone /health
         # Request data (incluir en eventos)

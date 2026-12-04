@@ -6,7 +6,7 @@ que el envío necesita saber del resultado: llegó, el dispositivo ya no vale (s
 token) o falló (se reintenta).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
@@ -45,6 +45,9 @@ class MensajePush:
     numero: int
     cuerpo: str | None = None
     ruta: str | None = None
+    # Hasta cuándo puede entregarla el proveedor si el teléfono no está (UTC, sin zona);
+    # sin ella (el número), solo ahora
+    caduca: datetime | None = field(default=None, compare=False)
 
     @property
     def es_alerta(self) -> bool:

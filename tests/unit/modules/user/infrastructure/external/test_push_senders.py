@@ -20,7 +20,7 @@ Los adaptadores de APNs y FCM (ADR-063), sin llamar nunca a Apple ni a Google (r
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import jwt
@@ -184,24 +184,24 @@ class TestApns:
     @respx.mock
     async def test_envia_expired_provider_jwt_signs_a_new_one_next_time(self):
         """
-        Given: Apple rechaza el JWT del proveedor por caducado (P5)
-        When: Se envía dos veces en el mismo segundo
-        Then: FAILED la primera; la segunda lleva otro JWT recién firmado
+        Given: Apple rechaza el JWT del proveedor (P5), firmado hace 5 y luego hace 21 min
+        When: Se envía
+        Then: Con 5 min no se firma otro (Apple no deja: TooManyProviderTokenUpdates); con
+              21 min, el siguiente lleva otro recién firmado
         """
         reloj = Reloj()
-        ruta = respx.post(url__startswith="https://api.push.apple.com/").mock(
-            side_effect=[
-                httpx.Response(403, json={"reason": "ExpiredProviderToken"}),
-                httpx.Response(200),
-            ]
+        respx.post(url__startswith="https://api.push.apple.com/").mock(
+            return_value=httpx.Response(403, json={"reason": "InvalidProviderToken"})
         )
         apns = _apns(reloj)
+        primero = apns._firma()
 
+        reloj.ahora += 5 * 60
         assert (await apns.envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.FAILED
-        primero = apns._jwt
-        assert primero is None
-        assert (await apns.envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.SENT
-        assert len(ruta.calls) == 2
+        assert apns._firma() == primero
+        reloj.ahora += 16 * 60
+        await apns.envia(IOS, ALERTA)
+        assert apns._firma() != primero
 
     async def test_http_client_speaks_http2_without_redirects(self):
         """
@@ -275,6 +275,7 @@ class TestFcm:
                 "data": {"badge": "3", "route": "/player/invitations"},
                 "android": {
                     "priority": "HIGH",
+                    "ttl": "43200s",
                     "notification": {"notification_count": 3, "sound": "default"},
                 },
             }
@@ -485,3 +486,95 @@ class TestRevisionDeLosProveedores:
 
         assert {primera.resultado, segunda.resultado} == {ResultadoDelEnvio.FAILED}
         assert caplog.text.count("THIRD_PARTY_AUTH_ERROR") == 1
+
+
+class TestTerceraRevision:
+    @respx.mock
+    async def test_apns_alert_expires_with_it_and_the_badge_now(self):
+        """
+        Given: Una alerta que caduca a una hora y un número
+        When: Se envían por APNs
+        Then: La alerta lleva esa hora en apns-expiration; el número, 0 (solo ahora)
+        """
+        ruta = respx.post(url__startswith="https://api.push.apple.com/").mock(
+            return_value=httpx.Response(200)
+        )
+        caduca = datetime(2027, 1, 15, 20, 0)
+        apns = _apns()
+
+        await apns.envia(IOS, MensajePush(1, "x", "/feed", caduca))
+        await apns.envia(IOS, NUMERO)
+
+        alerta, numero = (c.request.headers["apns-expiration"] for c in ruta.calls)
+        assert alerta == str(int(caduca.replace(tzinfo=UTC).timestamp()))
+        assert numero == "0"
+
+    @respx.mock
+    async def test_fcm_alert_lives_until_it_expires_and_the_badge_not_at_all(self):
+        """
+        Given: Una alerta que caduca en 2 h y un número
+        When: Se envían por FCM
+        Then: ttl de 7200 s la alerta; 0 s el número
+        """
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        fcm = respx.post(FCM_URL).mock(return_value=httpx.Response(200))
+        reloj = Reloj()
+        ahora = datetime.fromtimestamp(reloj.ahora, tz=UTC).replace(tzinfo=None)
+        sender = FcmPushSender(CUENTA, reloj=reloj)
+
+        await sender.envia(ANDROID, MensajePush(1, "x", "/feed", ahora + timedelta(hours=2)))
+        await sender.envia(ANDROID, NUMERO)
+
+        alerta, numero = (json.loads(c.request.content)["message"]["android"] for c in fcm.calls)
+        assert (alerta["ttl"], numero["ttl"]) == ("7200s", "0s")
+
+    @pytest.mark.parametrize("estado", [400, 410])
+    @respx.mock
+    async def test_apns_gone_without_timestamp_is_gone_since_the_send(self, estado):
+        """
+        Given: APNs dice que el dispositivo no vale, sin `timestamp`
+        When: Se envía
+        Then: INVALID_DEVICE desde que se mandó (un token guardado después vale)
+        """
+        respx.post(url__startswith="https://api.push.apple.com/").mock(
+            return_value=httpx.Response(estado, json={"reason": "BadDeviceToken"})
+        )
+        reloj = Reloj()
+
+        entrega = await _apns(reloj).envia(IOS, ALERTA)
+
+        assert entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE
+        assert entrega.invalido_desde == datetime.fromtimestamp(reloj.ahora, tz=UTC).replace(
+            tzinfo=None
+        )
+
+    @respx.mock
+    async def test_fcm_unregistered_is_gone_since_the_send(self):
+        """Given FCM UNREGISTERED / When se envía / Then INVALID_DEVICE desde que se mandó."""
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        respx.post(FCM_URL).mock(
+            return_value=httpx.Response(
+                404, json={"error": {"details": [{"errorCode": "UNREGISTERED"}]}}
+            )
+        )
+        reloj = Reloj()
+
+        entrega = await FcmPushSender(CUENTA, reloj=reloj).envia(ANDROID, ALERTA)
+
+        assert entrega.invalido_desde == datetime.fromtimestamp(reloj.ahora, tz=UTC).replace(
+            tzinfo=None
+        )
+
+    async def test_clients_ignore_the_environment(self):
+        """Given los dos adaptadores / Then sus clientes no leen proxies ni certificados del entorno."""
+        apns, fcm = _apns(), FcmPushSender(CUENTA)
+        try:
+            assert apns._http()._trust_env is False
+            assert fcm._http()._trust_env is False
+        finally:
+            await apns.cierra()
+            await fcm.cierra()

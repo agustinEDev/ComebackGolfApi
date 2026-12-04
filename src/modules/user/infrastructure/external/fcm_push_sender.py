@@ -19,6 +19,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -38,6 +39,7 @@ OAUTH_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 TIEMPO_LIMITE = httpx.Timeout(10.0, connect=5.0)
 MARGEN_DE_CADUCIDAD_S = 60
+VIDA_DE_UNA_ALERTA_S = 12 * 60 * 60
 # Un identificador de proyecto de Google: minúsculas, cifras y guiones, de 6 a 30
 PROYECTO = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 
@@ -74,7 +76,10 @@ class FcmPushSender:
 
     def _http(self) -> httpx.AsyncClient:
         if self._cliente is None:
-            self._cliente = httpx.AsyncClient(timeout=TIEMPO_LIMITE, follow_redirects=False)
+            # Sin variables de entorno (proxies, certificados): solo los hosts fijos
+            self._cliente = httpx.AsyncClient(
+                timeout=TIEMPO_LIMITE, follow_redirects=False, trust_env=False
+            )
         return self._cliente
 
     async def cierra(self) -> None:
@@ -119,13 +124,13 @@ class FcmPushSender:
         self._acceso = (acceso, ahora + vida - MARGEN_DE_CADUCIDAD_S)
         return acceso
 
-    @staticmethod
-    def _mensaje(token: PushToken, mensaje: MensajePush) -> dict[str, Any]:
+    def _mensaje(self, token: PushToken, mensaje: MensajePush) -> dict[str, Any]:
         if not mensaje.es_alerta:
+            # El número, solo ahora: el siguiente lo pondrá
             return {
                 "token": token.value,
                 "data": {"badge": str(mensaje.numero)},
-                "android": {"priority": "NORMAL"},
+                "android": {"priority": "NORMAL", "ttl": "0s"},
             }
         datos = {"badge": str(mensaje.numero)}
         if mensaje.ruta:
@@ -136,6 +141,7 @@ class FcmPushSender:
             "data": datos,
             "android": {
                 "priority": "HIGH",
+                "ttl": self._vida(mensaje),
                 "notification": {"notification_count": mensaje.numero, "sound": "default"},
             },
         }
@@ -146,6 +152,7 @@ class FcmPushSender:
         acceso = await self._de_acceso()
         if acceso is None:
             return Entrega(ResultadoDelEnvio.FAILED)
+        inicio = datetime.fromtimestamp(self._reloj(), tz=UTC).replace(tzinfo=None)
         try:
             respuesta = await self._http().post(
                 f"{FCM_HOST}/v1/projects/{self._proyecto}/messages:send",
@@ -155,7 +162,17 @@ class FcmPushSender:
         except httpx.HTTPError as error:
             logger.warning("FCM call failed: %s", type(error).__name__)
             return Entrega(ResultadoDelEnvio.FAILED)
-        return Entrega(self._resultado(respuesta))
+        resultado = self._resultado(respuesta)
+        # Sin fecha de Google: desde que se mandó (un token guardado después vale)
+        return Entrega(resultado, inicio if resultado is ResultadoDelEnvio.INVALID_DEVICE else None)
+
+    def _vida(self, mensaje: MensajePush) -> str:
+        """Lo que FCM la guarda si el teléfono no está: hasta que caduca (12 h como mucho)."""
+        if mensaje.caduca is None:
+            return f"{VIDA_DE_UNA_ALERTA_S}s"
+        ahora = datetime.fromtimestamp(self._reloj(), tz=UTC).replace(tzinfo=None)
+        segundos = int((mensaje.caduca - ahora).total_seconds())
+        return f"{min(max(segundos, 0), VIDA_DE_UNA_ALERTA_S)}s"
 
     def _resultado(self, respuesta: httpx.Response) -> ResultadoDelEnvio:
         if respuesta.status_code == httpx.codes.OK:
