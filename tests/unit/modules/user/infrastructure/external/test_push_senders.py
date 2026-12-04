@@ -1,0 +1,412 @@
+"""
+Los adaptadores de APNs y FCM (ADR-063), sin llamar nunca a Apple ni a Google (respx).
+
+    #   proveedor y respuesta                          | resultado
+    ----|------------------------------------------|-------------------------------------
+    P1  APNs alerta, 200                           | SENT; host, cabeceras y cuerpo bien
+    P2  APNs número, token de sandbox              | host de sandbox, prioridad 5, solo badge
+    P3  APNs 410 / 400 BadDeviceToken              | INVALID_DEVICE
+    P4  APNs 500, 429, otro 400, red caída          | FAILED
+    P5  APNs 403 ExpiredProviderToken              | FAILED y JWT nuevo en el siguiente
+    P6  APNs: el JWT se reutiliza 50 min           | mismo JWT; a los 50 min, otro
+    P7  FCM alerta, 200                            | SENT; token de acceso pedido una vez
+    P8  FCM número                                 | mensaje de datos, sin notification
+    P9  FCM UNREGISTERED / token inválido          | INVALID_DEVICE
+    P10 FCM INVALID_ARGUMENT de otro campo, 500    | FAILED
+    P11 FCM sin token de acceso                    | FAILED, sin llamar a FCM
+    P12 FCM project_id que no es de Google         | no se crea
+    P13 por plataforma                             | cada token a su proveedor
+"""
+
+import json
+
+import httpx
+import jwt
+import pytest
+import respx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
+from src.modules.user.infrastructure.external.apns_push_sender import ApnsPushSender
+from src.modules.user.infrastructure.external.fcm_push_sender import (
+    FcmConfiguracionInvalidaError,
+    FcmPushSender,
+)
+from src.modules.user.infrastructure.external.push_sender_por_plataforma import (
+    PushSenderPorPlataforma,
+)
+
+pytestmark = pytest.mark.asyncio
+
+IOS = PushToken.crear("IOS", "ab" * 32, "production")
+IOS_SANDBOX = PushToken.crear("IOS", "cd" * 32, "sandbox")
+ANDROID = PushToken.crear("ANDROID", "fcm-token_1:APA91" + "x" * 30, None)
+ALERTA = MensajePush(3, "Te han invitado a Copa", "/player/invitations")
+NUMERO = MensajePush(5)
+
+
+def _pem(clave) -> str:
+    return clave.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+
+
+CLAVE_EC = ec.generate_private_key(ec.SECP256R1())
+CLAVE_RSA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+CUENTA = json.dumps(
+    {
+        "type": "service_account",
+        "project_id": "comeback-golf",
+        "private_key": _pem(CLAVE_RSA),
+        "client_email": "push@comeback-golf.iam.gserviceaccount.com",
+    }
+)
+FCM_URL = "https://fcm.googleapis.com/v1/projects/comeback-golf/messages:send"
+
+
+class Reloj:
+    def __init__(self, ahora: float = 1_800_000_000.0):
+        self.ahora = ahora
+
+    def __call__(self) -> float:
+        return self.ahora
+
+
+def _apns(reloj=None) -> ApnsPushSender:
+    return ApnsPushSender(
+        "ABCDE12345", _pem(CLAVE_EC), "TEAM123456", "com.comebackgolf.app", reloj=reloj or Reloj()
+    )
+
+
+class TestApns:
+    @respx.mock
+    async def test_envia_alert_posts_to_production_with_its_headers(self):
+        """
+        Given: Un token de producción y una alerta (P1)
+        When: Se envía
+        Then: SENT; POST a api.push.apple.com con topic, tipo alert, prioridad 10, un JWT
+              ES256 con kid y team, y aps.alert, badge, sound y la ruta
+        """
+        ruta = respx.post(f"https://api.push.apple.com/3/device/{IOS.value}").mock(
+            return_value=httpx.Response(200)
+        )
+
+        resultado = await _apns().envia(IOS, ALERTA)
+
+        assert resultado is ResultadoDelEnvio.SENT
+        peticion = ruta.calls.last.request
+        assert peticion.headers["apns-topic"] == "com.comebackgolf.app"
+        assert peticion.headers["apns-push-type"] == "alert"
+        assert peticion.headers["apns-priority"] == "10"
+        firmado = peticion.headers["authorization"].removeprefix("bearer ")
+        assert jwt.get_unverified_header(firmado) == {
+            "alg": "ES256",
+            "kid": "ABCDE12345",
+            "typ": "JWT",
+        }
+        claims = jwt.decode(
+            firmado, CLAVE_EC.public_key(), algorithms=["ES256"], options={"verify_iat": False}
+        )
+        assert claims["iss"] == "TEAM123456"
+        assert json.loads(peticion.content) == {
+            "aps": {"alert": {"body": "Te han invitado a Copa"}, "badge": 3, "sound": "default"},
+            "route": "/player/invitations",
+        }
+
+    @respx.mock
+    async def test_envia_badge_to_sandbox_is_silent_and_low_priority(self):
+        """
+        Given: Un token de sandbox y solo el número (P2)
+        When: Se envía
+        Then: Al host de sandbox, prioridad 5, colapsable y solo aps.badge
+        """
+        ruta = respx.post(f"https://api.sandbox.push.apple.com/3/device/{IOS_SANDBOX.value}").mock(
+            return_value=httpx.Response(200)
+        )
+
+        assert await _apns().envia(IOS_SANDBOX, NUMERO) is ResultadoDelEnvio.SENT
+        peticion = ruta.calls.last.request
+        assert peticion.headers["apns-priority"] == "5"
+        assert peticion.headers["apns-collapse-id"] == "badge"
+        assert json.loads(peticion.content) == {"aps": {"badge": 5}}
+
+    @pytest.mark.parametrize(
+        ("estado", "razon"),
+        [(410, "Unregistered"), (400, "BadDeviceToken"), (400, "DeviceTokenNotForTopic")],
+    )
+    @respx.mock
+    async def test_envia_gone_or_bad_device_is_an_invalid_device(self, estado, razon):
+        """
+        Given: Apple responde que el dispositivo ya no vale (P3)
+        When: Se envía
+        Then: INVALID_DEVICE
+        """
+        respx.post(url__startswith="https://api.push.apple.com/").mock(
+            return_value=httpx.Response(estado, json={"reason": razon})
+        )
+
+        assert await _apns().envia(IOS, ALERTA) is ResultadoDelEnvio.INVALID_DEVICE
+
+    @pytest.mark.parametrize(
+        "respuesta",
+        [
+            httpx.Response(500, json={"reason": "InternalServerError"}),
+            httpx.Response(429, json={"reason": "TooManyRequests"}),
+            httpx.Response(400, json={"reason": "PayloadTooLarge"}),
+            httpx.ConnectTimeout("lento"),
+        ],
+    )
+    @respx.mock
+    async def test_envia_other_errors_are_a_failure(self, respuesta):
+        """
+        Given: Otro error de Apple o la red caída (P4)
+        When: Se envía
+        Then: FAILED (se reintenta), sin lanzar
+        """
+        ruta = respx.post(url__startswith="https://api.push.apple.com/")
+        if isinstance(respuesta, Exception):
+            ruta.mock(side_effect=respuesta)
+        else:
+            ruta.mock(return_value=respuesta)
+
+        assert await _apns().envia(IOS, ALERTA) is ResultadoDelEnvio.FAILED
+
+    @respx.mock
+    async def test_envia_expired_provider_jwt_signs_a_new_one_next_time(self):
+        """
+        Given: Apple rechaza el JWT del proveedor por caducado (P5)
+        When: Se envía dos veces en el mismo segundo
+        Then: FAILED la primera; la segunda lleva otro JWT recién firmado
+        """
+        reloj = Reloj()
+        ruta = respx.post(url__startswith="https://api.push.apple.com/").mock(
+            side_effect=[
+                httpx.Response(403, json={"reason": "ExpiredProviderToken"}),
+                httpx.Response(200),
+            ]
+        )
+        apns = _apns(reloj)
+
+        assert await apns.envia(IOS, ALERTA) is ResultadoDelEnvio.FAILED
+        primero = apns._jwt
+        assert primero is None
+        assert await apns.envia(IOS, ALERTA) is ResultadoDelEnvio.SENT
+        assert len(ruta.calls) == 2
+
+    async def test_http_client_speaks_http2_without_redirects(self):
+        """
+        Given: El envío de APNs sin cliente dado
+        When: Crea el suyo
+        Then: HTTP/2 (APNs no habla otro), sin seguir redirecciones y con tope de tiempo
+        """
+        apns = _apns()
+        cliente = apns._http()
+        try:
+            assert cliente._transport._pool._http2 is True
+            assert cliente.follow_redirects is False
+            assert cliente.timeout.read == 10.0
+        finally:
+            await apns.cierra()
+
+    async def test_firma_reuses_the_jwt_for_fifty_minutes(self):
+        """
+        Given: El JWT del proveedor firmado ahora (P6)
+        When: Se pide a los 49 minutos y a los 50
+        Then: El mismo a los 49; otro a los 50
+        """
+        reloj = Reloj()
+        apns = _apns(reloj)
+        primero = apns._firma()
+
+        reloj.ahora += 49 * 60
+        assert apns._firma() == primero
+        reloj.ahora += 60
+        assert apns._firma() != primero
+
+
+class TestFcm:
+    @respx.mock
+    async def test_envia_alert_gets_one_access_and_sends_a_notification(self):
+        """
+        Given: Una cuenta de servicio y dos alertas (P7)
+        When: Se envían
+        Then: SENT las dos; un solo token de acceso (JWT RS256 a oauth2 con el scope de
+              FCM) y una notificación con notification_count y la ruta en data
+        """
+        oauth = respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(
+                200, json={"access_token": "ya29.acceso", "expires_in": 3599}
+            )
+        )
+        fcm = respx.post(FCM_URL).mock(return_value=httpx.Response(200, json={"name": "x"}))
+        sender = FcmPushSender(CUENTA, reloj=Reloj())
+
+        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.SENT
+        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.SENT
+
+        assert len(oauth.calls) == 1
+        formulario = dict(
+            p.split("=", 1) for p in oauth.calls.last.request.content.decode().split("&")
+        )
+        claims = jwt.decode(
+            formulario["assertion"],
+            CLAVE_RSA.public_key(),
+            algorithms=["RS256"],
+            options={"verify_iat": False, "verify_exp": False},
+            audience="https://oauth2.googleapis.com/token",
+        )
+        assert claims["scope"] == "https://www.googleapis.com/auth/firebase.messaging"
+        peticion = fcm.calls.last.request
+        assert peticion.headers["authorization"] == "Bearer ya29.acceso"
+        assert json.loads(peticion.content) == {
+            "message": {
+                "token": ANDROID.value,
+                "notification": {"body": "Te han invitado a Copa"},
+                "data": {"badge": "3", "route": "/player/invitations"},
+                "android": {
+                    "priority": "HIGH",
+                    "notification": {"notification_count": 3, "sound": "default"},
+                },
+            }
+        }
+
+    @respx.mock
+    async def test_envia_badge_is_a_data_message(self):
+        """
+        Given: Solo el número (P8)
+        When: Se envía
+        Then: Un mensaje de datos, sin notification
+        """
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        fcm = respx.post(FCM_URL).mock(return_value=httpx.Response(200))
+
+        await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, NUMERO)
+
+        mensaje = json.loads(fcm.calls.last.request.content)["message"]
+        assert "notification" not in mensaje
+        assert mensaje["data"] == {"badge": "5"}
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            {"status": "NOT_FOUND", "details": [{"errorCode": "UNREGISTERED"}]},
+            {
+                "status": "INVALID_ARGUMENT",
+                "details": [
+                    {"errorCode": "INVALID_ARGUMENT"},
+                    {"fieldViolations": [{"field": "message.token", "description": "x"}]},
+                ],
+            },
+        ],
+    )
+    @respx.mock
+    async def test_envia_unregistered_or_invalid_token_is_an_invalid_device(self, error):
+        """
+        Given: FCM dice que el token no está registrado o no es válido (P9)
+        When: Se envía
+        Then: INVALID_DEVICE
+        """
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        respx.post(FCM_URL).mock(return_value=httpx.Response(400, json={"error": error}))
+
+        assert (
+            await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA)
+            is ResultadoDelEnvio.INVALID_DEVICE
+        )
+
+    @pytest.mark.parametrize(
+        "respuesta",
+        [
+            httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "status": "INVALID_ARGUMENT",
+                        "details": [
+                            {"fieldViolations": [{"field": "message.android.ttl"}]},
+                        ],
+                    }
+                },
+            ),
+            httpx.Response(500, json={"error": {"status": "INTERNAL"}}),
+            httpx.Response(401, json={"error": {"status": "UNAUTHENTICATED"}}),
+        ],
+    )
+    @respx.mock
+    async def test_envia_other_errors_are_a_failure(self, respuesta):
+        """
+        Given: Un INVALID_ARGUMENT de otro campo, un 500 o un 401 (P10)
+        When: Se envía
+        Then: FAILED; tras un 401 se pide otro token de acceso
+        """
+        oauth = respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        respx.post(FCM_URL).mock(return_value=respuesta)
+        sender = FcmPushSender(CUENTA, reloj=Reloj())
+
+        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.FAILED
+        await sender.envia(ANDROID, ALERTA)
+        assert len(oauth.calls) == (2 if respuesta.status_code == 401 else 1)
+
+    @respx.mock
+    async def test_envia_without_access_fails_without_calling_fcm(self):
+        """
+        Given: Google rechaza la cuenta de servicio (P11)
+        When: Se envía
+        Then: FAILED y FCM ni se llama
+        """
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(400, json={"error": "invalid_grant"})
+        )
+        fcm = respx.post(FCM_URL).mock(return_value=httpx.Response(200))
+
+        assert await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA) is (
+            ResultadoDelEnvio.FAILED
+        )
+        assert not fcm.called
+
+    @pytest.mark.parametrize("proyecto", ["evil.com/x", "../otro", "A", "proyecto?x=1"])
+    def test_init_with_a_project_id_that_is_not_googles_is_rejected(self, proyecto):
+        """
+        Given: Un project_id que no es un identificador de Google (P12)
+        When: Se crea el envío
+        Then: No vale (va en la ruta de una URL de host fijo)
+        """
+        cuenta = {**json.loads(CUENTA), "project_id": proyecto}
+
+        with pytest.raises(FcmConfiguracionInvalidaError):
+            FcmPushSender(json.dumps(cuenta))
+
+
+class TestPorPlataforma:
+    async def test_each_token_goes_to_its_provider_and_missing_ones_are_not_accepted(self):
+        """
+        Given: Solo APNs configurado (P13)
+        When: Se pregunta y se envía
+        Then: Acepta iOS y no Android; un Android da FAILED sin proveedor
+        """
+
+        class Falso:
+            def __init__(self):
+                self.recibidos = []
+
+            async def envia(self, token, mensaje):
+                self.recibidos.append(token.platform)
+                return ResultadoDelEnvio.SENT
+
+        apns = Falso()
+        sender = PushSenderPorPlataforma(apns, None)  # type: ignore[arg-type]
+
+        assert sender.acepta(PushPlatform.IOS) and not sender.acepta(PushPlatform.ANDROID)
+        assert await sender.envia(IOS, ALERTA) is ResultadoDelEnvio.SENT
+        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.FAILED
+        assert apns.recibidos == [PushPlatform.IOS]

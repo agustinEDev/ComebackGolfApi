@@ -1,0 +1,158 @@
+"""
+Los avisos a iOS por APNs, directamente y por HTTP/2 (ADR-063).
+
+- El host es fijo en el código (producción o sandbox, según el entorno del token): nada
+  que llegue de fuera elige a dónde se conecta.
+- El JWT del proveedor (ES256, `kid` = APNS_KEY_ID, `iss` = APPLE_TEAM_ID) se firma con
+  la .p8 propia de APNs y se reutiliza 50 minutos (Apple pide renovarlo entre 20 y 60).
+- Alerta: `aps.alert`, `aps.badge` y `aps.sound`, prioridad 10. Solo el número:
+  `aps.badge`, prioridad 5 y `apns-collapse-id`, con el tipo `alert` (Apple reserva
+  `background` para los avisos con `content-available`, sin número).
+- 410, o 400 con BadDeviceToken / DeviceTokenNotForTopic / Unregistered: el dispositivo
+  ya no vale. Un JWT caducado o rechazado se firma de nuevo en el siguiente. El resto,
+  un fallo (se reintenta).
+
+Nunca se escribe en el log el token del dispositivo ni el texto del aviso.
+"""
+
+import logging
+import time
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import jwt
+
+from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.domain.value_objects.push_token import (
+    ApnsEnvironment,
+    PushPlatform,
+    PushToken,
+)
+
+logger = logging.getLogger(__name__)
+
+HOSTS = {
+    ApnsEnvironment.PRODUCTION: "https://api.push.apple.com",
+    ApnsEnvironment.SANDBOX: "https://api.sandbox.push.apple.com",
+}
+VIDA_DEL_JWT_S = 50 * 60
+TIEMPO_LIMITE = httpx.Timeout(10.0, connect=5.0)
+# Lo que dice Apple de un dispositivo que ya no recibe avisos de esta app
+RAZONES_DE_DISPOSITIVO_INVALIDO = frozenset(
+    {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"}
+)
+RAZONES_DEL_JWT = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
+
+
+class ApnsPushSender:
+    """El envío a un iPhone."""
+
+    def __init__(
+        self,
+        key_id: str,
+        private_key: str,
+        team_id: str,
+        bundle_id: str,
+        cliente: httpx.AsyncClient | None = None,
+        reloj: Callable[[], float] = time.time,
+    ):
+        self._key_id = key_id
+        self._private_key = private_key
+        self._team_id = team_id
+        self._bundle_id = bundle_id
+        self._cliente = cliente
+        self._reloj = reloj
+        self._jwt: tuple[str, float] | None = None
+
+    def acepta(self, plataforma: PushPlatform) -> bool:
+        return plataforma is PushPlatform.IOS
+
+    def _firma(self) -> str:
+        """El JWT del proveedor, el mismo durante 50 minutos."""
+        ahora = self._reloj()
+        if self._jwt is not None and ahora - self._jwt[1] < VIDA_DEL_JWT_S:
+            return self._jwt[0]
+        firmado = jwt.encode(
+            {"iss": self._team_id, "iat": int(ahora)},
+            self._private_key,
+            algorithm="ES256",
+            headers={"kid": self._key_id},
+        )
+        self._jwt = (firmado, ahora)
+        return firmado
+
+    def _http(self) -> httpx.AsyncClient:
+        """Una conexión HTTP/2 para todo el proceso (Apple pide reutilizarla)."""
+        if self._cliente is None:
+            self._cliente = httpx.AsyncClient(
+                http2=True, timeout=TIEMPO_LIMITE, follow_redirects=False
+            )
+        return self._cliente
+
+    async def cierra(self) -> None:
+        if self._cliente is not None:
+            await self._cliente.aclose()
+            self._cliente = None
+
+    @staticmethod
+    def _cuerpo(mensaje: MensajePush) -> dict[str, Any]:
+        if not mensaje.es_alerta:
+            return {"aps": {"badge": mensaje.numero}}
+        cuerpo: dict[str, Any] = {
+            "aps": {
+                "alert": {"body": mensaje.cuerpo},
+                "badge": mensaje.numero,
+                "sound": "default",
+            }
+        }
+        if mensaje.ruta:
+            cuerpo["route"] = mensaje.ruta
+        return cuerpo
+
+    async def envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+        if token.platform is not PushPlatform.IOS:
+            return ResultadoDelEnvio.FAILED
+        host = HOSTS[token.apns_environment or ApnsEnvironment.PRODUCTION]
+        cabeceras = {
+            "authorization": f"bearer {self._firma()}",
+            "apns-topic": self._bundle_id,
+            "apns-push-type": "alert",
+            "apns-priority": "10" if mensaje.es_alerta else "5",
+        }
+        if not mensaje.es_alerta:
+            cabeceras["apns-collapse-id"] = "badge"
+        try:
+            respuesta = await self._http().post(
+                f"{host}/3/device/{token.value}",
+                json=self._cuerpo(mensaje),
+                headers=cabeceras,
+            )
+        except httpx.HTTPError as error:
+            logger.warning("APNs call failed: %s", type(error).__name__)
+            return ResultadoDelEnvio.FAILED
+        return self._resultado(respuesta)
+
+    def _resultado(self, respuesta: httpx.Response) -> ResultadoDelEnvio:
+        if respuesta.status_code == httpx.codes.OK:
+            return ResultadoDelEnvio.SENT
+        razon = _razon(respuesta)
+        if respuesta.status_code == httpx.codes.GONE or (
+            respuesta.status_code == httpx.codes.BAD_REQUEST
+            and razon in RAZONES_DE_DISPOSITIVO_INVALIDO
+        ):
+            return ResultadoDelEnvio.INVALID_DEVICE
+        if razon in RAZONES_DEL_JWT:
+            # Se firma otro en el siguiente envío
+            self._jwt = None
+        logger.warning("APNs refused a push: %s %s", respuesta.status_code, razon)
+        return ResultadoDelEnvio.FAILED
+
+
+def _razon(respuesta: httpx.Response) -> str:
+    """El `reason` de Apple, solo si es una palabra conocida (para el log)."""
+    try:
+        razon = respuesta.json().get("reason", "")
+    except ValueError:
+        return ""
+    return razon if isinstance(razon, str) and razon.isalnum() else ""

@@ -165,7 +165,8 @@ email-validator==2.4.0
 
 # httpx - Cliente HTTP asíncrono para testear endpoints de FastAPI
 # Alternativa moderna a `requests` con soporte para async/await
-httpx==0.28.1
+# [http2] trae h2 (MIT): APNs solo habla HTTP/2 (avisos al móvil, ADR-063)
+httpx[http2]==0.28.1
 
 # tzdata - Base de datos de zonas horarias para `zoneinfo`
 # La anotación de un partido abre a una hora LOCAL del campo (BE #305), y
