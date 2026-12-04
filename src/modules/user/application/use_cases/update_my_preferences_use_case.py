@@ -28,13 +28,11 @@ class UpdateMyPreferencesUseCase:
         Raises:
             InvalidLanguageError: Si el idioma no es «es» ni «en»
             InvalidTimeZoneError: Si `zoneinfo` no conoce la zona
-            ValueError: Si no llega ninguna de las dos
+            ValueError: Si no llega ninguna de las dos (lo dice la entidad)
             UserNotFoundError: Si la cuenta no existe o está borrada (anonimizada)
         """
         language = idioma_de(request.language)
         time_zone = TimeZone(request.time_zone) if request.time_zone is not None else None
-        if language is None and time_zone is None:
-            raise ValueError("At least one of language or time_zone is required")
         async with self._uow:
             user = await self._uow.users.find_by_id_for_update(UserId(request.user_id))
             if user is None or user.is_anonymized:
