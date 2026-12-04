@@ -49,18 +49,12 @@ for _clave_de_push in ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_J
 # Ni Apple ni Google de verdad: sin «Iniciar sesión con Apple» (todas sus variables vacías,
 # no a medias, para que configuracion_de_apple lo vea apagado y no lo rechace) no se canjea
 # ni se revoca nada en appleid.apple.com; sin las credenciales de Google, su canje ni lo
-# intenta. Un test que los necesita encendidos se pone su propia configuración falsa
-for _clave_de_identidad in (
-    "APPLE_TEAM_ID",
-    "APPLE_KEY_ID",
-    "APPLE_PRIVATE_KEY",
-    "APPLE_SERVICES_ID",
-    "APPLE_BUNDLE_ID",
-    "APPLE_REDIRECT_URI",
-    "APPLE_TOKEN_KEY",
-    "GOOGLE_CLIENT_ID",
-    "GOOGLE_CLIENT_SECRET",
-):
+# intenta. Las de Apple, de su propia lista (configuracion_de_apple no importa settings ni
+# lee el .env). Un test que los necesita encendidos se pone su propia configuración falsa
+from src.config.configuracion_de_apple import VARIABLES_DE_APPLE
+
+CLAVES_DE_GOOGLE = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
+for _clave_de_identidad in (*VARIABLES_DE_APPLE, *CLAVES_DE_GOOGLE):
     os.environ[_clave_de_identidad] = ""
 
 # bcrypt con 4 rondas en los tests (~5 ms por hash frente a ~200 ms con las 12 de
@@ -672,11 +666,15 @@ async def get_user_by_email(client: AsyncClient, email: str):
 @pytest.fixture
 def salidas_a_la_red(monkeypatch):
     """
-    Corta la red de httpx y apunta cada intento: la lista debe quedar vacía.
+    Corta la red y apunta cada intento: la lista debe quedar vacía.
 
-    Solo cubre httpx (correo, avisos al móvil, Apple, Google): lo que hable por otra
-    librería (urllib, el JWKS de PyJWT) no pasa por aquí.
+    Cubre httpx, asíncrono y síncrono (correo, avisos al móvil, Apple, Google), y urllib
+    (`OpenerDirector.open`: `urlopen` y el JWKS de PyJWT). Lo que abra sockets por otra
+    vía (requests, sockets a mano) no pasa por aquí.
     """
+    import urllib.error
+    import urllib.request
+
     import httpx
 
     intentos: list[str] = []
@@ -685,7 +683,17 @@ def salidas_a_la_red(monkeypatch):
         intentos.append(str(request.url))
         raise httpx.ConnectError("Network blocked in this test")
 
+    def _sin_red_sincrona(self, request, **kwargs):
+        intentos.append(str(request.url))
+        raise httpx.ConnectError("Network blocked in this test")
+
+    def _sin_urllib(self, fullurl, *args, **kwargs):
+        intentos.append(fullurl if isinstance(fullurl, str) else fullurl.get_full_url())
+        raise urllib.error.URLError("Network blocked in this test")
+
     monkeypatch.setattr(httpx.AsyncClient, "send", _sin_red)
+    monkeypatch.setattr(httpx.Client, "send", _sin_red_sincrona)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _sin_urllib)
     return intentos
 
 

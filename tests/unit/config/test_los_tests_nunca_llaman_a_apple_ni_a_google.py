@@ -9,10 +9,13 @@ Los tests que los necesitan encendidos se ponen su propia configuración falsa.
 """
 
 import os
+import urllib.request
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
+from src.config.configuracion_de_apple import VARIABLES_DE_APPLE
 from src.config.dependencies import (
     get_apple_sign_in_service,
     get_buzon_de_la_app,
@@ -40,17 +43,9 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_wor
 )
 from src.shared.infrastructure.email.email_service import EmailService
 
-CLAVES_DE_APPLE_Y_GOOGLE = (
-    "APPLE_TEAM_ID",
-    "APPLE_KEY_ID",
-    "APPLE_PRIVATE_KEY",
-    "APPLE_SERVICES_ID",
-    "APPLE_BUNDLE_ID",
-    "APPLE_REDIRECT_URI",
-    "APPLE_TOKEN_KEY",
-    "GOOGLE_CLIENT_ID",
-    "GOOGLE_CLIENT_SECRET",
-)
+# Las de Apple, de la lista con la que la app decide si está encendido: una variable nueva
+# de Apple entra sola aquí y en conftest.py
+CLAVES_DE_APPLE_Y_GOOGLE = (*VARIABLES_DE_APPLE, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
 
 
 def _client_id() -> str:
@@ -159,3 +154,23 @@ async def test_the_google_code_exchange_never_calls_google(salidas_a_la_red):
         await GoogleOAuthService().exchange_code_for_user_info("code", code_verifier="v" * 43)
 
     assert salidas_a_la_red == []
+
+
+def test_the_network_cut_also_covers_sync_httpx_and_urllib(salidas_a_la_red):
+    """
+    Given: La red cortada de los guardianes (`salidas_a_la_red`)
+    When: Se pide algo con httpx síncrono y con urllib (como el JWKS de PyJWT)
+    Then: Los dos fallan sin salir y quedan apuntados
+    """
+    with pytest.raises(httpx.ConnectError):
+        httpx.Client().get("https://appleid.apple.com/auth/keys")
+    with pytest.raises(OSError):
+        urllib.request.build_opener().open("https://appleid.apple.com/auth/keys")
+    with pytest.raises(OSError):
+        urllib.request.urlopen("https://www.googleapis.com/oauth2/v3/certs")  # nosec B310
+
+    assert salidas_a_la_red == [
+        "https://appleid.apple.com/auth/keys",
+        "https://appleid.apple.com/auth/keys",
+        "https://www.googleapis.com/oauth2/v3/certs",
+    ]

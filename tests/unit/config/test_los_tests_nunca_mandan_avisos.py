@@ -33,11 +33,19 @@ def test_the_test_suite_has_push_off():
     """
     Given: La configuración de la app en los tests
     When: Se mira settings.PUSH
-    Then: Sin APNs ni FCM: ninguna plataforma, nada se encola, el envío no arranca
+    Then: Sin APNs ni FCM: ninguna plataforma, nada se encola
     """
     assert settings.PUSH.activado is False
     assert settings.PUSH.plataformas == frozenset()
-    assert envio_activado(os.environ, settings.PUSH) is False
+
+
+def test_the_push_sender_would_not_start_even_outside_the_tests():
+    """
+    Given: La configuración de los avisos de los tests
+    When: Se pregunta si arrancaría el envío fuera de los tests (sin TESTING)
+    Then: No: no hay proveedor, sin depender de TESTING
+    """
+    assert envio_activado({}, settings.PUSH) is False
 
 
 @pytest.mark.parametrize(

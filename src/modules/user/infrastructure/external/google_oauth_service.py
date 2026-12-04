@@ -109,14 +109,14 @@ class GoogleOAuthService(IGoogleOAuthService):
         Raises:
             ValueError: Si el código es inválido, expirado, Google API falla o falta su configuración
         """
+        # Sin credenciales (o solo espacios), Google lo rechazaría igual: ni se le llama
+        # (los tests nunca llaman a Google, lleve lo que lleve el .env)
+        if not settings.GOOGLE_CLIENT_ID.strip() or not settings.GOOGLE_CLIENT_SECRET.strip():
+            logger.warning("Google sign-in is not configured: code not exchanged")
+            raise ValueError("Google sign-in is not configured")
         # La del front desde el que se entra: Google exige la misma con la que se
         # pidió el código, y hay una por dominio (ADR-056). Desde la app, la suya en
         # ese mismo sitio (ADR-058)
-        # Sin credenciales, Google lo rechazaría igual: ni se le llama (los tests nunca
-        # llaman a Google, lleve lo que lleve el .env)
-        if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
-            logger.warning("Google sign-in is not configured: code not exchanged")
-            raise ValueError("Google sign-in is not configured")
         redirect_uri = url_del_sitio_de_la_peticion(en_lista(settings.GOOGLE_REDIRECT_URI))
         if from_app:
             redirect_uri = vuelta_de_la_app(redirect_uri)

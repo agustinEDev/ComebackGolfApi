@@ -297,16 +297,19 @@ async def test_only_a_json_true_counts_as_a_verified_email(
     assert info.email_verified is verificado
 
 
+@pytest.mark.parametrize("valor", ["", "   "], ids=["empty", "blank"])
 @pytest.mark.parametrize("falta", ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"])
-async def test_exchange_without_google_config_never_calls_google(monkeypatch, service, falta):
+async def test_exchange_without_google_config_never_calls_google(
+    monkeypatch, service, falta, valor
+):
     """
-    Given: Google sin configurar (falta su client id o su secreto)
+    Given: Google sin configurar (su client id o su secreto, vacío o solo espacios)
     When: Se canjea un código
     Then: ValueError sin crear el cliente HTTP: no se llama a Google
     """
     from src.config.settings import settings
 
-    monkeypatch.setattr(settings, falta, "")
+    monkeypatch.setattr(settings, falta, valor)
     with (
         patch(
             "src.modules.user.infrastructure.external.google_oauth_service.httpx.AsyncClient"
