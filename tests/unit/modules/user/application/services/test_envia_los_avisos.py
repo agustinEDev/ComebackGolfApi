@@ -738,3 +738,195 @@ class TestElTokenQueVuelve:
         await _vuelta(envio)
 
         assert [m.numero for _, m in sender.enviados] == [4, 4]
+
+
+class TestSegundaRevision:
+    async def test_friend_request_held_overnight_and_blocked_before_eight_never_sounds(self):
+        """
+        Given: Una solicitud de Luis a las 23:30, que espera a las 08:00
+        When: A las 07:00 Ana bloquea a Luis, y pasa la vuelta de las 08:00
+        Then: No suena: se descarta (sale solo el número, si cambió)
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+        noche = datetime(2026, 12, 4, 22, 30)
+        uow, ana = await _escena()
+        luis = _usuario("Luis")
+        await uow.users.save(luis)
+        await uow.push_outbox.encola(
+            [
+                AvisoPush.alerta(
+                    ana.id,
+                    PushReason.FRIEND_REQUEST,
+                    actor_id=luis.id,
+                    source=(PushSource.FRIEND_REQUEST, "solicitud-1"),
+                )
+            ],
+            noche,
+        )
+        sender = SenderFalso()
+        reloj = Reloj(noche)
+        envio = _envio(uow, sender, reloj)
+        await _vuelta(envio)
+
+        uow.push_outbox.bloqueos.add(frozenset((ana.id, luis.id)))
+        reloj.ahora = datetime(2026, 12, 5, 7, 0)
+        await _vuelta(envio)
+
+        assert not any(m.es_alerta for _, m in sender.enviados)
+        assert _estados(uow) == [OutboxStatus.DROPPED]
+
+    async def test_alert_whose_source_was_withdrawn_does_not_sound(self):
+        """
+        Given: Una invitación encolada cuyo evento se retiró antes de salir
+        When: Pasa la vuelta
+        Then: No suena; se descarta
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+        uow, ana = await _escena()
+        await uow.push_outbox.encola(
+            [
+                AvisoPush.alerta(
+                    ana.id,
+                    PushReason.INVITED_TO_TOURNAMENT,
+                    TORNEO,
+                    source=(PushSource.ACTIVITY_EVENT, "evento-1"),
+                )
+            ],
+            MEDIODIA,
+        )
+        uow.push_outbox.origenes_retirados.add("evento-1")
+        sender = SenderFalso()
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        assert not any(m.es_alerta for _, m in sender.enviados)
+        assert _estados(uow) == [OutboxStatus.DROPPED]
+
+    async def test_delivered_then_saving_fails_once_is_saved_as_sent_without_resending(self):
+        """
+        Given: Una alerta que llega al teléfono y un guardado que falla la primera vez
+        When: Pasa la vuelta
+        Then: Se reintenta el guardado: enviada, sin intento y sin mandarla otra vez
+        """
+        uow, ana = await _escena()
+        await uow.push_outbox.encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], MEDIODIA
+        )
+        sender = SenderFalso()
+        original = uow.push_outbox.devuelve
+        fallos = {"n": 0}
+
+        async def devuelve_que_falla_una_vez(avisos, lease_id):
+            if fallos["n"] == 0:
+                fallos["n"] += 1
+                raise RuntimeError("se cayó la base")
+            return await original(avisos, lease_id)
+
+        uow.push_outbox.devuelve = devuelve_que_falla_una_vez
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        (fila,) = uow.push_outbox.filas.values()
+        assert len(sender.enviados) == 1
+        assert (fila.status, fila.attempts) == (OutboxStatus.SENT, 0)
+
+    async def test_delivered_and_saving_always_fails_is_never_a_failure(self):
+        """
+        Given: Una alerta que llega y un guardado que siempre falla
+        When: Pasa la vuelta
+        Then: No se apunta un fallo (lo reenviaría a los 30 s): sigue reclamada
+        """
+        uow, ana = await _escena()
+        await uow.push_outbox.encola(
+            [AvisoPush.alerta(ana.id, PushReason.ENROLLMENT_APPROVED, TORNEO)], MEDIODIA
+        )
+
+        async def devuelve_roto(avisos, lease_id):
+            raise RuntimeError("se cayó la base")
+
+        uow.push_outbox.devuelve = devuelve_roto
+        resumen = await _vuelta(_envio(uow, SenderFalso(), Reloj(MEDIODIA)))
+
+        (fila,) = uow.push_outbox.filas.values()
+        assert (fila.attempts, fila.lease_id is not None) == (0, True)
+        assert resumen.usuarios_fallidos == 1
+
+    async def test_procesa_uses_the_real_lease_end_not_its_own_start(self):
+        """
+        Given: Avisos reclamados a las 12:00 (plazo hasta las 12:03) y una vuelta que empieza
+               a las 12:02:30, con menos de un minuto de plazo
+        When: Se procesan
+        Then: No se manda nada: se sueltan sin tocar
+        """
+        uow, ana = await _escena()
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        reloj = Reloj(MEDIODIA)
+        sender = SenderFalso()
+        envio = _envio(uow, sender, reloj)
+        lease_id, avisos = await envio.reclama()
+
+        reloj.ahora = MEDIODIA + timedelta(minutes=2, seconds=30)
+        resumen = await envio.procesa(lease_id, avisos)
+
+        assert sender.enviados == []
+        assert resumen.soltados == 1
+
+    async def test_released_on_timeout_still_removes_the_gone_device(self):
+        """
+        Given: Dos dispositivos: el primero ya no vale y tras él se acaba el plazo
+        When: Se procesa
+        Then: Se sueltan sin enviar, pero el token del que ya no vale se quita
+        """
+        uow, ana = await _escena("ios-malo", "ios-bueno")
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        reloj = Reloj(MEDIODIA)
+        sender = SenderFalso()
+        envio = _envio(uow, sender, reloj)
+        lease_id, avisos = await envio.reclama()
+
+        async def malo_y_tarde(token, mensaje):
+            sender.enviados.append((token.value, mensaje))
+            reloj.ahora = MEDIODIA + timedelta(minutes=5)
+            return ResultadoDelEnvio.INVALID_DEVICE
+
+        sender.envia = malo_y_tarde
+        await envio.procesa(lease_id, avisos)
+
+        assert [t.value for t in await uow.push_tokens.find_for_user(ana.id)] == ["ios-bueno"]
+        (fila,) = uow.push_outbox.filas.values()
+        assert (fila.status, fila.attempts) == (OutboxStatus.PENDING, 0)
+
+    async def test_reclama_takes_whole_users(self):
+        """
+        Given: Tres avisos de Ana y uno de Luis, más reciente
+        When: Se reclama con sitio para un usuario
+        Then: Los tres de Ana, juntos (un resumen, no tres alertas en dos vueltas)
+        """
+        uow, ana = await _escena()
+        luis = _usuario("Luis")
+        await uow.users.save(luis)
+        uow.push_outbox.con_tokens.add(luis.id)
+        await uow.push_outbox.encola(
+            [AvisoPush.numero(ana.id), AvisoPush.numero(ana.id), AvisoPush.numero(ana.id)],
+            MEDIODIA - timedelta(minutes=1),
+        )
+        await uow.push_outbox.encola([AvisoPush.numero(luis.id)], MEDIODIA)
+
+        _, avisos = await uow.push_outbox.reclama(MEDIODIA, MEDIODIA + timedelta(minutes=3), 1)
+
+        assert [a.user_id for a in avisos] == [ana.id] * 3
+
+    async def test_encola_always_queues_the_badge_even_with_one_waiting(self):
+        """
+        Given: Un número de Ana ya en la cola, sin reclamar
+        When: Se encola otro
+        Then: Entran los dos (se juntan al enviar): saltárselo dejaría el icono atrasado
+        """
+        uow, ana = await _escena()
+
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+
+        assert len(uow.push_outbox.filas) == 2

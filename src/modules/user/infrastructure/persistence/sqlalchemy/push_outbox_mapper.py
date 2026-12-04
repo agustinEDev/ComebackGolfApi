@@ -54,6 +54,10 @@ push_outbox_table = Table(
     Column("leased_until", DateTime, nullable=True),
     Column("created_at", DateTime, nullable=False),
     Column("finished_at", DateTime, nullable=True),
+    # De dónde sale una alerta (un evento de Actividad, una solicitud de amistad): si ya
+    # no está al enviarla, no suena
+    Column("source_kind", String(20), nullable=True),
+    Column("source_id", String(36), nullable=True),
     # Aplazada por las horas de silencio: sale a las 08:00 aunque tenga más de 12 h
     Column("quiet_held", Boolean, nullable=False, server_default=false()),
     # Las de la migración e7b1c3d5f9a2, también aquí: los tests ven lo mismo que producción

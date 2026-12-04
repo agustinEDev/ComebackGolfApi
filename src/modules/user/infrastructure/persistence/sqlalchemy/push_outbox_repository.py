@@ -10,7 +10,18 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, column, delete, func, or_, select, table, tuple_, update
+from sqlalchemy import (
+    UUID as UUID_DE_LA_TABLA,
+    and_,
+    column,
+    delete,
+    func,
+    or_,
+    select,
+    table,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +29,12 @@ from src.modules.user.domain.entities.aviso_en_cola import AvisoEnCola, OutboxSt
 from src.modules.user.domain.repositories.push_outbox_repository_interface import (
     PushOutboxRepositoryInterface,
 )
-from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushKind, PushReason
+from src.modules.user.domain.value_objects.aviso_push import (
+    AvisoPush,
+    PushKind,
+    PushReason,
+    PushSource,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_mapper import (
     push_outbox_table,
@@ -34,8 +50,17 @@ from src.shared.infrastructure.persistence.filas_afectadas import filas_afectada
 
 # Las amistades son del módulo social: aquí solo se lee si hay un bloqueo entre dos
 # cuentas, con una referencia ligera a la tabla y sin importar su infraestructura
-_amistades = table("friendships", column("requester_id"), column("addressee_id"), column("status"))
+_amistades = table(
+    "friendships",
+    column("id"),
+    column("requester_id"),
+    column("addressee_id"),
+    column("status"),
+)
 _BLOQUEADA = "BLOCKED"
+_PENDIENTE = "PENDING"
+# Los eventos de Actividad, igual: solo si siguen ahí
+_eventos = table("activity_events", column("id", UUID_DE_LA_TABLA(as_uuid=True)))
 
 
 class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
@@ -49,9 +74,12 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
     async def encola(self, avisos: Sequence[AvisoPush], ahora: datetime | None = None) -> int:
         """
         Encola en la transacción abierta. Fuera: quien no tiene tokens en un dispositivo
-        activo, lo causado por alguien con quien hay un bloqueo (en cualquier sentido: el
-        que bloqueó a quien lo recibe tampoco existe para él), y un número que ya espera
-        en la cola sin reclamar.
+        activo y la alerta causada por alguien con quien hay un bloqueo (en cualquier
+        sentido: el que bloqueó a quien lo recibe tampoco existe para él).
+
+        El número se encola siempre, aunque ya espere otro sin reclamar: si se saltara, el
+        envío podría reclamar ese y calcular el número antes de que esto se confirme, y el
+        icono se quedaría atrasado. Los de un usuario se juntan al enviar.
         """
         if not avisos:
             return 0
@@ -61,7 +89,6 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         bloqueos = await self._bloqueos(
             {(a.user_id, a.actor_id) for a in avisos if a.actor_id is not None}
         )
-        numeros_en_cola = await self._numeros_sin_reclamar(destinatarios)
 
         filas = []
         for aviso in avisos:
@@ -69,10 +96,6 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
                 continue
             if aviso.actor_id is not None and (aviso.user_id, aviso.actor_id) in bloqueos:
                 continue
-            if aviso.kind is PushKind.BADGE:
-                if aviso.user_id in numeros_en_cola:
-                    continue
-                numeros_en_cola.add(aviso.user_id)
             filas.append(
                 {
                     "id": uuid4(),
@@ -82,6 +105,8 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
                     "params": dict(aviso.params),
                     "actor_id": str(aviso.actor_id.value) if aviso.actor_id else None,
                     "group_key": aviso.group_key,
+                    "source_kind": aviso.source_kind.value if aviso.source_kind else None,
+                    "source_id": aviso.source_id,
                     "status": OutboxStatus.PENDING.value,
                     "attempts": 0,
                     "due_at": ahora,
@@ -117,34 +142,80 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         bloqueadas = {frozenset((str(a).strip(), str(b).strip())) for a, b in filas.all()}
         return {(u, a) for u, a in parejas if frozenset((str(u.value), str(a.value))) in bloqueadas}
 
-    async def _numeros_sin_reclamar(self, usuarios: set[UserId]) -> set[UserId]:
-        c = push_outbox_table.c
-        filas = await self._session.execute(
-            select(c.user_id).where(
-                c.user_id.in_(list(usuarios)),
-                c.kind == PushKind.BADGE.value,
-                c.status == OutboxStatus.PENDING.value,
-                c.lease_id.is_(None),
-            )
+    async def sin_causa(self, avisos: Sequence[AvisoEnCola]) -> set[UUID]:
+        """
+        De esas alertas, las que ya no deben sonar: hay un bloqueo entre su destinatario y
+        quien la causó, o su origen ya no está (el evento de Actividad se retiró; la
+        solicitud de amistad se aceptó, se rechazó, se canceló o acabó en bloqueo).
+        """
+        alertas = [a for a in avisos if a.es_alerta]
+        if not alertas:
+            return set()
+        bloqueos = await self._bloqueos(
+            {(a.user_id, a.actor_id) for a in alertas if a.actor_id is not None}
         )
-        return {UserId(str(u)) for u in filas.scalars().all()}
+        eventos = await self._existen(
+            _eventos.c.id,
+            [a.source_id for a in alertas if a.source_kind is PushSource.ACTIVITY_EVENT],
+            como_uuid=True,
+        )
+        solicitudes = await self._existen(
+            _amistades.c.id,
+            [a.source_id for a in alertas if a.source_kind is PushSource.FRIEND_REQUEST],
+            _amistades.c.status == _PENDIENTE,
+        )
+        vivos = {PushSource.ACTIVITY_EVENT: eventos, PushSource.FRIEND_REQUEST: solicitudes}
+        return {
+            a.id
+            for a in alertas
+            if (a.actor_id is not None and (a.user_id, a.actor_id) in bloqueos)
+            or (a.source_kind is not None and a.source_id not in vivos[a.source_kind])
+        }
+
+    async def _existen(
+        self, columna, ids: list[str | None], *condiciones, como_uuid: bool = False
+    ) -> set[str]:
+        """Cuáles de esos ids están (con las condiciones). Un id mal formado no está."""
+        textos = sorted({i for i in ids if i})
+        validos: list[object] = (
+            [u for u in (_uuid_o_none(i) for i in textos) if u is not None]
+            if como_uuid
+            else list(textos)
+        )
+        if not validos:
+            return set()
+        filas = await self._session.execute(
+            select(columna).where(columna.in_(validos), *condiciones)
+        )
+        return {str(f).strip() for f in filas.scalars().all()}
 
     # === El envío ===
 
     async def reclama(
         self, ahora: datetime, hasta: datetime, limite: int
     ) -> tuple[UUID, list[AvisoEnCola]]:
+        """
+        Reclama usuarios enteros: todos los avisos que les tocan de los `limite` usuarios
+        con el aviso más antiguo. Así los de un usuario salen juntos (un resumen, un grupo)
+        y no repartidos entre dos vueltas.
+        """
         c = push_outbox_table.c
         lease_id = uuid4()
+        toca = (
+            c.status == OutboxStatus.PENDING.value,
+            c.due_at <= ahora,
+            or_(c.leased_until.is_(None), c.leased_until < ahora),
+        )
+        usuarios = (
+            select(c.user_id)
+            .where(*toca)
+            .group_by(c.user_id)
+            .order_by(func.min(c.due_at), c.user_id)
+            .limit(limite)
+        )
         libres = (
             select(c.id)
-            .where(
-                c.status == OutboxStatus.PENDING.value,
-                c.due_at <= ahora,
-                or_(c.leased_until.is_(None), c.leased_until < ahora),
-            )
-            .order_by(c.due_at, c.id)
-            .limit(limite)
+            .where(*toca, c.user_id.in_(usuarios.scalar_subquery()))
             .with_for_update(skip_locked=True)
         )
         filas = await self._session.execute(
@@ -222,4 +293,14 @@ def _aviso_de_la_fila(fila) -> AvisoEnCola:
         finished_at=fila.finished_at,
         lease_id=fila.lease_id,
         quiet_held=fila.quiet_held,
+        source_kind=PushSource(fila.source_kind) if fila.source_kind else None,
+        source_id=fila.source_id,
+        leased_until=fila.leased_until,
     )
+
+
+def _uuid_o_none(valor: object) -> UUID | None:
+    try:
+        return UUID(str(valor))
+    except ValueError:
+        return None

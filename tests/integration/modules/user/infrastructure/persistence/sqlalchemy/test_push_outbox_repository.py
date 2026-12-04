@@ -134,27 +134,39 @@ async def test_q3_blocked_actor_queues_nothing(db_session, quien_bloquea):
     entraron = await SQLAlchemyPushOutboxRepository(db_session).encola(
         [
             AvisoPush.alerta(ana.id, PushReason.FRIEND_REQUEST, actor_id=luis.id),
-            AvisoPush.numero(ana.id, actor_id=eva.id),
+            AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO, actor_id=eva.id),
         ]
     )
 
     assert entraron == 1
-    assert await _filas(db_session, "kind = 'BADGE'") == 1
+    assert await _filas(db_session, "actor_id is not null") == 1
 
 
-async def test_q4_waiting_badge_is_not_repeated_but_a_claimed_one_is(db_session):
+async def test_q4_badge_is_queued_even_while_another_waits_uncommitted_cause(db_session):
     """
-    Q4. Given un número de Ana en la cola
-    When: Se encola otro; luego se reclama y se encola un tercero
-    Then: El segundo no entra; el tercero sí (el reclamado ya está saliendo)
+    Q4. Given un número de Ana ya confirmado en la cola, y una causa nueva que encola otro
+        sin confirmar todavía
+    When: Una vuelta reclama mientras tanto, y luego la causa confirma
+    Then: La vuelta solo ve el viejo (el nuevo aún no existe para ella), y tras confirmar
+          queda el nuevo pendiente: su número se calculará con la causa ya guardada
     """
     ana = await _cuenta(db_session, "q4@example.com", "dd" * 32)
-    repo = SQLAlchemyPushOutboxRepository(db_session)
+    await SQLAlchemyPushOutboxRepository(db_session).encola([AvisoPush.numero(ana.id)], AHORA)
+    await db_session.commit()
 
-    assert await repo.encola([AvisoPush.numero(ana.id)], AHORA) == 1
-    assert await repo.encola([AvisoPush.numero(ana.id), AvisoPush.numero(ana.id)], AHORA) == 0
-    await repo.reclama(AHORA, AHORA + timedelta(minutes=2), 10)
-    assert await repo.encola([AvisoPush.numero(ana.id)], AHORA) == 1
+    async with AsyncSession(db_session.bind) as causa, AsyncSession(db_session.bind) as envio:
+        assert (
+            await SQLAlchemyPushOutboxRepository(causa).encola([AvisoPush.numero(ana.id)], AHORA)
+            == 1
+        )
+        _, reclamados = await SQLAlchemyPushOutboxRepository(envio).reclama(
+            AHORA, AHORA + timedelta(minutes=3), 10
+        )
+        await envio.commit()
+        await causa.commit()
+
+    assert len(reclamados) == 1
+    assert await _filas(db_session, "status = 'PENDING' and lease_id is null") == 1
 
 
 async def test_q5_rolled_back_cause_leaves_no_row(db_session):
@@ -178,9 +190,11 @@ async def test_q5_rolled_back_cause_leaves_no_row(db_session):
 
 async def test_q6_two_rounds_claiming_at_once_never_share_a_row(db_session):
     """
-    Q6. Given 20 avisos pendientes
-    When: Dos vueltas reclaman a la vez desde dos conexiones (SKIP LOCKED)
-    Then: Entre las dos, los 20, ninguno repetido
+    Q6. Given 20 avisos pendientes, uno por usuario
+    When: Dos vueltas reclaman a la vez desde dos conexiones (SKIP LOCKED), y luego una
+          tercera
+    Then: Ninguna fila en dos vueltas, y entre las tres, las 20. (En producción el candado
+          de la tarea ya pone las reclamaciones en fila)
     """
     usuarios = [
         await _cuenta(db_session, f"q6-{i}@example.com", f"{i:02d}" * 32) for i in range(20)
@@ -200,9 +214,10 @@ async def test_q6_two_rounds_claiming_at_once_never_share_a_row(db_session):
             return {a.id for a in avisos}
 
     unas, otras = await asyncio.gather(reclama(), reclama())
+    resto = await reclama()
 
-    assert not unas & otras
-    assert len(unas | otras) == 20
+    assert not unas & otras and not (unas | otras) & resto
+    assert len(unas | otras | resto) == 20
 
 
 async def test_q7_giving_back_under_another_lease_does_not_touch_the_row(db_session):
@@ -408,7 +423,7 @@ async def test_q16_a_pass_whose_lease_was_taken_over_saves_nothing(db_session):
     async with AsyncSession(db_session.bind) as una, AsyncSession(db_session.bind) as otra:
         primera = envio(una, AHORA)
         lease, avisos = await primera.reclama()
-        despues = AHORA + timedelta(minutes=3)
+        despues = AHORA + timedelta(minutes=4)
         segunda_lease, _ = await envio(otra, despues).reclama()
         await primera.procesa(lease, avisos)
 
@@ -474,3 +489,107 @@ async def test_q18_gone_token_is_deleted_only_if_saved_before_apple_said_so(db_s
     assert await tokens.delete_by_value("c5" * 32, AHORA - timedelta(hours=1)) == 0
     assert await tokens.delete_by_value("c5" * 32, AHORA + timedelta(hours=1)) == 1
     assert await tokens.find_for_user(ana.id) == []
+
+
+async def test_q19_alerts_without_cause_at_send_time(db_session):
+    """
+    Q19. Given cuatro alertas de Ana: de Luis, a quien Ana bloquea (sentido inverso: Luis
+         no la bloqueó); de una solicitud ya aceptada; de un evento retirado; y una viva
+    When: Se mira cuáles ya no tienen causa
+    Then: Las tres primeras; la viva no
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+    ana = await _cuenta(db_session, "q19a@example.com", "c6" * 32)
+    luis = await _cuenta(db_session, "q19l@example.com")
+    eva = await _cuenta(db_session, "q19e@example.com")
+    await SQLAlchemyFriendshipRepository(db_session).add(
+        Friendship.create_blocked(FriendshipId.generate(), ana.id, luis.id)
+    )
+    aceptada = Friendship.create(
+        id=FriendshipId.generate(), requester_id=eva.id, addressee_id=ana.id
+    )
+    aceptada.accept()
+    await SQLAlchemyFriendshipRepository(db_session).add(aceptada)
+    vivo = ActivityEvent.create(
+        user_id=ana.id,
+        type=ActivityEventType.INVITED_TO_TOURNAMENT,
+        occurred_at=AHORA,
+        source_match_id="inv-1",
+        payload=TORNEO,
+    )
+    await SQLAlchemyActivityEventRepository(db_session).add_many([vivo])
+    await db_session.flush()
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    # Encolada antes del bloqueo: se mete a mano (encolar ya la filtraría)
+    await db_session.execute(text("delete from friendships where status = 'BLOCKED'"))
+    await repo.encola(
+        [
+            AvisoPush.alerta(ana.id, PushReason.PLAYER_JOINED, TORNEO, actor_id=luis.id),
+            AvisoPush.alerta(
+                ana.id,
+                PushReason.FRIEND_REQUEST,
+                actor_id=eva.id,
+                source=(PushSource.FRIEND_REQUEST, str(aceptada.id.value)),
+            ),
+            AvisoPush.alerta(
+                ana.id,
+                PushReason.INVITED_TO_TOURNAMENT,
+                TORNEO,
+                source=(PushSource.ACTIVITY_EVENT, "00000000-0000-0000-0000-000000000000"),
+            ),
+            AvisoPush.alerta(
+                ana.id,
+                PushReason.INVITED_TO_TOURNAMENT,
+                TORNEO,
+                source=(PushSource.ACTIVITY_EVENT, str(vivo.id)),
+            ),
+        ],
+        AHORA,
+    )
+    await SQLAlchemyFriendshipRepository(db_session).add(
+        Friendship.create_blocked(FriendshipId.generate(), ana.id, luis.id)
+    )
+    await db_session.flush()
+    _, avisos = await repo.reclama(AHORA, AHORA + timedelta(minutes=3), 10)
+
+    sin_causa = await repo.sin_causa(avisos)
+
+    por_motivo = {(a.reason, a.source_id): a.id for a in avisos}
+    assert por_motivo[(PushReason.INVITED_TO_TOURNAMENT, str(vivo.id))] not in sin_causa
+    assert len(sin_causa) == 3
+
+
+async def test_q20_claim_takes_whole_users(db_session):
+    """Q20. Given tres de Ana y uno de Luis, más reciente / When se reclama un usuario / Then los tres de Ana."""
+    ana = await _cuenta(db_session, "q20a@example.com", "c7" * 32)
+    luis = await _cuenta(db_session, "q20l@example.com", "c8" * 32)
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    await repo.encola([AvisoPush.numero(ana.id)] * 3, AHORA - timedelta(minutes=1))
+    await repo.encola([AvisoPush.numero(luis.id)], AHORA)
+
+    _, avisos = await repo.reclama(AHORA, AHORA + timedelta(minutes=3), 1)
+
+    assert [a.user_id for a in avisos] == [ana.id] * 3
+    assert all(a.leased_until == AHORA + timedelta(minutes=3) for a in avisos)
+
+
+async def test_q21_replace_for_competition_returns_only_what_entered(db_session):
+    """Q21. Given un logro de torneo publicado / When se vuelve a publicar igual / Then no entra nada."""
+    ana = await _cuenta(db_session, "q21@example.com")
+    repo = SQLAlchemyActivityEventRepository(db_session)
+
+    def _birdie():
+        return ActivityEvent.create(
+            user_id=ana.id,
+            type=ActivityEventType.BIRDIE,
+            occurred_at=AHORA,
+            source_match_id="m-1",
+            payload={"competition_id": "c-1", "from_tournament": True, "holes": [4]},
+        )
+
+    primero = await repo.replace_for_competition("c-1", [ActivityEventType.BIRDIE], [_birdie()])
+    segundo = await repo.replace_for_competition("c-1", [ActivityEventType.BIRDIE], [_birdie()])
+
+    assert len(primero) == 1
+    assert segundo == []

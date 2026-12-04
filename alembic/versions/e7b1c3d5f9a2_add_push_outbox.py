@@ -4,7 +4,8 @@ La cola de avisos al móvil (ADR-063, parte 2): la tabla `push_outbox`. Cada fil
 la transacción de lo que la causa (una alerta con su motivo y sus datos, o solo el número
 del icono) y la vacía la tarea de envío, que la reclama con un plazo (`lease_id`,
 `leased_until`), la reintenta (`attempts`, `due_at`) y la cierra (`status`,
-`finished_at`); `quiet_held` dice si la aplazaron las horas de silencio (esas no caducan
+`finished_at`); `source_kind` y `source_id`, de dónde sale una alerta (al enviarla se mira
+que siga ahí); `quiet_held` dice si la aplazaron las horas de silencio (esas no caducan
 a las 12 h). Cuelga de `users` con borrado en cascada (con su índice por usuario, que
 sirve también para buscar el número que ya espera). Índices parciales para lo que se
 reclama, el último enviado de un grupo y la purga de los terminados.
@@ -60,6 +61,8 @@ def upgrade() -> None:
         sa.Column("leased_until", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
+        sa.Column("source_kind", sa.String(20), nullable=True),
+        sa.Column("source_id", sa.String(36), nullable=True),
         sa.Column("quiet_held", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),

@@ -57,10 +57,14 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
-TANDA = 200
-PLAZO_DE_LA_RECLAMACION = timedelta(minutes=2)
-# Lo que se deja de margen antes de que acabe el plazo: lo que quede se suelta
-MARGEN_DEL_PLAZO = timedelta(seconds=30)
+# Cuántos usuarios (con todo lo suyo) reclama una vuelta
+TANDA = 100
+PLAZO_DE_LA_RECLAMACION = timedelta(minutes=3)
+# Lo que puede tardar lo de un usuario en el peor caso, y lo que se exige que quede del
+# plazo antes de empezarlo y antes de cada envío: el número del icono (unas consultas) y
+# un envío por FCM (token de acceso y mensaje, 5 s de conexión y 10 s de respuesta cada
+# uno) caben de sobra. Si no queda, se suelta sin tocar
+MARGEN_DEL_PLAZO = timedelta(seconds=60)
 VENTANA_DEL_GRUPO = timedelta(minutes=10)
 CONSERVA_LOS_TERMINADOS = timedelta(days=7)
 
@@ -84,6 +88,13 @@ class ResumenDelEnvio:
     numeros_sin_cambio: int = 0
 
 
+INTENTOS_DE_GUARDAR_LO_ENTREGADO = 3
+
+
+class _EntregadoSinGuardarError(Exception):
+    """Llegó al teléfono y no se pudo apuntar: no es un fallo del aviso."""
+
+
 @dataclass
 class _Lectura:
     """Lo que hace falta leer de un usuario antes de mandarle nada."""
@@ -93,6 +104,7 @@ class _Lectura:
     nombres: dict[UserId, str]
     ultimos_de_grupo: dict[tuple[UserId, str], datetime]
     numeros_enviados: dict[str, int]
+    sin_causa: set[UUID]
 
 
 @dataclass
@@ -145,7 +157,12 @@ class EnviaLosAvisos:
     async def procesa(self, lease_id: UUID, avisos: Sequence[AvisoEnCola]) -> ResumenDelEnvio:
         """Usuario a usuario; lo que no da tiempo a mandar se suelta sin tocar."""
         resumen_ = ResumenDelEnvio()
-        limite = self._reloj() + PLAZO_DE_LA_RECLAMACION - MARGEN_DEL_PLAZO
+        # Del plazo de verdad (el que guardó la reclamación), no de cuando empieza esto
+        hasta = min(
+            (a.leased_until for a in avisos if a.leased_until is not None),
+            default=self._reloj() + PLAZO_DE_LA_RECLAMACION,
+        )
+        limite = hasta - MARGEN_DEL_PLAZO
         por_usuario: dict[UserId, list[AvisoEnCola]] = {}
         for aviso in avisos:
             por_usuario.setdefault(aviso.user_id, []).append(aviso)
@@ -176,6 +193,11 @@ class EnviaLosAvisos:
         originales = [replace(a) for a in suyos]
         try:
             await self._de_un_usuario(user_id, suyos, lease_id, limite, resumen_)
+        except _EntregadoSinGuardarError:
+            # Llegó al teléfono y no se pudo apuntar: nunca un fallo, que lo reenviaría.
+            # Siguen reclamados hasta que acabe el plazo (ver `_guarda_lo_entregado`)
+            resumen_.usuarios_fallidos += 1
+            logger.warning("Push delivered but its state could not be saved")
         except Exception as error:
             # Sin datos de nadie: solo el tipo del error
             logger.warning("Push pass failed for one user: %s", type(error).__name__)
@@ -210,8 +232,10 @@ class EnviaLosAvisos:
             await self._guarda(suyos, lease_id, [])
             return
 
-        # Una alerta de hace más de 12 h ya es ruido (salvo la que aplazó el silencio)
-        caducados = [a for a in suyos if a.caducado(ahora)]
+        # Una alerta de hace más de 12 h ya es ruido (salvo la que aplazó el silencio), y
+        # la que ya no tiene causa no suena: un bloqueo de después, la solicitud ya
+        # contestada o cancelada, el aviso de Actividad retirado
+        caducados = [a for a in suyos if a.caducado(ahora) or a.id in lectura.sin_causa]
         for aviso in caducados:
             aviso.descartado(ahora)
         resumen_.caducados += len(caducados)
@@ -243,13 +267,42 @@ class EnviaLosAvisos:
                     invalidos.append((token.value, entrega.invalido_desde))
                 resultados.append(entrega.resultado)
             if len(resultados) < len(tokens) and ResultadoDelEnvio.SENT not in resultados:
-                # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban
+                # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban (los
+                # dispositivos que ya dijeron que no valen, fuera igual)
                 resumen_.soltados += len(suyos)
-                await self._guarda(originales, lease_id, [])
+                await self._guarda(originales, lease_id, invalidos)
                 return
             resumen_.dispositivos_quitados += len(invalidos)
             self._apunta(plan, resultados, ahora, resumen_)
+            if ResultadoDelEnvio.SENT in resultados:
+                await self._guarda_lo_entregado(suyos, lease_id, invalidos, llegaron)
+                return
         await self._guarda(suyos, lease_id, invalidos, llegaron)
+
+    async def _guarda_lo_entregado(
+        self,
+        suyos: list[AvisoEnCola],
+        lease_id: UUID,
+        invalidos: list[tuple[str, datetime | None]],
+        llegaron: dict[str, int],
+    ) -> None:
+        """
+        Lo que ya llegó se apunta como enviado, reintentando el guardado (cada vez en su
+        transacción): nunca se vuelve a mandar. Si no se puede, sube `_EntregadoSinGuardarError`
+        y los avisos esperan al final del plazo, cuando otra vuelta los podría reenviar:
+        el único caso sin arreglo, con la base de datos caída tres veces seguidas.
+        """
+        for intento in range(INTENTOS_DE_GUARDAR_LO_ENTREGADO):
+            try:
+                await self._guarda(suyos, lease_id, invalidos, llegaron)
+                return
+            except Exception as error:
+                logger.warning(
+                    "Saving a delivered push failed (try %s): %s",
+                    intento + 1,
+                    type(error).__name__,
+                )
+        raise _EntregadoSinGuardarError
 
     async def _lee(self, user_id: UserId, suyos: list[AvisoEnCola], ahora: datetime) -> _Lectura:
         """
@@ -267,6 +320,7 @@ class EnviaLosAvisos:
                     grupos, ahora - VENTANA_DEL_GRUPO
                 ),
                 numeros_enviados=await self._uow.push_tokens.last_badges(user_id),
+                sin_causa=await self._uow.push_outbox.sin_causa(suyos),
             )
 
     async def _planea(
