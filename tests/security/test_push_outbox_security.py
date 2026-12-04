@@ -107,12 +107,10 @@ async def test_s1_providers_refusing_log_no_device_access_nor_text(caplog):
     with caplog.at_level(logging.DEBUG):
         assert (
             await apns.envia(PushToken.crear("IOS", SECRETO_DEL_DISPOSITIVO, None), mensaje)
-            is ResultadoDelEnvio.FAILED
-        )
+        ).resultado is ResultadoDelEnvio.FAILED
         assert (
             await fcm.envia(PushToken.crear("ANDROID", SECRETO_DEL_DISPOSITIVO, None), mensaje)
-            is ResultadoDelEnvio.FAILED
-        )
+        ).resultado is ResultadoDelEnvio.FAILED
 
     for secreto in (SECRETO_DEL_DISPOSITIVO, "ya29.SECRETO", TEXTO):
         assert secreto not in caplog.text

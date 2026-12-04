@@ -19,6 +19,8 @@ Los adaptadores de APNs y FCM (ADR-063), sin llamar nunca a Apple ni a Google (r
 """
 
 import json
+import logging
+from datetime import datetime
 
 import httpx
 import jwt
@@ -27,7 +29,11 @@ import respx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.application.ports.push_sender_port import (
+    Entrega,
+    MensajePush,
+    ResultadoDelEnvio,
+)
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 from src.modules.user.infrastructure.external.apns_push_sender import ApnsPushSender
 from src.modules.user.infrastructure.external.fcm_push_sender import (
@@ -97,7 +103,7 @@ class TestApns:
 
         resultado = await _apns().envia(IOS, ALERTA)
 
-        assert resultado is ResultadoDelEnvio.SENT
+        assert resultado.resultado is ResultadoDelEnvio.SENT
         peticion = ruta.calls.last.request
         assert peticion.headers["apns-topic"] == "com.comebackgolf.app"
         assert peticion.headers["apns-push-type"] == "alert"
@@ -128,7 +134,7 @@ class TestApns:
             return_value=httpx.Response(200)
         )
 
-        assert await _apns().envia(IOS_SANDBOX, NUMERO) is ResultadoDelEnvio.SENT
+        assert (await _apns().envia(IOS_SANDBOX, NUMERO)).resultado is ResultadoDelEnvio.SENT
         peticion = ruta.calls.last.request
         assert peticion.headers["apns-priority"] == "5"
         assert peticion.headers["apns-collapse-id"] == "badge"
@@ -149,7 +155,7 @@ class TestApns:
             return_value=httpx.Response(estado, json={"reason": razon})
         )
 
-        assert await _apns().envia(IOS, ALERTA) is ResultadoDelEnvio.INVALID_DEVICE
+        assert (await _apns().envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.INVALID_DEVICE
 
     @pytest.mark.parametrize(
         "respuesta",
@@ -173,7 +179,7 @@ class TestApns:
         else:
             ruta.mock(return_value=respuesta)
 
-        assert await _apns().envia(IOS, ALERTA) is ResultadoDelEnvio.FAILED
+        assert (await _apns().envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.FAILED
 
     @respx.mock
     async def test_envia_expired_provider_jwt_signs_a_new_one_next_time(self):
@@ -191,10 +197,10 @@ class TestApns:
         )
         apns = _apns(reloj)
 
-        assert await apns.envia(IOS, ALERTA) is ResultadoDelEnvio.FAILED
+        assert (await apns.envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.FAILED
         primero = apns._jwt
         assert primero is None
-        assert await apns.envia(IOS, ALERTA) is ResultadoDelEnvio.SENT
+        assert (await apns.envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.SENT
         assert len(ruta.calls) == 2
 
     async def test_http_client_speaks_http2_without_redirects(self):
@@ -245,8 +251,8 @@ class TestFcm:
         fcm = respx.post(FCM_URL).mock(return_value=httpx.Response(200, json={"name": "x"}))
         sender = FcmPushSender(CUENTA, reloj=Reloj())
 
-        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.SENT
-        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.SENT
+        assert (await sender.envia(ANDROID, ALERTA)).resultado is ResultadoDelEnvio.SENT
+        assert (await sender.envia(ANDROID, ALERTA)).resultado is ResultadoDelEnvio.SENT
 
         assert len(oauth.calls) == 1
         formulario = dict(
@@ -317,10 +323,8 @@ class TestFcm:
         )
         respx.post(FCM_URL).mock(return_value=httpx.Response(400, json={"error": error}))
 
-        assert (
-            await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA)
-            is ResultadoDelEnvio.INVALID_DEVICE
-        )
+        entrega = await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA)
+        assert entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE
 
     @pytest.mark.parametrize(
         "respuesta",
@@ -353,7 +357,7 @@ class TestFcm:
         respx.post(FCM_URL).mock(return_value=respuesta)
         sender = FcmPushSender(CUENTA, reloj=Reloj())
 
-        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.FAILED
+        assert (await sender.envia(ANDROID, ALERTA)).resultado is ResultadoDelEnvio.FAILED
         await sender.envia(ANDROID, ALERTA)
         assert len(oauth.calls) == (2 if respuesta.status_code == 401 else 1)
 
@@ -369,9 +373,8 @@ class TestFcm:
         )
         fcm = respx.post(FCM_URL).mock(return_value=httpx.Response(200))
 
-        assert await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA) is (
-            ResultadoDelEnvio.FAILED
-        )
+        entrega = await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA)
+        assert entrega.resultado is ResultadoDelEnvio.FAILED
         assert not fcm.called
 
     @pytest.mark.parametrize("proyecto", ["evil.com/x", "../otro", "A", "proyecto?x=1"])
@@ -401,12 +404,84 @@ class TestPorPlataforma:
 
             async def envia(self, token, mensaje):
                 self.recibidos.append(token.platform)
-                return ResultadoDelEnvio.SENT
+                return Entrega(ResultadoDelEnvio.SENT)
 
         apns = Falso()
         sender = PushSenderPorPlataforma(apns, None)  # type: ignore[arg-type]
 
         assert sender.acepta(PushPlatform.IOS) and not sender.acepta(PushPlatform.ANDROID)
-        assert await sender.envia(IOS, ALERTA) is ResultadoDelEnvio.SENT
-        assert await sender.envia(ANDROID, ALERTA) is ResultadoDelEnvio.FAILED
+        assert (await sender.envia(IOS, ALERTA)).resultado is ResultadoDelEnvio.SENT
+        assert (await sender.envia(ANDROID, ALERTA)).resultado is ResultadoDelEnvio.FAILED
         assert apns.recibidos == [PushPlatform.IOS]
+
+
+class TestRevisionDeLosProveedores:
+    @respx.mock
+    async def test_apns_410_carries_since_when_the_device_is_gone(self):
+        """
+        Given: APNs responde 410 con su `timestamp` (milisegundos)
+        When: Se envía
+        Then: INVALID_DEVICE con esa fecha, en UTC y sin zona
+        """
+        respx.post(url__startswith="https://api.push.apple.com/").mock(
+            return_value=httpx.Response(
+                410, json={"reason": "Unregistered", "timestamp": 1_800_000_000_000}
+            )
+        )
+
+        entrega = await _apns().envia(IOS, ALERTA)
+
+        assert entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE
+        assert entrega.invalido_desde == datetime(2027, 1, 15, 8, 0)
+
+    @respx.mock
+    async def test_fcm_sender_id_mismatch_is_an_invalid_device(self):
+        """Given FCM SENDER_ID_MISMATCH (token de otro proyecto) / Then INVALID_DEVICE."""
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        respx.post(FCM_URL).mock(
+            return_value=httpx.Response(
+                403,
+                json={
+                    "error": {
+                        "status": "PERMISSION_DENIED",
+                        "details": [{"errorCode": "SENDER_ID_MISMATCH"}],
+                    }
+                },
+            )
+        )
+
+        entrega = await FcmPushSender(CUENTA, reloj=Reloj()).envia(ANDROID, ALERTA)
+
+        assert entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE
+
+    @respx.mock
+    async def test_fcm_third_party_auth_error_fails_and_logs_once(self, caplog):
+        """
+        Given: FCM THIRD_PARTY_AUTH_ERROR (la configuración, no el dispositivo)
+        When: Se envía dos veces
+        Then: FAILED las dos (no se quita el token) y un solo error en el log
+        """
+        respx.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "a", "expires_in": 3599})
+        )
+        respx.post(FCM_URL).mock(
+            return_value=httpx.Response(
+                401,
+                json={
+                    "error": {
+                        "status": "UNAUTHENTICATED",
+                        "details": [{"errorCode": "THIRD_PARTY_AUTH_ERROR"}],
+                    }
+                },
+            )
+        )
+        sender = FcmPushSender(CUENTA, reloj=Reloj())
+
+        with caplog.at_level(logging.ERROR):
+            primera = await sender.envia(ANDROID, ALERTA)
+            segunda = await sender.envia(ANDROID, ALERTA)
+
+        assert {primera.resultado, segunda.resultado} == {ResultadoDelEnvio.FAILED}
+        assert caplog.text.count("THIRD_PARTY_AUTH_ERROR") == 1

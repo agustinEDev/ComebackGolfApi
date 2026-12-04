@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 from src.modules.user.application.ports.numero_del_icono_port import INumeroDelIcono
 from src.modules.user.application.ports.push_sender_port import (
+    Entrega,
     IPushSender,
     MensajePush,
     ResultadoDelEnvio,
@@ -218,7 +219,7 @@ class EnviaLosAvisos:
 
         plan = await self._planea(user, vivos, lectura.nombres, lectura.ultimos_de_grupo, ahora)
         resumen_.aplazados += len(plan.aplazados)
-        invalidos: list[str] = []
+        invalidos: list[tuple[str, datetime | None]] = []
         llegaron: dict[str, int] = {}
         if plan.mensaje is not None:
             resultados: list[ResultadoDelEnvio] = []
@@ -235,21 +236,17 @@ class EnviaLosAvisos:
                     resumen_.numeros_sin_cambio += 1
                     resultados.append(ResultadoDelEnvio.SENT)
                     continue
-                resultado = await self._envia(token, plan.mensaje)
-                if resultado is ResultadoDelEnvio.SENT:
+                entrega = await self._envia(token, plan.mensaje)
+                if entrega.resultado is ResultadoDelEnvio.SENT:
                     llegaron[token.value] = plan.mensaje.numero
-                resultados.append(resultado)
+                if entrega.resultado is ResultadoDelEnvio.INVALID_DEVICE:
+                    invalidos.append((token.value, entrega.invalido_desde))
+                resultados.append(entrega.resultado)
             if len(resultados) < len(tokens) and ResultadoDelEnvio.SENT not in resultados:
                 # No llegó a ninguno y se acabó el tiempo: se sueltan como estaban
                 resumen_.soltados += len(suyos)
                 await self._guarda(originales, lease_id, [])
                 return
-            tokens = tokens[: len(resultados)]
-            invalidos = [
-                t.value
-                for t, r in zip(tokens, resultados, strict=True)
-                if r is ResultadoDelEnvio.INVALID_DEVICE
-            ]
             resumen_.dispositivos_quitados += len(invalidos)
             self._apunta(plan, resultados, ahora, resumen_)
         await self._guarda(suyos, lease_id, invalidos, llegaron)
@@ -328,13 +325,19 @@ class EnviaLosAvisos:
             mensaje = MensajePush(cuantos)
         return _Plan(mensaje, [*alertas, *numeros], aplazados)
 
-    async def _envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+    async def _envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         try:
-            return await self._sender.envia(token, mensaje)
+            respuesta: object = await self._sender.envia(token, mensaje)
         except Exception as error:
             # El adaptador no debería lanzar; si lo hace, un fallo más (sin el token)
             logger.warning("Push provider call raised %s", type(error).__name__)
-            return ResultadoDelEnvio.FAILED
+            return Entrega(ResultadoDelEnvio.FAILED)
+        if isinstance(respuesta, Entrega):
+            return respuesta
+        # Un proveedor que solo dice el resultado (los dobles de los tests)
+        if isinstance(respuesta, ResultadoDelEnvio):
+            return Entrega(respuesta)
+        return Entrega(ResultadoDelEnvio.FAILED)
 
     @staticmethod
     def _apunta(
@@ -366,7 +369,7 @@ class EnviaLosAvisos:
         self,
         suyos: list[AvisoEnCola],
         lease_id: UUID,
-        invalidos: list[str],
+        invalidos: list[tuple[str, datetime | None]],
         llegaron: dict[str, int] | None = None,
     ) -> None:
         """
@@ -374,8 +377,8 @@ class EnviaLosAvisos:
         dispositivo y cómo quedó cada aviso.
         """
         async with self._uow:
-            for valor in invalidos:
-                await self._uow.push_tokens.delete_by_value(valor)
+            for valor, desde in invalidos:
+                await self._uow.push_tokens.delete_by_value(valor, desde)
             for valor, numero in (llegaron or {}).items():
                 await self._uow.push_tokens.set_last_badge(valor, numero)
             await self._uow.push_outbox.devuelve(suyos, lease_id)

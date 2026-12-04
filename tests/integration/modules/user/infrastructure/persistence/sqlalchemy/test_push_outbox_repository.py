@@ -460,3 +460,17 @@ async def test_q17_a_failing_purge_does_not_break_the_claim(db_session, monkeypa
     assert resumen.numeros == 1
     estado = (await db_session.execute(text("select status from push_outbox"))).scalar_one()
     assert estado == "SENT"
+
+
+async def test_q18_gone_token_is_deleted_only_if_saved_before_apple_said_so(db_session):
+    """
+    Q18. Given un token guardado a las 12:00 (AHORA)
+    When: Apple dice que no vale desde las 11:00, y luego desde las 13:00
+    Then: La primera vez no se quita (se guardó después); la segunda, sí
+    """
+    ana = await _cuenta(db_session, "q18@example.com", "c5" * 32)
+    tokens = SQLAlchemyPushTokenRepository(db_session)
+
+    assert await tokens.delete_by_value("c5" * 32, AHORA - timedelta(hours=1)) == 0
+    assert await tokens.delete_by_value("c5" * 32, AHORA + timedelta(hours=1)) == 1
+    assert await tokens.find_for_user(ana.id) == []

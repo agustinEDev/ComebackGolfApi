@@ -18,12 +18,17 @@ Nunca se escribe en el log el token del dispositivo ni el texto del aviso.
 import logging
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 import jwt
 
-from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.application.ports.push_sender_port import (
+    Entrega,
+    MensajePush,
+    ResultadoDelEnvio,
+)
 from src.modules.user.domain.value_objects.push_token import (
     ApnsEnvironment,
     PushPlatform,
@@ -139,9 +144,9 @@ class ApnsPushSender:
             cuerpo["route"] = mensaje.ruta
         return cuerpo
 
-    async def envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+    async def envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         if token.platform is not PushPlatform.IOS:
-            return ResultadoDelEnvio.FAILED
+            return Entrega(ResultadoDelEnvio.FAILED)
         host = HOSTS[token.apns_environment or ApnsEnvironment.PRODUCTION]
         cabeceras = {
             "authorization": f"bearer {self._firma()}",
@@ -159,23 +164,24 @@ class ApnsPushSender:
             )
         except httpx.HTTPError as error:
             logger.warning("APNs call failed: %s", type(error).__name__)
-            return ResultadoDelEnvio.FAILED
+            return Entrega(ResultadoDelEnvio.FAILED)
         return self._resultado(respuesta)
 
-    def _resultado(self, respuesta: httpx.Response) -> ResultadoDelEnvio:
+    def _resultado(self, respuesta: httpx.Response) -> Entrega:
         if respuesta.status_code == httpx.codes.OK:
-            return ResultadoDelEnvio.SENT
+            return Entrega(ResultadoDelEnvio.SENT)
         razon = _razon(respuesta)
         if respuesta.status_code == httpx.codes.GONE or (
             respuesta.status_code == httpx.codes.BAD_REQUEST
             and razon in RAZONES_DE_DISPOSITIVO_INVALIDO
         ):
-            return ResultadoDelEnvio.INVALID_DEVICE
+            # Desde cuándo (el `timestamp` de un 410): un token guardado después vale
+            return Entrega(ResultadoDelEnvio.INVALID_DEVICE, _desde(respuesta))
         if razon in RAZONES_DEL_JWT:
             # Se firma otro en el siguiente envío
             self._jwt = None
         logger.warning("APNs refused a push: %s %s", respuesta.status_code, razon)
-        return ResultadoDelEnvio.FAILED
+        return Entrega(ResultadoDelEnvio.FAILED)
 
 
 def _razon(respuesta: httpx.Response) -> str:
@@ -185,3 +191,17 @@ def _razon(respuesta: httpx.Response) -> str:
     except ValueError:
         return ""
     return razon if isinstance(razon, str) and razon.isalnum() else ""
+
+
+def _desde(respuesta: httpx.Response) -> datetime | None:
+    """El `timestamp` de un 410 de Apple (milisegundos), en UTC y sin zona; si no, None."""
+    try:
+        milisegundos = respuesta.json().get("timestamp")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(milisegundos, int) or isinstance(milisegundos, bool) or milisegundos <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(milisegundos / 1000, tz=UTC).replace(tzinfo=None)
+    except (OverflowError, OSError, ValueError):
+        return None

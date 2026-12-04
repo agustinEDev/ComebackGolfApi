@@ -51,10 +51,12 @@ class PushTokenRepositoryInterface(ABC):
         """Apunta que ese número llegó al dispositivo de ese token."""
 
     @abstractmethod
-    async def delete_by_value(self, value: str) -> int:
+    async def delete_by_value(self, value: str, invalid_since: datetime | None = None) -> int:
         """
         Quita ese token, esté en el dispositivo que esté: el proveedor dijo que ya no
-        vale (APNs 410, FCM UNREGISTERED). Devuelve cuántos quitó (0 o 1).
+        vale (APNs 410, FCM UNREGISTERED). Con `invalid_since` (el `timestamp` del 410),
+        solo si se guardó antes: uno guardado después es un registro nuevo y vale.
+        Devuelve cuántos quitó (0 o 1).
         """
 
     @abstractmethod

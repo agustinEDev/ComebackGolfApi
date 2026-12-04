@@ -692,3 +692,28 @@ class TestCaducidadYNumeroSinCambio:
 
         assert len(sender.enviados) == 2
         assert sender.enviados[-1][1].es_alerta and sender.enviados[-1][1].numero == 4
+
+
+class TestElTokenQueVuelve:
+    @pytest.mark.parametrize(
+        ("desde", "se_quita"),
+        [(datetime(2026, 11, 30), False), (datetime(2026, 12, 2), True), (None, True)],
+    )
+    async def test_procesa_gone_device_is_removed_only_if_saved_before(self, desde, se_quita):
+        """
+        Given: Un token guardado el 1 dic y APNs que dice que no vale desde `desde`
+        When: Pasa la vuelta
+        Then: Se quita solo si se guardó antes de esa fecha (o si no la dice): uno
+              guardado después es un registro nuevo
+        """
+        from src.modules.user.application.ports.push_sender_port import Entrega
+
+        uow, ana = await _escena()
+        await uow.push_outbox.encola([AvisoPush.numero(ana.id)], MEDIODIA)
+        sender = SenderFalso()
+        sender.respuestas["ios-token-1"] = Entrega(ResultadoDelEnvio.INVALID_DEVICE, desde)
+
+        await _vuelta(_envio(uow, sender, Reloj(MEDIODIA)))
+
+        quedan = await uow.push_tokens.find_for_user(ana.id)
+        assert (quedan == []) is se_quita

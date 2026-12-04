@@ -4,7 +4,11 @@ Sin el proveedor de una plataforma, sus dispositivos no se aceptan (y sus avisos
 descartan en el envío).
 """
 
-from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.application.ports.push_sender_port import (
+    Entrega,
+    MensajePush,
+    ResultadoDelEnvio,
+)
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 from src.modules.user.infrastructure.external.apns_push_sender import ApnsPushSender
 from src.modules.user.infrastructure.external.fcm_push_sender import FcmPushSender
@@ -23,10 +27,10 @@ class PushSenderPorPlataforma:
     def acepta(self, plataforma: PushPlatform) -> bool:
         return self._de(plataforma) is not None
 
-    async def envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+    async def envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         proveedor = self._de(token.platform)
         if proveedor is None:
-            return ResultadoDelEnvio.FAILED
+            return Entrega(ResultadoDelEnvio.FAILED)
         return await proveedor.envia(token, mensaje)
 
     async def cierra(self) -> None:

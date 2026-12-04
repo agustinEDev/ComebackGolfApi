@@ -64,8 +64,12 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
         if any(t.value == value for t in self._tokens.values()):
             self.numeros[value] = badge
 
-    async def delete_by_value(self, value: str) -> int:
-        quitar = [d for d, t in self._tokens.items() if t.value == value]
+    async def delete_by_value(self, value: str, invalid_since: datetime | None = None) -> int:
+        quitar = [
+            d
+            for d, t in self._tokens.items()
+            if t.value == value and (invalid_since is None or self.updated_at[d] < invalid_since)
+        ]
         for device_id in quitar:
             del self._tokens[device_id]
         return len(quitar)

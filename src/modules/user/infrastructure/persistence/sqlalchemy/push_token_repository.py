@@ -131,11 +131,12 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
             .execution_options(synchronize_session=False)
         )
 
-    async def delete_by_value(self, value: str) -> int:
+    async def delete_by_value(self, value: str, invalid_since: datetime | None = None) -> int:
+        borrado = delete(push_tokens_table).where(push_tokens_table.c.token == value)
+        if invalid_since is not None:
+            borrado = borrado.where(push_tokens_table.c.updated_at < invalid_since)
         resultado = await self._session.execute(
-            delete(push_tokens_table)
-            .where(push_tokens_table.c.token == value)
-            .execution_options(synchronize_session=False)
+            borrado.execution_options(synchronize_session=False)
         )
         return filas_afectadas(resultado) or 0
 

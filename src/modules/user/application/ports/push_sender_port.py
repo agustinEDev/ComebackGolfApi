@@ -7,6 +7,7 @@ token) o falló (se reintenta).
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
@@ -20,6 +21,18 @@ class ResultadoDelEnvio(StrEnum):
     # APNs 410, o 400 BadDeviceToken/Unregistered; FCM UNREGISTERED o un token inválido
     INVALID_DEVICE = "INVALID_DEVICE"
     FAILED = "FAILED"
+
+
+@dataclass(frozen=True)
+class Entrega:
+    """
+    Lo que dijo el proveedor de un envío. `invalido_desde` (UTC, sin zona): desde cuándo
+    sabe Apple que el dispositivo ya no vale (el `timestamp` de su 410); un token guardado
+    después es otro registro y no se quita.
+    """
+
+    resultado: ResultadoDelEnvio
+    invalido_desde: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,6 @@ class IPushSender(Protocol):
         """Si hay proveedor configurado para esa plataforma."""
         ...
 
-    async def envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+    async def envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         """Nunca lanza por un fallo del proveedor: lo devuelve como FAILED."""
         ...

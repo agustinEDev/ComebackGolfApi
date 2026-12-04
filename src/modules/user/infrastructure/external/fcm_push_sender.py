@@ -24,7 +24,11 @@ from typing import Any
 import httpx
 import jwt
 
-from src.modules.user.application.ports.push_sender_port import MensajePush, ResultadoDelEnvio
+from src.modules.user.application.ports.push_sender_port import (
+    Entrega,
+    MensajePush,
+    ResultadoDelEnvio,
+)
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 
 logger = logging.getLogger(__name__)
@@ -63,6 +67,7 @@ class FcmPushSender:
         self._cliente = cliente
         self._reloj = reloj
         self._acceso: tuple[str, float] | None = None
+        self._avisado_de_la_credencial = False
 
     def acepta(self, plataforma: PushPlatform) -> bool:
         return plataforma is PushPlatform.ANDROID
@@ -135,12 +140,12 @@ class FcmPushSender:
             },
         }
 
-    async def envia(self, token: PushToken, mensaje: MensajePush) -> ResultadoDelEnvio:
+    async def envia(self, token: PushToken, mensaje: MensajePush) -> Entrega:
         if token.platform is not PushPlatform.ANDROID:
-            return ResultadoDelEnvio.FAILED
+            return Entrega(ResultadoDelEnvio.FAILED)
         acceso = await self._de_acceso()
         if acceso is None:
-            return ResultadoDelEnvio.FAILED
+            return Entrega(ResultadoDelEnvio.FAILED)
         try:
             respuesta = await self._http().post(
                 f"{FCM_HOST}/v1/projects/{self._proyecto}/messages:send",
@@ -149,17 +154,23 @@ class FcmPushSender:
             )
         except httpx.HTTPError as error:
             logger.warning("FCM call failed: %s", type(error).__name__)
-            return ResultadoDelEnvio.FAILED
-        return self._resultado(respuesta)
+            return Entrega(ResultadoDelEnvio.FAILED)
+        return Entrega(self._resultado(respuesta))
 
     def _resultado(self, respuesta: httpx.Response) -> ResultadoDelEnvio:
         if respuesta.status_code == httpx.codes.OK:
             return ResultadoDelEnvio.SENT
         codigos, campos = _detalles(respuesta)
-        if "UNREGISTERED" in codigos or (
+        # SENDER_ID_MISMATCH: el token es de otro proyecto de Firebase; nunca valdrá aquí
+        if codigos & {"UNREGISTERED", "SENDER_ID_MISMATCH"} or (
             "INVALID_ARGUMENT" in codigos and "message.token" in campos
         ):
             return ResultadoDelEnvio.INVALID_DEVICE
+        if "THIRD_PARTY_AUTH_ERROR" in codigos and not self._avisado_de_la_credencial:
+            # Las credenciales de APNs en Firebase (o las de la web): no es cosa del
+            # dispositivo. Un error una vez por proceso, y el aviso se reintenta como fallo
+            self._avisado_de_la_credencial = True
+            logger.error("FCM rejected the provider setup: THIRD_PARTY_AUTH_ERROR")
         if respuesta.status_code == httpx.codes.UNAUTHORIZED:
             # Se pide otro token de acceso en el siguiente envío
             self._acceso = None
