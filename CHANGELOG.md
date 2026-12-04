@@ -14,11 +14,24 @@ jugadores de un partido, creados CONCURRENTLY: no bloquean escrituras) y `e7b1c3
 tabla `push_outbox`). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe, MIT), porque
 APNs solo habla HTTP/2.
 
+Idioma y zona horaria de la cuenta (ADR-064): migración aditiva `a9c3e5f7b2d4` (dos columnas
+de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
+
 ### Added
+
+- **Idioma y zona horaria de la cuenta (ADR-064)**: `users.language` («es» o «en») y
+  `users.time_zone` (un nombre IANA que conoce `zoneinfo`, de 64 como mucho). El registro,
+  Google y Apple aceptan un `language` opcional, el de la web, que guarda solo la cuenta que
+  se crea en esa petición (uno que no se entiende se ignora: el alta nunca falla por él).
+  `PATCH /api/v1/users/me/preferences` cambia uno o los dos (sesión, CSRF, 20 por minuto;
+  422 sin repetir lo recibido) y devuelve los dos. El usuario (current-user, login, alta...)
+  los trae, null sin ellos. Los avisos al móvil usan ese idioma (sin él, el del país) y las
+  horas de silencio en esa zona (sin ella, Madrid); la hora de salida sigue en la del campo.
+  Borrar la cuenta los quita. La zona no va a ningún log.
 
 - **La cola de avisos al móvil (ADR-063)**: tabla `push_outbox`, escrita en la misma
   transacción que lo que causa el aviso (si se deshace, no se manda nada; un proveedor caído
-  nunca lo frena). Suenan (con texto en español o inglés según el país de la cuenta y la
+  nunca lo frena). Suenan (con texto en el idioma de la cuenta, o según su país, y la
   ruta interna donde se actúa: las invitaciones, el horario del torneo, la partida, la
   competición): la invitación y «ya puedes aceptarla», lo de la
   inscripción, la salida («Tu salida en X: sábado 9:10»), el resultado de un partido, el
@@ -41,7 +54,7 @@ APNs solo habla HTTP/2.
   reenvía), y envía sin nada bloqueado, con el número calculado al enviar, a todos los
   dispositivos del usuario; si lo de un usuario falla, suma un fallo y la vuelta sigue.
   Varias alertas a la vez, una («Tienes N novedades», un grupo cuenta una); de 23:00 a 08:00
-  (hora de Madrid) esperan a las 08:00, y el número sale igual (se mira otra vez justo antes
+  (en la zona de la cuenta, o la de Madrid) esperan a las 08:00, y el número sale igual (se mira otra vez justo antes
   de cada envío con sonido). Una alerta de más de 12 h
   ya no sale (salvo la que aplazó el silencio). El número en silencio solo sale si cambió
   para ese dispositivo (`push_tokens.last_badge`; uno nuevo lo recibe siempre). Con los

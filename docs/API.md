@@ -134,6 +134,7 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /auth/validate-reset-token` | 30/hour | network |
 | `POST /auth/refresh-token` | 30/minute | refresh session |
 | `PATCH /users/security` | 10/hour (3/hour when asking for a new email) | user |
+| `PATCH /users/me/preferences` | 20/minute | user |
 | `POST /users/me/delete` | 5 per 15 minutes, and it counts in the 10/hour of `PATCH /users/security` | user |
 | `POST /users/me/deletion-code` | 3/hour | user |
 | `POST /users/{user_id}/report` | 20/hour, and 10 reports per 24 hours in the database (`REPORT_LIMIT_REACHED`) | user |
@@ -385,6 +386,7 @@ is capped at 256 KB); 404 while Apple is off; 429 over 300 a minute per network 
 | `GET` | `/api/v1/users/me/stats/golf-courses/{golf_course_id}` | My statistics on one course | ✅ |
 | `POST` | `/api/v1/users/me/deletion-code` | Email a 6-digit code to confirm deleting an account without password, Google or Apple only (202) | ✅ |
 | `POST` | `/api/v1/users/me/delete` | Delete my account: it is anonymized as «Jugador eliminado» (ADR-059) | ✅ |
+| `PATCH` | `/api/v1/users/me/preferences` | My language and time zone (ADR-064) | ✅ |
 
 `POST /users/me/delete` takes `{"password": "..."}` (accounts with a password) or
 `{"code": "123456"}` (accounts without one, the code from `/users/me/deletion-code`,
@@ -424,6 +426,17 @@ vice_captain > paired > enrolled > requested > invited):
   ]
 }
 ```
+
+**Preferences (ADR-064).** `PATCH /users/me/preferences` takes `{"language": "es"|"en",
+"time_zone": "<IANA name>"}`, at least one; a field not sent (or null) is kept. It answers
+200 with both as they are now (`null` when unset). 422 for no field, an extra field, a
+language other than `es`/`en` or a zone the server's `zoneinfo` does not know (exact case,
+at most 64), without echoing the input. They set the push notifications' language and
+quiet hours (else the country's language and Europe/Madrid). Every user object
+(`/auth/current-user`, login, sign-up...) carries `language` and `time_zone`, null when
+unset. `POST /auth/register`, `/auth/google`, `/auth/apple` and `/auth/apple/native` take
+an optional `language` (the web's): stored only when that request creates the account;
+`es`/`en` or a regional tag (`en-GB`), anything else ignored, never an error.
 
 ### Devices
 
