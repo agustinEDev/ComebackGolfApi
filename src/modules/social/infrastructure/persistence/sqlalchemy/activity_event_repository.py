@@ -61,7 +61,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     def __init__(self, session: AsyncSession):
         self._session = session
 
-    async def add_many(self, events: list[ActivityEvent]) -> None:
+    async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
         Publica los eventos de una vuelta, ignorando los que ya estuvieran.
 
@@ -80,7 +80,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         oculto (`_aplicar_apuntes`).
         """
         if not events:
-            return
+            return []
         await self._aplicar_apuntes(events)
         cards_keep_their_date(events, await self._fechas_de_tarjeta(events))
 
@@ -103,9 +103,15 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         ]
 
         stmt = pg_insert(activity_events_table).values(filas)
-        await self._session.execute(
-            stmt.on_conflict_do_nothing(constraint=UQ_ACTIVITY_EVENTS_MATCH_TYPE)
+        # Los que entraron de verdad: los que la clave única se saltó ya estaban
+        # (un reintento), y no avisan otra vez al móvil (ADR-063)
+        entraron = await self._session.execute(
+            stmt.on_conflict_do_nothing(constraint=UQ_ACTIVITY_EVENTS_MATCH_TYPE).returning(
+                activity_events_table.c.id
+            )
         )
+        ids = set(entraron.scalars().all())
+        return [event for event in events if event.id in ids]
 
     async def _aplicar_apuntes(self, events: list[ActivityEvent]) -> None:
         """
@@ -594,7 +600,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         tabla = activity_events_table.c
         if types:
             filas = (
@@ -624,7 +630,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             ]
             if sobran:
                 await self._borrar(delete(activity_events_table).where(tabla.id.in_(sobran)))
-        await self.add_many(events)
+        # Lo que entró de verdad (lo igual no se tocó): lo que avisa al móvil
+        return await self.add_many(events)
 
     async def hide_from_friends(self, user_id: UserId, types: Collection[ActivityEventType]) -> int:
         if not types:

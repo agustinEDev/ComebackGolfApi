@@ -3,10 +3,12 @@
 from collections.abc import Callable
 from datetime import datetime
 
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.errors.user_errors import UserNotFoundError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -37,9 +39,12 @@ class MarkFeedAsSeenUseCase:
         self,
         user_uow: UserUnitOfWorkInterface,
         reloj: Callable[[], datetime] | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._user_uow = user_uow
         self._reloj = reloj or ahora_utc_sin_zona
+        # Visto Actividad, el número del icono baja: en la misma transacción (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, user_id_raw: str) -> datetime | None:
         """Marca el feed como visto y devuelve la marca que queda guardada."""
@@ -54,5 +59,6 @@ class MarkFeedAsSeenUseCase:
             user.mark_feed_as_seen(visto_en)
             await self._user_uow.users.save(user)
             guardado = user.feed_last_seen_at
+            await self._buzon.encola([AvisoPush.numero(user_id)])
 
         return guardado

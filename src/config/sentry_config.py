@@ -26,12 +26,13 @@ Configuración requerida:
 """
 
 import logging
+import re
 
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration, ignore_logger
 from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
-from sentry_sdk.types import Event, Hint
+from sentry_sdk.types import Breadcrumb, BreadcrumbHint, Event, Hint
 
 from src.config import version
 from src.config.arranque_seguro import en_desarrollo_declarado
@@ -96,8 +97,55 @@ def _recorta_los_eventos_de_seguridad(event: Event) -> Event:
     return event
 
 
+# La URL de APNs lleva el token del dispositivo (ADR-063): la integración de httpx la pone
+# en cada miga de pan (y en cada span, con trazas). Se tapa lo que sigue a la ruta
+_RUTA_DE_UN_DISPOSITIVO = re.compile(r"(/3/device/)[^/?#\s\"']+")
+
+
+# Los únicos hosts a los que se propagan las trazas: los nuestros
+HOSTS_PROPIOS = [r"^https://([a-z0-9-]+\.)*comebackgolf\.com(/|$)"]
+
+
+def tapa_el_dispositivo(texto: object) -> object:
+    """El texto con el token del dispositivo de APNs tapado; lo que no es texto, igual."""
+    if isinstance(texto, str):
+        return _RUTA_DE_UN_DISPOSITIVO.sub(r"\1***", texto)
+    return texto
+
+
+def _tapa_en(diccionario: dict, *claves: str) -> None:
+    for clave in claves:
+        if clave in diccionario:
+            diccionario[clave] = tapa_el_dispositivo(diccionario[clave])
+
+
+def before_breadcrumb(crumb: Breadcrumb, _hint: BreadcrumbHint) -> Breadcrumb | None:
+    """Cada miga de pan sale sin el token de un dispositivo en su URL ni en su mensaje."""
+    _tapa_en(crumb, "message")
+    datos = crumb.get("data")
+    if isinstance(datos, dict):
+        _tapa_en(datos, "url", "http.url")
+    return crumb
+
+
+def _tapa_los_spans(event: Event) -> None:
+    spans = event.get("spans")
+    if not isinstance(spans, list):
+        return
+    for span in spans:
+        if isinstance(span, dict):
+            _tapa_en(span, "description")
+            datos = span.get("data")
+            if isinstance(datos, dict):
+                _tapa_en(datos, "url", "http.url")
+
+
 def before_send_transaction(event: Event, _hint: Hint) -> Event | None:
-    """Las transacciones también llevan la petición: salen sin el secreto ni la IP."""
+    """
+    Las transacciones también llevan la petición: salen sin el secreto ni la IP. Y sus
+    spans de httpx, sin el token del dispositivo en la URL (ADR-063).
+    """
+    _tapa_los_spans(event)
     return _quita_cabeceras_de_origen(event)
 
 
@@ -202,6 +250,11 @@ def init_sentry() -> None:
         # Hook para filtrar/modificar eventos
         before_send=before_send,
         before_send_transaction=before_send_transaction,
+        # Sin el token de los dispositivos en las migas de httpx (ADR-063)
+        before_breadcrumb=before_breadcrumb,
+        # Las cabeceras de trazas (sentry-trace, baggage) solo a lo nuestro: nunca a
+        # Apple, Google ni ningún otro proveedor
+        trace_propagation_targets=HOSTS_PROPIOS,
         # Metadata
         release=release,  # Misma versión que expone /health
         # Request data (incluir en eventos)

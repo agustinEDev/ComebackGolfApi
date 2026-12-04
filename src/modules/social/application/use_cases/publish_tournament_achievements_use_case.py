@@ -24,6 +24,7 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
     GolfCourseUnitOfWorkInterface,
 )
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.social.application.avisos_de_actividad import avisa_de_lo_nuevo, publica_y_avisa
 from src.modules.social.application.exclusive_achievements import (
     PLAYED_AT,
     PlayedRound,
@@ -53,6 +54,7 @@ from src.modules.social.domain.services.achievement_detector import (
 )
 from src.modules.social.domain.services.personal_best import record_context
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -148,8 +150,11 @@ class PublishTournamentAchievementsUseCase:
         differentials: PlayerDifferentialsInterface,
         history: PlayerCourseHistoryInterface,
         detector: AchievementDetector | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._social_uow = social_uow
+        # Los avisos al móvil, en la transacción que publica (ADR-063)
+        self._buzon = buzon
         self._competition_uow = competition_uow
         self._golf_course_uow = golf_course_uow
         self._user_uow = user_uow
@@ -215,7 +220,11 @@ class PublishTournamentAchievementsUseCase:
                         eventos,
                         is_own=lambda e: e.payload.get("competition_id") == competition_id_raw,
                     )
-                    await repo.replace_for_competition(competition_id_raw, _LOGROS, eventos)
+                    nuevos = await repo.replace_for_competition(
+                        competition_id_raw, _LOGROS, eventos
+                    )
+                    # Lo que entró de verdad avisa al móvil, en esta misma transacción
+                    await avisa_de_lo_nuevo(self._social_uow, self._buzon, nuevos or [])
                     return len(eventos)
 
         logger.warning(
@@ -301,7 +310,7 @@ class PublishTournamentAchievementsUseCase:
                 eventos,
                 is_own=lambda e: e.payload.get("competition_id") == competition_id_raw,
             )
-            await repo.add_many(eventos)
+            await publica_y_avisa(self._social_uow, self._buzon, eventos)
         return len(eventos)
 
     async def _calcular(self, competition_id_raw: str) -> tuple[list[ActivityEvent], list[UserId]]:

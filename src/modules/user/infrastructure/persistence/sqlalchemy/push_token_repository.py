@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +78,8 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
                     "token": alta.excluded.token,
                     "apns_environment": alta.excluded.apns_environment,
                     "updated_at": alta.excluded.updated_at,
+                    # Un token guardado (nuevo o el mismo otra vez) recibe el número
+                    "last_badge": None,
                 },
             )
         )
@@ -95,13 +97,52 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
         ).first()
         if fila is None:
             return None
-        return PushToken(
-            platform=PushPlatform(fila.platform),
-            value=fila.token,
-            apns_environment=ApnsEnvironment(fila.apns_environment)
-            if fila.apns_environment
-            else None,
+        return _token_de_la_fila(fila)
+
+    async def find_for_user(self, user_id: UserId) -> list[PushToken]:
+        """Los de sus dispositivos activos (los revocados ya no reciben nada)."""
+        tabla = push_tokens_table.c
+        dispositivos = user_devices_table.c
+        filas = (
+            await self._session.execute(
+                select(tabla.platform, tabla.token, tabla.apns_environment)
+                .join(user_devices_table, dispositivos.id == tabla.device_id)
+                .where(dispositivos.user_id == user_id, dispositivos.is_active.is_(True))
+                .order_by(tabla.device_id)
+            )
+        ).all()
+        return [_token_de_la_fila(fila) for fila in filas]
+
+    async def last_badges(self, user_id: UserId) -> dict[str, int]:
+        tabla = push_tokens_table.c
+        dispositivos = user_devices_table.c
+        filas = await self._session.execute(
+            select(tabla.token, tabla.last_badge)
+            .join(user_devices_table, dispositivos.id == tabla.device_id)
+            .where(
+                dispositivos.user_id == user_id,
+                dispositivos.is_active.is_(True),
+                tabla.last_badge.is_not(None),
+            )
         )
+        return {str(token): int(numero) for token, numero in filas.all()}
+
+    async def set_last_badge(self, value: str, badge: int) -> None:
+        await self._session.execute(
+            update(push_tokens_table)
+            .where(push_tokens_table.c.token == value)
+            .values(last_badge=badge)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def delete_by_value(self, value: str, invalid_since: datetime | None = None) -> int:
+        borrado = delete(push_tokens_table).where(push_tokens_table.c.token == value)
+        if invalid_since is not None:
+            borrado = borrado.where(push_tokens_table.c.updated_at < invalid_since)
+        resultado = await self._session.execute(
+            borrado.execution_options(synchronize_session=False)
+        )
+        return filas_afectadas(resultado) or 0
 
     async def delete_for_device(self, device_id: UserDeviceId) -> int:
         resultado = await self._session.execute(
@@ -128,3 +169,11 @@ class SQLAlchemyPushTokenRepository(PushTokenRepositoryInterface):
             .execution_options(synchronize_session=False)
         )
         return filas_afectadas(resultado) or 0
+
+
+def _token_de_la_fila(fila) -> PushToken:
+    return PushToken(
+        platform=PushPlatform(fila.platform),
+        value=fila.token,
+        apns_environment=ApnsEnvironment(fila.apns_environment) if fila.apns_environment else None,
+    )

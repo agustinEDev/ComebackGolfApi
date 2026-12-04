@@ -8,6 +8,7 @@ from fastapi import Depends
 from src.config.cupo_de_correos_de_invitacion import cupo_de_correos_de_invitacion
 from src.config.dependencies.comun import (
     get_amigos,
+    get_buzon_de_avisos,
     get_competition_activity_publisher,
     get_competition_uow,
     get_golf_course_uow,
@@ -192,6 +193,7 @@ from src.modules.social.application.use_cases.publish_tournament_achievements_us
 from src.modules.social.infrastructure.adapters.tournament_achievements_publisher import (
     TournamentAchievementsPublisher,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -636,6 +638,7 @@ def get_request_enrollment_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RequestEnrollmentUseCase:
     """Apuntarse a una pública (28 oct 2026): abre la programada si toca y avisa."""
     return RequestEnrollmentUseCase(
@@ -644,6 +647,7 @@ def get_request_enrollment_use_case(
         zonas=plazo.zonas,
         actividad=actividad,
         plazo=plazo,
+        buzon=buzon,
     )
 
 
@@ -652,6 +656,7 @@ def get_handle_enrollment_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> HandleEnrollmentUseCase:
     """Proveedor del caso de uso HandleEnrollmentUseCase."""
     return HandleEnrollmentUseCase(
@@ -659,6 +664,7 @@ def get_handle_enrollment_use_case(
         user_uow.users,
         actividad=actividad,
         plazo=plazo,
+        buzon=buzon,
     )
 
 

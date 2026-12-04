@@ -1,6 +1,9 @@
 from src.modules.user.domain.repositories.password_history_repository_interface import (
     PasswordHistoryRepositoryInterface,
 )
+from src.modules.user.domain.repositories.push_outbox_repository_interface import (
+    PushOutboxRepositoryInterface,
+)
 from src.modules.user.domain.repositories.push_token_repository_interface import (
     PushTokenRepositoryInterface,
 )
@@ -30,6 +33,9 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_password_history_repository import (
     InMemoryPasswordHistoryRepository,
+)
+from src.modules.user.infrastructure.persistence.in_memory.in_memory_push_outbox_repository import (
+    InMemoryPushOutboxRepository,
 )
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_push_token_repository import (
     InMemoryPushTokenRepository,
@@ -72,6 +78,7 @@ class InMemoryUnitOfWork(UserUnitOfWorkInterface):
         self._terms_acceptances = InMemoryTermsAcceptanceRepository()
         self._apple_revocations = InMemoryRevocacionPendienteRepository()
         self._push_tokens = InMemoryPushTokenRepository(self._user_devices)
+        self._push_outbox = InMemoryPushOutboxRepository()
         self.committed = False
 
     @property
@@ -83,6 +90,11 @@ class InMemoryUnitOfWork(UserUnitOfWorkInterface):
     def push_tokens(self) -> PushTokenRepositoryInterface:
         """Los tokens de avisos de los dispositivos (ADR-063)."""
         return self._push_tokens
+
+    @property
+    def push_outbox(self) -> PushOutboxRepositoryInterface:
+        """La cola de avisos al móvil (ADR-063)."""
+        return self._push_outbox
 
     @property
     def refresh_tokens(self) -> RefreshTokenRepositoryInterface:

@@ -24,6 +24,7 @@ from src.modules.competition.application.services.competicion_en_juego import (
     exigir_competicion_en_juego,
     partido_no_anotable,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_del_partido
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.hole_score import HoleScore
 from src.modules.competition.domain.entities.match import Match
@@ -39,6 +40,7 @@ from src.modules.competition.domain.value_objects.validation_status import (
     ValidationStatus,
 )
 from src.modules.golf_course.domain.repositories.golf_course_repository import IGolfCourseRepository
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.stroke_play_scoring import StrokePlayScoring
 
@@ -52,8 +54,11 @@ class SubmitScorecardUseCase:
         scoring_service: ScoringService,
         actividad: CompetitionActivityPublisherInterface | None = None,
         golf_course_repo: IGolfCourseRepository | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._scoring_service = scoring_service
         # El par de cada hoyo, para sumar la raya; sin él, la raya no suma
         self._gc_repo = golf_course_repo
@@ -154,6 +159,8 @@ class SubmitScorecardUseCase:
                     await self._uow.rounds.update(round_entity)
 
             await self._uow.matches.update(match)
+            # Una tarjeta entregada: cambia lo que cada jugador tiene pendiente
+            await self._buzon.encola(numeros_del_partido(match))
 
         await self._avisar_del_resultado(competition, round_entity, match)
 

@@ -4,7 +4,9 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
+from uuid import UUID
 
+from src.modules.social.application.avisos_de_actividad import publica_y_avisa
 from src.modules.social.application.exclusive_achievements import lock_players
 from src.modules.social.application.publication import stamp_for_publication
 from src.modules.social.domain.entities.activity_event import ActivityEvent
@@ -15,9 +17,11 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -245,9 +249,16 @@ class PublishCompetitionNoticesUseCase:
     despues no lo destapa.
     """
 
-    def __init__(self, social_uow: SocialUnitOfWorkInterface, user_uow: UserUnitOfWorkInterface):
+    def __init__(
+        self,
+        social_uow: SocialUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
+    ):
         self._social_uow = social_uow
         self._user_uow = user_uow
+        # Los avisos al móvil, en la transacción que publica (ADR-063)
+        self._buzon = buzon
 
     # === Inscripcion ===
 
@@ -359,6 +370,8 @@ class PublishCompetitionNoticesUseCase:
         # Un solo borrado para todo el lote y sus dos tipos, no uno por invitacion
         async with self._social_uow:
             await self._social_uow.activity_events.delete_pairs_of(_DE_INVITACION, invitations)
+            # Ya no piden nada: su número del icono baja (ADR-063)
+            await self._buzon.encola([AvisoPush.numero(user_id) for user_id, _ in invitations])
 
     async def invitations_acceptable_again(
         self, tournament: TournamentRef, invitations: Sequence[tuple[UserId, str]]
@@ -920,6 +933,7 @@ class PublishCompetitionNoticesUseCase:
                 sin_salida=[user_id for user_id in quitar if user_id not in ahora],
                 vuelven=[user_id for user_id in ahora if user_id in retirados],
                 nuevos=nuevos,
+                publicar=lambda nuevos: publica_y_avisa(self._social_uow, self._buzon, nuevos),
             )
 
     def _salida(
@@ -996,16 +1010,17 @@ class PublishCompetitionNoticesUseCase:
         # Una fecha para todos y el interruptor de cada uno, de ahora mismo
         eventos = await stamp_for_publication(self._user_uow, eventos)
         async with self._social_uow:
+            repo = self._social_uow.activity_events
+            # Los que sustituyen a uno igual no vuelven a sonar (se leen antes de borrar)
+            renuevan = [e for e in eventos if e.type in _SE_RENUEVAN]
+            repetidos = await _repetidos(repo, renuevan)
             if retirar is not None:
                 origen, tipos, quien = retirar
-                await self._social_uow.activity_events.delete_from_source(origen, tipos, quien)
+                await repo.delete_from_source(origen, tipos, quien)
             # En la misma transaccion: el de antes se va y queda el nuevo
-            for evento in eventos:
-                if evento.type in _SE_RENUEVAN:
-                    await self._social_uow.activity_events.delete_from_source(
-                        evento.source_match_id, [evento.type], evento.user_id
-                    )
-            await self._social_uow.activity_events.add_many(eventos)
+            for evento in renuevan:
+                await repo.delete_from_source(evento.source_match_id, [evento.type], evento.user_id)
+            await _publica_lo_repetido(self._social_uow, self._buzon, eventos, repetidos)
 
     async def _sustituir(
         self, origen: str, tipo: ActivityEventType, eventos: list[ActivityEvent]
@@ -1018,14 +1033,71 @@ class PublishCompetitionNoticesUseCase:
         """
         eventos = await stamp_for_publication(self._user_uow, eventos)
         async with self._social_uow:
-            await self._social_uow.activity_events.delete_from_source(origen, [tipo])
-            await self._social_uow.activity_events.add_many(eventos)
+            repo = self._social_uow.activity_events
+            # Volver a cerrar con lo mismo (la misma clasificación) no vuelve a sonar
+            repetidos = await _repetidos(repo, eventos)
+            await repo.delete_from_source(origen, [tipo])
+            await _publica_lo_repetido(self._social_uow, self._buzon, eventos, repetidos)
 
     async def _retirar(
         self, origen: str, tipos: list[ActivityEventType], user_id: UserId | None = None
     ) -> None:
+        """
+        Retira esos avisos; si son de alguien, su número del icono baja: se le avisa en
+        silencio en la misma transacción (ADR-063).
+        """
         async with self._social_uow:
             await self._social_uow.activity_events.delete_from_source(origen, tipos, user_id)
+            if user_id is not None:
+                await self._buzon.encola([AvisoPush.numero(user_id)])
+
+
+# Lo que puede cambiar sin que el aviso sea otro: los hándicaps sin actualizar de otra
+# pasada de la RFEG son el mismo aviso aunque cambie cuántos (solo el número)
+_NO_CUENTAN_PARA_REPETIR = {ActivityEventType.HANDICAPS_NOT_UPDATED: frozenset({"count"})}
+
+
+def _sin(payload: dict[str, Any], claves: frozenset[str]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if k not in claves}
+
+
+async def _repetidos(
+    repo: ActivityEventRepositoryInterface, eventos: Sequence[ActivityEvent]
+) -> dict[UUID, UUID]:
+    """
+    De los eventos que van a sustituir a otros, los que dicen lo mismo que el que había
+    (mismo jugador, tipo, origen y contenido), con el id del que había: se publican igual,
+    pero no vuelven a sonar en el móvil (ADR-063). Se leen antes de borrar lo viejo.
+    Devuelve, de cada nuevo repetido, el id del que sustituye.
+    """
+    repetidos: dict[UUID, UUID] = {}
+    for origen, tipo in {(e.source_match_id, e.type) for e in eventos}:
+        antes = {e.user_id: e for e in await repo.find_from_source(origen, [tipo])}
+        ignorar = _NO_CUENTAN_PARA_REPETIR.get(tipo, frozenset())
+        for e in eventos:
+            viejo = antes.get(e.user_id)
+            if (
+                e.source_match_id == origen
+                and e.type == tipo
+                and viejo is not None
+                and _sin(viejo.payload, ignorar) == _sin(e.payload, ignorar)
+            ):
+                repetidos[e.id] = viejo.id
+    return repetidos
+
+
+async def _publica_lo_repetido(
+    uow: SocialUnitOfWorkInterface,
+    buzon: IBuzonDeAvisos,
+    eventos: list[ActivityEvent],
+    repetidos: dict[UUID, UUID],
+) -> None:
+    """
+    Publica, sin sonar lo repetido, y pasa a cada evento nuevo las alertas aún por salir
+    del que sustituye: su causa sigue ahí (la misma noticia), y no se pierden.
+    """
+    await publica_y_avisa(uow, buzon, eventos, set(repetidos))
+    await buzon.traslada_origenes({str(viejo): str(nuevo) for nuevo, viejo in repetidos.items()})
 
 
 def _a_quitar(
@@ -1054,6 +1126,7 @@ async def _escribir_salidas(
     sin_salida: list[UserId],
     vuelven: list[UserId],
     nuevos: list[ActivityEvent],
+    publicar: Callable[[list[ActivityEvent]], Awaitable[list[ActivityEvent]]],
 ) -> None:
     """Retira, recuerda a quien se queda sin salida, olvida a quien vuelve y publica."""
     if quitar:
@@ -1063,4 +1136,4 @@ async def _escribir_salidas(
     if vuelven:
         await eventos.forget_withdrawn_tee_times(round_id, vuelven)
     if nuevos:
-        await eventos.add_many(nuevos)
+        await publicar(nuevos)

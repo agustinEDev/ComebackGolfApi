@@ -24,6 +24,7 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
         self._devices = devices
         self._tokens: dict[UserDeviceId, PushToken] = {}
         self.updated_at: dict[UserDeviceId, datetime] = {}
+        self.numeros: dict[str, int] = {}
 
     async def save_for_device(
         self, device_id: UserDeviceId, token: PushToken, now: datetime
@@ -35,12 +36,44 @@ class InMemoryPushTokenRepository(PushTokenRepositoryInterface):
                 de_quien.append(device.user_id)
         self._tokens[device_id] = token
         self.updated_at[device_id] = now
+        # Un token guardado (nuevo o el mismo otra vez) recibe el número
+        self.numeros.pop(token.value, None)
         return de_quien
 
     async def find_by_device(self, device_id: UserDeviceId) -> PushToken | None:
         if await self._devices.find_by_id(device_id) is None:
             return None
         return self._tokens.get(device_id)
+
+    async def find_for_user(self, user_id: UserId) -> list[PushToken]:
+        suyos = []
+        for device_id, token in self._tokens.items():
+            device = await self._devices.find_by_id(device_id)
+            # Solo los de dispositivos activos, como en la base de datos
+            if device is not None and device.user_id == user_id and device.is_active:
+                suyos.append(token)
+        return suyos
+
+    async def last_badges(self, user_id: UserId) -> dict[str, int]:
+        return {
+            t.value: self.numeros[t.value]
+            for t in await self.find_for_user(user_id)
+            if t.value in self.numeros
+        }
+
+    async def set_last_badge(self, value: str, badge: int) -> None:
+        if any(t.value == value for t in self._tokens.values()):
+            self.numeros[value] = badge
+
+    async def delete_by_value(self, value: str, invalid_since: datetime | None = None) -> int:
+        quitar = [
+            d
+            for d, t in self._tokens.items()
+            if t.value == value and (invalid_since is None or self.updated_at[d] < invalid_since)
+        ]
+        for device_id in quitar:
+            del self._tokens[device_id]
+        return len(quitar)
 
     async def delete_for_device(self, device_id: UserDeviceId) -> int:
         return 1 if self._tokens.pop(device_id, None) is not None else 0

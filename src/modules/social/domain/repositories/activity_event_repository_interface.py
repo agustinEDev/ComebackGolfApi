@@ -74,10 +74,12 @@ class ActivityEventRepositoryInterface(ABC):
     """
 
     @abstractmethod
-    async def add_many(self, events: list[ActivityEvent]) -> None:
+    async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
         Publica varios eventos de una vez (los de una misma vuelta). Lo que ya
         estaba no se toca, y un logro que se retiro vuelve con lo apuntado.
+        Devuelve los que entraron (no los que ya estaban): los que avisan al
+        móvil (ADR-063).
         """
 
     @abstractmethod
@@ -310,7 +312,7 @@ class ActivityEventRepositoryInterface(ABC):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         """
         Deja de esos tipos, para esa competicion (`payload.competition_id`),
         exactamente `events`: borra lo que ya no esta o ha cambiado (otro

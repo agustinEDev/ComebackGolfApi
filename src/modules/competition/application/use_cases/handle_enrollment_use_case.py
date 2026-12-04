@@ -31,6 +31,7 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
     AlLlenarse,
     avisar_al_llenarse,
 )
+from src.modules.competition.application.services.numero_del_icono import numero_del_organizador
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -44,6 +45,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -79,6 +81,7 @@ class HandleEnrollmentUseCase:
         user_repository: UserRepositoryInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -90,6 +93,8 @@ class HandleEnrollmentUseCase:
         """
         self._uow = uow
         self._plazo = plazo
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         # Aprobar tambien exige el genero: la solicitud pudo ser de antes de la
         # regla, o quien la hizo pudo borrarlo luego (#710)
         self._user_repo = user_repository
@@ -192,6 +197,8 @@ class HandleEnrollmentUseCase:
 
             # 5. Persistir cambios
             await self._uow.enrollments.update(enrollment)
+            # Una solicitud menos por aprobar: el número del organizador (ADR-063)
+            await self._buzon.encola([numero_del_organizador(competition.creator_id)])
 
         # 6. Ya guardado, a Actividad: aceptado (y sus amigos, si es público) o
         #    rechazado a mano (BE-2)

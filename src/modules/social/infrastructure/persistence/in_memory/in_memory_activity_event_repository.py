@@ -42,7 +42,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         # Cuando se escribio cada evento, por id (`last_written_at`)
         self._escritos: dict = {}
 
-    async def add_many(self, events: list[ActivityEvent]) -> None:
+    async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
         Publica los eventos nuevos y descarta los repetidos.
 
@@ -71,10 +71,13 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 if event.type.is_exclusive_by_date and scope_of(event) in ocultos_exclusivos:
                     event.hide_from_friends()
         cards_keep_their_date(events, publicadas)
+        nuevos = []
         for event in events:
             if not self._existe(event):
                 self._events.append(event)
                 self._escritos[event.id] = escrito
+                nuevos.append(event)
+        return nuevos
 
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
         """Borra y apunta los logros que se van, como en SQL."""
@@ -323,7 +326,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         nuevos = {(e.user_id, e.source_match_id, e.type): e for e in events}
 
         def _sobra(e: ActivityEvent) -> bool:
@@ -339,7 +342,8 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
             )
 
         self._borrar(_sobra)
-        await self.add_many(events)
+        # Lo que entró de verdad (lo igual no se tocó): lo que avisa al móvil
+        return await self.add_many(events)
 
     async def hide_from_friends(self, user_id: UserId, types: Collection[ActivityEventType]) -> int:
         ocultos = 0

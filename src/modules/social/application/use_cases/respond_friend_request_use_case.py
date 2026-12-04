@@ -13,9 +13,11 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.domain.value_objects.friendship_id import FriendshipId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -26,9 +28,11 @@ class RespondFriendRequestUseCase:
         self,
         uow: SocialUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
         self._user_uow = user_uow
+        self._buzon = buzon
 
     async def execute(self, request: RespondFriendRequestRequestDTO) -> FriendshipResponseDTO:
         friendship_id = FriendshipId(request.friendship_id)
@@ -58,6 +62,14 @@ class RespondFriendRequestUseCase:
                 friendship.decline()
 
             await self._uow.friendships.update(friendship)
+            # Cambia el número de los dos: una solicitud menos y, si es amistad, lo que
+            # cada uno ve del otro en Actividad (ADR-063)
+            await self._buzon.encola(
+                [
+                    AvisoPush.numero(friendship.addressee_id),
+                    AvisoPush.numero(friendship.requester_id),
+                ]
+            )
 
         return await self._build_response(friendship)
 

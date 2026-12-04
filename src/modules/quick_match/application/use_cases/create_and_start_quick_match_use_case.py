@@ -17,6 +17,7 @@ from src.modules.quick_match.application.exceptions import (
     QuickMatchIdTakenError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.application.services.numero_del_icono import numeros_de_la_partida
 from src.modules.quick_match.application.services.roster_checks import (
     Tee,
     check_course_and_tees,
@@ -35,6 +36,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -73,11 +75,14 @@ class CreateAndStartQuickMatchUseCase:
         golf_course_uow: GolfCourseUnitOfWorkInterface,
         social_uow: SocialUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
         self._golf_course_uow = golf_course_uow
         self._social_uow = social_uow
         self._user_uow = user_uow
+        # El número del icono, en la misma transacción que la partida (ADR-063)
+        self._buzon = buzon
 
     async def execute(
         self, request: CreateAndStartQuickMatchRequestDTO
@@ -150,6 +155,7 @@ class CreateAndStartQuickMatchUseCase:
                         self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
                     )
                 await self._uow.quick_matches.add(quick_match)
+                await self._buzon.encola(numeros_de_la_partida(quick_match))
         except Exception:
             # Dos reintentos que se cruzan: los dos vieron que no existía y la
             # otra petición la guardó antes. No es un fallo: es la misma

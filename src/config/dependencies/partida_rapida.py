@@ -5,6 +5,7 @@ Proveedores de la partida rápida.
 from fastapi import Depends
 
 from src.config.dependencies.comun import (
+    get_buzon_de_avisos,
     get_golf_course_uow,
     get_match_play_scoring,
     get_publish_quick_match_result_use_case,
@@ -92,6 +93,7 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
 from src.modules.social.infrastructure.adapters.quick_match_achievements_publisher import (
     QuickMatchAchievementsPublisher,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -112,9 +114,10 @@ def get_create_and_start_quick_match_use_case(
     golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CreateAndStartQuickMatchUseCase:
     """Proveedor del caso de uso CreateAndStartQuickMatchUseCase (FE #848)."""
-    return CreateAndStartQuickMatchUseCase(uow, golf_course_uow, social_uow, user_uow)
+    return CreateAndStartQuickMatchUseCase(uow, golf_course_uow, social_uow, user_uow, buzon)
 
 
 def get_add_friend_to_quick_match_use_case(
@@ -180,9 +183,10 @@ def get_set_quick_match_participant_handicap_use_case(
 def get_start_quick_match_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> StartQuickMatchUseCase:
     """Proveedor del caso de uso StartQuickMatchUseCase."""
-    return StartQuickMatchUseCase(uow, user_uow)
+    return StartQuickMatchUseCase(uow, user_uow, buzon)
 
 
 def get_round_achievements_publisher(
@@ -209,9 +213,10 @@ def get_complete_quick_match_use_case(
 def get_cancel_quick_match_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CancelQuickMatchUseCase:
     """Proveedor del caso de uso CancelQuickMatchUseCase."""
-    return CancelQuickMatchUseCase(uow, user_uow)
+    return CancelQuickMatchUseCase(uow, user_uow, buzon)
 
 
 def get_submit_quick_match_hole_score_use_case(

@@ -7,7 +7,7 @@ dispositivo —la cuenta, la purga de los que no se usan— se lleva su token. N
 entidad mapeada: el repositorio lee y escribe la tabla y devuelve el Value Object.
 """
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, String, Table
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, String, Table
 
 from src.modules.user.domain.value_objects.push_token import MAX_LONGITUD_DEL_TOKEN
 from src.modules.user.domain.value_objects.user_device_id import UserDeviceId
@@ -30,6 +30,9 @@ push_tokens_table = Table(
     Column("token", String(MAX_LONGITUD_DEL_TOKEN), nullable=False, unique=True),
     # Solo iOS: production o sandbox
     Column("apns_environment", String(10), nullable=True),
+    # El último número del icono que llegó a este dispositivo (migración e7b1c3d5f9a2):
+    # el silencioso no se repite si no cambia. NULL al guardar un token: lo recibe
+    Column("last_badge", Integer, nullable=True),
     Column("created_at", DateTime, nullable=False),
     Column("updated_at", DateTime, nullable=False),
     # Las de la migración c4f8a2d6e1b9, también aquí: los tests ven lo mismo que producción

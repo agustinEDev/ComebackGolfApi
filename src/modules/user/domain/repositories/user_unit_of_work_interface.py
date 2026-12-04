@@ -12,6 +12,9 @@ from src.shared.domain.repositories.unit_of_work_interface import UnitOfWorkInte
 from ..repositories.password_history_repository_interface import (
     PasswordHistoryRepositoryInterface,
 )
+from ..repositories.push_outbox_repository_interface import (
+    PushOutboxRepositoryInterface,
+)
 from ..repositories.push_token_repository_interface import (
     PushTokenRepositoryInterface,
 )
@@ -202,5 +205,15 @@ class UserUnitOfWorkInterface(UnitOfWorkInterface):
         Cerrar sesión, revocar un dispositivo o cerrar todas las sesiones quitan el
         token en la misma transacción que el cierre: no queda un teléfono recibiendo
         avisos de una sesión que ya no existe.
+        """
+        pass
+
+    @property
+    @abstractmethod
+    def push_outbox(self) -> PushOutboxRepositoryInterface:
+        """
+        La cola de avisos al móvil (ADR-063): la reclama, devuelve y purga la tarea de
+        envío. Los casos de uso de otros módulos encolan con el buzón (`IBuzonDeAvisos`)
+        sobre la sesión de su propia unidad de trabajo.
         """
         pass

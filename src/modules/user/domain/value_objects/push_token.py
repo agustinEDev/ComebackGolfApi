@@ -19,6 +19,8 @@ MAX_LONGITUD_DEL_TOKEN = 1024
 # Lo que usan APNs (hexadecimal) y FCM (letras, cifras, `:`, `-`, `_`): sin espacios,
 # saltos de línea ni nada que pueda romper una cabecera o un log
 _ALFABETO_DEL_TOKEN = re.compile(r"[A-Za-z0-9:_.\-]+")
+# El de APNs va en la ruta de la URL: solo hexadecimal, de 64 a 200 caracteres
+_TOKEN_DE_APNS = re.compile(r"[0-9A-Fa-f]{64,200}")
 
 
 class PushTokenInvalidoError(ValueError):
@@ -62,6 +64,8 @@ class PushToken:
             raise PushTokenInvalidoError(f"El token pasa de {MAX_LONGITUD_DEL_TOKEN} caracteres.")
         if not _ALFABETO_DEL_TOKEN.fullmatch(self.value):
             raise PushTokenInvalidoError("El token lleva caracteres que no admite.")
+        if self.platform is PushPlatform.IOS and not _TOKEN_DE_APNS.fullmatch(self.value):
+            raise PushTokenInvalidoError("Un token de iOS es hexadecimal, de 64 a 200 caracteres.")
         if self.platform is PushPlatform.ANDROID and self.apns_environment is not None:
             raise PushTokenInvalidoError("El entorno de APNs es solo de iOS.")
         if self.platform is PushPlatform.IOS and not isinstance(

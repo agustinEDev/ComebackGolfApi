@@ -53,6 +53,11 @@ from src.config.credencial_del_dueno import (  # noqa: E402
 )
 from src.config.database import async_session_maker  # noqa: E402
 from src.config.dependencies import get_lanzador_de_actualizaciones  # noqa: E402
+from src.config.envio_de_avisos import (  # noqa: E402
+    EnvioDeAvisos,
+    envio_activado,
+    sender_de,
+)
 from src.config.limpieza_de_sesiones import LimpiezaDeSesiones  # noqa: E402
 from src.config.mappers import start_all_mappers  # noqa: E402
 from src.config.rate_limit import (  # noqa: E402
@@ -244,6 +249,13 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
         tareas.append(
             asyncio.create_task(
                 ReintentoDeRevocaciones(async_session_maker, piezas_de_apple).vigilar()
+            )
+        )
+    # Los avisos al móvil, cada 10 s (ADR-063): con APNs o FCM y fuera de los tests
+    if envio_activado(os.environ, settings.PUSH):
+        tareas.append(
+            asyncio.create_task(
+                EnvioDeAvisos(async_session_maker, sender_de(settings.PUSH)).vigilar()
             )
         )
     # Las inscripciones cierran solas a las 12:00 del día anterior al torneo; se mira
