@@ -10,6 +10,7 @@ iOS. El nombre solo sirve para el alta; sin él, la respuesta lo dice (`name_mis
 """
 
 from src.modules.user.application.dto.apple_dto import AppleLoginResponseDTO
+from src.modules.user.application.dto.preferences_dto import idioma_de
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.apple_sign_in_service_interface import (
     IAppleSignInService,
@@ -148,6 +149,7 @@ class AppleLoginUseCase:
                 identidad,
                 ip_address=request.ip_address or "unknown",
                 user_agent=request.user_agent or "unknown",
+                language=idioma_de(request.language),
             )
         except CorreoExternoAusenteError as error:
             raise AppleEmailMissingError("Apple did not provide an email") from error

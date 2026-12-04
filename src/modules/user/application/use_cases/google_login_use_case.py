@@ -14,6 +14,7 @@ from src.modules.user.application.dto.oauth_dto import (
     GoogleLoginRequestDTO,
     GoogleLoginResponseDTO,
 )
+from src.modules.user.application.dto.preferences_dto import idioma_de
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.aviso_de_nuevo_inicio_port import IAvisoDeNuevoInicio
 from src.modules.user.application.ports.cifrado_de_secretos_port import ICifradoDeSecretos
@@ -133,6 +134,7 @@ class GoogleLoginUseCase:
                 identidad,
                 ip_address=request.ip_address or "unknown",
                 user_agent=request.user_agent or "unknown",
+                language=idioma_de(request.language),
             )
         except CorreoExternoSinVerificarError as error:
             raise GoogleEmailNotVerifiedError("Google email is not verified") from error

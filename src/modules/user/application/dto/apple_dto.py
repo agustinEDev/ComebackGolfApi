@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from .oauth_dto import GoogleLoginResponseDTO
+from .preferences_dto import IdiomaDelAlta
 
 # El nonce en claro: lo genera el front (o la app) y Apple firma su SHA-256 en el id_token
 PATRON_DEL_NONCE = r"^[A-Za-z0-9\-._~]+$"
@@ -35,6 +36,9 @@ class _ContextoDeLaPeticion(BaseModel):
         pattern=PATRON_DEL_NONCE,
         description="El nonce en claro que se guardó al empezar; Apple firma su SHA-256 (hex)",
     )
+    # El idioma de la web, guardado solo si el acceso crea la cuenta (ADR-064); al
+    # vincular no se usa
+    language: IdiomaDelAlta
 
     ip_address: SkipJsonSchema[str | None] = Field(default=None, max_length=45)
     user_agent: SkipJsonSchema[str | None] = Field(default=None, max_length=500)

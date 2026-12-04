@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Awaitable, Callable
 
+from src.modules.user.application.dto.preferences_dto import idioma_de
 from src.modules.user.application.dto.user_dto import (
     RegisterUserRequestDTO,
     UserResponseDTO,
@@ -123,6 +124,8 @@ class RegisterUserUseCase:
             last_name=request.last_name,
             country_code_str=request.country_code,
             gender=gender,
+            # El idioma de la web (ADR-064); uno que no se entendió ya llega como None
+            language=idioma_de(request.language),
         )
 
         # 2.1 Los Términos: se guarda la versión vigente con la fecha de

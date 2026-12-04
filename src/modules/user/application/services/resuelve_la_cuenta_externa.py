@@ -42,6 +42,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.email import Email
+from src.modules.user.domain.value_objects.language import Language
 from src.modules.user.domain.value_objects.oauth_provider import OAuthProvider
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -137,10 +138,16 @@ class ResuelveLaCuentaExterna:
         self._cifrado = cifrado
 
     async def resuelve(
-        self, identidad: IdentidadExterna, *, ip_address: str, user_agent: str
+        self,
+        identidad: IdentidadExterna,
+        *,
+        ip_address: str,
+        user_agent: str,
+        language: Language | None = None,
     ) -> CuentaResuelta:
         """
         La cuenta de esa identidad, en una transacción; tras ella, sus avisos y su log.
+        `language`, el de la web: solo lo guarda una cuenta que se crea ahora (ADR-064).
 
         Raises:
             CorreoExternoAusenteError: Sin vínculo y sin correo
@@ -155,7 +162,7 @@ class ResuelveLaCuentaExterna:
         token_cifrado = self._cifra_el_token(identidad)
         proveedor = identidad.provider.value
         try:
-            cuenta = await self._en_la_transaccion(identidad, token_cifrado)
+            cuenta = await self._en_la_transaccion(identidad, token_cifrado, language)
         except CuentaYaVinculadaConOtraIdentidadError as error:
             motivo = f"{proveedor} account linked to another {proveedor} identity"
             self._apunta_el_rechazo(identidad, error.user_id, motivo, ip_address, user_agent)
@@ -186,7 +193,7 @@ class ResuelveLaCuentaExterna:
         )
 
     async def _en_la_transaccion(
-        self, identidad: IdentidadExterna, token_cifrado: str | None
+        self, identidad: IdentidadExterna, token_cifrado: str | None, language: Language | None
     ) -> CuentaResuelta:
         """Todas las lecturas y escrituras en una sola transacción UoW."""
         nombre = identidad.nombre_del_proveedor
@@ -257,7 +264,7 @@ class ResuelveLaCuentaExterna:
                 return CuentaResuelta(user, False, True, cerrado)
 
             return CuentaResuelta(
-                await self._da_de_alta(identidad, token_cifrado), True, False, None
+                await self._da_de_alta(identidad, token_cifrado, language), True, False, None
             )
 
     async def _guarda_el_token(
@@ -308,13 +315,17 @@ class ResuelveLaCuentaExterna:
         await self._uow.users.save(user)
         return cerrado
 
-    async def _da_de_alta(self, identidad: IdentidadExterna, token_cifrado: str | None) -> User:
-        """Una cuenta nueva con los datos del proveedor, dentro de la transacción."""
+    async def _da_de_alta(
+        self, identidad: IdentidadExterna, token_cifrado: str | None, language: Language | None
+    ) -> User:
+        """Una cuenta nueva con los datos del proveedor (y el idioma de la web), dentro de
+        la transacción."""
         user = User.create_from_oauth(
             first_name=identidad.first_name,
             last_name=identidad.last_name,
             email_str=self._correo(identidad),
             email_verified=identidad.email_verified,
+            language=language,
         )
         vinculo = self._vinculo(user, identidad, token_cifrado)
         await self._uow.users.save(user)
