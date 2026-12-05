@@ -39,7 +39,8 @@ class CancelInvitationUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
-        usuarios: UserRepositoryInterface | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
     ) -> None:
         self._uow = uow

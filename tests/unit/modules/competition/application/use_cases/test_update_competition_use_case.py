@@ -93,7 +93,9 @@ class TestUpdateCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act: Actualizar nombre
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         update_request = UpdateCompetitionRequestDTO(name="Updated Name")
 
         response = await update_use_case.execute(
@@ -135,7 +137,9 @@ class TestUpdateCompetitionUseCase:
             creator_id,
         )
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(countries=["PT"]),
@@ -164,7 +168,9 @@ class TestUpdateCompetitionUseCase:
             creator_id,
         )
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(adjacent_country_1="FR"),
@@ -198,7 +204,9 @@ class TestUpdateCompetitionUseCase:
             creator_id,
         )
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(countries=[]),
@@ -228,7 +236,9 @@ class TestUpdateCompetitionUseCase:
             creator_id,
         )
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(name="Updated"),
@@ -273,7 +283,9 @@ class TestUpdateCompetitionUseCase:
         """
         created = await self._competicion(uow, creator_id, countries=["PT", "FR"])
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(adjacent_country_1="PT"),
@@ -295,7 +307,9 @@ class TestUpdateCompetitionUseCase:
         """
         created = await self._competicion(uow, creator_id, countries=["PT"])
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(adjacent_country_2="FR"),
@@ -310,7 +324,9 @@ class TestUpdateCompetitionUseCase:
         """Cuando llega la lista, manda entera: lo que no está en ella se va."""
         created = await self._competicion(uow, creator_id, countries=["PT", "FR"])
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(countries=["PT"]),
@@ -333,7 +349,9 @@ class TestUpdateCompetitionUseCase:
         """
         created = await self._competicion(uow, creator_id, countries=["PT", "FR"])
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(countries=None),
@@ -352,7 +370,9 @@ class TestUpdateCompetitionUseCase:
         """
         created = await self._competicion(uow, creator_id, countries=["PT"])
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(main_country="FR"),
@@ -383,7 +403,9 @@ class TestUpdateCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         update_request = UpdateCompetitionRequestDTO(
             name="Updated",
             start_date=date(2025, 7, 1),
@@ -424,7 +446,9 @@ class TestUpdateCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         update_request = UpdateCompetitionRequestDTO(play_mode="HANDICAP")
 
         await update_use_case.execute(CompetitionId(created.id), update_request, creator_id)
@@ -444,7 +468,9 @@ class TestUpdateCompetitionUseCase:
         Then: Se lanza CompetitionNotFoundError
         """
         # Arrange
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         fake_id = CompetitionId(uuid4())
         update_request = UpdateCompetitionRequestDTO(name="Test")
 
@@ -478,7 +504,9 @@ class TestUpdateCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act & Assert: Intentar actualizar con otro usuario
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         other_user = UserId(uuid4())
         update_request = UpdateCompetitionRequestDTO(name="Hacked")
 
@@ -543,7 +571,9 @@ class TestUpdateCompetitionUseCase:
         """
         created = await self._create_and_open(uow, creator_id)
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         result = await update_use_case.execute(
             CompetitionId(created.id), UpdateCompetitionRequestDTO(name="Ya con nombre"), creator_id
         )
@@ -567,7 +597,9 @@ class TestUpdateCompetitionUseCase:
             await uow.competitions.update(competition)
             await uow.commit()
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         update_request = UpdateCompetitionRequestDTO(name="Cannot Update")
 
         with pytest.raises(CompetitionNotEditableError):
@@ -610,7 +642,9 @@ class TestUpdateCompetitionUseCase:
         created = await self._create_and_open(uow, creator_id)
         await self._schedule_a_round(uow, created.id)
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
 
         with pytest.raises(CompetitionNotEditableError):
             await update_use_case.execute(
@@ -625,7 +659,9 @@ class TestUpdateCompetitionUseCase:
         """Sin calendario, que es el caso que motivo todo esto, se sigue pudiendo."""
         created = await self._create_and_open(uow, creator_id)
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id),
             UpdateCompetitionRequestDTO(start_date=date(2025, 8, 1), end_date=date(2025, 8, 3)),
@@ -651,7 +687,9 @@ class TestUpdateCompetitionUseCase:
         # BE #332, porque no significa nada
         dias = 5
         created = await self._create_scheduled(uow, creator_id, dias)
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
 
         await update_use_case.execute(
             CompetitionId(created.id),
@@ -671,7 +709,9 @@ class TestUpdateCompetitionUseCase:
         # BE #332, porque no significa nada
         dias = 5
         created = await self._create_scheduled(uow, creator_id, dias)
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
 
         await update_use_case.execute(
             CompetitionId(created.id), UpdateCompetitionRequestDTO(name="Otro nombre"), creator_id
@@ -694,7 +734,9 @@ class TestUpdateCompetitionUseCase:
         created = await self._create_and_open(uow, creator_id, max_players=12)
         await self._approve_enrollments(uow, created.id, 6)
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
 
         with pytest.raises(CompetitionNotEditableError):
             await update_use_case.execute(
@@ -710,7 +752,9 @@ class TestUpdateCompetitionUseCase:
         # El creador ya cuenta como inscrito desde que crea la competicion
         dentro = await self._approved_count(uow, created.id)
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id), UpdateCompetitionRequestDTO(max_players=dentro), creator_id
         )
@@ -722,7 +766,9 @@ class TestUpdateCompetitionUseCase:
         created = await self._create_and_open(uow, creator_id, max_players=12)
         await self._approve_enrollments(uow, created.id, 6)
 
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         await update_use_case.execute(
             CompetitionId(created.id), UpdateCompetitionRequestDTO(max_players=24), creator_id
         )
@@ -751,7 +797,9 @@ class TestUpdateCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act
-        update_use_case = UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), _campos())
+        update_use_case = UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
+        )
         update_request = UpdateCompetitionRequestDTO(name="Updated")
 
         await update_use_case.execute(CompetitionId(created.id), update_request, creator_id)
@@ -800,14 +848,16 @@ class TestLaUbicacionNoDejaCamposFuera:
         competicion, campos = await self._con_un_campo_de_espana(uow, creator_id)
 
         with pytest.raises(GolfCoursesOutsideLocationError, match="ES"):
-            await UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), campos).execute(
-                competicion, UpdateCompetitionRequestDTO(main_country="FR"), creator_id
-            )
+            await UpdateCompetitionUseCase(
+                uow, LocationBuilder(uow.countries), campos, usuarios=USUARIOS_CON_GENERO
+            ).execute(competicion, UpdateCompetitionRequestDTO(main_country="FR"), creator_id)
 
     async def test_u_l2_con_el_anterior_como_adyacente_se_guarda(self, uow, creator_id):
         competicion, campos = await self._con_un_campo_de_espana(uow, creator_id)
 
-        await UpdateCompetitionUseCase(uow, LocationBuilder(uow.countries), campos).execute(
+        await UpdateCompetitionUseCase(
+            uow, LocationBuilder(uow.countries), campos, usuarios=USUARIOS_CON_GENERO
+        ).execute(
             competicion,
             UpdateCompetitionRequestDTO(main_country="FR", countries=["ES"]),
             creator_id,
@@ -836,7 +886,7 @@ class TestRenombrar:
 
     async def _renombrar(self, uow, competicion, creador, nombre):
         return await UpdateCompetitionUseCase(
-            uow, LocationBuilder(uow.countries), _campos()
+            uow, LocationBuilder(uow.countries), _campos(), usuarios=USUARIOS_CON_GENERO
         ).execute(CompetitionId(competicion.id), UpdateCompetitionRequestDTO(name=nombre), creador)
 
     async def test_a_otro_nombre_que_ya_tiene_es_repetido(self):

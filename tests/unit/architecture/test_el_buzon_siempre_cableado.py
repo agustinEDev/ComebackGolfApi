@@ -82,4 +82,8 @@ def test_the_guard_sees_the_known_ones():
         "CancelCompetitionUseCase",
         "AssignTeamsUseCase",
         "RevertCompetitionStatusUseCase",
+        # Reabrir y empezar (decisión del dueño del 5 dic 2026)
+        "ReopenEnrollmentsUseCase",
+        "UpdateCompetitionUseCase",
+        "StartCompetitionUseCase",
     } <= set(clases)

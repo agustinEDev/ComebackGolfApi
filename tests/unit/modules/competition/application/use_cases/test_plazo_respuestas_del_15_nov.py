@@ -143,6 +143,7 @@ def _mover(uow, ahora: datetime, plazo=True) -> UpdateCompetitionUseCase:
         LocationBuilder(uow.countries),
         _Campos(),
         plazo=_plazo(ahora) if plazo else None,
+        usuarios=USUARIOS_CON_GENERO,
     )
 
 

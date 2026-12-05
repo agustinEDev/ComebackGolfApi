@@ -34,14 +34,9 @@ async def cuentas_verificadas(
 
 
 async def invitados_de(
-    invitaciones: Iterable[Invitation], usuarios: UserRepositoryInterface | None
+    invitaciones: Iterable[Invitation], usuarios: UserRepositoryInterface
 ) -> set[UserId]:
-    """
-    Los invitados de esas invitaciones: su cuenta y la que tiene verificado su correo. Sin
-    el repositorio de usuarios, solo las cuentas.
-    """
+    """Los invitados de esas invitaciones: su cuenta y la que tiene verificado su correo."""
     lista = list(invitaciones)
     con_cuenta = {i.invitee_user_id for i in lista if i.invitee_user_id is not None}
-    if usuarios is None:
-        return con_cuenta
     return con_cuenta | await cuentas_verificadas(usuarios, (i.invitee_email for i in lista))

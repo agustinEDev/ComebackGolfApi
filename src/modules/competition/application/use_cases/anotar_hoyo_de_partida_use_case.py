@@ -152,7 +152,7 @@ async def arrancar_la_competicion(
         bloqueada.start()
         await uow.competitions.update(bloqueada)
         # Empezar, como iniciarla a mano, cierra lo pendiente
-        return await cerrar_lo_pendiente(uow, bloqueada.id)
+        return await cerrar_lo_pendiente(uow, bloqueada)
     return CerradoAlEmpezar()
 
 
@@ -224,8 +224,9 @@ class AnotarHoyoDePartidaUseCase:
                 await self._uow.partidas.guardar([bloqueada])
 
             await self._apuntar(bloqueada, competicion, hoyo, body, quien, marcado, llegada)
-            # Lo que cada jugador de la partida tiene por anotar o validar ha cambiado
-            await self._buzon.encola(numeros_de(bloqueada.user_ids))
+            # Lo que cada jugador de la partida tiene por anotar o validar ha cambiado; y si
+            # este hoyo la arrancó, lo de toda la competición (ADR-063), una vez
+            await self._buzon.encola(numeros_de({*bloqueada.user_ids, *cerrado.numeros}))
 
         # Si el golpe la arrancó, ya guardado: «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         await avisar_de_lo_cerrado(self._actividad, competicion, cerrado)

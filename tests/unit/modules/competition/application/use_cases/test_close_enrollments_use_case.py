@@ -83,7 +83,7 @@ class TestCloseEnrollmentsUseCase:
             await uow.commit()
 
         # Act: Cerrar inscripciones
-        close_use_case = CloseEnrollmentsUseCase(uow)
+        close_use_case = CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO)
         close_request = CloseEnrollmentsRequestDTO(competition_id=created.id)
         response = await close_use_case.execute(close_request, creator_id)
 
@@ -136,7 +136,7 @@ class TestCloseEnrollmentsUseCase:
             for inv in [*pendientes, caducada, aceptada, de_otra]:
                 await uow.invitations.add(inv)
 
-        await CloseEnrollmentsUseCase(uow).execute(
+        await CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO).execute(
             CloseEnrollmentsRequestDTO(competition_id=esta.id), creator_id
         )
 
@@ -161,7 +161,7 @@ class TestCloseEnrollmentsUseCase:
         Then: Se lanza CompetitionNotFoundError
         """
         # Arrange
-        close_use_case = CloseEnrollmentsUseCase(uow)
+        close_use_case = CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO)
         fake_id = uuid4()
         close_request = CloseEnrollmentsRequestDTO(competition_id=fake_id)
 
@@ -201,7 +201,7 @@ class TestCloseEnrollmentsUseCase:
             await uow.commit()
 
         # Act: Intentar cerrar con otro usuario
-        close_use_case = CloseEnrollmentsUseCase(uow)
+        close_use_case = CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO)
         close_request = CloseEnrollmentsRequestDTO(competition_id=created.id)
 
         # Assert
@@ -237,7 +237,7 @@ class TestCloseEnrollmentsUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act: Intentar cerrar inscripciones en DRAFT
-        close_use_case = CloseEnrollmentsUseCase(uow)
+        close_use_case = CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO)
         close_request = CloseEnrollmentsRequestDTO(competition_id=created.id)
 
         # Assert
@@ -277,7 +277,7 @@ class TestCloseEnrollmentsUseCase:
             await uow.commit()
 
         # Act: Intentar cerrar nuevamente
-        close_use_case = CloseEnrollmentsUseCase(uow)
+        close_use_case = CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO)
         close_request = CloseEnrollmentsRequestDTO(competition_id=created.id)
 
         # Assert
@@ -311,7 +311,7 @@ async def test_cerrar_bloquea_la_fila_de_la_competicion():
     )
     uow.competitions.find_by_id_for_update = AsyncMock(wraps=uow.competitions.find_by_id_for_update)
 
-    await CloseEnrollmentsUseCase(uow).execute(
+    await CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO).execute(
         CloseEnrollmentsRequestDTO(competition_id=creada.id), creator_id
     )
 

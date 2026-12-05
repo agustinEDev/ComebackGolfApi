@@ -337,7 +337,8 @@ async def test_scoring_a_hole_badges_every_player_of_the_group():
     """
     Given: Una partida de franja de tres jugadores ya abierta y un buzón (ADR-063)
     When: Uno anota su hoyo y el de quien marca
-    Then: Se encola un BADGE para cada jugador de la partida, sin actor
+    Then: Se encola un BADGE para cada jugador de la partida, sin actor (y para el
+        organizador: el primer hoyo arranca la competición)
     """
     from src.modules.user.domain.value_objects.aviso_push import PushKind
 
@@ -365,5 +366,5 @@ async def test_scoring_a_hole_badges_every_player_of_the_group():
         a,
     )
 
-    assert {x.user_id for x in buzon.avisos} == set(partida.user_ids)
+    assert {x.user_id for x in buzon.avisos} == {*partida.user_ids, escenario.creador}
     assert all(x.kind is PushKind.BADGE and x.actor_id is None for x in buzon.avisos)

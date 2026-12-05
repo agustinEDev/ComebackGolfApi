@@ -77,7 +77,7 @@ class CloseEnrollmentsUseCase:
     def __init__(
         self,
         uow: CompetitionUnitOfWorkInterface,
-        user_repository: UserRepositoryInterface | None = None,
+        user_repository: UserRepositoryInterface,
         lanzador: LanzadorDeActualizaciones | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
@@ -254,8 +254,6 @@ class CloseEnrollmentsUseCase:
         )
 
     def _usuarios(self) -> UserRepositoryInterface:
-        if self._users is None:
-            raise RuntimeError("Hace falta el repositorio de usuarios para un stroke play")
         return self._users
 
     def _handicaps(self) -> HandicapsAlCerrar:

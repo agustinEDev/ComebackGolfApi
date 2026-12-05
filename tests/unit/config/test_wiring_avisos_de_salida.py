@@ -122,7 +122,7 @@ def test_update_round_reopen_and_take_a_place():
         actividad=PUBLICADOR,
     )
     reabrir = d.get_reopen_enrollments_use_case(
-        uow=uows["uow"], gc_uow=uows["gc_uow"], actividad=PUBLICADOR
+        uow=uows["uow"], gc_uow=uows["gc_uow"], actividad=PUBLICADOR, user_uow=MagicMock()
     )
     plaza = d.get_coger_plaza_use_case(uow=uows["uow"], gc_uow=uows["gc_uow"], actividad=PUBLICADOR)
 

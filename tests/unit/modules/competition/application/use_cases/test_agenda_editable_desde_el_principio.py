@@ -81,6 +81,7 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.country_code import CountryCode
 from src.shared.domain.value_objects.play_mode import PlayMode
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 
 pytestmark = pytest.mark.asyncio
 
@@ -322,7 +323,7 @@ class TestEditarLaCompeticionConAgenda:
         from src.modules.competition.domain.services.location_builder import LocationBuilder
 
         return await UpdateCompetitionUseCase(
-            uow, LocationBuilder(uow.countries), _SIN_CAMPOS
+            uow, LocationBuilder(uow.countries), _SIN_CAMPOS, usuarios=USUARIOS_CON_GENERO
         ).execute(competicion.id, UpdateCompetitionRequestDTO(**cambios), organizador)
 
     async def test_e1_el_nombre_se_cambia_aunque_haya_agenda(self):

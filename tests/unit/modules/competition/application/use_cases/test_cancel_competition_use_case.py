@@ -72,7 +72,7 @@ class TestCancelCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act: Cancelar competición
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(competition_id=created.id, reason="Mal tiempo")
         response = await cancel_use_case.execute(cancel_request, creator_id)
 
@@ -114,7 +114,7 @@ class TestCancelCompetitionUseCase:
         # Activar
 
         # Act: Cancelar competición
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(
             competition_id=created.id, reason="Falta de participantes"
         )
@@ -156,7 +156,7 @@ class TestCancelCompetitionUseCase:
             await uow.commit()
 
         # Act: Cancelar competición
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(
             competition_id=created.id, reason="Condiciones del campo inadecuadas"
         )
@@ -187,7 +187,7 @@ class TestCancelCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act: Cancelar sin razón
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(competition_id=created.id)
         response = await cancel_use_case.execute(cancel_request, creator_id)
 
@@ -206,7 +206,7 @@ class TestCancelCompetitionUseCase:
         Then: Se lanza CompetitionNotFoundError
         """
         # Arrange
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         fake_id = uuid4()
         cancel_request = CancelCompetitionRequestDTO(competition_id=fake_id)
 
@@ -240,7 +240,7 @@ class TestCancelCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Act: Intentar cancelar con otro usuario
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(competition_id=created.id)
 
         # Assert
@@ -282,7 +282,7 @@ class TestCancelCompetitionUseCase:
             await uow.commit()
 
         # Act: Intentar cancelar
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(competition_id=created.id)
 
         # Assert
@@ -315,7 +315,7 @@ class TestCancelCompetitionUseCase:
         created = await create_use_case.execute(create_request, creator_id)
 
         # Cancelar
-        cancel_use_case = CancelCompetitionUseCase(uow)
+        cancel_use_case = CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         cancel_request = CancelCompetitionRequestDTO(competition_id=created.id)
         await cancel_use_case.execute(cancel_request, creator_id)
 

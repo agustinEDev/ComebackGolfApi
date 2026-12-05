@@ -70,6 +70,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 from src.shared.domain.value_objects.country_code import CountryCode
 from src.shared.domain.value_objects.play_mode import PlayMode
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 
 pytestmark = pytest.mark.asyncio
 
@@ -618,7 +619,7 @@ class TestLoQueEncontroElRevisor:
         await e.llena(e.manana)
         await e.esperar(e.manana, await e.aprobado())
 
-        await CancelCompetitionUseCase(e.uow).execute(
+        await CancelCompetitionUseCase(e.uow, usuarios=USUARIOS_CON_GENERO).execute(
             CancelCompetitionRequestDTO(competition_id=e.competicion.id.value), e.creador
         )
 
@@ -720,7 +721,7 @@ class TestLoQueEncontroCodeReview:
 
         e.uow.competitions.find_by_id_for_update = espia
 
-        await CancelCompetitionUseCase(e.uow).execute(
+        await CancelCompetitionUseCase(e.uow, usuarios=USUARIOS_CON_GENERO).execute(
             CancelCompetitionRequestDTO(competition_id=e.competicion.id.value), e.creador
         )
 

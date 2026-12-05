@@ -29,7 +29,10 @@ from src.modules.competition.application.services.decision_del_partido import (
     revisa_la_decision,
 )
 from src.modules.competition.application.services.match_opener import MatchOpener
-from src.modules.competition.application.services.numero_del_icono import numeros_del_partido
+from src.modules.competition.application.services.numero_del_icono import (
+    jugadores_de,
+    numeros_de,
+)
 from src.modules.competition.application.services.solicitudes_al_empezar import (
     CerradoAlEmpezar,
     avisar_de_lo_cerrado,
@@ -191,8 +194,10 @@ class SubmitHoleScoreUseCase:
                     match, match_id, hole_number, body, marked_player_uid, match_format
                 )
             await self._check_decided(match, match_id, match_format)
-            # Lo que cada jugador tiene por anotar o validar ha cambiado
-            await self._buzon.encola(numeros_del_partido(match))
+            # Lo que cada jugador tiene por anotar o validar ha cambiado; y si este golpe
+            # la arrancó, lo de toda la competición (ADR-063), una vez
+            arrancada = {u for _, cerrado in self._por_avisar for u in cerrado.numeros}
+            await self._buzon.encola(numeros_de(jugadores_de([match]) | arrancada))
 
         # Ya guardado: si este golpe la arrancó, «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         for competicion, cerrado in self._por_avisar:
@@ -349,7 +354,7 @@ class SubmitHoleScoreUseCase:
         await self._uow.competitions.update(competition)
         # Empezar, como iniciarla a mano, cierra lo pendiente (solicitudes e
         # invitaciones en espera), y lo devuelve para avisar ya guardado (BE-2, P3)
-        return await cerrar_lo_pendiente(self._uow, competition.id)
+        return await cerrar_lo_pendiente(self._uow, competition)
 
     async def _update_own_scores(
         self,

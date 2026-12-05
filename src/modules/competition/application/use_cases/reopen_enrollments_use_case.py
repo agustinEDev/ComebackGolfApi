@@ -32,6 +32,10 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -68,6 +72,9 @@ class ReopenEnrollmentsUseCase:
         correos: IInvitationEmailService | None = None,
         user_uow: UserUnitOfWorkInterface | None = None,
         cupo: ICupoDeCorreosDeInvitacion | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -85,6 +92,10 @@ class ReopenEnrollmentsUseCase:
         # El correo de invitación otra vez a quien no tiene cuenta (O2, 15 nov 2026)
         self._correos = correos
         self._user_uow = user_uow
+        # El número del icono, en la misma transacción (ADR-063): las invitaciones que
+        # vuelven cuentan también por el correo verificado (F-07)
+        self._usuarios = usuarios
+        self._buzon = buzon
 
     async def execute(
         self, request: ReopenEnrollmentsRequestDTO, user_id: UserId, is_admin: bool = False
@@ -127,6 +138,7 @@ class ReopenEnrollmentsUseCase:
 
             # 4. Persistir cambios
             await self._uow.competitions.update(competition)
+            await self._buzon.encola(await reapertura.numeros(competition))
 
         # Sin partida no hay salida: se retiran sus avisos (G4)
         # y los de hándicaps con la RFEG dejan de ser ciertos (CodeRabbit, #864)
@@ -148,4 +160,5 @@ class ReopenEnrollmentsUseCase:
             correos=self._correos,
             user_uow=self._user_uow,
             cupo=self._cupo,
+            usuarios=self._usuarios,
         )

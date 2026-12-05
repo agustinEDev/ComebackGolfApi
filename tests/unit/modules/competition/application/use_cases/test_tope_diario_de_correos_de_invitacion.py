@@ -299,6 +299,7 @@ async def _reabre(comp_uow, user_uow, creador, comp, correo, cupo):
         correos=correo,
         user_uow=user_uow,
         cupo=cupo,
+        usuarios=USUARIOS_CON_GENERO,
     )
     await reapertura._reenviar(competicion, invitaciones)
 

@@ -203,8 +203,9 @@ class CorregirHoyoDePartidaUseCase:
                     bloqueada.marcar_que_jugo(quien)
                     await self._uow.partidas.guardar([bloqueada])
             await self._uow.golpes_de_partida.guardar(golpe)
-            # Lo que cada jugador de la partida tiene por anotar o validar ha cambiado
-            await self._buzon.encola(numeros_de(bloqueada.user_ids))
+            # Lo que cada jugador de la partida tiene por anotar o validar ha cambiado; y si
+            # este hoyo la arrancó, lo de toda la competición (ADR-063), una vez
+            await self._buzon.encola(numeros_de({*bloqueada.user_ids, *cerrado.numeros}))
 
         # Si este hoyo la arrancó, ya guardado: «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         await avisar_de_lo_cerrado(self._actividad, competicion, cerrado)

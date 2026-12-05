@@ -285,6 +285,7 @@ def get_update_competition_use_case(
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
     correos: IInvitationEmailService = Depends(get_invitation_email_service),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateCompetitionUseCase:
     """
     Proveedor del caso de uso UpdateCompetitionUseCase.
@@ -305,6 +306,8 @@ def get_update_competition_use_case(
         correos=correos,
         user_uow=user_uow,
         cupo=cupo_de_correos_de_invitacion,
+        usuarios=user_uow.users,
+        buzon=buzon,
     )
 
 
@@ -490,6 +493,7 @@ def get_start_competition_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> StartCompetitionUseCase:
     """
     Proveedor del caso de uso StartCompetitionUseCase.
@@ -500,7 +504,7 @@ def get_start_competition_use_case(
     3. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
     # Los usuarios, para nombrar a quien no tenga franja en un stroke play (#251)
-    return StartCompetitionUseCase(uow, user_uow.users, actividad=actividad)
+    return StartCompetitionUseCase(uow, user_uow.users, actividad=actividad, buzon=buzon)
 
 
 def get_complete_competition_use_case(
@@ -579,15 +583,9 @@ def get_reopen_enrollments_use_case(
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     correos: IInvitationEmailService = Depends(get_invitation_email_service),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> ReopenEnrollmentsUseCase:
-    """
-    Proveedor del caso de uso ReopenEnrollmentsUseCase.
-
-    Esta función:
-    1. Depende de `get_competition_uow` para obtener una Unit of Work.
-    2. Crea una instancia de `ReopenEnrollmentsUseCase` con esa dependencia.
-    3. Devuelve la instancia lista para ser usada por el endpoint de la API.
-    """
+    """Proveedor del caso de uso ReopenEnrollmentsUseCase (con el número del icono)."""
     return ReopenEnrollmentsUseCase(
         uow,
         zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
@@ -596,6 +594,8 @@ def get_reopen_enrollments_use_case(
         correos=correos,
         user_uow=user_uow,
         cupo=cupo_de_correos_de_invitacion,
+        usuarios=user_uow.users,
+        buzon=buzon,
     )
 
 

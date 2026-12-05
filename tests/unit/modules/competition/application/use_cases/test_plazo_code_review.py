@@ -153,7 +153,12 @@ async def _cerrada_por_el_plazo(uow) -> Competition:
 
 def _mover(uow, ahora=DESPUES, avisos=None) -> UpdateCompetitionUseCase:
     return UpdateCompetitionUseCase(
-        uow, LocationBuilder(uow.countries), _Campos(), actividad=avisos, plazo=_plazo(ahora)
+        uow,
+        LocationBuilder(uow.countries),
+        _Campos(),
+        actividad=avisos,
+        plazo=_plazo(ahora),
+        usuarios=USUARIOS_CON_GENERO,
     )
 
 
