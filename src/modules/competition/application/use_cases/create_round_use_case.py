@@ -22,6 +22,7 @@ from src.modules.competition.application.services.franjas import (
     hoja_de,
     primera_salida_de,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -30,6 +31,7 @@ from src.modules.competition.domain.value_objects.competition_id import Competit
 from src.modules.competition.domain.value_objects.handicap_mode import HandicapMode
 from src.modules.competition.domain.value_objects.session_type import SessionType
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 from src.shared.domain.value_objects.match_format import MatchFormat
@@ -65,6 +67,7 @@ class CreateRoundUseCase:
         uow: CompetitionUnitOfWorkInterface,
         zonas: ICompetitionTimezone | None = None,
         reloj: Callable[[], datetime] = ahora_en_utc,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -72,6 +75,8 @@ class CreateRoundUseCase:
                 ellas (o sin zona en el campo), no se mira
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
 
@@ -180,6 +185,8 @@ class CreateRoundUseCase:
                 round_entity.mark_teams_assigned()
 
             await self._uow.rounds.add(round_entity)
+            # Una sesión más que espera sus partidos (o sus sobres)
+            await self._buzon.encola(numeros_de_la_ronda(competition))
 
         return CreateRoundResponseDTO(
             id=round_entity.id.value,

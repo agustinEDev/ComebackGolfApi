@@ -38,6 +38,7 @@ class TestUserRepositoryInterface:
             "find_by_id_for_update",
             "find_by_ids",
             "find_by_email",
+            "find_by_emails",
             "exists_by_email",
             "update",
             "delete_by_id",
@@ -146,6 +147,7 @@ class TestUserRepositoryInterface:
             "find_by_id",
             "find_by_ids",
             "find_by_email",
+            "find_by_emails",
             "exists_by_email",
             "update",
             "delete_by_id",
@@ -189,6 +191,9 @@ class TestUserRepositoryInterface:
             async def find_by_email(self, email: Email):
                 # Mock implementation - returns None for test
                 pass
+
+            async def find_by_emails(self, emails):
+                return []
 
             async def find_by_full_name(self, full_name: str):
                 return None

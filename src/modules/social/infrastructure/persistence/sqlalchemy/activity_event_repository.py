@@ -35,6 +35,7 @@ from src.modules.social.domain.repositories.activity_event_repository_interface 
     ActivityEventRepositoryInterface,
     ActivitySlice,
     OwnNotices,
+    WithdrawnEvent,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -55,11 +56,38 @@ from src.shared.infrastructure.persistence.filas_afectadas import filas_afectada
 UQ_ACTIVITY_EVENTS_MATCH_TYPE = "uq_activity_events_match_type"
 
 
+# En `session.info`: la transacción y lo retirado en ella sin avisar aún al móvil
+_RETIRADOS_DE_LA_TRANSACCION = "activity_retirados_de_la_transaccion"
+
+
 class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     """Implementacion asincrona del repositorio de eventos de actividad."""
 
     def __init__(self, session: AsyncSession):
         self._session = session
+
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        retirados = self._retirados_de_la_transaccion()
+        pedidos = list(retirados)
+        retirados.clear()
+        return pedidos
+
+    def _retirados_de_la_transaccion(self) -> list[WithdrawnEvent]:
+        """
+        Lo retirado y aún sin avisar al móvil (ADR-063), en `session.info` con su
+        transacción: lo ve cualquier repositorio de la misma sesión, y una transacción
+        nueva (la confirme o la deshaga quien sea) empieza sin nada. Un SAVEPOINT no
+        cuenta: la transacción es la de fuera.
+        """
+        sesion = self._session.sync_session
+        transaccion = sesion.get_transaction()
+        if transaccion is None:
+            return []
+        guardado = sesion.info.get(_RETIRADOS_DE_LA_TRANSACCION)
+        if guardado is None or guardado[0] is not transaccion:
+            guardado = (transaccion, [])
+            sesion.info[_RETIRADOS_DE_LA_TRANSACCION] = guardado
+        return guardado[1]
 
     async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
@@ -204,6 +232,9 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 )
             )
         ).all()
+        self._retirados_de_la_transaccion().extend(
+            WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
+        )
         apuntes = [_a_la_fila(f) for f in filas if f.type.is_achievement]
         if apuntes:
             nuevo = pg_insert(withdrawn_hidden_achievements_table).values(apuntes)

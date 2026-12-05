@@ -12,11 +12,13 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.numero_del_icono import numeros_del_partido
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -45,8 +47,11 @@ class DeclareWalkoverUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         # Los avisos de Actividad (BE-2); sin el, no se avisa
         self._actividad = AvisosDeActividad(actividad)
 
@@ -87,6 +92,7 @@ class DeclareWalkoverUseCase:
                 raise InvalidWalkoverError(str(e)) from e
 
             await self._uow.matches.update(match)
+            await self._buzon.encola(numeros_del_partido(match))
 
             # 6. Auto-complete round si todos terminaron
             round_status_changed = None

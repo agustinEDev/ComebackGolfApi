@@ -16,6 +16,7 @@ Lo que Actividad publica, avisado al móvil (ADR-063, tabla del dueño del 4 dic
     A8  nunca un dato fuera de la lista (hándicap, nombre) | el payload no se cuela
 """
 
+import contextlib
 from datetime import datetime
 from uuid import uuid4
 
@@ -381,3 +382,192 @@ class TestLaNoticiaQueVuelve:
         )
         alertas = [f for f in cola.filas.values() if f.es_alerta]
         assert [a.source_id for a in alertas] == [str(nuevo.id)]
+
+
+class TestQuienTerminaYLoRetirado:
+    async def test_finisher_gets_only_the_badge_and_the_others_the_alert(self):
+        """
+        Given: El «cómo acabó» de Ana (que pulsó «Terminar») y el de Luis
+        When: Se calculan sus avisos con Ana silenciada (ADR-063, 4 dic 2026)
+        Then: Ana, solo BADGE; Luis, la ALERT
+        """
+        uow = InMemorySocialUnitOfWork()
+        eventos = [
+            _evento(ANA, ActivityEventType.QUICK_MATCH_FINISHED, {"position": 1}, "q-1"),
+            _evento(LUIS, ActivityEventType.QUICK_MATCH_FINISHED, {"position": 2}, "q-1"),
+        ]
+
+        avisos = await avisos_de_los_eventos(uow, eventos, silenciados=(ANA,))
+
+        assert {(a.user_id, a.kind) for a in avisos} == {
+            (ANA, PushKind.BADGE),
+            (LUIS, PushKind.ALERT),
+        }
+
+    async def test_closing_without_a_finisher_alerts_everyone(self):
+        """
+        Given: La partida que se cierra sola (nadie pulsó «Terminar»)
+        When: Se publica sin silenciados
+        Then: Los dos reciben la ALERT
+        """
+        uow = InMemorySocialUnitOfWork()
+        buzon = BuzonQueApunta()
+        eventos = [
+            _evento(ANA, ActivityEventType.QUICK_MATCH_FINISHED, {"position": 1}, "q-2"),
+            _evento(LUIS, ActivityEventType.QUICK_MATCH_FINISHED, {"position": 2}, "q-2"),
+        ]
+
+        await publica_y_avisa(uow, buzon, eventos)
+
+        assert {(a.user_id, a.kind) for a in buzon.avisos} == {
+            (ANA, PushKind.ALERT),
+            (LUIS, PushKind.ALERT),
+        }
+
+    async def test_withdrawn_events_badge_who_saw_them(self):
+        """
+        Given: Un aviso SELF de Ana y un «se ha apuntado» (FRIENDS) visible de Luis, amigo
+               de Eva, retirados al cancelarse el torneo
+        When: Se avisa de lo retirado
+        Then: Un BADGE para Ana (su aviso) y otro para Eva (lo veía de Luis), y la lista
+              queda vacía
+        """
+        from src.modules.social.application.avisos_de_actividad import avisa_lo_retirado
+
+        uow = InMemorySocialUnitOfWork()
+        await _amigos(uow, LUIS, EVA)
+        await uow.activity_events.add_many(
+            [
+                _evento(ANA, ActivityEventType.ENROLLMENT_CONFIRMED, TORNEO, "c-1"),
+                _evento(LUIS, ActivityEventType.ENROLLED_IN_TOURNAMENT, TORNEO, "c-1"),
+            ]
+        )
+        await uow.activity_events.delete_for_competition(
+            "c-1",
+            [ActivityEventType.ENROLLMENT_CONFIRMED, ActivityEventType.ENROLLED_IN_TOURNAMENT],
+        )
+        buzon = BuzonQueApunta()
+
+        await avisa_lo_retirado(uow, buzon)
+
+        assert [(a.user_id, a.kind, a.actor_id) for a in buzon.avisos] == [
+            (ANA, PushKind.BADGE, None),
+            (EVA, PushKind.BADGE, None),
+        ]
+        assert uow.activity_events.pop_withdrawn() == []
+
+    async def test_competition_cancelled_badges_through_the_notices_transaction(self):
+        """
+        Given: Ana inscrita en Copa (su «ya estás inscrita» publicado)
+        When: El torneo se cancela (borrado por competición, sin usuario)
+        Then: Se encola el BADGE de Ana en la misma transacción
+        """
+        from datetime import date
+
+        from src.modules.social.application.use_cases.publish_competition_notices_use_case import (
+            PublishCompetitionNoticesUseCase,
+            TournamentRef,
+        )
+        from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+            InMemoryUnitOfWork,
+        )
+
+        social = InMemorySocialUnitOfWork()
+        buzon = BuzonQueApunta()
+        avisos = PublishCompetitionNoticesUseCase(social, InMemoryUnitOfWork(), buzon)
+        torneo = TournamentRef("c-1", "Copa", date(2026, 12, 5), date(2026, 12, 6), True)
+        await avisos.enrolled(ANA, torneo, "enr-9", accepted_request=False)
+        assert any(a.reason is PushReason.ENROLLMENT_CONFIRMED for a in buzon.avisos)
+        buzon.avisos.clear()
+
+        await avisos.tournament_cancelled("c-1")
+
+        assert [(a.user_id, a.kind) for a in buzon.avisos] == [(ANA, PushKind.BADGE)]
+
+    async def test_publishing_also_queues_what_was_withdrawn_in_its_transaction(self):
+        """
+        Given: Un aviso de Ana retirado en la misma transacción que publica otro de Luis
+               (como `_sustituir`: se borra lo viejo y entra lo nuevo)
+        When: Se publica
+        Then: Además de la ALERT de Luis, el BADGE de Ana por lo retirado
+        """
+        uow = InMemorySocialUnitOfWork()
+        await uow.activity_events.add_many(
+            [_evento(ANA, ActivityEventType.ENROLLMENT_APPROVED, TORNEO, "c-7")]
+        )
+        await uow.activity_events.delete_from_source("c-7", [ActivityEventType.ENROLLMENT_APPROVED])
+        buzon = BuzonQueApunta()
+
+        await publica_y_avisa(
+            uow, buzon, [_evento(LUIS, ActivityEventType.ENROLLMENT_APPROVED, TORNEO, "c-8")]
+        )
+
+        assert {(a.user_id, a.kind) for a in buzon.avisos} == {
+            (ANA, PushKind.BADGE),
+            (LUIS, PushKind.ALERT),
+        }
+
+
+class TestLoRetiradoEsDeSuTransaccion:
+    @pytest.mark.parametrize("acaba", ["commit", "rollback"])
+    async def test_what_was_withdrawn_is_forgotten_when_its_transaction_ends(self, acaba):
+        """
+        Given: Un aviso retirado sin avisar en una transacción
+        When: La transacción confirma o se deshace
+        Then: Ya no queda apuntado: no se cuela en el aviso de otra transacción posterior
+        """
+        uow = InMemorySocialUnitOfWork()
+        await uow.activity_events.add_many(
+            [_evento(ANA, ActivityEventType.ENROLLMENT_CONFIRMED, TORNEO, "c-1")]
+        )
+        with contextlib.suppress(_DeshaceError):
+            async with uow:
+                await uow.activity_events.delete_for_competition(
+                    "c-1", [ActivityEventType.ENROLLMENT_CONFIRMED]
+                )
+                if acaba == "rollback":
+                    raise _DeshaceError
+
+        assert uow.activity_events.pop_withdrawn() == []
+
+
+class _DeshaceError(Exception):
+    """Para que la unidad de trabajo se deshaga."""
+
+
+class TestLaInvitacionQueYaNoPideNada:
+    """
+    Una invitación contestada, retirada o cerrada baja el número de su invitado aunque no
+    tuviera aviso en Actividad (la invitación cuenta por sí misma, ADR-063).
+    """
+
+    def _avisos(self):
+        from src.modules.social.application.use_cases.publish_competition_notices_use_case import (
+            PublishCompetitionNoticesUseCase,
+        )
+        from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+            InMemoryUnitOfWork,
+        )
+
+        buzon = BuzonQueApunta()
+        return PublishCompetitionNoticesUseCase(
+            InMemorySocialUnitOfWork(), InMemoryUnitOfWork(), buzon
+        ), buzon
+
+    @pytest.mark.parametrize("como", ["invitation_answered", "invitation_withdrawn"])
+    async def test_answered_or_withdrawn_without_an_activity_row_still_badges(self, como):
+        avisos, buzon = self._avisos()
+
+        await getattr(avisos, como)(ANA, "inv-sin-aviso")
+
+        assert [(a.user_id, a.kind) for a in buzon.avisos] == [(ANA, PushKind.BADGE)]
+
+    async def test_closed_without_activity_rows_badges_every_invitee_once(self):
+        avisos, buzon = self._avisos()
+
+        await avisos.invitations_closed([(ANA, "inv-1"), (LUIS, "inv-2"), (ANA, "inv-3")])
+
+        assert sorted(str(a.user_id.value) for a in buzon.avisos) == sorted(
+            str(u.value) for u in (ANA, LUIS)
+        )
+        assert {a.kind for a in buzon.avisos} == {PushKind.BADGE}

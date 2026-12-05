@@ -39,6 +39,19 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 pytestmark = pytest.mark.asyncio
 
 
+class _BuzonQueApunta:
+    """Apunta lo que se encola (ADR-063)."""
+
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
 class TestDeclareWalkoverUseCase:
     """Suite de tests para el caso de uso DeclareWalkoverUseCase."""
 
@@ -146,7 +159,8 @@ class TestDeclareWalkoverUseCase:
             await uow.rounds.add(round_entity)
             await uow.matches.add(match)
 
-        use_case = DeclareWalkoverUseCase(uow=uow)
+        buzon = _BuzonQueApunta()
+        use_case = DeclareWalkoverUseCase(uow=uow, buzon=buzon)
         request = DeclareWalkoverRequestDTO(
             match_id=match.id.value,
             winning_team="A",
@@ -160,6 +174,8 @@ class TestDeclareWalkoverUseCase:
         assert response.new_status == "WALKOVER"
         assert response.winning_team == "A"
         assert response.match_id == match.id.value
+        # ADR-063: el cambio encola el número de quien lo ve
+        assert buzon.avisos
 
     async def test_should_fail_when_match_not_found(
         self,

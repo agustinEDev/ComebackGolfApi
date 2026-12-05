@@ -7,15 +7,18 @@ Caso de uso para actualizar hándicaps de múltiples usuarios.
 
 import logging
 
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.services.handicap_de_la_rfeg import avisar_de_la_rfeg
+from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
 from src.modules.user.domain.errors.handicap_errors import HandicapServiceError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.services.handicap_service import HandicapService
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
@@ -39,6 +42,7 @@ class UpdateMultipleHandicapsUseCase:
         uow: UserUnitOfWorkInterface,
         handicap_service: HandicapService,
         al_encontrarlo: IHandicapEncontradoEnLaRfeg | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Inicializa el caso de uso con sus dependencias.
@@ -48,6 +52,8 @@ class UpdateMultipleHandicapsUseCase:
             handicap_service: Servicio para buscar hándicaps
         """
         self._uow = uow
+        # El hándicap que falta cuenta en el número del icono (ADR-063)
+        self._buzon = buzon
         self._handicap_service = handicap_service
         # A quien la RFEG dé, sus competiciones cerradas se enteran (R7, 16 nov 2026)
         self._al_encontrarlo = al_encontrarlo
@@ -82,6 +88,7 @@ class UpdateMultipleHandicapsUseCase:
         }
 
         encontrados: list[tuple[UserId, float]] = []
+        numeros: list[AvisoPush] = []
         async with self._uow:
             for user_id in user_ids:
                 # 1. Buscar usuario
@@ -97,8 +104,10 @@ class UpdateMultipleHandicapsUseCase:
                     )
 
                     if handicap_value is not None:
+                        tenia_handicap = user.handicap is not None
                         user.update_handicap(handicap_value)
                         await self._uow.users.save(user)
+                        numeros.extend(numero_si_cambia_el_hueco(user, tenia_handicap))
                         stats["updated"] += 1
                         encontrados.append((user_id, handicap_value))
                     else:
@@ -116,6 +125,12 @@ class UpdateMultipleHandicapsUseCase:
                         user.id,
                         type(e).__name__,
                     )
+
+            # El número del icono de los que ganaron o perdieron el hándicap (ADR-063), de
+            # una vez y al final: en la misma transacción que sus cambios, pero sin tener
+            # filas de la cola bloqueadas mientras se pregunta a la RFEG (una llamada de
+            # red por jugador), y tomándolas siempre en el mismo orden
+            await self._buzon.encola(numeros)
 
             # El context manager (__aexit__) hace commit automático al final (transacción única)
 

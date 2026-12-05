@@ -105,6 +105,14 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
 
+    async def find_by_emails(self, emails: Collection[Email]) -> list[User]:
+        """Los de esos emails, en una consulta (el email se guarda ya normalizado)."""
+        valores = sorted({e.value for e in emails})
+        if not valores:
+            return []
+        result = await self._session.execute(select(User).where(User._email_value.in_(valores)))
+        return list(result.scalars().all())
+
     def _search_filter(self, search: str | None):
         """Construye la condición ILIKE compartida por find_all/count_all."""
         if not search or not search.strip():

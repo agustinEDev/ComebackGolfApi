@@ -755,3 +755,53 @@ async def test_closing_queues_the_badges_and_republishing_the_same_queues_none(
     assert (player.id, PushKind.BADGE) in {(a.user_id, a.kind) for a in primera}
     assert all(a.kind is PushKind.BADGE for a in primera)
     assert buzon.avisos == []
+
+
+async def test_republishing_badges_whoever_saw_an_achievement_that_goes_away(
+    social_uow, competition_uow, golf_course_uow, user_uow
+):
+    """
+    Given: Un torneo cerrado y publicado, con un logro suyo que el cálculo ya no da (de
+           una corrección de tarjeta)
+    When: Se vuelve a publicar el cierre (lo sobrante se sustituye)
+    Then: Se encola el BADGE de su autor: lo retirado baja su número (ADR-063)
+    """
+    from src.modules.social.domain.entities.activity_event import ActivityEvent
+    from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+    class Buzon:
+        def __init__(self):
+            self.avisos = []
+
+        async def encola(self, avisos):
+            self.avisos.extend(avisos)
+
+        async def traslada_origenes(self, de_a):
+            self.traslados = dict(de_a)
+
+    player = await _create_user(user_uow)
+    rival = await _create_user(user_uow)
+    course = await _create_course(golf_course_uow, player.id)
+    competition, _ = await _completed_tournament(
+        competition_uow, course, player, rival, scores_by_hole=dict.fromkeys(range(1, 19), PAR)
+    )
+    caso = _use_case(social_uow, competition_uow, golf_course_uow, user_uow)
+    await caso.execute(str(competition.id.value))
+    async with social_uow:
+        await social_uow.activity_events.add_many(
+            [
+                ActivityEvent.create(
+                    user_id=player.id,
+                    type=ActivityEventType.EAGLE_OR_BETTER,
+                    occurred_at=datetime(2026, 1, 1),
+                    source_match_id=str(uuid4()),
+                    payload={"competition_id": str(competition.id.value)},
+                )
+            ]
+        )
+    buzon = Buzon()
+    caso._buzon = buzon
+
+    await caso.execute(str(competition.id.value))
+
+    assert [(a.user_id, a.kind) for a in buzon.avisos] == [(player.id, PushKind.BADGE)]

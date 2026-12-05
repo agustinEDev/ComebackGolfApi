@@ -17,6 +17,7 @@ from src.config.cupo_de_avisos import cupo_de_avisos
 from src.config.dependencies.comun import (
     get_anonimiza_la_cuenta,
     get_aviso_de_la_rfeg,
+    get_buzon_de_avisos,
     get_buzon_de_la_app,
     get_competition_uow,
     get_country_repository,
@@ -62,6 +63,7 @@ from src.modules.user.application.ports.aviso_de_sesion_cerrada_port import (
     IAvisoDeSesionCerrada,
 )
 from src.modules.user.application.ports.bloqueos_interface import BloqueosInterface
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.application.ports.buzon_de_la_app_port import IBuzonDeLaApp
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.freno_del_login_port import IFrenoDelLogin
@@ -271,6 +273,7 @@ def get_update_handicap_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     handicap_service: HandicapService = Depends(get_handicap_service),
     al_encontrarlo: IHandicapEncontradoEnLaRfeg | None = Depends(get_aviso_de_la_rfeg),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateUserHandicapUseCase:
     """
     Proveedor del caso de uso UpdateUserHandicapUseCase.
@@ -282,13 +285,14 @@ def get_update_handicap_use_case(
     4. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
     # Si la RFEG lo da, sus competiciones cerradas se enteran (D1 y D4, 16 nov 2026)
-    return UpdateUserHandicapUseCase(uow, handicap_service, al_encontrarlo)
+    return UpdateUserHandicapUseCase(uow, handicap_service, al_encontrarlo, buzon)
 
 
 def get_refresh_own_handicap_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     handicap_service: HandicapService = Depends(get_handicap_service),
     al_encontrarlo: IHandicapEncontradoEnLaRfeg | None = Depends(get_aviso_de_la_rfeg),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RefreshOwnHandicapUseCase:
     """
     Proveedor del caso de uso RefreshOwnHandicapUseCase (BE #340).
@@ -297,13 +301,14 @@ def get_refresh_own_handicap_use_case(
     login no espere a la RFEG.
     """
     # Si la RFEG lo da, sus competiciones cerradas se enteran (D4, R5, R6)
-    return RefreshOwnHandicapUseCase(uow, handicap_service, al_encontrarlo)
+    return RefreshOwnHandicapUseCase(uow, handicap_service, al_encontrarlo, buzon)
 
 
 def get_update_multiple_handicaps_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     handicap_service: HandicapService = Depends(get_handicap_service),
     al_encontrarlo: IHandicapEncontradoEnLaRfeg | None = Depends(get_aviso_de_la_rfeg),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateMultipleHandicapsUseCase:
     """
     Proveedor del caso de uso UpdateMultipleHandicapsUseCase.
@@ -314,11 +319,12 @@ def get_update_multiple_handicaps_use_case(
     3. Crea una instancia de `UpdateMultipleHandicapsUseCase`.
     4. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
-    return UpdateMultipleHandicapsUseCase(uow, handicap_service, al_encontrarlo)
+    return UpdateMultipleHandicapsUseCase(uow, handicap_service, al_encontrarlo, buzon)
 
 
 def get_update_handicap_manually_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateUserHandicapManuallyUseCase:
     """
     Proveedor del caso de uso UpdateUserHandicapManuallyUseCase.
@@ -331,7 +337,7 @@ def get_update_handicap_manually_use_case(
     Nota: Este caso de uso NO depende del HandicapService porque actualiza
     manualmente sin consultar servicios externos como RFEG.
     """
-    return UpdateUserHandicapManuallyUseCase(uow)
+    return UpdateUserHandicapManuallyUseCase(uow, buzon)
 
 
 def get_register_device_use_case(
@@ -722,9 +728,12 @@ def get_admin_update_user_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     email_service: IEmailService = Depends(get_email_service),
     security_audit: ISecurityAuditLogger = Depends(get_security_audit_logger),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> AdminUpdateUserUseCase:
     """Proveedor de AdminUpdateUserUseCase (con su log de seguridad desde F-20)."""
-    return AdminUpdateUserUseCase(uow, email_service=email_service, security_audit=security_audit)
+    return AdminUpdateUserUseCase(
+        uow, email_service=email_service, security_audit=security_audit, buzon=buzon
+    )
 
 
 def get_admin_set_user_active_use_case(

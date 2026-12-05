@@ -18,6 +18,7 @@ from src.modules.competition.application.services.jugadores_apartados import (
 from src.modules.competition.application.services.jugadores_del_partido import (
     JugadoresDelPartido,
 )
+from src.modules.competition.application.services.numero_del_icono import jugadores_de, numeros_de
 from src.modules.competition.application.services.salidas_de_la_ronda import de_los_partidos
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.match import Match
@@ -30,6 +31,7 @@ from src.modules.competition.domain.services.scoring_service import ScoringServi
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
 from src.modules.golf_course.domain.repositories.golf_course_repository import IGolfCourseRepository
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import UserRepositoryInterface
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.playing_handicap_calculator import (
@@ -78,6 +80,7 @@ class ReassignMatchPlayersUseCase:
         handicap_calculator: PlayingHandicapCalculator | None = None,
         scoring_service: ScoringService | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         `user_repository` tiene que ir en la MISMA sesión (y transacción) que `uow`:
@@ -89,6 +92,8 @@ class ReassignMatchPlayersUseCase:
         y los avisos de partido en Actividad (G); sin ellos, no se avisa.
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         # Las cuentas de los jugadores, para bloquearlas antes de guardar (ADR-059)
         self._user_repo = user_repository
         self._actividad = AvisosDeActividad(actividad)
@@ -167,6 +172,8 @@ class ReassignMatchPlayersUseCase:
             # Sus jugadores, bloqueados: un borrado de cuenta a la vez espera (ADR-059)
             await aparta_a_los_jugadores(self._user_repo, team_a_players, team_b_players)
             await self._uow.matches.add(new_match)
+            # Los que salen y los que entran: cambia lo que cada uno tiene por anotar
+            await self._buzon.encola(numeros_de(jugadores_de([match, new_match])))
             despues = de_los_partidos(
                 round_entity, await self._uow.matches.find_by_round(round_entity.id)
             )

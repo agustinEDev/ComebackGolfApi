@@ -58,6 +58,9 @@ from src.modules.competition.application.services.salidas_de_la_ronda import de_
 from src.modules.competition.application.use_cases.generate_matches_use_case import (
     GenerateMatchesUseCase,
 )
+from src.modules.competition.application.use_cases.get_envelopes_use_case import (
+    GetEnvelopesUseCase,
+)
 from src.modules.competition.application.use_cases.get_schedule_use_case import (
     GetScheduleUseCase,
 )
@@ -129,6 +132,7 @@ from src.modules.social.infrastructure.adapters.competition_activity_publisher i
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_social_unit_of_work import (
     InMemorySocialUnitOfWork,
 )
+from src.modules.user.domain.value_objects.aviso_push import PushKind
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork as InMemoryUserUnitOfWork,
@@ -139,6 +143,7 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 from tests.unit.modules.competition.application.use_cases.test_anotar_hoyo_de_partida_use_case import (
     A_LAS_NUEVE_Y_CINCO,
 )
+from tests.unit.modules.competition.application.use_cases.test_envelope_use_cases import _ANTES
 from tests.unit.modules.competition.application.use_cases.test_generar_partidas_use_case import (
     VIERNES,
     _Escenario,
@@ -1158,3 +1163,160 @@ class TestG2AlAbrirLosSobres:
 
         assert await torneo.partidos() == []
         assert salidas.llamadas == []
+
+
+class TestElNumeroCuandoLosSobresSeAbrenSolos:
+    """
+    Los sobres que se abren solos al mirarlos, a su hora (ADR-063, decisión del 5 dic
+    2026): en la misma transacción que los abre, un BADGE sin actor para el organizador,
+    los capitanes y los jugadores de los partidos que salen. Si no se abren, nada.
+    """
+
+    class _Buzon:
+        def __init__(self):
+            self.avisos = []
+            self.llamadas = 0
+
+        async def encola(self, avisos):
+            self.llamadas += 1
+            self.avisos.extend(avisos)
+
+        async def traslada_origenes(self, de_a):
+            return None
+
+    async def test_reading_the_envelopes_at_their_time_badges_everyone(self):
+        from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+
+        await GetEnvelopesUseCase(
+            torneo.uow,
+            torneo.usuarios,
+            _Reloj(_PASADO_EL_PLAZO),
+            _Zona(),
+            torneo.generador(),
+            buzon=buzon,
+        ).execute(torneo.ronda_id.value, torneo.organizador)
+
+        assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+        assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in buzon.avisos)
+
+    async def test_reading_the_schedule_at_their_time_badges_everyone(self):
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+        mesa = EnvelopeDesk(
+            torneo.uow,
+            torneo.usuarios,
+            _Reloj(_PASADO_EL_PLAZO),
+            _Zona(),
+            torneo.generador(),
+            buzon=buzon,
+        )
+
+        await GetScheduleUseCase(torneo.uow, sobres=mesa).execute(
+            GetScheduleRequestDTO(competition_id=torneo.comp_id.value)
+        )
+
+        assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+        assert buzon.llamadas == 1
+
+    async def test_the_desk_gathers_and_its_user_enqueues_once(self):
+        """
+        Given: La mesa con el buzón y los sobres de una sesión a su hora
+        When: Se abren solos y quien la usa avisa (dos veces)
+        Then: Abrir no encola nada; avisar encola una vez a todos, y la segunda nada: un
+              solo encolado por transacción, aunque se abran varias sesiones
+        """
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+        mesa = EnvelopeDesk(
+            torneo.uow,
+            torneo.usuarios,
+            _Reloj(_PASADO_EL_PLAZO),
+            _Zona(),
+            torneo.generador(),
+            buzon=buzon,
+        )
+
+        async with torneo.uow:
+            ronda, competicion = await mesa.ronda_y_competicion(torneo.ronda_id)
+            sobres = {s.team: s for s in await torneo.uow.envelopes.find_by_round(ronda.id)}
+            assert await mesa.revelar_si_toca(ronda, competicion, sobres)
+            assert buzon.llamadas == 0
+            await mesa.avisa_lo_abierto()
+            await mesa.avisa_lo_abierto()
+
+        assert buzon.llamadas == 1
+        assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+
+    async def test_revealing_by_hand_badges_organizer_captains_and_the_new_matches(self):
+        """
+        Given: Los dos sobres entregados, un generador que crea los partidos y un buzón
+        When: El organizador los abre a mano
+        Then: Salen los partidos y un solo encolado, sin actor, lleva al organizador, a los
+              capitanes y a todos los jugadores de esos partidos
+        """
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+
+        await RevealEnvelopesUseCase(
+            torneo.uow, torneo.usuarios, _Zona(None), generador=torneo.generador(), buzon=buzon
+        ).execute(torneo.ronda_id.value, torneo.organizador)
+
+        partidos = await torneo.uow.matches.find_by_round(torneo.ronda_id)
+        jugadores = {p.user_id for m in partidos for p in (*m.team_a_players, *m.team_b_players)}
+        assert partidos
+        assert buzon.llamadas == 1
+        assert {a.user_id for a in buzon.avisos} >= jugadores | {torneo.organizador}
+        assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in buzon.avisos)
+
+    async def test_without_an_outbox_the_desk_gathers_nothing_nor_reads_more(self):
+        """
+        Given: La mesa sin buzón (quien abre a mano o al entregar ya avisa por su cuenta)
+        When: Los sobres se abren solos
+        Then: No junta a nadie ni lee los partidos para ello: una lectura menos que con buzón
+        """
+        lecturas = {}
+        for con_buzon in (False, True):
+            torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+            await torneo.entregan_los_dos()
+            extra = {"buzon": self._Buzon()} if con_buzon else {}
+            mesa = EnvelopeDesk(
+                torneo.uow,
+                torneo.usuarios,
+                _Reloj(_PASADO_EL_PLAZO),
+                _Zona(),
+                torneo.generador(),
+                **extra,
+            )
+            original = torneo.uow.matches.find_by_round
+            veces = []
+
+            async def contando(round_id, original=original, veces=veces):
+                veces.append(round_id)
+                return await original(round_id)
+
+            torneo.uow.matches.find_by_round = contando
+            async with torneo.uow:
+                ronda, competicion = await mesa.ronda_y_competicion(torneo.ronda_id)
+                sobres = {s.team: s for s in await torneo.uow.envelopes.find_by_round(ronda.id)}
+                assert await mesa.revelar_si_toca(ronda, competicion, sobres)
+            lecturas[con_buzon] = len(veces)
+
+        assert lecturas[False] == lecturas[True] - 1
+
+    async def test_before_their_time_reading_badges_nobody(self):
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+
+        await GetEnvelopesUseCase(
+            torneo.uow, torneo.usuarios, _Reloj(_ANTES), _Zona(), torneo.generador(), buzon=buzon
+        ).execute(torneo.ronda_id.value, torneo.organizador)
+
+        assert buzon.avisos == []

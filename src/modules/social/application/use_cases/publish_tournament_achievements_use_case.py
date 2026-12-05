@@ -223,7 +223,8 @@ class PublishTournamentAchievementsUseCase:
                     nuevos = await repo.replace_for_competition(
                         competition_id_raw, _LOGROS, eventos
                     )
-                    # Lo que entró de verdad avisa al móvil, en esta misma transacción
+                    # Lo que entró de verdad avisa al móvil, en esta misma transacción; y
+                    # lo que se retiró baja el número de quien lo veía
                     await avisa_de_lo_nuevo(self._social_uow, self._buzon, nuevos or [])
                     return len(eventos)
 

@@ -126,6 +126,13 @@ class UserRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def find_by_emails(self, emails: Collection[Email]) -> list[User]:
+        """
+        Los usuarios de esas direcciones de email, en una sola consulta (las que no son de
+        nadie no salen). El orden no está garantizado.
+        """
+
+    @abstractmethod
     async def exists_by_email(self, email: Email) -> bool:
         """
         Verifica si existe un usuario con el email especificado.

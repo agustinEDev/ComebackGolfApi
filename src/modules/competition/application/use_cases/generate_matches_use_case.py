@@ -38,6 +38,7 @@ from src.modules.competition.application.services.jugadores_apartados import (
 from src.modules.competition.application.services.match_players_builder import (
     MatchPlayersBuilder,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.player_names import PlayerNames
 from src.modules.competition.application.services.refresco_rfeg import RefrescoRfeg
 from src.modules.competition.application.services.salidas_de_la_ronda import (
@@ -68,6 +69,7 @@ from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
 from src.modules.golf_course.domain.entities.golf_course import GolfCourse
 from src.modules.golf_course.domain.repositories.golf_course_repository import IGolfCourseRepository
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import UserRepositoryInterface
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -123,6 +125,7 @@ class GenerateMatchesUseCase:
         scoring_service: ScoringService | None = None,
         handicap_service: HandicapService | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -134,6 +137,8 @@ class GenerateMatchesUseCase:
             actividad: Los avisos de partido en Actividad (G); sin el, no se avisa
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._actividad = AvisosDeActividad(actividad)
         # Lo que hay que avisar cuando se guarde: generar va dentro de una
         # transaccion que no es suya (la de abrir los sobres), y avisar antes
@@ -197,6 +202,7 @@ class GenerateMatchesUseCase:
 
             # 5. Verificar ronda PENDING_MATCHES
             fallo: Exception | None = None
+            antes_de_generar = await self._uow.matches.find_by_round(round_entity.id)
             if allow_regeneration:
                 if round_entity.status == RoundStatus.SCHEDULED:
                     # La misma transaccion que borra y recrea los partidos: si
@@ -210,6 +216,15 @@ class GenerateMatchesUseCase:
                 matches_created, fallo = await self._generar_o_apuntar_el_motivo(
                     round_entity, competition, request.manual_pairings
                 )
+            # La sesión ya tiene partidos (o su motivo): organizador, capitanes y los
+            # jugadores de los partidos de antes y de ahora
+            await self._buzon.encola(
+                numeros_de_la_ronda(
+                    competition,
+                    antes_de_generar,
+                    await self._uow.matches.find_by_round(round_entity.id),
+                )
+            )
 
         # Fuera del `with`: el motivo apuntado ya se ha guardado
         if fallo is not None:

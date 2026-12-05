@@ -21,12 +21,14 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
 from src.modules.competition.application.services.envelope_desk import EnvelopeDesk
 from src.modules.competition.application.services.lo_jugado import LoJugado
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.salidas_de_la_ronda import de_los_partidos
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import UserRepositoryInterface
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -51,6 +53,7 @@ class ResetEnvelopesUseCase:
         uow: CompetitionUnitOfWorkInterface,
         user_repository: UserRepositoryInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -59,6 +62,8 @@ class ResetEnvelopesUseCase:
             actividad: Para retirar los avisos de partido (G4); sin el, no se avisa
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._actividad = AvisosDeActividad(actividad)
         self._desk = EnvelopeDesk(uow, user_repository)
 
@@ -126,6 +131,8 @@ class ResetEnvelopesUseCase:
                 ronda.clear_match_generation_block()
                 await self._uow.rounds.update(ronda)
 
+            # Sin sobres ni partidos: vuelve a esperar los sobres de los capitanes
+            await self._buzon.encola(numeros_de_la_ronda(competition, partidos))
             await self._uow.commit()
             respuesta = ResetEnvelopesResponseDTO(
                 round_id=ronda.id.value,

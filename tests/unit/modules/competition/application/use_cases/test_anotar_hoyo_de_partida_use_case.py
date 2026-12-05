@@ -331,3 +331,39 @@ async def test_sending_from_your_screen_lights_it_even_if_nothing_applies():
     await _anotar(escenario, partida, yo, own_score=4, marked_score=5)
 
     assert (await escenario.uow.partidas.find_by_id(partida.id)).jugaron == {yo}
+
+
+async def test_scoring_a_hole_badges_every_player_of_the_group():
+    """
+    Given: Una partida de franja de tres jugadores ya abierta y un buzón (ADR-063)
+    When: Uno anota su hoyo y el de quien marca
+    Then: Se encola un BADGE para cada jugador de la partida, sin actor
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+    class Buzon:
+        def __init__(self):
+            self.avisos = []
+
+        async def encola(self, avisos):
+            self.avisos.extend(avisos)
+
+        async def traslada_origenes(self, de_a):
+            return None
+
+    escenario, partida = await _partida()
+    a = partida.user_ids[0]
+    buzon = Buzon()
+    caso = AnotarHoyoDePartidaUseCase(
+        uow=escenario.uow, zonas=escenario.zonas, reloj=lambda: escenario.ahora, buzon=buzon
+    )
+
+    await caso.execute(
+        partida.id.value,
+        1,
+        SubmitHoleScoreBodyDTO(own_score=4, marked_player_id=str(partida.marcadores[a].value)),
+        a,
+    )
+
+    assert {x.user_id for x in buzon.avisos} == set(partida.user_ids)
+    assert all(x.kind is PushKind.BADGE and x.actor_id is None for x in buzon.avisos)

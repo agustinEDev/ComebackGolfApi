@@ -137,7 +137,12 @@ class PublishQuickMatchResultUseCase:
         self._stroke_allocation = stroke_allocation or StrokeAllocationService()
         self._match_play = match_play or MatchPlayScoring()
 
-    async def execute(self, quick_match_id_raw: str, published_at: datetime | None = None) -> int:
+    async def execute(
+        self,
+        quick_match_id_raw: str,
+        published_at: datetime | None = None,
+        finished_by: UserId | None = None,
+    ) -> int:
         """
         Publica el resultado de cada jugador con cuenta y devuelve cuantos.
         `published_at`, la fecha con la que sale en Actividad si no es ahora.
@@ -164,7 +169,9 @@ class PublishQuickMatchResultUseCase:
             )
             if sigue is None:
                 return 0
-            await publica_y_avisa(self._social_uow, self._buzon, eventos)
+            # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
+            silenciados = (finished_by,) if finished_by is not None else ()
+            await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)
         return len(eventos)
 
     # === Leer ===

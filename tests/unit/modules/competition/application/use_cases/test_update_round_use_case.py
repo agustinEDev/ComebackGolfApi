@@ -41,6 +41,19 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 pytestmark = pytest.mark.asyncio
 
 
+class _BuzonQueApunta:
+    """Apunta lo que se encola (ADR-063)."""
+
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
 class TestUpdateRoundUseCase:
     """Suite de tests para el caso de uso UpdateRoundUseCase."""
 
@@ -152,7 +165,8 @@ class TestUpdateRoundUseCase:
         )
         round_entity = await self._create_round_for_competition(uow, competition, golf_course_id)
 
-        use_case = UpdateRoundUseCase(uow=uow)
+        buzon = _BuzonQueApunta()
+        use_case = UpdateRoundUseCase(uow=uow, buzon=buzon)
         request = UpdateRoundRequestDTO(
             round_id=round_entity.id.value,
             session_type="AFTERNOON",
@@ -165,6 +179,8 @@ class TestUpdateRoundUseCase:
         assert response.id == round_entity.id.value
         assert response.status == "PENDING_TEAMS"
         assert response.updated_at is not None
+        # ADR-063: el cambio encola el número de quien lo ve
+        assert buzon.avisos
 
     async def test_should_fail_when_round_not_found(
         self,

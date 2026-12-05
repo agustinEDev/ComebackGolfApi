@@ -3,6 +3,8 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+from src.modules.user.domain.value_objects.user_id import UserId
+
 
 class RoundAchievementsPublisherInterface(ABC):
     """
@@ -13,8 +15,15 @@ class RoundAchievementsPublisherInterface(ABC):
     """
 
     @abstractmethod
-    async def publish(self, quick_match_id: str, published_at: datetime | None = None) -> int:
+    async def publish(
+        self,
+        quick_match_id: str,
+        published_at: datetime | None = None,
+        finished_by: UserId | None = None,
+    ) -> int:
         """
         Publica los logros de la partida y devuelve cuantos creo. Con
         `published_at` salen en Actividad con esa fecha y no con la de ahora.
+        `finished_by`: quien pulsó «Terminar», que no recibe la alerta de cómo acabó
+        (solo el número del icono, ADR-063); el cierre automático no lo tiene.
         """

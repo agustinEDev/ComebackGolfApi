@@ -292,6 +292,8 @@ class GetScheduleUseCase:
                 continue
             sobres = {s.team: s for s in await self._uow.envelopes.find_by_round(ronda.id)}
             await self._sobres.revelar_si_toca(ronda, competition, sobres)
+        # El número de todos a los que les cambió, de una vez al final (ADR-063)
+        await self._sobres.avisa_lo_abierto()
 
 
 @dataclass(frozen=True)

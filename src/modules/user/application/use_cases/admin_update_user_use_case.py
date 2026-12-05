@@ -4,11 +4,13 @@ from src.modules.user.application.dto.admin_dto import (
     AdminUpdateUserRequestDTO,
     AdminUserSummaryDTO,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.ports.email_service_interface import IEmailService
 from src.modules.user.application.ports.security_audit_interface import ISecurityAuditLogger
 from src.modules.user.application.services.avisa_del_cambio_de_correo import (
     avisa_del_cambio_de_correo,
 )
+from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.errors.user_errors import DuplicateEmailError, UserNotFoundError
 from src.modules.user.domain.exceptions import AccountAnonymizedError
@@ -33,6 +35,7 @@ class AdminUpdateUserUseCase:
         *,
         email_service: IEmailService,
         security_audit: ISecurityAuditLogger,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -41,6 +44,8 @@ class AdminUpdateUserUseCase:
             security_audit: El log de seguridad, donde quedan el rol y el correo (F-20)
         """
         self._uow = uow
+        # El hándicap que falta cuenta en el número del icono (ADR-063)
+        self._buzon = buzon
         # El cambio de correo queda pendiente, con su enlace y su aviso (BE #753)
         self._email_service = email_service
         self._security_audit = security_audit
@@ -100,6 +105,7 @@ class AdminUpdateUserUseCase:
                     new_email_str, ahora=ahora_utc_sin_zona()
                 )
 
+            tenia_handicap = user.handicap is not None
             if request.handicap is not None:
                 user.update_handicap(request.handicap)
 
@@ -108,6 +114,7 @@ class AdminUpdateUserUseCase:
                 rol_nuevo = request.is_admin
 
             await self._uow.users.save(user)
+            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
             last_login_map = await self._uow.user_devices.find_last_login_map(
                 [uid] if (uid := user.id) is not None else []
             )

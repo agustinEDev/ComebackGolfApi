@@ -1,12 +1,13 @@
 """Caso de Uso: Los avisos de Actividad que salen de una competicion (BE-2)."""
 
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
 from uuid import UUID
 
-from src.modules.social.application.avisos_de_actividad import publica_y_avisa
+from src.modules.social.application.avisos_de_actividad import avisa_lo_retirado, publica_y_avisa
 from src.modules.social.application.exclusive_achievements import lock_players
 from src.modules.social.application.publication import stamp_for_publication
 from src.modules.social.domain.entities.activity_event import ActivityEvent
@@ -21,7 +22,6 @@ from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, 
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
-from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -260,6 +260,18 @@ class PublishCompetitionNoticesUseCase:
         # Los avisos al móvil, en la transacción que publica (ADR-063)
         self._buzon = buzon
 
+    @asynccontextmanager
+    async def _transaccion(self, tambien: Iterable[UserId] = ()) -> AsyncIterator[None]:
+        """
+        La transacción de Actividad, con los avisos al móvil de lo que en ella se retira:
+        el número de quien veía cada aviso baja (ADR-063), y el de `tambien` aunque no se
+        retire nada. Se encolan al final, de una vez, antes de confirmar; si algo falla,
+        se deshacen con lo demás.
+        """
+        async with self._social_uow:
+            yield
+            await avisa_lo_retirado(self._social_uow, self._buzon, tambien)
+
     # === Inscripcion ===
 
     async def enrolled(
@@ -307,7 +319,7 @@ class PublishCompetitionNoticesUseCase:
         Se retira: sus amigos dejan de ver que esta apuntado (B11), el deja de
         ver «ya estas inscrito» (C) y sus salidas de ese torneo se van (G9).
         """
-        async with self._social_uow:
+        async with self._transaccion():
             # En fila con las publicaciones de salidas del torneo: una que leyo
             # antes de la baja no puede escribir despues de este borrado
             await self._social_uow.activity_events.lock_scope(competition_id)
@@ -324,7 +336,7 @@ class PublishCompetitionNoticesUseCase:
 
     async def tournament_cancelled(self, competition_id: str) -> None:
         """Torneo cancelado: nadie esta ya apuntado (B11, C) ni tiene salida (G9)."""
-        async with self._social_uow:
+        async with self._transaccion():
             await self._social_uow.activity_events.lock_scope(competition_id)
             await self._social_uow.activity_events.delete_from_source(
                 competition_id, _DE_ESTAR_APUNTADO
@@ -367,11 +379,10 @@ class PublishCompetitionNoticesUseCase:
         """
         if not invitations:
             return
-        # Un solo borrado para todo el lote y sus dos tipos, no uno por invitacion
-        async with self._social_uow:
+        # Un solo borrado para todo el lote y sus dos tipos, no uno por invitacion. Su
+        # número baja aunque no tuvieran aviso: la invitación cuenta por sí misma
+        async with self._transaccion(tambien=[user_id for user_id, _ in invitations]):
             await self._social_uow.activity_events.delete_pairs_of(_DE_INVITACION, invitations)
-            # Ya no piden nada: su número del icono baja (ADR-063)
-            await self._buzon.encola([AvisoPush.numero(user_id) for user_id, _ in invitations])
 
     async def invitations_acceptable_again(
         self, tournament: TournamentRef, invitations: Sequence[tuple[UserId, str]]
@@ -497,7 +508,7 @@ class PublishCompetitionNoticesUseCase:
         han deshecho» de esa competición ya no piden nada (B3, Agustín, 15 nov 2026).
         Solo los recibe su organizador.
         """
-        async with self._social_uow:
+        async with self._transaccion():
             await self._social_uow.activity_events.delete_for_competition(
                 competition_id, [ActivityEventType.TEAMS_UNDONE_BY_ENTRY]
             )
@@ -676,7 +687,7 @@ class PublishCompetitionNoticesUseCase:
         self, competition_id: str, user_ids: Sequence[UserId]
     ) -> None:
         """Ya no son no encontrados: su aviso se va (D3, 16 nov 2026)."""
-        async with self._social_uow:
+        async with self._transaccion():
             await self._social_uow.activity_events.delete_from_source_for_users(
                 competition_id, [ActivityEventType.RFEG_HANDICAP_NOT_FOUND], list(user_ids)
             )
@@ -813,7 +824,7 @@ class PublishCompetitionNoticesUseCase:
         `player_ids` son sus inscritos: se bloquean despues del torneo, como
         al publicar, para que nadie compare a medias con lo que se retira.
         """
-        async with self._social_uow:
+        async with self._transaccion():
             # En fila con la publicacion de logros del torneo, que toma el
             # mismo candado: un cierre a medio publicar no escribe despues de
             # este borrado (revision del 22 oct 2026)
@@ -841,7 +852,7 @@ class PublishCompetitionNoticesUseCase:
         (inscripcion, invitacion, partido o el propio torneo). Se buscan por el
         `competition_id` que lleva cada uno en el `payload`.
         """
-        async with self._social_uow:
+        async with self._transaccion():
             await self._social_uow.activity_events.lock_scope(competition_id)
             await self._social_uow.activity_events.delete_for_competition(
                 competition_id, _AVISOS_DE_TORNEO
@@ -859,7 +870,7 @@ class PublishCompetitionNoticesUseCase:
         quedaria huerfano (revisor sin contexto, 22 oct 2026). Con el candado
         del torneo, como las publicaciones de salidas.
         """
-        async with self._social_uow:
+        async with self._transaccion():
             eventos = self._social_uow.activity_events
             await eventos.lock_scope(competition_id)
             await eventos.delete_from_source(round_id, [_SALIDA, _PLAZA_DE_LA_ESPERA])
@@ -904,7 +915,7 @@ class PublishCompetitionNoticesUseCase:
         lo que ven los amigos, que aqui es nada. Leerlos abriria otra
         transaccion y soltaria el candado antes de escribir.
         """
-        async with self._social_uow:
+        async with self._transaccion():
             eventos = self._social_uow.activity_events
             await eventos.lock_scope(tournament.competition_id)
             leidas = await vigentes()
@@ -1009,7 +1020,7 @@ class PublishCompetitionNoticesUseCase:
             return
         # Una fecha para todos y el interruptor de cada uno, de ahora mismo
         eventos = await stamp_for_publication(self._user_uow, eventos)
-        async with self._social_uow:
+        async with self._transaccion():
             repo = self._social_uow.activity_events
             # Los que sustituyen a uno igual no vuelven a sonar (se leen antes de borrar)
             renuevan = [e for e in eventos if e.type in _SE_RENUEVAN]
@@ -1032,7 +1043,7 @@ class PublishCompetitionNoticesUseCase:
         saltaria) ni quedar a medias.
         """
         eventos = await stamp_for_publication(self._user_uow, eventos)
-        async with self._social_uow:
+        async with self._transaccion():
             repo = self._social_uow.activity_events
             # Volver a cerrar con lo mismo (la misma clasificación) no vuelve a sonar
             repetidos = await _repetidos(repo, eventos)
@@ -1043,13 +1054,12 @@ class PublishCompetitionNoticesUseCase:
         self, origen: str, tipos: list[ActivityEventType], user_id: UserId | None = None
     ) -> None:
         """
-        Retira esos avisos; si son de alguien, su número del icono baja: se le avisa en
-        silencio en la misma transacción (ADR-063).
+        Retira esos avisos (de ese usuario, si se dice). Si son de alguien, su número se
+        refresca aunque no hubiera nada que retirar: lo que pedían (una invitación, un
+        aviso al organizador) cuenta también por sí mismo.
         """
-        async with self._social_uow:
+        async with self._transaccion(tambien=[user_id] if user_id is not None else []):
             await self._social_uow.activity_events.delete_from_source(origen, tipos, user_id)
-            if user_id is not None:
-                await self._buzon.encola([AvisoPush.numero(user_id)])
 
 
 # Lo que puede cambiar sin que el aviso sea otro: los hándicaps sin actualizar de otra

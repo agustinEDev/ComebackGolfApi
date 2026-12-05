@@ -254,3 +254,24 @@ async def test_f2_la_busqueda_deja_fuera_los_ids_que_se_le_piden():
     results = await repository.search_by_partial_name("Fuera", exclude_user_ids={uno.id, dos.id})
 
     assert [u.id for u in results] == [tres.id]
+
+
+@pytest.mark.asyncio
+async def test_find_by_emails_returns_only_the_accounts_of_those_emails():
+    """
+    GIVEN: Tres cuentas
+    WHEN: Se buscan dos de sus correos y uno que no es de nadie, de una vez
+    THEN: Salen esas dos
+    """
+    from src.modules.user.domain.value_objects.email import Email
+
+    repository = InMemoryUserRepository()
+    cuentas = [build_user("Ana", "Uno", f"lote-{i}@example.com") for i in range(3)]
+    for cuenta in cuentas:
+        await repository.save(cuenta)
+
+    encontradas = await repository.find_by_emails(
+        [Email("lote-0@example.com"), Email("lote-2@example.com"), Email("nadie@example.com")]
+    )
+
+    assert {c.id for c in encontradas} == {cuentas[0].id, cuentas[2].id}

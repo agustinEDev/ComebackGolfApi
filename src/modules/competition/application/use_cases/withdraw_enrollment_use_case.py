@@ -24,11 +24,16 @@ from src.modules.competition.application.services.baja_de_la_competicion import 
 from src.modules.competition.application.services.equipos_formados import (
     exigir_sin_equipos_formados,
 )
+from src.modules.competition.application.services.numero_del_icono import (
+    los_que_organizan,
+    numeros_de,
+)
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 
@@ -63,6 +68,7 @@ class WithdrawEnrollmentUseCase:
         zonas: ICompetitionTimezone | None = None,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -75,6 +81,8 @@ class WithdrawEnrollmentUseCase:
             actividad: Los avisos de Actividad (BE-2); sin el, no se avisa
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
         self._actividad = AvisosDeActividad(actividad)
@@ -147,6 +155,12 @@ class WithdrawEnrollmentUseCase:
 
             # 5. Persistir cambios
             await self._uow.enrollments.update(enrollment)
+            # Una inscripción menos: el número de quien se va, del organizador y de quien
+            # recibe su plaza desde la lista de espera
+            organizan = los_que_organizan(competition) if competition is not None else set()
+            await self._buzon.encola(
+                numeros_de({enrollment.user_id, *organizan, *(u for _, u in asignadas)})
+            )
 
         # 6. Ya guardado: sus amigos dejan de verlo apuntado (BE-2), y a quien
         #    se recoloca por su baja se le dice (G3)
