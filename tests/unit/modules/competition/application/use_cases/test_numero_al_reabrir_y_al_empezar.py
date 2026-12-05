@@ -18,6 +18,10 @@ BADGE va en la misma transacción, una sola vez, sin actor.
     A6  la arranca el primer hoyo de una partida        | los de la partida y el organizador
     A7  la arranca el organizador corrigiendo un hoyo   | los de la partida y el organizador
     A8  iniciarla con un capitán ya sin inscripción     | también ese capitán (sus sobres)
+    A9  cancelarla con un retirado en una partida que  | también él (su partida deja de contar)
+        ya salió
+    A10 reabrirla con ese retirado                      | también él
+    A11 volver a cerrarla (desde abierta)               | él y los inscritos (vuelve a contar)
 """
 
 from datetime import timedelta
@@ -26,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.modules.competition.application.dto.competition_dto import (
+    CancelCompetitionRequestDTO,
     CloseEnrollmentsRequestDTO,
     ReopenEnrollmentsRequestDTO,
     StartCompetitionRequestDTO,
@@ -35,6 +40,9 @@ from src.modules.competition.application.dto.partidas_dto import CorrectHoleBody
 from src.modules.competition.application.dto.scoring_dto import SubmitHoleScoreBodyDTO
 from src.modules.competition.application.use_cases.anotar_hoyo_de_partida_use_case import (
     AnotarHoyoDePartidaUseCase,
+)
+from src.modules.competition.application.use_cases.cancel_competition_use_case import (
+    CancelCompetitionUseCase,
 )
 from src.modules.competition.application.use_cases.close_enrollments_use_case import (
     CloseEnrollmentsUseCase,
@@ -68,6 +76,7 @@ from tests.unit.modules.competition.application.use_cases import (
     test_plazo_respuestas_del_15_nov as r3,
     test_submit_hole_score_auto_open as ryder,
 )
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 from tests.unit.modules.competition.application.use_cases.test_anotar_hoyo_de_partida_use_case import (
     _partida,
 )
@@ -255,3 +264,77 @@ async def test_a8_iniciarla_avisa_a_los_capitanes_aunque_no_esten_inscritos():
     )
 
     assert equipo_b[0] in buzon.una_dentro
+
+
+async def _con_un_retirado_que_ya_salio():
+    """Una franja con su partida ya en juego y uno de sus jugadores retirado del torneo."""
+    escenario, partida = await _partida()
+    retirado = partida.user_ids[0]
+    async with escenario.uow:
+        salida = await escenario.uow.partidas.find_by_id(partida.id)
+        salida.empezar()
+        await escenario.uow.partidas.guardar([salida])
+        inscripcion = await escenario.uow.enrollments.find_by_user_and_competition(
+            retirado, escenario.competicion.id
+        )
+        inscripcion.withdraw()
+        await escenario.uow.enrollments.update(inscripcion)
+        await escenario.uow.commit()
+    return escenario, partida, retirado
+
+
+async def test_a9_cancelarla_avisa_al_retirado_con_su_partida_en_juego():
+    """Given un retirado en una partida que ya salió / When se cancela / Then también él."""
+    escenario, partida, retirado = await _con_un_retirado_que_ya_salio()
+    buzon = Buzon(escenario.uow)
+
+    await CancelCompetitionUseCase(
+        escenario.uow, usuarios=USUARIOS_CON_GENERO, buzon=buzon
+    ).execute(
+        CancelCompetitionRequestDTO(competition_id=escenario.competicion.id.value),
+        escenario.creador,
+    )
+
+    assert {*partida.user_ids, escenario.creador} <= buzon.una_dentro
+    assert retirado in buzon.una_dentro
+
+
+async def _reabre(escenario, buzon):
+    await ReopenEnrollmentsUseCase(
+        escenario.uow,
+        zonas=escenario.zonas,
+        reloj=lambda: escenario.ahora,
+        usuarios=USUARIOS_CON_GENERO,
+        buzon=buzon,
+    ).execute(
+        ReopenEnrollmentsRequestDTO(competition_id=escenario.competicion.id.value),
+        escenario.creador,
+    )
+
+
+async def test_a10_reabrirla_avisa_al_retirado_con_su_partida_en_juego():
+    """Given un retirado en una partida que ya salió / When se reabre / Then también él."""
+    escenario, _, retirado = await _con_un_retirado_que_ya_salio()
+    buzon = Buzon(escenario.uow)
+
+    await _reabre(escenario, buzon)
+
+    assert retirado in buzon.una_dentro
+
+
+async def test_a11_volver_a_cerrarla_avisa_a_los_de_dentro():
+    """
+    Given reabierta, con la partida que ya salió (y su retirado)
+    When se vuelve a cerrar
+    Then el retirado y cada inscrito: lo suyo vuelve a contar con ella en juego
+    """
+    escenario, partida, retirado = await _con_un_retirado_que_ya_salio()
+    await _reabre(escenario, Buzon(escenario.uow))
+    buzon = Buzon(escenario.uow)
+
+    await CloseEnrollmentsUseCase(escenario.uow, USUARIOS_CON_GENERO, buzon=buzon).execute(
+        CloseEnrollmentsRequestDTO(competition_id=escenario.competicion.id.value),
+        escenario.creador,
+    )
+
+    assert {*partida.user_ids, retirado, escenario.creador} <= buzon.una_dentro

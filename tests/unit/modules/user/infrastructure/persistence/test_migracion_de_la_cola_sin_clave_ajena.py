@@ -17,8 +17,15 @@ from unittest.mock import MagicMock
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
+from src.config.dependencies.comun import get_anonimiza_la_cuenta
 from src.config.mappers import start_all_mappers
+from src.modules.competition.infrastructure.persistence.sqlalchemy.datos_personales_de_competicion import (
+    SQLAlchemyDatosPersonalesDeCompeticion,
+)
 from src.modules.user.infrastructure.persistence.sqlalchemy import datos_personales_de_usuario
+from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
+    SQLAlchemyColaDeAvisosDeLaCuenta,
+)
 from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_mapper import (
     push_outbox_table,
 )
@@ -89,6 +96,16 @@ def test_the_mapper_has_no_foreign_key_but_keeps_the_index():
     assert "ix_push_outbox_user_id" in {i.name for i in tabla.indexes}
 
 
-def test_anonymising_an_account_deletes_its_outbox_rows():
-    """Given el borrador de datos del módulo de usuarios / Then borra también su cola."""
-    assert push_outbox_table in datos_personales_de_usuario._TABLAS_QUE_SE_BORRAN
+def test_anonymising_an_account_deletes_its_outbox_rows_last():
+    """
+    Given los borradores con los que se monta la anonimización en producción
+    Then el último borra la cola, después de las invitaciones: una causa que ya bloqueó su
+         invitación y encola junta su BADGE con el que espera, y si el borrado lo hubiera
+         bloqueado antes se esperarían en cruz
+    """
+    anonimiza = get_anonimiza_la_cuenta(actividad=MagicMock(), session=MagicMock())
+    borradores = anonimiza._borradores
+
+    assert isinstance(borradores[-1], SQLAlchemyColaDeAvisosDeLaCuenta)
+    assert any(isinstance(b, SQLAlchemyDatosPersonalesDeCompeticion) for b in borradores[:-1])
+    assert push_outbox_table not in datos_personales_de_usuario._TABLAS_QUE_SE_BORRAN

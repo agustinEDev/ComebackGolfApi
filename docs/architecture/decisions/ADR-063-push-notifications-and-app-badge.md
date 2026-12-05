@@ -48,8 +48,8 @@ provider is configured, for a user without a token, nor caused by someone in a b
 them. Params come from a closed list. **No foreign key to `users`** (owner, 5 Dec): through
 it, enqueueing took FOR KEY SHARE on the recipient after the cause had locked its rows, and
 deleting an account (the account, then its rows; ADR-059) waited the other way round. The
-account's anonymisation deletes its rows; one left for an account without tokens is
-dropped by the sender and purged.
+account's anonymisation deletes its rows, last (after the invitations); one left for an
+account without tokens is dropped by the sender and purged.
 
 - `ALERT` (sound, in the account's language, else Spanish or English by its country;
   ADR-064): the user's own notices (invitation, enrollment, tee time, own results, organizer

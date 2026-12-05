@@ -2,9 +2,12 @@
 Los datos personales de una cuenta en las tablas del módulo de usuarios, borrados al
 anonimizarla (2 dic 2026, ADR-059). Cumple `IBorradorDeDatosPersonales`.
 
-- Fuera: sus cuentas de Google, sus dispositivos y sesiones, su historial de contraseñas,
-  sus fotos de avatar subidas y su cola de avisos al móvil (sin clave ajena, ADR-063: con
-  ella, encolar y borrar la cuenta se esperaban en cruz).
+- Fuera: sus cuentas de Google, sus dispositivos y sesiones, su historial de contraseñas
+  y sus fotos de avatar subidas.
+- Su cola de avisos al móvil la borra otro borrador, el último (ADR-063): la cola no
+  tiene clave ajena a `users` y una causa que ya bloqueó lo suyo (una invitación) encola
+  juntando su BADGE con el que espera. Si el borrado bloqueara esa fila antes de borrar
+  las invitaciones, se esperarían en cruz.
 - Se quedan: sus aceptaciones de los Términos, la prueba que la política de privacidad
   guarda 3 años. Se fechan ahora (`user_deleted_at`, como el disparador al borrar una
   fila de `users`): sin esa fecha, la purga de los 3 años no las encontraría nunca.
@@ -46,7 +49,6 @@ _TABLAS_QUE_SE_BORRAN = (
     user_oauth_accounts_table,
     password_history_table,
     user_avatar_uploads_table,
-    push_outbox_table,
 )
 
 
@@ -77,3 +79,23 @@ class SQLAlchemyDatosPersonalesDeUsuario:
         )
         borradas["terms_acceptances_dated"] = filas_afectadas(fechadas)
         return borradas
+
+
+class SQLAlchemyColaDeAvisosDeLaCuenta:
+    """
+    Borra la cola de avisos al móvil de la cuenta (ADR-063). El último borrador: después de
+    las invitaciones, para no tomar la fila de su BADGE antes que una causa que ya bloqueó
+    la suya y encola.
+    """
+
+    def __init__(self, session: AsyncSession):
+        self._session = session
+
+    async def borra_los_de(self, user_id: UserId) -> Mapping[str, int]:
+        """Sus filas de `push_outbox`, todas; cuántas."""
+        resultado = await self._session.execute(
+            delete(push_outbox_table)
+            .where(push_outbox_table.c.user_id == user_id)
+            .execution_options(synchronize_session=False)
+        )
+        return {push_outbox_table.name: filas_afectadas(resultado)}

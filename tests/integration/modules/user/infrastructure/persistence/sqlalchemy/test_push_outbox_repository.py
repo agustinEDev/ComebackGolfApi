@@ -45,7 +45,7 @@ from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushReas
 from src.modules.user.domain.value_objects.device_fingerprint import DeviceFingerprint
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
-    SQLAlchemyDatosPersonalesDeUsuario,
+    SQLAlchemyColaDeAvisosDeLaCuenta,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_repository import (
     SQLAlchemyPushOutboxRepository,
@@ -303,7 +303,7 @@ async def test_q10_anonymising_the_account_takes_its_rows(db_session):
     ana = await _cuenta(db_session, "q10@example.com", "a3" * 32)
     await SQLAlchemyPushOutboxRepository(db_session).encola([AvisoPush.numero(ana.id)])
 
-    await SQLAlchemyDatosPersonalesDeUsuario(db_session).borra_los_de(ana.id)
+    await SQLAlchemyColaDeAvisosDeLaCuenta(db_session).borra_los_de(ana.id)
 
     assert await _filas(db_session) == 0
 

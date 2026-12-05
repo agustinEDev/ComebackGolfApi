@@ -12,15 +12,14 @@ La cola de avisos sin clave ajena a `users`, en Postgres (ADR-063, decisión del
 
 import asyncio
 from datetime import datetime, timedelta
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.modules.competition.infrastructure.persistence.sqlalchemy.datos_personales_de_competicion import (
-    SQLAlchemyDatosPersonalesDeCompeticion,
-)
+from src.config.dependencies.comun import get_anonimiza_la_cuenta
 from src.modules.user.application.ports.push_sender_port import Entrega, ResultadoDelEnvio
 from src.modules.user.application.services.envia_los_avisos import EnviaLosAvisos
 from src.modules.user.domain.entities.user_device import UserDevice
@@ -29,7 +28,7 @@ from src.modules.user.domain.value_objects.device_fingerprint import DeviceFinge
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
-    SQLAlchemyDatosPersonalesDeUsuario,
+    SQLAlchemyColaDeAvisosDeLaCuenta,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_repository import (
     SQLAlchemyPushOutboxRepository,
@@ -106,15 +105,17 @@ async def test_encolar_y_borrar_la_cuenta_a_la_vez_no_se_esperan_en_cruz(
     jugadores,  # noqa: F811
 ):
     """
-    Given: Una invitación pendiente al jugador, que tiene token
-    When: A la vez, una causa bloquea la invitación y encola su BADGE, y su cuenta se borra
-          (bloquea la cuenta y borra sus invitaciones y su cola)
+    Given: Una invitación pendiente al jugador, que tiene token y un BADGE esperando
+    When: A la vez, una causa bloquea la invitación y encola su BADGE (se junta con el que
+          espera), y su cuenta se borra con los borradores en el orden de producción
+          (usuarios, social, competición y, al final, la cola)
     Then: Los dos terminan, sin 40P01, y no le queda nada en la cola
     """
     yo = jugadores[0]
     competicion = await _competicion_con_campo(db_session, creator_id, golf_course_id)
     invitacion = await _invitacion(db_session, competicion, creator_id, yo)
     await _con_token(db_session, yo, "c1" * 32)
+    await SQLAlchemyPushOutboxRepository(db_session).encola([AvisoPush.numero(yo)])
     await db_session.commit()
     sesiones = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
     invitacion_bloqueada, cuenta_bloqueada = asyncio.Event(), asyncio.Event()
@@ -140,8 +141,9 @@ async def test_encolar_y_borrar_la_cuenta_a_la_vez_no_se_esperan_en_cruz(
                 text("SELECT id FROM users WHERE id = :u FOR UPDATE"), {"u": str(yo.value)}
             )
             cuenta_bloqueada.set()
-            await SQLAlchemyDatosPersonalesDeCompeticion(sesion).borra_los_de(yo)
-            await SQLAlchemyDatosPersonalesDeUsuario(sesion).borra_los_de(yo)
+            anonimiza = get_anonimiza_la_cuenta(actividad=MagicMock(), session=sesion)
+            for borrador in anonimiza._borradores:
+                await borrador.borra_los_de(yo)
             await sesion.commit()
 
     await asyncio.wait_for(asyncio.gather(la_causa(), el_borrado()), timeout=20)
@@ -158,7 +160,7 @@ async def test_anonimizar_la_cuenta_borra_su_cola(db_session, jugadores):  # noq
         [AvisoPush.numero(yo), AvisoPush.numero(otro)]
     )
 
-    borradas = await SQLAlchemyDatosPersonalesDeUsuario(db_session).borra_los_de(yo)
+    borradas = await SQLAlchemyColaDeAvisosDeLaCuenta(db_session).borra_los_de(yo)
 
     assert borradas["push_outbox"] == 1
     assert await _filas(db_session, yo) == 0

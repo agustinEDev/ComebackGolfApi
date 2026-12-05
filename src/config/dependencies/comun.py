@@ -173,6 +173,7 @@ from src.modules.user.infrastructure.external.rfeg_handicap_service import (
     RFEGHandicapService,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
+    SQLAlchemyColaDeAvisosDeLaCuenta,
     SQLAlchemyDatosPersonalesDeUsuario,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_repository import (
@@ -576,6 +577,8 @@ def get_anonimiza_la_cuenta(
         SQLAlchemyDatosPersonalesDeUsuario(session),
         SQLAlchemyDatosPersonalesSociales(session),
         SQLAlchemyDatosPersonalesDeCompeticion(session),
+        # La cola, la última: después de las invitaciones (ADR-063)
+        SQLAlchemyColaDeAvisosDeLaCuenta(session),
     ]
     return AnonimizaLaCuenta(actividad, borradores)
 

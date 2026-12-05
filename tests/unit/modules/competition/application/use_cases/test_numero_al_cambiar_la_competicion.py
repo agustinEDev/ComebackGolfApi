@@ -21,6 +21,8 @@ una sola vez, sin actor.
     E11 cancelar una en juego o cerrada, sin invitar  | organizador, capitanes e inscritos
     E12 aprobar a alguien deshace los equipos         | organizador y capitanes (sus sobres)
     E13 aceptar una invitación deshace los equipos    | el invitado, organizador y capitanes
+    E14 cancelar con un jugador en un partido que ya | también él (su partido deja de contar)
+        no está inscrito
 """
 
 from unittest.mock import AsyncMock
@@ -75,6 +77,7 @@ from src.modules.competition.application.use_cases.revert_competition_to_in_prog
 )
 from src.modules.competition.application.use_cases.undo_teams_use_case import UndoTeamsUseCase
 from src.modules.competition.domain.entities.enrollment import Enrollment
+from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
@@ -89,7 +92,10 @@ from tests.unit.modules.competition.application.use_cases.helpers import USUARIO
 from tests.unit.modules.competition.application.use_cases.test_captaincy_after_draft import (
     Torneo,
 )
-from tests.unit.modules.competition.application.use_cases.test_deshacer_equipos import _montar
+from tests.unit.modules.competition.application.use_cases.test_deshacer_equipos import (
+    _jugador,
+    _montar,
+)
 from tests.unit.modules.competition.application.use_cases.test_numero_de_los_invitados import (
     Buzon,
 )
@@ -299,3 +305,31 @@ async def test_e13_aceptar_deshace_los_equipos_y_avisa_a_los_capitanes():
     )
 
     assert buzon.una_dentro == {invitado.id, equipo_a[0], equipo_b[0]}
+
+
+async def test_e14_cancelar_avisa_a_quien_juega_un_partido_sin_estar_inscrito():
+    """
+    Given un partido de la sesión con un jugador que ya no está inscrito (se retiró en
+          pleno torneo y su partido siguió)
+    When se cancela
+    Then también él: su partido deja de contar
+    """
+    uow, comp_id, round_id, equipo_a, equipo_b = await _montar()
+    fuera = UserId(uuid4())
+    async with uow:
+        await uow.matches.add(
+            Match.create(
+                round_id=round_id,
+                match_number=1,
+                team_a_players=[_jugador(fuera)],
+                team_b_players=[_jugador(equipo_b[1])],
+            )
+        )
+        await uow.commit()
+    buzon = Buzon(uow)
+
+    await CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO, buzon=buzon).execute(
+        CancelCompetitionRequestDTO(competition_id=comp_id.value), equipo_a[0]
+    )
+
+    assert fuera in buzon.una_dentro

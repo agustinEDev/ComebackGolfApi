@@ -15,7 +15,7 @@ correo, que no tiene aviso en Actividad.
     V4   el organizador la retira                          | la cuenta verificada del correo
     V5   ... y el correo no está verificado                | nadie (no le contaba)
     V5b  la de una cuenta, con su correo sin verificar     | esa cuenta (cuenta por su id)
-    V6   se cierra la inscripción (a mano)                 | el invitado y el organizador
+    V6   se cierra la inscripción (a mano)                 | el invitado, organizador, inscritos
     V7   se nombran los capitanes (cierra)                 | el invitado, organizador, capitanes
     V7b  ... y luego se cambia uno                         | también el capitán que deja de serlo
     V8   aprobar una solicitud llena la última plaza       | organizador y el invitado
@@ -26,7 +26,7 @@ correo, que no tiene aviso en Actividad.
     V12  la acepta con la competición en juego (sin plaza) | esa cuenta (fase 1, guardada)
     V13  se intenta retirar una ya respondida              | nadie, ni un `encola`
     V14  se retira una que esperaba (no contaba)           | no a ella
-    V15  la inscripción la cierra el plazo                 | como a mano: ella y el organizador
+    V15  la inscripción la cierra el plazo                 | como a mano
     V16  el organizador rechaza una solicitud              | solo el organizador
     V17  se llena cerrada: la que esperaba queda sin plaza | no a ella (no contaba)
     V18  se cierra una en juego con una pendiente colada   | también a ella
@@ -293,7 +293,7 @@ async def test_v4_quien_no_puede_retirarla_no_encola_nada():
 
 
 async def test_v6_cerrar_la_inscripcion():
-    """Given una pendiente por correo / When se cierra / Then BADGE a ella y al organizador."""
+    """Given una pendiente por correo / When se cierra / Then ella, el organizador y los inscritos (ya se juega)."""
     e = await _escena()
     buzon = Buzon(e.uow)
 
@@ -301,7 +301,7 @@ async def test_v6_cerrar_la_inscripcion():
         CloseEnrollmentsRequestDTO(competition_id=e.comp_id.value), e.organizador
     )
 
-    assert buzon.una_dentro == {e.invitada.id, e.organizador}
+    assert buzon.una_dentro == {e.invitada.id, e.organizador, e.otro}
 
 
 async def test_v7_nombrar_a_los_capitanes_cierra_y_avisa():
@@ -524,7 +524,7 @@ class _PlazoQueToca:
 
 
 async def test_v15_cerrarla_por_el_plazo_avisa_como_a_mano():
-    """Given una pendiente por correo / When la cierra el plazo / Then ella y el organizador."""
+    """Given una pendiente por correo / When la cierra el plazo / Then como a mano."""
     e = await _escena()
     buzon = Buzon(e.uow)
 
@@ -532,7 +532,7 @@ async def test_v15_cerrarla_por_el_plazo_avisa_como_a_mano():
         e.uow, e.usuarios.users, plazo=_PlazoQueToca(), buzon=buzon
     ).cerrar_por_el_plazo(e.comp_id)
 
-    assert buzon.una_dentro == {e.invitada.id, e.organizador}
+    assert buzon.una_dentro == {e.invitada.id, e.organizador, e.otro}
 
 
 async def _solicitud(e: Escena) -> Enrollment:
@@ -598,7 +598,7 @@ async def test_v18_cerrar_una_en_juego_con_una_pendiente_le_avisa():
 
 
 async def test_v19_al_cerrar_una_ya_caducada_no_le_avisa():
-    """Given la pendiente ya caducada / When se cierra / Then solo el organizador."""
+    """Given la pendiente ya caducada / When se cierra / Then no a ella: el organizador y los inscritos."""
     e = await _escena()
     await _caduca(e.uow, e.invitacion)
     buzon = Buzon(e.uow)
@@ -607,7 +607,7 @@ async def test_v19_al_cerrar_una_ya_caducada_no_le_avisa():
         CloseEnrollmentsRequestDTO(competition_id=e.comp_id.value), e.organizador
     )
 
-    assert buzon.una_dentro == {e.organizador}
+    assert buzon.una_dentro == {e.organizador, e.otro}
 
 
 async def test_v20_al_llenarse_otra_ya_caducada_no_avisa_a_su_invitado():

@@ -33,7 +33,6 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
 from src.modules.competition.application.services.numero_de_los_invitados import (
     invitados_de,
     las_que_contaban,
-    numeros_de_los_invitados,
 )
 from src.modules.competition.application.services.numero_del_icono import (
     numeros_de_la_competicion,
@@ -224,7 +223,6 @@ class CloseEnrollmentsUseCase:
         # 7. El número del icono, una vez (ADR-063)
         await self._numero_al_cerrar(
             competition,
-            desde_abierta,
             las_que_contaban(en_espera),
             esperaban | {i.user_id for i in sin_sitio},
         )
@@ -241,25 +239,21 @@ class CloseEnrollmentsUseCase:
     async def _numero_al_cerrar(
         self,
         competition: Competition,
-        desde_abierta: bool,
         contaban: list[Invitation],
         esperaban: set[UserId],
     ) -> None:
         """
-        A cada invitado que contaba (por su cuenta y por su correo verificado). Desde
-        abierta, al organizador (sus solicitudes por aprobar) y a quien esperaba en una
-        franja o salió por no tener ninguna. Desde en juego vuelven a contar los hándicaps
-        sin actualizar: el organizador, los capitanes y cada inscrito.
+        Cerrada, la competición se juega: lo suyo cuenta para el organizador (sus sesiones
+        sin partidos; sus solicitudes por aprobar dejan de contar), los capitanes, cada
+        inscrito y los jugadores de lo que se juega (las partidas que salieron antes de
+        reabrir, también las de quien se retiró), y vuelven a contar los hándicaps sin
+        actualizar. Además, cada invitado que contaba (por su cuenta y por su correo
+        verificado) y, en un stroke play, quien esperaba franja o salió sin ninguna.
         """
-        if desde_abierta:
-            avisos = await numeros_de_los_invitados(
-                contaban, self._users, tambien={competition.creator_id, *esperaban}
-            )
-        else:
-            avisos = await numeros_de_la_competicion(
-                self._uow, competition, tambien=await invitados_de(contaban, self._users)
-            )
-        await self._buzon.encola(avisos)
+        invitados = await invitados_de(contaban, self._users)
+        await self._buzon.encola(
+            await numeros_de_la_competicion(self._uow, competition, tambien=invitados | esperaban)
+        )
 
     async def _despues(self, cierre: "_Cierre") -> CloseEnrollmentsResponseDTO:
         """Ya guardado: lo que se lanza y se avisa, y la respuesta."""

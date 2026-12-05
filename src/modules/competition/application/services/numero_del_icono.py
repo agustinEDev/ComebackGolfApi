@@ -105,10 +105,19 @@ async def quienes_de_la_competicion(
     uow: CompetitionUnitOfWorkInterface, competition: Competition
 ) -> set[UserId]:
     """
-    El organizador, los capitanes (estén o no inscritos) y cada inscrito aprobado. Una
-    lectura de las inscripciones, dentro de la transacción de quien llama.
+    El organizador, los capitanes (estén o no inscritos), cada inscrito aprobado y los
+    jugadores de lo que se juega: los partidos y las partidas que siguen ahí, también los
+    de quien se retiró con su partida ya en juego (le cuenta mientras se juegue). Cuatro
+    lecturas, dentro de la transacción de quien llama.
     """
     inscritos = await uow.enrollments.find_by_competition_and_status(
         competition.id, EnrollmentStatus.APPROVED
     )
-    return los_que_organizan(competition) | {e.user_id for e in inscritos}
+    rondas = [r.id for r in await uow.rounds.find_by_competition(competition.id)]
+    jugando = jugadores_de(
+        [
+            *(await uow.matches.find_by_rounds(rondas) if rondas else []),
+            *await uow.partidas.de_la_competicion(competition.id),
+        ]
+    )
+    return los_que_organizan(competition) | {e.user_id for e in inscritos} | jugando

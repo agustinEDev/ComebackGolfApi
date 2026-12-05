@@ -37,7 +37,8 @@ from src.modules.competition.application.services.nombre_de_quien_invita import 
 )
 from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
 from src.modules.competition.application.services.numero_del_icono import (
-    numeros_de_la_ronda,
+    numeros_de,
+    quienes_de_la_competicion,
 )
 from src.modules.competition.application.services.partidas_del_jugador import (
     salidas_por_hora,
@@ -167,12 +168,13 @@ class Reapertura:
         """
         Tras `reabrir`, dentro de la transacción: a quién le cambia el número del icono
         (ADR-063). El organizador (vuelven a contar sus solicitudes) y los capitanes, cada
-        inscrito aprobado (sus hándicaps sin actualizar dejan de contar y sus partidas sin
-        salir se borran) y los invitados de las que vuelven a pendientes, por su cuenta y
-        por su correo verificado.
+        inscrito aprobado (sus hándicaps sin actualizar dejan de contar), los jugadores de
+        las partidas que se quedan (con ella abierta ya no cuentan, también las de quien se
+        retiró; los de las que se borran, sin salir, son inscritos), y los invitados de las que vuelven a pendientes, por
+        su cuenta y por su correo verificado.
         """
         invitados = await invitados_de(self._invitaciones.vuelven, self._usuarios)
-        return numeros_de_la_ronda(competition, tambien={*self._inscritos, *invitados})
+        return numeros_de(await quienes_de_la_competicion(self._uow, competition) | invitados)
 
     async def avisar(self, competition: Competition, borradas: dict[RoundId, Salidas]) -> None:
         """
