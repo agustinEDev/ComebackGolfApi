@@ -93,7 +93,8 @@ class Reapertura:
                 borran (G4)
             correos: Para reenviar la invitación a quien no tiene cuenta (O2); sin
                 él, no se reenvía
-            user_uow: Para el nombre de quien invita en ese correo
+            user_uow: Para el nombre de quien invita en ese correo (su propia unidad de
+                trabajo, ya guardada la reapertura; por eso no da `usuarios`)
             cupo: Los correos de invitación que le quedan hoy a cada organizador
                 (V-01): el reenvío gasta del mismo. Sin él, no hay tope
             usuarios: Las cuentas con el correo de una invitación verificado (F-07), para

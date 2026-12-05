@@ -95,14 +95,20 @@ async def numeros_de_la_competicion(
     tambien: Iterable[UserId] = (),
 ) -> list[AvisoPush]:
     """
-    La competición entera cambia de estado: el organizador y los capitanes, cada inscrito
-    aprobado y `tambien` (los invitados de las invitaciones que se cierran, por ejemplo).
-    Una lectura de las inscripciones, dentro de la transacción de quien llama.
+    La competición entera cambia de estado: los de la competición y `tambien` (los
+    invitados de las invitaciones que se cierran, por ejemplo).
     """
-    inscritos = {
-        e.user_id
-        for e in await uow.enrollments.find_by_competition_and_status(
-            competition.id, EnrollmentStatus.APPROVED
-        )
-    }
-    return numeros_de_la_ronda(competition, tambien=inscritos | set(tambien))
+    return numeros_de(await quienes_de_la_competicion(uow, competition) | set(tambien))
+
+
+async def quienes_de_la_competicion(
+    uow: CompetitionUnitOfWorkInterface, competition: Competition
+) -> set[UserId]:
+    """
+    El organizador, los capitanes (estén o no inscritos) y cada inscrito aprobado. Una
+    lectura de las inscripciones, dentro de la transacción de quien llama.
+    """
+    inscritos = await uow.enrollments.find_by_competition_and_status(
+        competition.id, EnrollmentStatus.APPROVED
+    )
+    return los_que_organizan(competition) | {e.user_id for e in inscritos}

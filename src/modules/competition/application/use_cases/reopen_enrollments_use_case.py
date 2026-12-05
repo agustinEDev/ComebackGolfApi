@@ -82,6 +82,13 @@ class ReopenEnrollmentsUseCase:
                 Sin ellas, solo cuenta el estado de la partida
             actividad: Para retirar los avisos de salida de las partidas que se
                 borran (G4); sin el, no se avisa
+            user_uow: Para el nombre de quien invita en el correo que se reenvía (abre su
+                propia unidad de trabajo, ya confirmada la reapertura); sin él, sin nombre
+            usuarios: El repositorio de usuarios de la misma sesión, dentro de la
+                transacción: las cuentas con el correo de una invitación verificado, para
+                el número del icono (ADR-063). Obligatorio: sin él, el invitado solo por
+                correo se quedaría sin aviso
+            buzon: El número del icono, en la misma transacción (ADR-063)
         """
         # Los correos de invitación de hoy de cada organizador: reabrir gasta del mismo (V-01)
         self._cupo = cupo

@@ -16,8 +16,8 @@ from src.config.dependencies.comun import (
     get_competition_uow,
     get_eventos_de_amigos,
     get_golf_course_uow,
-    get_handicap_service,
     get_reloj_del_servidor,
+    get_scoring_service,
     get_uow,
 )
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
@@ -27,7 +27,6 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 from src.modules.competition.application.ports.eventos_de_amigos_interface import (
     EventosDeAmigosInterface,
 )
-from src.modules.competition.application.services.envelope_desk import EnvelopeDesk
 from src.modules.competition.application.services.jugadores_de_la_partida import (
     JugadoresDeLaPartida,
 )
@@ -48,9 +47,6 @@ from src.modules.competition.application.use_cases.clasificaciones_use_case impo
 from src.modules.competition.application.use_cases.concede_match_use_case import (
     ConcedeMatchUseCase,
 )
-from src.modules.competition.application.use_cases.configure_schedule_use_case import (
-    ConfigureScheduleUseCase,
-)
 from src.modules.competition.application.use_cases.create_round_use_case import (
     CreateRoundUseCase,
 )
@@ -64,14 +60,8 @@ from src.modules.competition.application.use_cases.entregar_tarjeta_de_partida_u
     EntregarTarjetaDePartidaUseCase,
     RetirarseDePartidaUseCase,
 )
-from src.modules.competition.application.use_cases.generate_matches_use_case import (
-    GenerateMatchesUseCase,
-)
 from src.modules.competition.application.use_cases.get_enrollment_tees_use_case import (
     GetEnrollmentTeesUseCase,
-)
-from src.modules.competition.application.use_cases.get_envelopes_use_case import (
-    GetEnvelopesUseCase,
 )
 from src.modules.competition.application.use_cases.get_leaderboard_use_case import (
     GetLeaderboardUseCase,
@@ -79,17 +69,8 @@ from src.modules.competition.application.use_cases.get_leaderboard_use_case impo
 from src.modules.competition.application.use_cases.get_match_detail_use_case import (
     GetMatchDetailUseCase,
 )
-from src.modules.competition.application.use_cases.get_schedule_use_case import (
-    GetScheduleUseCase,
-)
 from src.modules.competition.application.use_cases.get_scoring_view_use_case import (
     GetScoringViewUseCase,
-)
-from src.modules.competition.application.use_cases.list_my_pending_envelopes_use_case import (
-    ListMyPendingEnvelopesUseCase,
-)
-from src.modules.competition.application.use_cases.list_my_sessions_without_matches_use_case import (
-    ListMySessionsWithoutMatchesUseCase,
 )
 from src.modules.competition.application.use_cases.listas_de_espera_use_case import (
     DejarDeEsperarUseCase,
@@ -122,17 +103,8 @@ from src.modules.competition.application.use_cases.plazas_en_franjas_use_case im
 from src.modules.competition.application.use_cases.reassign_match_players_use_case import (
     ReassignMatchPlayersUseCase,
 )
-from src.modules.competition.application.use_cases.reset_envelopes_use_case import (
-    ResetEnvelopesUseCase,
-)
-from src.modules.competition.application.use_cases.reveal_envelopes_use_case import (
-    RevealEnvelopesUseCase,
-)
 from src.modules.competition.application.use_cases.set_competition_course_tee_use_case import (
     SetCompetitionCourseTeeUseCase,
-)
-from src.modules.competition.application.use_cases.submit_envelope_use_case import (
-    SubmitEnvelopeUseCase,
 )
 from src.modules.competition.application.use_cases.submit_hole_score_use_case import (
     SubmitHoleScoreUseCase,
@@ -155,9 +127,6 @@ from src.modules.competition.application.use_cases.withdraw_match_player_use_cas
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
-from src.modules.competition.domain.services.schedule_format_service import (
-    ScheduleFormatService,
-)
 from src.modules.competition.domain.services.scoring_service import ScoringService
 from src.modules.competition.infrastructure.services.competition_timezone_from_course import (
     CompetitionTimezoneFromCourse,
@@ -165,20 +134,14 @@ from src.modules.competition.infrastructure.services.competition_timezone_from_c
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
-from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
-from src.modules.user.domain.services.handicap_service import HandicapService
 from src.shared.domain.services.instante_utc import ahora_en_utc
 from src.shared.domain.services.playing_handicap_calculator import (
     PlayingHandicapCalculator,
 )
-
-
-def get_scoring_service() -> ScoringService:
-    """Proveedor del servicio de dominio ScoringService (match play + lo de la Ryder)."""
-    return ScoringService()
 
 
 def get_coger_plaza_use_case(
@@ -544,32 +507,6 @@ def get_delete_round_use_case(
     return DeleteRoundUseCase(uow, actividad=actividad, buzon=buzon)
 
 
-def get_get_schedule_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    scoring_service: ScoringService = Depends(get_scoring_service),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    amigos: AmigosInterface = Depends(get_amigos),
-    eventos: EventosDeAmigosInterface = Depends(get_eventos_de_amigos),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> GetScheduleUseCase:
-    """GetScheduleUseCase, con la mesa de sobres: mirar la agenda abre los que ya tocan (BE #367)."""
-    return GetScheduleUseCase(
-        uow,
-        gc_uow.golf_courses,
-        sobres=EnvelopeDesk(
-            uow,
-            user_uow.users,
-            timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-            generador=_generador_al_abrir(uow, gc_uow, user_uow, scoring_service, actividad),
-            buzon=buzon,
-        ),
-        amigos=amigos,
-        eventos=eventos,
-    )
-
-
 def get_get_match_detail_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     eventos: EventosDeAmigosInterface = Depends(get_eventos_de_amigos),
@@ -594,162 +531,6 @@ def get_declare_walkover_use_case(
 ) -> DeclareWalkoverUseCase:
     """Proveedor del caso de uso DeclareWalkoverUseCase."""
     return DeclareWalkoverUseCase(uow, actividad=actividad, buzon=buzon)
-
-
-def get_configure_schedule_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> ConfigureScheduleUseCase:
-    """Proveedor del caso de uso ConfigureScheduleUseCase (olvida en Actividad lo sustituido)."""
-    return ConfigureScheduleUseCase(
-        uow, schedule_format_service=ScheduleFormatService(), actividad=actividad, buzon=buzon
-    )
-
-
-def _construir_generador(
-    uow, gc_uow, user_uow, scoring_service, *, buzon, handicap_service=None, actividad=None
-) -> GenerateMatchesUseCase:
-    """El único sitio que monta GenerateMatchesUseCase: «Generar» y los sobres (BE #361)."""
-    return GenerateMatchesUseCase(
-        uow=uow,
-        golf_course_repository=gc_uow.golf_courses,
-        user_repository=user_uow.users,
-        handicap_calculator=PlayingHandicapCalculator(),
-        scoring_service=scoring_service,
-        handicap_service=handicap_service,
-        actividad=actividad,
-        buzon=buzon,
-    )
-
-
-def _generador_al_abrir(
-    uow, gc_uow, user_uow, scoring_service, actividad=None
-) -> GenerateMatchesUseCase:
-    """Lo que crea los partidos al abrirse los sobres (BE #361).
-
-    Sobre la MISMA Unit of Work que el caso de uso de los sobres: abrirlos y
-    crear los partidos van en una transaccion. Sin servicio de handicap: al
-    abrir no se pregunta a la RFEG, que seria una llamada de red por jugador
-    dentro de la lectura de la pantalla.
-    """
-    # Sin buzón a propósito: el número de lo que abre lo encola la mesa de sobres (o quien
-    # abre a mano), una vez y al final de su transacción (ADR-063)
-    return _construir_generador(
-        uow, gc_uow, user_uow, scoring_service, buzon=SIN_AVISOS, actividad=actividad
-    )
-
-
-def get_list_my_sessions_without_matches_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-) -> ListMySessionsWithoutMatchesUseCase:
-    """Proveedor del caso de uso ListMySessionsWithoutMatchesUseCase (BE #361)."""
-    return ListMySessionsWithoutMatchesUseCase(uow)
-
-
-def get_submit_envelope_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
-    scoring_service: ScoringService = Depends(get_scoring_service),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> SubmitEnvelopeUseCase:
-    """SubmitEnvelopeUseCase (FE #655), con la zona: entregar mira el plazo de la sesión."""
-    return SubmitEnvelopeUseCase(
-        uow,
-        user_uow.users,
-        timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        generador=_generador_al_abrir(uow, gc_uow, user_uow, scoring_service, actividad),
-        buzon=buzon,
-    )
-
-
-def get_envelopes_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
-    scoring_service: ScoringService = Depends(get_scoring_service),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> GetEnvelopesUseCase:
-    """GetEnvelopesUseCase (FE #655), con la zona: mirarlos los abre a su hora (6 h antes)."""
-    return GetEnvelopesUseCase(
-        uow,
-        user_uow.users,
-        timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        generador=_generador_al_abrir(uow, gc_uow, user_uow, scoring_service, actividad),
-        buzon=buzon,
-    )
-
-
-def get_reveal_envelopes_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
-    scoring_service: ScoringService = Depends(get_scoring_service),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> RevealEnvelopesUseCase:
-    """
-    RevealEnvelopesUseCase (FE #655): los usuarios, para el hándicap del sobre que haya
-    que rellenar; la zona, porque sin ella la sesión no se abre sola y el organizador
-    conserva la llave.
-    """
-    return RevealEnvelopesUseCase(
-        uow,
-        user_uow.users,
-        timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        generador=_generador_al_abrir(uow, gc_uow, user_uow, scoring_service, actividad),
-        buzon=buzon,
-    )
-
-
-def get_list_my_pending_envelopes_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
-) -> ListMyPendingEnvelopesUseCase:
-    """Proveedor del caso de uso ListMyPendingEnvelopesUseCase (FE #655).
-
-    La hora la pone el SERVIDOR: con la del movil, un telefono atrasado
-    resucitaria avisos de sesiones ya jugadas. Y la zona del campo es lo que
-    convierte la franja en una hora, que es contra lo que se mide el plazo.
-    """
-    return ListMyPendingEnvelopesUseCase(
-        uow,
-        timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-    )
-
-
-def get_reset_envelopes_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> ResetEnvelopesUseCase:
-    """ResetEnvelopesUseCase (FE #655): sin zona, solo mira que no se haya jugado nada."""
-    return ResetEnvelopesUseCase(uow, user_uow.users, actividad=actividad, buzon=buzon)
-
-
-def get_generate_matches_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    scoring_service: ScoringService = Depends(get_scoring_service),
-    handicap_service: HandicapService = Depends(get_handicap_service),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> GenerateMatchesUseCase:
-    """Proveedor del caso de uso GenerateMatchesUseCase (cross-module: Competition + GolfCourse + User)."""
-    return _construir_generador(
-        uow,
-        gc_uow,
-        user_uow,
-        scoring_service,
-        buzon=buzon,
-        handicap_service=handicap_service,
-        actividad=actividad,
-    )
 
 
 def get_reassign_match_players_use_case(

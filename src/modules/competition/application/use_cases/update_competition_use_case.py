@@ -140,6 +140,12 @@ class UpdateCompetitionUseCase:
                 ubicación, la entidad necesita el país de los suyos
             plazo: El plazo de inscripción (15 nov 2026): con él, una cerrada por
                 el plazo puede moverse (R3); sin él, en CLOSED no se edita
+            user_uow: Para el nombre de quien invita en el correo que se reenvía al
+                reabrirse (abre su propia unidad de trabajo, ya confirmado el cambio)
+            usuarios: El repositorio de usuarios de la misma sesión, dentro de la
+                transacción: los invitados por correo verificado, para el número del
+                icono si se reabre (ADR-063). Obligatorio
+            buzon: El número del icono, en la misma transacción (ADR-063)
         """
         # Los correos de invitación de hoy de cada organizador: reabrir gasta del mismo (V-01)
         self._cupo = cupo

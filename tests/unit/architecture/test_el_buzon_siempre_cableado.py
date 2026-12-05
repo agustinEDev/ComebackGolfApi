@@ -86,4 +86,12 @@ def test_the_guard_sees_the_known_ones():
         "ReopenEnrollmentsUseCase",
         "UpdateCompetitionUseCase",
         "StartCompetitionUseCase",
+        "UndoTeamsUseCase",
+        "ConfigureScheduleUseCase",
+        "NameCaptainsUseCase",
+        "FillCaptainUseCase",
+        "CompleteCompetitionUseCase",
+        "RevertCompetitionToInProgressUseCase",
+        "HandleEnrollmentUseCase",
+        "RequestEnrollmentUseCase",
     } <= set(clases)

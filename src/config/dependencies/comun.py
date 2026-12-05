@@ -222,30 +222,18 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
 def get_uow(
     session: AsyncSession = Depends(get_db_session),
 ) -> UserUnitOfWorkInterface:
-    """
-    Proveedor de la Unit of Work para la inyección de dependencias.
-
-    Esta función:
-    1. Depende de `get_db_session` para obtener una sesión de BD.
-    2. Crea una instancia de `SQLAlchemyUnitOfWork` con esa sesión.
-    3. Devuelve la instancia, cumpliendo con la interfaz `UserUnitOfWorkInterface`.
-    """
+    """La unidad de trabajo de usuarios sobre la sesión de la petición."""
     return SQLAlchemyUnitOfWork(session)
 
 
 def get_handicap_service() -> HandicapService:
-    """
-    Proveedor del servicio de hándicap.
-
-    Esta función:
-    1. Crea una instancia de RFEGHandicapService.
-    2. Configura el timeout apropiado.
-    3. Devuelve la instancia que implementa HandicapService.
-
-    Returns:
-        Implementación concreta del servicio de hándicap (RFEG)
-    """
+    """El servicio de hándicap de la RFEG, con 10 s de tope."""
     return RFEGHandicapService(timeout=10)
+
+
+def get_scoring_service() -> ScoringService:
+    """Proveedor del servicio de dominio ScoringService (match play + lo de la Ryder)."""
+    return ScoringService()
 
 
 def get_email_service() -> IEmailService:

@@ -20,7 +20,9 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     sin_plaza_para_las_que_esperan,
 )
-from src.modules.competition.application.services.numero_del_icono import los_que_organizan
+from src.modules.competition.application.services.numero_del_icono import (
+    quienes_de_la_competicion,
+)
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -70,13 +72,12 @@ async def cerrar_lo_pendiente(
     (las ya caducadas, caducadas). Dentro de la transacción de quien llama, que avisa
     con `avisar_de_lo_cerrado` ya guardado y encola `numeros` con lo suyo, una vez."""
     competition_id = competition.id
-    inscritos = await uow.enrollments.find_by_competition_and_status(
-        competition_id, EnrollmentStatus.APPROVED
-    )
+    # Los de la competición antes de cerrar nada: las solicitudes rechazadas no cuentan
+    quienes = await quienes_de_la_competicion(uow, competition)
     return CerradoAlEmpezar(
         solicitudes=tuple(await rechazar_las_solicitudes_pendientes(uow, competition_id)),
         invitaciones=tuple(await sin_plaza_para_las_que_esperan(uow, competition_id)),
-        numeros=frozenset(los_que_organizan(competition) | {i.user_id for i in inscritos}),
+        numeros=frozenset(quienes),
     )
 
 
