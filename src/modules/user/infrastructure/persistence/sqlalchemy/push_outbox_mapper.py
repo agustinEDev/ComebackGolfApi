@@ -12,7 +12,6 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
-    ForeignKey,
     Index,
     Integer,
     String,
@@ -35,12 +34,10 @@ push_outbox_table = Table(
     "push_outbox",
     metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
-    Column(
-        "user_id",
-        OutboxUserIdDecorator,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-    ),
+    # Sin clave ajena a `users` (ADR-063): con ella, encolar tomaba FOR KEY SHARE sobre la
+    # cuenta tras bloquear la causa, y el borrado de la cuenta (cuenta y luego sus
+    # invitaciones) se cruzaba con él. Sus filas las borra la anonimización
+    Column("user_id", OutboxUserIdDecorator, nullable=False),
     Column("kind", String(10), nullable=False),
     # El motivo de una ALERT (su texto); NULL en un BADGE
     Column("reason", String(40), nullable=True),

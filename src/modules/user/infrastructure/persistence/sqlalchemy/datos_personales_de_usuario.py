@@ -2,8 +2,9 @@
 Los datos personales de una cuenta en las tablas del módulo de usuarios, borrados al
 anonimizarla (2 dic 2026, ADR-059). Cumple `IBorradorDeDatosPersonales`.
 
-- Fuera: sus cuentas de Google, sus dispositivos y sesiones, su historial de contraseñas
-  y sus fotos de avatar subidas.
+- Fuera: sus cuentas de Google, sus dispositivos y sesiones, su historial de contraseñas,
+  sus fotos de avatar subidas y su cola de avisos al móvil (sin clave ajena, ADR-063: con
+  ella, encolar y borrar la cuenta se esperaban en cruz).
 - Se quedan: sus aceptaciones de los Términos, la prueba que la política de privacidad
   guarda 3 años. Se fechan ahora (`user_deleted_at`, como el disparador al borrar una
   fila de `users`): sin esa fecha, la purga de los 3 años no las encontraría nunca.
@@ -17,6 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.sqlalchemy.password_history_mapper import (
     password_history_table,
+)
+from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_mapper import (
+    push_outbox_table,
 )
 from src.modules.user.infrastructure.persistence.sqlalchemy.refresh_token_mapper import (
     refresh_tokens_table,
@@ -42,6 +46,7 @@ _TABLAS_QUE_SE_BORRAN = (
     user_oauth_accounts_table,
     password_history_table,
     user_avatar_uploads_table,
+    push_outbox_table,
 )
 
 

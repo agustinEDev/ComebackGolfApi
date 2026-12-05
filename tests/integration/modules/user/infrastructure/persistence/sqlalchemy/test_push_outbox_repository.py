@@ -44,6 +44,9 @@ from src.modules.user.domain.entities.user_device import UserDevice
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushReason
 from src.modules.user.domain.value_objects.device_fingerprint import DeviceFingerprint
 from src.modules.user.domain.value_objects.push_token import PushPlatform, PushToken
+from src.modules.user.infrastructure.persistence.sqlalchemy.datos_personales_de_usuario import (
+    SQLAlchemyDatosPersonalesDeUsuario,
+)
 from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_repository import (
     SQLAlchemyPushOutboxRepository,
 )
@@ -292,13 +295,15 @@ async def test_q9_purge_removes_only_finished_rows_older_than_the_limit(db_sessi
     assert await _filas(db_session) == 2
 
 
-async def test_q10_deleting_the_account_cascades(db_session):
-    """Q10. Given avisos de Ana / When se borra su cuenta / Then sus avisos se van."""
+async def test_q10_anonymising_the_account_takes_its_rows(db_session):
+    """
+    Q10. Given avisos de Ana / When se anonimiza su cuenta / Then sus avisos se van (sin
+    clave ajena: los borra el borrador de datos, ADR-063)
+    """
     ana = await _cuenta(db_session, "q10@example.com", "a3" * 32)
     await SQLAlchemyPushOutboxRepository(db_session).encola([AvisoPush.numero(ana.id)])
-    await db_session.execute(text("delete from user_devices"))
 
-    await db_session.execute(text("delete from users where id = :id"), {"id": str(ana.id.value)})
+    await SQLAlchemyDatosPersonalesDeUsuario(db_session).borra_los_de(ana.id)
 
     assert await _filas(db_session) == 0
 
