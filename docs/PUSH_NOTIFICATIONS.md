@@ -33,6 +33,8 @@ the same order (several calls could deadlock with another transaction).
 | Enrollment | request arrives, is resolved or cancelled; withdrawal; closing enrollment | the player, the organizer, the captains (and who gets the place from the waiting list) |
 | Teams and captains | teams formed or undone, captains named (before and after) or a vacant one filled, the automatic schedule | organizer, captains |
 | Competition status | cancelled, completed, back to closed, back to in progress | organizer, captains, every approved player |
+| Reopening enrollment | by hand or by moving the dates (R3): invitations waiting back to pending, requests count again, tee groups not started deleted, handicaps not updated withdrawn | organizer, captains, every approved player, the invitees of the invitations back |
+| Starting the competition | by hand or by its first hole (match, tee group, organizer correction): handicaps not updated stop counting | organizer, every approved player (with the players of that hole) |
 | Ryder scoring | a hole, a validation, a card, concede, walkover, reassign, fourball player withdrawn | the match players |
 | Stroke-play scoring | a hole, handing in, withdrawing (player or organizer), organizer corrections, deletions, reopening, no-show, validating a lone player, closing the window | the tee group players (and those moved) |
 | Envelopes | delivered, revealed, reset, opening by themselves when read | organizer, captains, match players |
@@ -64,9 +66,6 @@ notified.
 
 - An index for the openings candidates (rounds by date with a tee sheet) if the table grows;
   today the pass reads a three-day window.
-- Reopening enrollment (invitations back to pending, organizer requests, deleted tee
-  groups) and starting the competition (handicaps not updated count only while closed):
-  not notified yet.
 - `rondas_entre` still lives on the openings port; moving it to the round repository was
   left out (the in-memory repository does not know competition statuses).
 
