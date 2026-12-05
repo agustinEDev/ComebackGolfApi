@@ -25,6 +25,7 @@ from src.modules.competition.application.services.handicaps_de_la_competicion im
     HandicapsDeLaCompeticion,
     para_jugar_la_ryder,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.team_roster import TeamRoster
 from src.modules.competition.domain.entities.competition import (
     Competition,
@@ -59,6 +60,7 @@ from src.modules.competition.domain.value_objects.match_generation_block import 
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
 from src.modules.competition.domain.value_objects.session_type import SessionType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -133,6 +135,7 @@ class EnvelopeDesk:
         clock: Callable[[], datetime] | None = None,
         timezone_service: ICompetitionTimezone | None = None,
         generador: GeneradorDePartidos | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -150,12 +153,16 @@ class EnvelopeDesk:
             generador: Lo que crea los partidos al abrirse los sobres (BE #361),
                 sobre la MISMA Unit of Work. Los proveedores de la API lo
                 inyectan siempre; sin el, abrir no crea partidos
+            buzon: El número del icono cuando se abren solos al mirarlos (ADR-063),
+                en la misma transacción que los abre. Quien los abre a mano o al
+                entregar ya avisa por su cuenta: no hace falta pasárselo
         """
         self._uow = uow
         self._generador = generador
         self._user_repo = user_repository
         self._clock = clock or ahora_en_utc
         self._timezone = timezone_service
+        self._buzon = buzon
 
     @property
     def ahora(self) -> datetime:
@@ -447,6 +454,11 @@ class EnvelopeDesk:
 
         await self._abrir(ronda, competition, sobres, relleno)
         await self.generar_los_partidos(ronda, competition)
+        # Se han abierto solos, sin que nadie escribiera: el número del organizador, los
+        # capitanes y los jugadores de los partidos que salen cambia (ADR-063)
+        await self._buzon.encola(
+            numeros_de_la_ronda(competition, await self._uow.matches.find_by_round(ronda.id))
+        )
         return True
 
     async def generar_los_partidos(self, ronda: Round, competition: Competition) -> None:

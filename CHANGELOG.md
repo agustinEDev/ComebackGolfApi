@@ -43,7 +43,8 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   propios, Actividad vista, amistades y bloqueos (los dos lados), lo que Actividad retira
   (también al cancelar o reabrir un torneo y al volver a publicar su cierre), invitaciones,
   solicitudes e inscripciones (cancelar, retirarse), cada cambio de la anotación (hoyos y
-  tarjetas de partido y de franja, conceder, walkover, reasignar), sobres, rondas y partidos
+  tarjetas de partido y de franja, retirarse de una franja, conceder, walkover, reasignar),
+  sobres (también los que se abren solos al mirarlos, en esa misma transacción), rondas y partidos
   generados, el hándicap que falta (ponerlo o quitarlo) y las partidas rápidas que empiezan o
   se cancelan. Nada para quien no tiene token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
   denuncia en el texto. Al enviarla, una alerta ya no suena si su origen se fue (el aviso

@@ -91,8 +91,10 @@ class EntregarTarjetaDePartidaUseCase:
 class RetirarseDePartidaUseCase:
     """El jugador lo deja a medias (P6)."""
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
+    def __init__(self, uow: CompetitionUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, group_id: UUID, quien: UserId) -> None:
         """
@@ -105,3 +107,5 @@ class RetirarseDePartidaUseCase:
             partida = await _bloqueada(self._uow, group_id, quien)
             partida.retirar(quien)
             await self._uow.partidas.guardar([partida])
+            # Una tarjeta cerrada a medias: cambia lo pendiente de cada jugador de la partida
+            await self._buzon.encola(numeros_de(partida.user_ids))

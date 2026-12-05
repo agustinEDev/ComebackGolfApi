@@ -60,8 +60,9 @@ them. Params come from a closed list.
   the competition. Who pressed «Terminar» gets only the number of their quick match result.
 - `BADGE` (silent; no actor: it only refreshes the recipient's own number): anything else
   that changes it (friends' events, own achievements, Activity seen or withdrawn,
-  friendships and blocks, invitations, requests, enrollments, every scoring change,
-  envelopes, rounds, generated matches, a handicap set or cleared). A job (every minute)
+  friendships and blocks, invitations, requests, enrollments, every scoring change (a tee
+  group withdrawal too), envelopes (also those opening by themselves when read, in that
+  transaction), rounds, generated matches, a handicap set or cleared). A job (every minute)
   adds what changes with nothing written, once each: scoring that opens by itself and
   invitations that expire (a marker table in the same transaction, `ON CONFLICT DO NOTHING`,
   purged after 7 days). One waits per user (partial unique index): a new one merges into it

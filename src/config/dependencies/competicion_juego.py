@@ -210,12 +210,9 @@ def get_anotar_hoyo_de_partida_use_case(
     buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> AnotarHoyoDePartidaUseCase:
     """Anotar un hoyo en una partida (#251): la zona del campo da la hora de apertura."""
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
     return AnotarHoyoDePartidaUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-        actividad=actividad,
-        buzon=buzon,
+        uow, zonas=zonas, reloj=reloj, actividad=actividad, buzon=buzon
     )
 
 
@@ -229,9 +226,10 @@ def get_entregar_tarjeta_de_partida_use_case(
 
 def get_retirarse_de_partida_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RetirarseDePartidaUseCase:
     """Retirarse de una partida (#251)."""
-    return RetirarseDePartidaUseCase(uow=uow)
+    return RetirarseDePartidaUseCase(uow=uow, buzon=buzon)
 
 
 def get_corregir_hoyo_de_partida_use_case(
@@ -571,6 +569,7 @@ def get_get_schedule_use_case(
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     amigos: AmigosInterface = Depends(get_amigos),
     eventos: EventosDeAmigosInterface = Depends(get_eventos_de_amigos),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> GetScheduleUseCase:
     """GetScheduleUseCase, con la mesa de sobres: mirar la agenda abre los que ya tocan (BE #367)."""
     return GetScheduleUseCase(
@@ -581,6 +580,7 @@ def get_get_schedule_use_case(
             user_uow.users,
             timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
             generador=_generador_al_abrir(uow, gc_uow, user_uow, scoring_service, actividad),
+            buzon=buzon,
         ),
         amigos=amigos,
         eventos=eventos,
@@ -683,6 +683,7 @@ def get_envelopes_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     scoring_service: ScoringService = Depends(get_scoring_service),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> GetEnvelopesUseCase:
     """GetEnvelopesUseCase (FE #655), con la zona: mirarlos los abre a su hora (6 h antes)."""
     return GetEnvelopesUseCase(
@@ -690,6 +691,7 @@ def get_envelopes_use_case(
         user_uow.users,
         timezone_service=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
         generador=_generador_al_abrir(uow, gc_uow, user_uow, scoring_service, actividad),
+        buzon=buzon,
     )
 
 

@@ -58,6 +58,9 @@ from src.modules.competition.application.services.salidas_de_la_ronda import de_
 from src.modules.competition.application.use_cases.generate_matches_use_case import (
     GenerateMatchesUseCase,
 )
+from src.modules.competition.application.use_cases.get_envelopes_use_case import (
+    GetEnvelopesUseCase,
+)
 from src.modules.competition.application.use_cases.get_schedule_use_case import (
     GetScheduleUseCase,
 )
@@ -139,6 +142,7 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 from tests.unit.modules.competition.application.use_cases.test_anotar_hoyo_de_partida_use_case import (
     A_LAS_NUEVE_Y_CINCO,
 )
+from tests.unit.modules.competition.application.use_cases.test_envelope_use_cases import _ANTES
 from tests.unit.modules.competition.application.use_cases.test_generar_partidas_use_case import (
     VIERNES,
     _Escenario,
@@ -1158,3 +1162,70 @@ class TestG2AlAbrirLosSobres:
 
         assert await torneo.partidos() == []
         assert salidas.llamadas == []
+
+
+class TestElNumeroCuandoLosSobresSeAbrenSolos:
+    """
+    Los sobres que se abren solos al mirarlos, a su hora (ADR-063, decisión del 5 dic
+    2026): en la misma transacción que los abre, un BADGE sin actor para el organizador,
+    los capitanes y los jugadores de los partidos que salen. Si no se abren, nada.
+    """
+
+    class _Buzon:
+        def __init__(self):
+            self.avisos = []
+
+        async def encola(self, avisos):
+            self.avisos.extend(avisos)
+
+        async def traslada_origenes(self, de_a):
+            return None
+
+    async def test_reading_the_envelopes_at_their_time_badges_everyone(self):
+        from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+
+        await GetEnvelopesUseCase(
+            torneo.uow,
+            torneo.usuarios,
+            _Reloj(_PASADO_EL_PLAZO),
+            _Zona(),
+            torneo.generador(),
+            buzon=buzon,
+        ).execute(torneo.ronda_id.value, torneo.organizador)
+
+        assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+        assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in buzon.avisos)
+
+    async def test_reading_the_schedule_at_their_time_badges_everyone(self):
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+        mesa = EnvelopeDesk(
+            torneo.uow,
+            torneo.usuarios,
+            _Reloj(_PASADO_EL_PLAZO),
+            _Zona(),
+            torneo.generador(),
+            buzon=buzon,
+        )
+
+        await GetScheduleUseCase(torneo.uow, sobres=mesa).execute(
+            GetScheduleRequestDTO(competition_id=torneo.comp_id.value)
+        )
+
+        assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+
+    async def test_before_their_time_reading_badges_nobody(self):
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+
+        await GetEnvelopesUseCase(
+            torneo.uow, torneo.usuarios, _Reloj(_ANTES), _Zona(), torneo.generador(), buzon=buzon
+        ).execute(torneo.ronda_id.value, torneo.organizador)
+
+        assert buzon.avisos == []

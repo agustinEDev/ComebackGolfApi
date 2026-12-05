@@ -29,6 +29,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.round_id import RoundId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import UserRepositoryInterface
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -43,6 +44,7 @@ class GetEnvelopesUseCase:
         clock: Callable[[], datetime] | None = None,
         timezone_service: ICompetitionTimezone | None = None,
         generador: GeneradorDePartidos | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -51,9 +53,12 @@ class GetEnvelopesUseCase:
             clock: El reloj del servidor, para el revelado del plazo
             timezone_service: La zona del campo donde se juega
             generador: Crea los partidos si mirar es lo que los abre (BE #361)
+            buzon: El número del icono si mirar es lo que los abre (ADR-063)
         """
         self._uow = uow
-        self._desk = EnvelopeDesk(uow, user_repository, clock, timezone_service, generador)
+        self._desk = EnvelopeDesk(
+            uow, user_repository, clock, timezone_service, generador, buzon=buzon
+        )
 
     async def execute(
         self, round_id: UUID, user_id: UserId, is_admin: bool = False
