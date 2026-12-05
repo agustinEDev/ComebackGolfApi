@@ -33,6 +33,7 @@ correo, que no tiene aviso en Actividad.
     V19  al cerrar, una pendiente ya caducada              | no a ella (ya no contaba)
     V20  al llenarse, otra pendiente ya caducada           | no a su invitado
     V21  responder una ya caducada                         | no a ella
+    V22  retirar una ya caducada por la hora               | no a ella (ya no contaba)
 """
 
 from datetime import date, timedelta
@@ -642,5 +643,19 @@ async def test_v21_responder_una_ya_caducada_no_le_avisa():
 
     with pytest.raises(InvalidInvitationStatusViolation):
         await _responde(e, buzon, "DECLINE")
+
+    assert _sin(buzon, e.invitada.id)
+
+
+async def test_v22_retirar_una_ya_caducada_no_le_avisa():
+    """Given la invitación ya caducada por la hora / When se intenta retirar / Then nada."""
+    e = await _escena()
+    await _caduca(e.uow, e.invitacion)
+    buzon = Buzon(e.uow)
+
+    with pytest.raises(InvalidInvitationStatusViolation):
+        await CancelInvitationUseCase(e.uow, usuarios=e.usuarios.users, buzon=buzon).execute(
+            e.invitacion.id.value, e.organizador.value
+        )
 
     assert _sin(buzon, e.invitada.id)

@@ -19,6 +19,8 @@ una sola vez, sin actor.
     E9  quien no organiza lo intenta                | nadie
     E10 volver a cerrar una en juego (cerrar inscr.)  | organizador, capitanes e inscritos
     E11 cancelar una en juego o cerrada, sin invitar  | organizador, capitanes e inscritos
+    E12 aprobar a alguien deshace los equipos         | organizador y capitanes (sus sobres)
+    E13 aceptar una invitación deshace los equipos    | el invitado, organizador y capitanes
 """
 
 from unittest.mock import AsyncMock
@@ -34,6 +36,8 @@ from src.modules.competition.application.dto.competition_dto import (
     RevertCompetitionStatusRequestDTO,
     RevertCompetitionToInProgressRequestDTO,
 )
+from src.modules.competition.application.dto.enrollment_dto import HandleEnrollmentRequestDTO
+from src.modules.competition.application.dto.invitation_dto import RespondInvitationRequestDTO
 from src.modules.competition.application.dto.round_match_dto import (
     AssignTeamsRequestDTO,
     ConfigureScheduleRequestDTO,
@@ -57,6 +61,12 @@ from src.modules.competition.application.use_cases.configure_schedule_use_case i
 from src.modules.competition.application.use_cases.fill_captain_use_case import (
     FillCaptainUseCase,
 )
+from src.modules.competition.application.use_cases.handle_enrollment_use_case import (
+    HandleEnrollmentUseCase,
+)
+from src.modules.competition.application.use_cases.respond_to_invitation_use_case import (
+    RespondToInvitationUseCase,
+)
 from src.modules.competition.application.use_cases.revert_competition_status_use_case import (
     RevertCompetitionStatusUseCase,
 )
@@ -64,6 +74,8 @@ from src.modules.competition.application.use_cases.revert_competition_to_in_prog
     RevertCompetitionToInProgressUseCase,
 )
 from src.modules.competition.application.use_cases.undo_teams_use_case import UndoTeamsUseCase
+from src.modules.competition.domain.entities.enrollment import Enrollment
+from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -71,6 +83,7 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.user.domain.value_objects.user_id import UserId
 from tests.unit.modules.competition.application.use_cases import (
     test_configure_schedule_use_case as agenda,
+    test_equipos_formados_congelados as congelados,
 )
 from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 from tests.unit.modules.competition.application.use_cases.test_captaincy_after_draft import (
@@ -247,3 +260,42 @@ async def test_e11_cancelar_sin_invitaciones(pasos):
     )
 
     assert buzon.una_dentro == {*equipo_a, *equipo_b}
+
+
+async def _solicitud(uow, comp_id) -> Enrollment:
+    solicitud = Enrollment.request(
+        id=EnrollmentId.generate(), competition_id=comp_id, user_id=UserId(uuid4())
+    )
+    async with uow:
+        await uow.enrollments.add(solicitud)
+        await uow.commit()
+    return solicitud
+
+
+async def test_e12_aprobar_deshace_los_equipos_y_avisa_a_los_capitanes():
+    """Given equipos sin partidos, reabierta / When se aprueba una solicitud / Then capitanes."""
+    uow, comp_id, _, equipo_a, equipo_b = await congelados._reabierta()
+    solicitud = await _solicitud(uow, comp_id)
+    buzon = Buzon(uow)
+
+    await HandleEnrollmentUseCase(uow, USUARIOS_CON_GENERO, buzon=buzon).execute(
+        HandleEnrollmentRequestDTO(enrollment_id=solicitud.id.value, action="APPROVE"),
+        equipo_a[0],
+    )
+
+    assert buzon.una_dentro == {equipo_a[0], equipo_b[0]}
+
+
+async def test_e13_aceptar_deshace_los_equipos_y_avisa_a_los_capitanes():
+    """Given equipos sin partidos, reabierta / When se acepta una invitación / Then capitanes."""
+    uow, comp_id, _, equipo_a, equipo_b = await congelados._reabierta()
+    usuarios, invitado, invitacion = await congelados.TestJ4Invitacion()._invitado(uow, comp_id)
+    buzon = Buzon(uow)
+
+    await RespondToInvitationUseCase(uow, usuarios, buzon=buzon).execute(
+        RespondInvitationRequestDTO(
+            invitation_id=invitacion.id.value, user_id=invitado.id.value, action="ACCEPT"
+        )
+    )
+
+    assert buzon.una_dentro == {invitado.id, equipo_a[0], equipo_b[0]}

@@ -107,9 +107,9 @@ class CancelInvitationUseCase:
                 invitation.cancel()
                 await self._uow.invitations.update(invitation)
                 no_pendiente = None
-            # Retirada o caducada ahora, ya no le cuenta a su invitado; una ya respondida no
-            # cambia nada
-            if contaba and (no_pendiente is None or caducada_ahora):
+            # Retirada, ya no le cuenta a su invitado. Una ya respondida, en espera o
+            # caducada por la hora no contaba: nada cambia
+            if contaba and no_pendiente is None:
                 await self._buzon.encola(
                     await numeros_de_los_invitados([invitation], self._usuarios)
                 )

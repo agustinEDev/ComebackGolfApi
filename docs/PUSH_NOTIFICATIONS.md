@@ -30,8 +30,8 @@ the same order (several calls could deadlock with another transaction).
 | Activity | anything withdrawn (also by competition: a tournament cancelled or reopened, a close republished) | whoever saw it: author, friends |
 | Friendships | request sent, answered, removed; block and unblock | both sides (the blocked user may notice; accepted) |
 | Invitations | answered, withdrawn or closed (closing enrollment, naming captains, filling up, cancelling), in the invitation's own transaction | the invitee: the account and the one with the email verified (F-07), also without an Activity entry; only for an invitation that counted (pending, not expired), never for one waiting (on hold) |
-| Enrollment | request arrives, is resolved or cancelled; withdrawal; closing enrollment | the player, the organizer, the captains (and who gets the place from the waiting list) |
-| Teams and captains | teams formed or undone, captains named (before and after) or a vacant one filled, the automatic schedule | organizer, captains |
+| Enrollment | request arrives, is resolved or cancelled; withdrawal; closing enrollment | the player, the organizer, the captains (and who gets the place from the waiting list; on closing a stroke play, who was waiting for a tee window or leaves without one) |
+| Teams and captains | teams formed or undone (also by approving a request or accepting an invitation), captains named (before and after) or a vacant one filled, the automatic schedule | organizer, captains |
 | Competition status | cancelled, completed, back to closed (also closing enrollment while in progress), back to in progress | organizer, captains, every approved player |
 | Reopening enrollment | by hand or by moving the dates (R3): invitations waiting back to pending, requests count again, tee groups not started deleted, handicaps not updated withdrawn | organizer, captains, every approved player, the invitees of the invitations back |
 | Starting the competition | by hand or by its first hole (match, tee group, organizer correction): handicaps not updated stop counting | organizer, captains, every approved player (with the players of that hole) |

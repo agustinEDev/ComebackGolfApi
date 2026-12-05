@@ -210,26 +210,24 @@ class CloseEnrollmentsUseCase:
         await self._uow.competitions.update(competition)
 
         # 5b. Las listas de espera solo funcionan con las inscripciones abiertas (#251)
+        #     Quien esperaba, para su número (ADR-063)
+        esperaban: set[UserId] = set()
         if desde_abierta:
+            esperaban = {
+                e.user_id for e in await self._uow.esperas.de_la_competicion(competition.id)
+            }
             await self._uow.esperas.vaciar(competition.id)
 
         # 6. Las invitaciones pendientes esperan a que se reabra (P1, 15 nov
         #    2026; hasta entonces se quedaban sin plaza, #710)
         en_espera = await en_espera_las_pendientes(self._uow, competition.id)
-        # 7. El número del icono, una vez (ADR-063): a cada invitado que contaba (por su
-        #    cuenta y por su correo verificado) y, desde abierta, al organizador (sus
-        #    solicitudes por aprobar). Desde en juego vuelven a contar los hándicaps sin
-        #    actualizar: el organizador, los capitanes y cada inscrito
-        contaban = las_que_contaban(en_espera)
-        if desde_abierta:
-            avisos = await numeros_de_los_invitados(
-                contaban, self._users, tambien=[competition.creator_id]
-            )
-        else:
-            avisos = await numeros_de_la_competicion(
-                self._uow, competition, tambien=await invitados_de(contaban, self._users)
-            )
-        await self._buzon.encola(avisos)
+        # 7. El número del icono, una vez (ADR-063)
+        await self._numero_al_cerrar(
+            competition,
+            desde_abierta,
+            las_que_contaban(en_espera),
+            esperaban | {i.user_id for i in sin_sitio},
+        )
         return _Cierre(
             competition,
             total_enrollments,
@@ -239,6 +237,29 @@ class CloseEnrollmentsUseCase:
             por_el_plazo,
             estaba_avisada,
         )
+
+    async def _numero_al_cerrar(
+        self,
+        competition: Competition,
+        desde_abierta: bool,
+        contaban: list[Invitation],
+        esperaban: set[UserId],
+    ) -> None:
+        """
+        A cada invitado que contaba (por su cuenta y por su correo verificado). Desde
+        abierta, al organizador (sus solicitudes por aprobar) y a quien esperaba en una
+        franja o salió por no tener ninguna. Desde en juego vuelven a contar los hándicaps
+        sin actualizar: el organizador, los capitanes y cada inscrito.
+        """
+        if desde_abierta:
+            avisos = await numeros_de_los_invitados(
+                contaban, self._users, tambien={competition.creator_id, *esperaban}
+            )
+        else:
+            avisos = await numeros_de_la_competicion(
+                self._uow, competition, tambien=await invitados_de(contaban, self._users)
+            )
+        await self._buzon.encola(avisos)
 
     async def _despues(self, cierre: "_Cierre") -> CloseEnrollmentsResponseDTO:
         """Ya guardado: lo que se lanza y se avisa, y la respuesta."""

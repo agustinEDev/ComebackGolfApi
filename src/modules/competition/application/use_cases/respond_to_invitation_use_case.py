@@ -43,6 +43,7 @@ from src.modules.competition.application.services.numero_de_los_invitados import
     las_que_contaban,
     numeros_de_los_invitados,
 )
+from src.modules.competition.application.services.numero_del_icono import los_que_organizan
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -172,7 +173,7 @@ class RespondToInvitationUseCase:
                 enrollment_id, competition_name = enrollment.id.value, str(competition.name)
             else:
                 await self._handle_decline(invitation, current_user_id)
-            await self._numero_al_responder(invitation, sin_plaza_ya, inscrito, contaba)
+            await self._numero_al_responder(invitation, sin_plaza_ya, inscrito, contaba, deshechos)
 
         # Ya respondida, su aviso de invitado no pide nada: se retira (tabla
         # del 22 oct 2026, C). Luego, si entro, lo de inscrito
@@ -288,17 +289,21 @@ class RespondToInvitationUseCase:
         sin_plaza: AlLlenarse,
         inscrito: tuple[Competition, Enrollment] | None,
         contaba: bool,
+        deshechos: bool,
     ) -> None:
         """
         Dentro de la transacción: si contaba, ya no le cuenta (por su cuenta y por su correo
         verificado), ni a los de las pendientes que se cerraron al llenarse; si entró, el
-        organizador (un inscrito más, una solicitud suya aprobada sola). Una vez (ADR-063).
+        organizador (un inscrito más, una solicitud suya aprobada sola) y, si al entrar se
+        deshicieron los equipos, los capitanes (sus sobres). Una vez (ADR-063).
         """
         invitaciones = [
             *([invitation] if contaba else []),
             *las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
         ]
-        organizador = [inscrito[0].creator_id] if inscrito is not None else []
+        organizador: set[UserId] = set()
+        if inscrito is not None:
+            organizador = los_que_organizan(inscrito[0]) if deshechos else {inscrito[0].creator_id}
         await self._buzon.encola(
             await numeros_de_los_invitados(invitaciones, self._user_uow.users, organizador)
         )

@@ -35,6 +35,7 @@ from src.modules.competition.application.services.numero_de_los_invitados import
     las_que_contaban,
     numeros_de_los_invitados,
 )
+from src.modules.competition.application.services.numero_del_icono import los_que_organizan
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -156,6 +157,7 @@ class HandleEnrollmentUseCase:
             #    rechazada: una invitación tiene su propio camino
             era_solicitud = enrollment.status == EnrollmentStatus.REQUESTED
             sin_plaza = AlLlenarse()
+            deshechos = False
             if request.action == "APPROVE":
                 # Pasado el plazo no entra nadie, tampoco aprobado (C2); rechazar, sí
                 await exigir_el_plazo(self._plazo, competition)
@@ -186,7 +188,7 @@ class HandleEnrollmentUseCase:
                 )
                 # Entra con los equipos formados y sin partidos: se reinician, como
                 # al quitar a alguien (27 oct 2026); con partidos, no entra (30 oct)
-                await reiniciar_para_que_entre(self._uow, competition)
+                deshechos = await reiniciar_para_que_entre(self._uow, competition)
                 enrollment.approve()
                 # Si era la última plaza, las invitaciones pendientes se quedan sin
                 # ella ya (BE #359)
@@ -206,7 +208,10 @@ class HandleEnrollmentUseCase:
                 await numeros_de_los_invitados(
                     las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
                     self._user_repo,
-                    tambien=[competition.creator_id],
+                    # Equipos deshechos: los sobres de los capitanes (ADR-063)
+                    tambien=los_que_organizan(competition)
+                    if deshechos
+                    else [competition.creator_id],
                 )
             )
 
