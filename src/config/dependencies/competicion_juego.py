@@ -237,27 +237,22 @@ def get_corregir_hoyo_de_partida_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CorregirHoyoDePartidaUseCase:
     """El organizador corrige un hoyo de una partida (#251)."""
-    return CorregirHoyoDePartidaUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-        actividad=actividad,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return CorregirHoyoDePartidaUseCase(uow, zonas, reloj, actividad, buzon=buzon)
 
 
 def get_reabrir_tarjeta_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> ReabrirTarjetaUseCase:
     """El organizador reabre una tarjeta (#251)."""
-    return ReabrirTarjetaUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return ReabrirTarjetaUseCase(uow, zonas, reloj, buzon=buzon)
 
 
 def get_marcar_no_presentado_use_case(
@@ -265,53 +260,44 @@ def get_marcar_no_presentado_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> MarcarNoPresentadoUseCase:
     """El organizador marca a alguien como no presentado (#251); avisa a quien se recoloca (G3)."""
-    return MarcarNoPresentadoUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-        actividad=actividad,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return MarcarNoPresentadoUseCase(uow, zonas, reloj, actividad, buzon=buzon)
 
 
 def get_retirar_jugador_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RetirarJugadorUseCase:
     """El organizador retira a quien ya jugó (#550)."""
-    return RetirarJugadorUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return RetirarJugadorUseCase(uow, zonas, reloj, buzon=buzon)
 
 
 def get_borrar_hoyo_de_partida_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> BorrarHoyoDePartidaUseCase:
     """El organizador borra lo anotado en un hoyo (13 oct 2026)."""
-    return BorrarHoyoDePartidaUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return BorrarHoyoDePartidaUseCase(uow, zonas, reloj, buzon=buzon)
 
 
 def get_validar_lo_anotado_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> ValidarLoAnotadoUseCase:
     """El organizador valida lo anotado de quien juega sin marcador (QA del 11 oct 2026)."""
-    return ValidarLoAnotadoUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        reloj=reloj,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return ValidarLoAnotadoUseCase(uow, zonas, reloj, buzon=buzon)
 
 
 def get_cerrar_franja_use_case(
@@ -319,14 +305,11 @@ def get_cerrar_franja_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     reloj: Callable[[], datetime] = Depends(get_reloj_del_servidor),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CerrarFranjaUseCase:
     """El organizador cierra las partidas de una franja (#251)."""
-    return CerrarFranjaUseCase(
-        uow=uow,
-        zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
-        user_repository=user_uow.users,
-        reloj=reloj,
-    )
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return CerrarFranjaUseCase(uow, zonas, user_uow.users, reloj, buzon=buzon)
 
 
 def get_clasificacion_de_la_franja_use_case(
@@ -839,9 +822,10 @@ def get_concede_match_use_case(
 def get_withdraw_match_player_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     scoring_service: ScoringService = Depends(get_scoring_service),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> WithdrawMatchPlayerUseCase:
     """Proveedor de WithdrawMatchPlayerUseCase (fourball con un jugador retirado)."""
-    return WithdrawMatchPlayerUseCase(uow, scoring_service)
+    return WithdrawMatchPlayerUseCase(uow, scoring_service, buzon=buzon)
 
 
 def get_change_enrollment_tee_use_case(
