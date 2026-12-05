@@ -123,14 +123,14 @@ async def test_a2_two_processes_mark_the_same_opening_only_once(db_session):
 
     async def marca():
         async with AsyncSession(db_session.bind) as sesion:
-            hecho = await SQLAlchemyAperturasAvisadas(sesion).marca(ronda.id, ABRE, ABRE)
+            hecho = await SQLAlchemyAperturasAvisadas(sesion).marca([(ronda.id, ABRE)], ABRE)
             await asyncio.sleep(0.2)
             await sesion.commit()
             return hecho
 
     resultados = await asyncio.gather(marca(), marca())
 
-    assert sorted(resultados) == [False, True]
+    assert sorted(len(r) for r in resultados) == [0, 1]
 
 
 async def test_a3_real_pass_badges_players_with_a_token_once(db_session):
@@ -180,8 +180,11 @@ async def test_a4_a5_purge_old_marks_and_cascade_from_the_round(db_session):
     campo = await _campo(db_session, org)
     ronda = await _programada(db_session, await _competicion(db_session, org, "IN_PROGRESS"), campo)
     aperturas = SQLAlchemyAperturasAvisadas(db_session)
-    await aperturas.marca(ronda.id, ABRE - timedelta(days=8), ABRE)
-    await aperturas.marca(ronda.id, ABRE, ABRE)
+    marcadas = await aperturas.marca(
+        [(ronda.id, ABRE - timedelta(days=8)), (ronda.id, ABRE), (ronda.id, ABRE)], ABRE
+    )
+    assert marcadas == {(ronda.id, ABRE - timedelta(days=8)), (ronda.id, ABRE)}
+    assert await aperturas.marca([(ronda.id, ABRE)], ABRE) == set()
 
     assert await aperturas.purga(ABRE - timedelta(days=7)) == 1
     await db_session.execute(text("DELETE FROM rounds WHERE id = :id"), {"id": str(ronda.id.value)})

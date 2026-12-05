@@ -50,11 +50,11 @@ class Aperturas:
     async def rondas_entre(self, desde, hasta):
         return [r for r in self.rondas if desde <= r.round_date <= hasta]
 
-    async def marca(self, round_id, abre, ahora):
-        if (round_id, abre) in self.marcas:
-            return False
-        self.marcas.add((round_id, abre))
-        return True
+    async def marca(self, aperturas, ahora):
+        self.llamadas_a_marca = getattr(self, "llamadas_a_marca", 0) + 1
+        nuevas = {a for a in aperturas if a not in self.marcas}
+        self.marcas |= nuevas
+        return nuevas
 
     async def purga(self, antes):
         return 0
@@ -195,6 +195,7 @@ async def test_several_openings_in_one_pass_are_enqueued_once():
     resumen = await _vuelta(aperturas, buzon, datetime(2026, 12, 5, 5, 1))
 
     assert buzon.llamadas == 1
+    assert aperturas.llamadas_a_marca == 1
     assert sorted(str(a.user_id.value) for a in buzon.avisos) == sorted(
         str(u.value) for u in (ANA, LUIS, EVA)
     )

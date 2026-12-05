@@ -98,8 +98,10 @@ class ActivityEventRepositoryInterface(ABC):
         lista vuelve a quedar vacía. Con ellos se avisa al móvil de que el número del
         icono de alguien bajó, en la misma transacción que el borrado (ADR-063).
 
-        La lista es **de la transacción abierta**: se vacía sola al acabar (confirme o se
-        deshaga, la cierre quien la cierre; un SAVEPOINT no cuenta). Lo retirado y no
+        La lista es **de la transacción abierta**, y una sola para la sesión: la ve
+        cualquier repositorio de Actividad sobre ella (otra unidad de trabajo que comparte
+        la sesión, por ejemplo), y una transacción nueva empieza sin nada (la anterior la
+        confirmara o la deshiciera quien fuera; un SAVEPOINT no cuenta). Lo retirado y no
         pedido no se cuela nunca en el aviso de otra transacción.
         """
 

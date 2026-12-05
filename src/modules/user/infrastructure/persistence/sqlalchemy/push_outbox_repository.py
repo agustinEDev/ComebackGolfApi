@@ -96,6 +96,10 @@ def _ahora_en_la_base():
     return func.timezone("UTC", func.now())
 
 
+# En `session.info`: la transacción y los usuarios cuyo número ya entró en ella
+_NUMEROS_DE_LA_TRANSACCION = "push_outbox_numeros_de_la_transaccion"
+
+
 class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
     """Sobre la tabla, en la sesión (y la transacción) abierta, sin confirmar nunca."""
 
@@ -161,6 +165,12 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         if alertas:
             # Varias filas: executemany, en lotes (nunca un VALUES con todas)
             await self._session.execute(insert(push_outbox_table), alertas)
+        # Los números ya tocados en esta transacción no se vuelven a tocar: su fila ya
+        # está bloqueada, y volver a por ella tras bloquear otras podría cruzarse con otra
+        # transacción que las bloquea en el orden contrario (lo normal es encolar una vez)
+        ya_en_cola = self._numeros_de_la_transaccion()
+        numeros = {u: f for u, f in numeros.items() if u not in ya_en_cola}
+        ya_en_cola.update(numeros)
         if numeros:
             alta = insert(push_outbox_table)
             # En el orden de los usuarios: dos causas a la vez bloquean en el mismo orden
@@ -173,6 +183,18 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
                 [numeros[u] for u in sorted(numeros, key=lambda u: str(u.value))],
             )
         return len(alertas) + len(numeros)
+
+    def _numeros_de_la_transaccion(self) -> set[UserId]:
+        """Los usuarios a los que ya se encoló el número en la transacción abierta."""
+        sesion = self._session.sync_session
+        transaccion = sesion.get_transaction()
+        guardado = sesion.info.get(_NUMEROS_DE_LA_TRANSACCION)
+        if transaccion is None:
+            return set()
+        if guardado is None or guardado[0] is not transaccion:
+            guardado = (transaccion, set())
+            sesion.info[_NUMEROS_DE_LA_TRANSACCION] = guardado
+        return guardado[1]
 
     async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
         """Las alertas pendientes de cada evento viejo pasan a su sustituto."""
@@ -233,6 +255,9 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         reloj de la base de datos (el mismo para todos los procesos); a quien llama se le
         devuelve en el suyo (`ahora` más lo mismo).
         """
+        # Lo que se reclame deja de esperar: el número que llegue después en esta misma
+        # transacción tiene que entrar como uno nuevo
+        self._numeros_de_la_transaccion().clear()
         c = push_outbox_table.c
         lease_id = uuid4()
         plazo = hasta - ahora

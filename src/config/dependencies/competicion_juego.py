@@ -607,7 +607,7 @@ def get_configure_schedule_use_case(
 
 
 def _construir_generador(
-    uow, gc_uow, user_uow, scoring_service, handicap_service=None, actividad=None, buzon=None
+    uow, gc_uow, user_uow, scoring_service, *, buzon, handicap_service=None, actividad=None
 ) -> GenerateMatchesUseCase:
     """El único sitio que monta GenerateMatchesUseCase: «Generar» y los sobres (BE #361)."""
     return GenerateMatchesUseCase(
@@ -618,7 +618,7 @@ def _construir_generador(
         scoring_service=scoring_service,
         handicap_service=handicap_service,
         actividad=actividad,
-        buzon=buzon or SIN_AVISOS,
+        buzon=buzon,
     )
 
 
@@ -632,7 +632,11 @@ def _generador_al_abrir(
     abrir no se pregunta a la RFEG, que seria una llamada de red por jugador
     dentro de la lectura de la pantalla.
     """
-    return _construir_generador(uow, gc_uow, user_uow, scoring_service, actividad=actividad)
+    # Sin buzón a propósito: el número de lo que abre lo encola la mesa de sobres (o quien
+    # abre a mano), una vez y al final de su transacción (ADR-063)
+    return _construir_generador(
+        uow, gc_uow, user_uow, scoring_service, buzon=SIN_AVISOS, actividad=actividad
+    )
 
 
 def get_list_my_sessions_without_matches_use_case(
@@ -737,7 +741,13 @@ def get_generate_matches_use_case(
 ) -> GenerateMatchesUseCase:
     """Proveedor del caso de uso GenerateMatchesUseCase (cross-module: Competition + GolfCourse + User)."""
     return _construir_generador(
-        uow, gc_uow, user_uow, scoring_service, handicap_service, actividad, buzon
+        uow,
+        gc_uow,
+        user_uow,
+        scoring_service,
+        buzon=buzon,
+        handicap_service=handicap_service,
+        actividad=actividad,
     )
 
 

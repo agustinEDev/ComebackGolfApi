@@ -7,6 +7,7 @@ primaria compuesta. Apuntarla es un INSERT ... ON CONFLICT DO NOTHING: de dos pr
 `rounds` en cascada: una ronda borrada se lleva sus marcas.
 """
 
+from collections.abc import Collection
 from datetime import date, datetime
 
 from sqlalchemy import Column, DateTime, ForeignKey, Table, delete, func, or_, select
@@ -72,14 +73,25 @@ class SQLAlchemyAperturasAvisadas(IAperturasAvisadas):
         )
         return list((await self._session.scalars(consulta)).all())
 
-    async def marca(self, round_id: RoundId, abre: datetime, ahora: datetime) -> bool:
+    async def marca(
+        self, aperturas: Collection[tuple[RoundId, datetime]], ahora: datetime
+    ) -> set[tuple[RoundId, datetime]]:
+        if not aperturas:
+            return set()
+        tabla = round_opening_notices_table.c
+        # Todas en una sentencia (un VALUES de las que tocan esta vuelta, pocas)
         alta = (
             insert(round_opening_notices_table)
-            .values(round_id=round_id, opens_at=abre, notified_at=ahora)
+            .values(
+                [
+                    {"round_id": round_id, "opens_at": abre, "notified_at": ahora}
+                    for round_id, abre in sorted(aperturas, key=lambda a: (str(a[0]), a[1]))
+                ]
+            )
             .on_conflict_do_nothing()
-            .returning(round_opening_notices_table.c.round_id)
+            .returning(tabla.round_id, tabla.opens_at)
         )
-        return (await self._session.execute(alta)).first() is not None
+        return {(f.round_id, f.opens_at) for f in await self._session.execute(alta)}
 
     async def purga(self, antes: datetime) -> int:
         resultado = await self._session.execute(

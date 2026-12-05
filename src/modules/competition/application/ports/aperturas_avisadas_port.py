@@ -8,6 +8,7 @@ vez por apertura: lo apunta aquí, en la misma transacción que encola los aviso
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from datetime import date, datetime
 
 from src.modules.competition.domain.entities.round import Round
@@ -20,16 +21,20 @@ class IAperturasAvisadas(ABC):
     @abstractmethod
     async def rondas_entre(self, desde: date, hasta: date) -> list[Round]:
         """
-        Las rondas programadas o en juego de esas fechas, de competiciones que se
-        juegan: las que pueden abrir su anotación.
+        Las rondas de esas fechas que pueden abrir su anotación, de competiciones que se
+        juegan: las sesiones Ryder programadas o en juego, y toda franja de stroke play
+        (con hoja de salidas) esté su ronda en el estado que esté.
         """
 
     @abstractmethod
-    async def marca(self, round_id: RoundId, abre: datetime, ahora: datetime) -> bool:
+    async def marca(
+        self, aperturas: Collection[tuple[RoundId, datetime]], ahora: datetime
+    ) -> set[tuple[RoundId, datetime]]:
         """
-        Apunta que la apertura de esa ronda a esa hora (UTC, sin zona) está avisada.
-        True si la apuntó esta llamada; False si ya lo estaba (otro proceso, otra vuelta):
-        entonces no se avisa otra vez. Si la ronda cambia de hora, la nueva es otra apertura.
+        Apunta, de una vez, que la apertura de cada ronda a esa hora (UTC, sin zona) está
+        avisada. Devuelve las que apuntó esta llamada; las que ya lo estaban (otro proceso,
+        otra vuelta) no se avisan otra vez. Si la ronda cambia de hora, la nueva es otra
+        apertura.
         """
 
     @abstractmethod

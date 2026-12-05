@@ -13,7 +13,6 @@ from sqlalchemy import (
     cast,
     column,
     delete,
-    event as eventos_de_sqlalchemy,
     exists,
     func,
     literal_column,
@@ -30,7 +29,6 @@ from sqlalchemy.dialects.postgresql import (
     insert as pg_insert,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, SessionTransaction
 
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
@@ -58,25 +56,38 @@ from src.shared.infrastructure.persistence.filas_afectadas import filas_afectada
 UQ_ACTIVITY_EVENTS_MATCH_TYPE = "uq_activity_events_match_type"
 
 
+# En `session.info`: la transacción y lo retirado en ella sin avisar aún al móvil
+_RETIRADOS_DE_LA_TRANSACCION = "activity_retirados_de_la_transaccion"
+
+
 class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     """Implementacion asincrona del repositorio de eventos de actividad."""
 
     def __init__(self, session: AsyncSession):
         self._session = session
-        # Lo retirado y aún sin avisar al móvil (ADR-063): lo vacía `pop_withdrawn`, y
-        # se olvida al acabar la transacción, la cierre quien la cierre (otra unidad de
-        # trabajo sobre la misma sesión)
-        self._retirados: list[WithdrawnEvent] = []
-        self._escucha_la_transaccion = False
 
     def pop_withdrawn(self) -> list[WithdrawnEvent]:
-        retirados, self._retirados = self._retirados, []
-        return retirados
+        retirados = self._retirados_de_la_transaccion()
+        pedidos = list(retirados)
+        retirados.clear()
+        return pedidos
 
-    def _al_acabar(self, _session: Session, transaccion: SessionTransaction) -> None:
-        """La transacción de verdad (no un SAVEPOINT) acabó: lo suyo ya no es de nadie."""
-        if transaccion.parent is None and not transaccion.nested:
-            self._retirados = []
+    def _retirados_de_la_transaccion(self) -> list[WithdrawnEvent]:
+        """
+        Lo retirado y aún sin avisar al móvil (ADR-063), en `session.info` con su
+        transacción: lo ve cualquier repositorio de la misma sesión, y una transacción
+        nueva (la confirme o la deshaga quien sea) empieza sin nada. Un SAVEPOINT no
+        cuenta: la transacción es la de fuera.
+        """
+        sesion = self._session.sync_session
+        transaccion = sesion.get_transaction()
+        if transaccion is None:
+            return []
+        guardado = sesion.info.get(_RETIRADOS_DE_LA_TRANSACCION)
+        if guardado is None or guardado[0] is not transaccion:
+            guardado = (transaccion, [])
+            sesion.info[_RETIRADOS_DE_LA_TRANSACCION] = guardado
+        return guardado[1]
 
     async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
@@ -221,13 +232,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 )
             )
         ).all()
-        if filas and not self._escucha_la_transaccion:
-            # La primera vez que apunta algo: desde ahí, cada fin de transacción lo olvida
-            eventos_de_sqlalchemy.listen(
-                self._session.sync_session, "after_transaction_end", self._al_acabar
-            )
-            self._escucha_la_transaccion = True
-        self._retirados.extend(
+        self._retirados_de_la_transaccion().extend(
             WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
         )
         apuntes = [_a_la_fila(f) for f in filas if f.type.is_achievement]

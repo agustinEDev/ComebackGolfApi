@@ -29,6 +29,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 from src.modules.competition.domain.services.scoring_opening_service import (
     ScoringOpeningService,
 )
+from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -76,6 +77,7 @@ class AvisaDeLasAperturas:
                 ahora.date() - timedelta(days=1), ahora.date() + timedelta(days=1)
             )
             zonas = await self._zonas.for_courses(list({r.golf_course_id for r in rondas}))
+            candidatas: dict[tuple[RoundId, datetime], Round] = {}
             for ronda in rondas:
                 zona = zonas.get(ronda.golf_course_id)
                 if not ScoringOpeningService.is_open_today(
@@ -91,11 +93,11 @@ class AvisaDeLasAperturas:
                 )
                 if abre is None:  # is_open_today ya lo descarta; es para el tipo
                     continue
-                abre_utc = abre.astimezone(UTC).replace(tzinfo=None)
-                if not await self._aperturas.marca(ronda.id, abre_utc, ahora):
-                    continue
-                jugadores = await self._jugadores(ronda)
-                avisados |= jugadores
+                candidatas[(ronda.id, abre.astimezone(UTC).replace(tzinfo=None))] = ronda
+            # Las marcas de todas en una sentencia: solo se avisan las que entran ahora
+            nuevas = await self._aperturas.marca(list(candidatas), ahora) if candidatas else set()
+            for clave in sorted(nuevas, key=lambda c: (str(c[0]), c[1])):
+                avisados |= await self._jugadores(candidatas[clave])
                 resumen.aperturas += 1
             # Todos de una vez, al final: un solo encolado por transacción toma las filas
             # de la cola siempre en el mismo orden (varios, en órdenes distintos, podrían

@@ -91,22 +91,22 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
 
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
         """Borra y apunta los logros que se van, como en SQL."""
-        antes = len(self._events)
+        # Una sola pasada decide qué se va: el filtro puede no ser idempotente
+        borrados = [e for e in self._events if se_borra(e)]
         self._retirados.extend(
-            WithdrawnEvent(e.user_id, e.type, e.visible_to_friends)
-            for e in self._events
-            if se_borra(e)
+            WithdrawnEvent(e.user_id, e.type, e.visible_to_friends) for e in borrados
         )
-        for e in self._events:
-            if se_borra(e) and e.type.is_achievement:
+        for e in borrados:
+            if e.type.is_achievement:
                 clave = (e.user_id, e.type, e.source_match_id)
                 nuevo = WithdrawnAchievement.of(
                     e.type, e.published_at, e.visible_to_friends, e.payload
                 )
                 viejo = self._apuntes.get(clave)
                 self._apuntes[clave] = nuevo if viejo is None else viejo.merged_with(nuevo)
-        self._events = [e for e in self._events if not se_borra(e)]
-        return antes - len(self._events)
+        ids = {id(e) for e in borrados}
+        self._events = [e for e in self._events if id(e) not in ids]
+        return len(borrados)
 
     def _existe(self, event: ActivityEvent) -> bool:
         return any(

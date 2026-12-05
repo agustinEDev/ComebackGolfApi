@@ -897,6 +897,70 @@ async def test_q32_withdrawals_are_forgotten_when_their_transaction_ends(db_sess
     await publica_y_retira("c-2")
     await db_session.rollback()
     assert repo.pop_withdrawn() == []
+    # En la transacción siguiente, solo lo suyo: lo de la deshecha no se cuela
     await publica_y_retira("c-3")
+    assert len(repo.pop_withdrawn()) == 1
+    await publica_y_retira("c-4")
     await db_session.commit()
     assert repo.pop_withdrawn() == []
+    await publica_y_retira("c-5")
+    assert len(repo.pop_withdrawn()) == 1
+
+
+async def test_q33_a_second_enqueue_in_one_transaction_does_not_touch_its_badges_again(db_session):
+    """
+    Q33. Given el número de Ana encolado en una transacción (con su fila ya bloqueada)
+    When: Otra llamada de la misma transacción vuelve a encolar el de Ana y el de Bea; y
+          después, en otra transacción, el de Ana
+    Then: En la misma transacción el de Ana no se vuelve a tocar (ni a bloquear: siempre en
+          el mismo orden) y el de Bea entra; en la siguiente, el de Ana sí se toca
+    """
+    ana = await _cuenta(db_session, "q33a@example.com", "d1" * 32)
+    bea = await _cuenta(db_session, "q33b@example.com", "d2" * 32)
+    await db_session.commit()
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+
+    async def due_de(user):
+        filas = await db_session.execute(
+            text("select due_at from push_outbox where user_id = :u"), {"u": str(user.value)}
+        )
+        return filas.scalar_one()
+
+    await con_reloj(repo, AHORA).encola([AvisoPush.numero(ana.id)])
+    await con_reloj(repo, AHORA + timedelta(minutes=1)).encola(
+        [AvisoPush.numero(ana.id), AvisoPush.numero(bea.id)]
+    )
+    assert await due_de(ana.id) == AHORA
+    assert await due_de(bea.id) == AHORA + timedelta(minutes=1)
+    await db_session.commit()
+
+    await con_reloj(repo, AHORA + timedelta(minutes=2)).encola([AvisoPush.numero(ana.id)])
+
+    assert await due_de(ana.id) == AHORA + timedelta(minutes=2)
+
+
+async def test_q34_what_is_withdrawn_is_seen_by_any_repository_of_the_session(db_session):
+    """
+    Q34. Given un aviso de Ana retirado por un repositorio
+    When: Otro repositorio de Actividad sobre la misma sesión lo pide, en la misma transacción
+    Then: Lo ve (una sola lista por transacción), y el primero ya no
+    """
+    ana = await _cuenta(db_session, "q34@example.com")
+    uno = SQLAlchemyActivityEventRepository(db_session)
+    await uno.add_many(
+        [
+            ActivityEvent.create(
+                user_id=ana.id,
+                type=ActivityEventType.ENROLLMENT_CONFIRMED,
+                occurred_at=AHORA,
+                source_match_id="c-34",
+                payload={**TORNEO, "competition_id": "c-34"},
+            )
+        ]
+    )
+    await uno.delete_for_competition("c-34", [ActivityEventType.ENROLLMENT_CONFIRMED])
+
+    otro = SQLAlchemyActivityEventRepository(db_session)
+
+    assert [r.user_id for r in otro.pop_withdrawn()] == [ana.id]
+    assert uno.pop_withdrawn() == []

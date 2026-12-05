@@ -465,9 +465,10 @@ class EnvelopeDesk:
         # Se han abierto solos, sin que nadie escribiera: cambia el número del
         # organizador, los capitanes y los jugadores de los partidos que salen (ADR-063).
         # Se junta y se encola una vez al final (`avisa_lo_abierto`)
-        self._abierto_para |= los_que_organizan(competition) | jugadores_de(
-            await self._uow.matches.find_by_round(ronda.id)
-        )
+        if self._buzon is not SIN_AVISOS:
+            self._abierto_para |= los_que_organizan(competition) | jugadores_de(
+                await self._uow.matches.find_by_round(ronda.id)
+            )
         return True
 
     async def avisa_lo_abierto(self) -> None:

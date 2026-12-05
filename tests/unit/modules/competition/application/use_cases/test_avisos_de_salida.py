@@ -1252,6 +1252,41 @@ class TestElNumeroCuandoLosSobresSeAbrenSolos:
         assert buzon.llamadas == 1
         assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
 
+    async def test_without_an_outbox_the_desk_gathers_nothing_nor_reads_more(self):
+        """
+        Given: La mesa sin buzón (quien abre a mano o al entregar ya avisa por su cuenta)
+        When: Los sobres se abren solos
+        Then: No junta a nadie ni lee los partidos para ello: una lectura menos que con buzón
+        """
+        lecturas = {}
+        for con_buzon in (False, True):
+            torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+            await torneo.entregan_los_dos()
+            extra = {"buzon": self._Buzon()} if con_buzon else {}
+            mesa = EnvelopeDesk(
+                torneo.uow,
+                torneo.usuarios,
+                _Reloj(_PASADO_EL_PLAZO),
+                _Zona(),
+                torneo.generador(),
+                **extra,
+            )
+            original = torneo.uow.matches.find_by_round
+            veces = []
+
+            async def contando(round_id, original=original, veces=veces):
+                veces.append(round_id)
+                return await original(round_id)
+
+            torneo.uow.matches.find_by_round = contando
+            async with torneo.uow:
+                ronda, competicion = await mesa.ronda_y_competicion(torneo.ronda_id)
+                sobres = {s.team: s for s in await torneo.uow.envelopes.find_by_round(ronda.id)}
+                assert await mesa.revelar_si_toca(ronda, competicion, sobres)
+            lecturas[con_buzon] = len(veces)
+
+        assert lecturas[False] == lecturas[True] - 1
+
     async def test_before_their_time_reading_badges_nobody(self):
         torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
         await torneo.entregan_los_dos()
