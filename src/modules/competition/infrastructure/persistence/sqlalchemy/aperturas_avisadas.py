@@ -9,7 +9,7 @@ primaria compuesta. Apuntarla es un INSERT ... ON CONFLICT DO NOTHING: de dos pr
 
 from datetime import date, datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Table, delete, select
+from sqlalchemy import Column, DateTime, ForeignKey, Table, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,7 +43,9 @@ round_opening_notices_table = Table(
     Column("notified_at", DateTime, nullable=False),
 )
 
-# Las que pueden abrir: programadas o en juego
+# Las sesiones Ryder que pueden abrir: programadas o en juego. Las franjas de stroke
+# play abren por sus partidas, sea cual sea el estado de la ronda (se crean en
+# PENDING_TEAMS y ahí se quedan), como las cuenta el número del icono
 _PUEDEN_ABRIR = [RoundStatus.SCHEDULED, RoundStatus.IN_PROGRESS]
 
 
@@ -59,7 +61,11 @@ class SQLAlchemyAperturasAvisadas(IAperturasAvisadas):
             .join(competitions_table, competitions_table.c.id == rounds_table.c.competition_id)
             .where(
                 rounds_table.c.round_date.between(desde, hasta),
-                rounds_table.c.status.in_(_PUEDEN_ABRIR),
+                or_(
+                    rounds_table.c.status.in_(_PUEDEN_ABRIR),
+                    # Con hoja de salidas: una franja (NULL o JSON null en las sesiones)
+                    func.jsonb_typeof(rounds_table.c.tee_sheet) == "object",
+                ),
                 competitions_table.c.status.in_([estado.value for estado in SE_JUEGA]),
             )
             .order_by(rounds_table.c.round_date, rounds_table.c.id)

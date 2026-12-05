@@ -10,6 +10,8 @@ Las aperturas de la anotación avisadas al móvil, contra PostgreSQL (ADR-063).
 |      |                                                        | token, una sola vez           |
 | A4   | purgar                                                 | solo las marcas viejas        |
 | A5   | borrar la ronda                                        | sus marcas, en cascada        |
+| A6   | una franja de stroke play recién creada (sigue en      | es candidata: su partida abre |
+|      | PENDING_TEAMS), y una sesión Ryder sin programar       | a la hora; la sesión, no      |
 | C1   | pendientes caducadas en la ventana, fuera, aceptada,   | solo las caducadas en la      |
 |      | en espera, ya avisada; otra vuelta                     | ventana, una vez              |
 | C2   | dos procesos marcan a la vez                           | cada una, solo uno            |
@@ -336,3 +338,29 @@ async def test_c5_purge_old_marks_and_cascade_from_the_invitation(db_session):
     )
     restantes = await s.execute(text("select count(*) from invitation_expiry_notices"))
     assert restantes.scalar_one() == 0
+
+
+async def test_a6_a_stroke_play_tee_window_is_a_candidate_whatever_its_round_status(db_session):
+    """
+    A6. Given una franja creada como siempre (Round.create_franja: se queda en PENDING_TEAMS)
+        y una sesión Ryder sin programar, las dos de hoy en una competición en juego
+    When: Se piden las candidatas
+    Then: La franja sí (sus partidas abren a su hora, como cuenta el número); la sesión, no
+    """
+    from datetime import time
+
+    from src.modules.competition.domain.value_objects.hoja_de_salidas import HojaDeSalidas
+
+    org = await _persona(db_session)
+    campo = await _campo(db_session, org)
+    competicion = await _competicion(db_session, org, "IN_PROGRESS")
+    franja = await _ronda(
+        db_session, competicion, campo, hoja=HojaDeSalidas(time(9), time(10), 5, 4)
+    )
+    await _ronda(db_session, competicion, campo)
+
+    rondas = await SQLAlchemyAperturasAvisadas(db_session).rondas_entre(
+        HOY - timedelta(days=1), HOY + timedelta(days=1)
+    )
+
+    assert [r.id for r in rondas] == [franja.id]
