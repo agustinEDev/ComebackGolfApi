@@ -48,7 +48,12 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   conceder, walkover, reasignar),
   sobres (también los que se abren solos al mirarlos, en esa misma transacción), rondas y partidos
   generados, el hándicap que falta (ponerlo o quitarlo) y las partidas rápidas que empiezan o
-  se cancelan. Nada para quien no tiene token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
+  se cancelan. Una invitación que se responde, se retira o se cierra (al cerrar la
+  inscripción, nombrar capitanes, llenarse o cancelarse) avisa en su misma transacción a su
+  cuenta y a la que tiene verificado el correo al que se mandó, también sin aviso en
+  Actividad. Formar o deshacer los equipos, nombrar o cubrir capitanes y la agenda automática
+  avisan al organizador y a los capitanes (los de antes y los de ahora); cancelar, terminar o
+  devolver el torneo a cerrada o a en juego, además, a cada inscrito. Nada para quien no tiene token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
   denuncia en el texto. Al enviarla, una alerta ya no suena si su origen se fue (el aviso
   retirado, la solicitud contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro
   igual (otra pasada de la RFEG, la misma clasificación) solo cambia el número. Cerrar un
