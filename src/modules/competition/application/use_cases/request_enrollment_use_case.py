@@ -51,8 +51,10 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
     AlLlenarse,
     avisar_al_llenarse,
 )
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
-from src.modules.competition.application.services.numero_del_icono import numeros_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    las_que_contaban,
+    numeros_de_los_invitados,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -402,9 +404,15 @@ class RequestEnrollmentUseCase:
         número del organizador; la suya, si aceptó su invitación; y si se llenó, el de los
         invitados que se quedaron sin plaza (por su cuenta y por su correo verificado).
         """
-        invitaciones = [*([aceptada] if aceptada is not None else []), *llena.cerradas]
-        quienes = {competition.creator_id} | await invitados_de(invitaciones, self._user_repo)
-        await self._buzon.encola(numeros_de(quienes))
+        invitaciones = [
+            *([aceptada] if aceptada is not None else []),
+            *las_que_contaban(llena.cerradas, llena.esperaban),
+        ]
+        await self._buzon.encola(
+            await numeros_de_los_invitados(
+                invitaciones, self._user_repo, tambien=[competition.creator_id]
+            )
+        )
 
     async def _plaza_o_espera(
         self,

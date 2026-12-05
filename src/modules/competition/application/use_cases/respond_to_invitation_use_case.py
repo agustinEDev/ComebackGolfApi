@@ -39,8 +39,10 @@ from src.modules.competition.application.services.nombre_de_quien_invita import 
     nombre_de_quien_invita,
     quieren_su_nombre_legal,
 )
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
-from src.modules.competition.application.services.numero_del_icono import numeros_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    las_que_contaban,
+    numeros_de_los_invitados,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -158,6 +160,8 @@ class RespondToInvitationUseCase:
             # Si tenía cuenta al invitarle (y por tanto aviso en Actividad), antes de que
             # responder la ate a quien responde
             tenia_aviso = invitation.invitee_user_id is not None
+            # Y si contaba en su número: una en espera (que se puede rechazar) no contaba
+            contaba = invitation.is_pending()
 
             # Ejecutar accion
             if action == "ACCEPT":
@@ -168,7 +172,7 @@ class RespondToInvitationUseCase:
                 enrollment_id, competition_name = enrollment.id.value, str(competition.name)
             else:
                 await self._handle_decline(invitation, current_user_id)
-            await self._numero_al_responder(invitation, sin_plaza_ya, inscrito)
+            await self._numero_al_responder(invitation, sin_plaza_ya, inscrito, contaba)
 
         # Ya respondida, su aviso de invitado no pide nada: se retira (tabla
         # del 22 oct 2026, C). Luego, si entro, lo de inscrito
@@ -260,7 +264,9 @@ class RespondToInvitationUseCase:
             # La que se cierra aquí deja de contarle: su número, en esta transacción
             if cerrada_ahora is not None:
                 await self._buzon.encola(
-                    numeros_de(await invitados_de([cerrada_ahora], self._user_uow.users))
+                    await numeros_de_los_invitados(
+                        las_que_contaban([cerrada_ahora]), self._user_uow.users
+                    )
                 )
 
         # Ya guardada: fuera su aviso de invitado (Agustin, 22 oct 2026)
@@ -281,16 +287,21 @@ class RespondToInvitationUseCase:
         invitation: Invitation,
         sin_plaza: AlLlenarse,
         inscrito: tuple[Competition, Enrollment] | None,
+        contaba: bool,
     ) -> None:
         """
-        Dentro de la transacción: ya no le cuenta (por su cuenta y por su correo
-        verificado), ni a los de las que se cerraron al llenarse; si entró, el organizador
-        (un inscrito más, una solicitud suya aprobada sola). Una vez (ADR-063).
+        Dentro de la transacción: si contaba, ya no le cuenta (por su cuenta y por su correo
+        verificado), ni a los de las pendientes que se cerraron al llenarse; si entró, el
+        organizador (un inscrito más, una solicitud suya aprobada sola). Una vez (ADR-063).
         """
-        quienes = await invitados_de([invitation, *sin_plaza.cerradas], self._user_uow.users)
-        if inscrito is not None:
-            quienes.add(inscrito[0].creator_id)
-        await self._buzon.encola(numeros_de(quienes))
+        invitaciones = [
+            *([invitation] if contaba else []),
+            *las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+        ]
+        organizador = [inscrito[0].creator_id] if inscrito is not None else []
+        await self._buzon.encola(
+            await numeros_de_los_invitados(invitaciones, self._user_uow.users, organizador)
+        )
 
     async def _bloquea_su_cuenta_si_acepta(self, action: str, user_id: UserId) -> None:
         """

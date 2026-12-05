@@ -27,7 +27,10 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     en_espera_las_pendientes,
 )
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    invitados_de,
+    las_que_contaban,
+)
 from src.modules.competition.application.services.numero_del_icono import (
     los_que_organizan,
     numeros_de_la_ronda,
@@ -158,7 +161,8 @@ class NameCaptainsUseCase:
             await self._buzon.encola(
                 numeros_de_la_ronda(
                     competition,
-                    tambien=organizaban | await invitados_de(en_espera, self._usuarios),
+                    tambien=organizaban
+                    | await invitados_de(las_que_contaban(en_espera), self._usuarios),
                 )
             )
 

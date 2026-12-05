@@ -64,14 +64,6 @@ def numeros_del_partido(match: Match) -> list[AvisoPush]:
     return numeros_de(jugadores_de([match]))
 
 
-def numero_del_organizador(organizador_id: UserId) -> AvisoPush:
-    """
-    El BADGE del organizador por una solicitud que llega o se resuelve. Sin actor: solo
-    refresca su número (con actor, un bloqueo lo descartaría).
-    """
-    return AvisoPush.numero(organizador_id)
-
-
 def los_que_organizan(competition: Competition) -> set[UserId]:
     """El organizador y, en una Ryder, los capitanes (sus sobres)."""
     quienes = {competition.creator_id}

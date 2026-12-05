@@ -17,6 +17,8 @@ una sola vez, sin actor.
     E7  volver de en juego a cerrada                | organizador, capitanes e inscritos
     E8  volver de terminada a en juego              | organizador, capitanes e inscritos
     E9  quien no organiza lo intenta                | nadie
+    E10 volver a cerrar una en juego (cerrar inscr.)  | organizador, capitanes e inscritos
+    E11 cancelar una en juego o cerrada, sin invitar  | organizador, capitanes e inscritos
 """
 
 from unittest.mock import AsyncMock
@@ -25,6 +27,8 @@ from uuid import uuid4
 import pytest
 
 from src.modules.competition.application.dto.competition_dto import (
+    CancelCompetitionRequestDTO,
+    CloseEnrollmentsRequestDTO,
     CompleteCompetitionRequestDTO,
     FillCaptainRequestDTO,
     RevertCompetitionStatusRequestDTO,
@@ -37,6 +41,12 @@ from src.modules.competition.application.dto.round_match_dto import (
 from src.modules.competition.application.exceptions import NotCompetitionCreatorError
 from src.modules.competition.application.use_cases.assign_teams_use_case import (
     AssignTeamsUseCase,
+)
+from src.modules.competition.application.use_cases.cancel_competition_use_case import (
+    CancelCompetitionUseCase,
+)
+from src.modules.competition.application.use_cases.close_enrollments_use_case import (
+    CloseEnrollmentsUseCase,
 )
 from src.modules.competition.application.use_cases.complete_competition_use_case import (
     CompleteCompetitionUseCase,
@@ -62,6 +72,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from tests.unit.modules.competition.application.use_cases import (
     test_configure_schedule_use_case as agenda,
 )
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 from tests.unit.modules.competition.application.use_cases.test_captaincy_after_draft import (
     Torneo,
 )
@@ -205,3 +216,34 @@ async def test_e9_quien_no_organiza_no_avisa_a_nadie():
         )
 
     assert buzon.llamadas == []
+
+
+async def test_e10_cerrar_una_en_juego_avisa_a_todos():
+    """
+    Given en juego
+    When se cierra la inscripción (vuelve a cerrada)
+    Then organizador, capitanes e inscritos: sus hándicaps sin actualizar vuelven a contar
+    """
+    uow, comp_id, _, equipo_a, equipo_b = await _montar()
+    await _mueve(uow, comp_id, "start")
+    buzon = Buzon(uow)
+
+    await CloseEnrollmentsUseCase(uow, USUARIOS_CON_GENERO, buzon=buzon).execute(
+        CloseEnrollmentsRequestDTO(competition_id=comp_id.value), equipo_a[0]
+    )
+
+    assert buzon.una_dentro == {*equipo_a, *equipo_b}
+
+
+@pytest.mark.parametrize("pasos", [("start",), ()], ids=["en-juego", "cerrada"])
+async def test_e11_cancelar_sin_invitaciones(pasos):
+    """Given en juego o cerrada, sin invitaciones / When se cancela / Then todos los de dentro."""
+    uow, comp_id, _, equipo_a, equipo_b = await _montar()
+    await _mueve(uow, comp_id, *pasos)
+    buzon = Buzon(uow)
+
+    await CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO, buzon=buzon).execute(
+        CancelCompetitionRequestDTO(competition_id=comp_id.value), equipo_a[0]
+    )
+
+    assert buzon.una_dentro == {*equipo_a, *equipo_b}

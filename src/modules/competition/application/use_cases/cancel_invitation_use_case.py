@@ -15,8 +15,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
-from src.modules.competition.application.services.numero_del_icono import numeros_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    numeros_de_los_invitados,
+)
 from src.modules.competition.domain.entities.invitation import Invitation
 from src.modules.competition.domain.exceptions.competition_violations import (
     InvalidInvitationStatusViolation,
@@ -95,6 +96,8 @@ class CancelInvitationUseCase:
             # quedo sin respuesta, y asi debe constar. Una en espera de que se
             # reabra la inscripcion se retira como una pendiente (15 nov 2026)
             estaba_viva = invitation.is_open()
+            # Solo una pendiente contaba en el número; una en espera, no
+            contaba = invitation.is_pending()
             invitation.check_expiration()
             if not invitation.is_open():
                 await self._uow.invitations.update(invitation)
@@ -104,8 +107,12 @@ class CancelInvitationUseCase:
                 invitation.cancel()
                 await self._uow.invitations.update(invitation)
                 no_pendiente = None
-            # Retirada o caducada, ya no le cuenta a su invitado
-            await self._buzon.encola(numeros_de(await invitados_de([invitation], self._usuarios)))
+            # Retirada o caducada ahora, ya no le cuenta a su invitado; una ya respondida no
+            # cambia nada
+            if contaba and (no_pendiente is None or caducada_ahora):
+                await self._buzon.encola(
+                    await numeros_de_los_invitados([invitation], self._usuarios)
+                )
 
         # Fuera del `async with`: el paso a EXPIRED se guarda, se retira su aviso
         # de invitado (22 oct 2026) y luego se dice

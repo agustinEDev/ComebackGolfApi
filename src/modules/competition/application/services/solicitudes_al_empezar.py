@@ -20,6 +20,7 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     sin_plaza_para_las_que_esperan,
 )
+from src.modules.competition.application.services.numero_del_icono import los_que_organizan
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -53,8 +54,9 @@ async def rechazar_las_solicitudes_pendientes(
 @dataclass(frozen=True)
 class CerradoAlEmpezar:
     """Lo que se cerró al empezar: solicitudes rechazadas e invitaciones sin plaza (P3), y
-    a quién le cambia el número del icono (ADR-063): el organizador y cada inscrito
-    aprobado, porque los hándicaps sin actualizar solo cuentan con ella cerrada."""
+    a quién le cambia el número del icono (ADR-063): el organizador, los capitanes (estén
+    o no inscritos) y cada inscrito aprobado, porque los hándicaps sin actualizar solo
+    cuentan con ella cerrada."""
 
     solicitudes: tuple[Enrollment, ...] = ()
     invitaciones: tuple[Invitation, ...] = ()
@@ -74,7 +76,7 @@ async def cerrar_lo_pendiente(
     return CerradoAlEmpezar(
         solicitudes=tuple(await rechazar_las_solicitudes_pendientes(uow, competition_id)),
         invitaciones=tuple(await sin_plaza_para_las_que_esperan(uow, competition_id)),
-        numeros=frozenset({competition.creator_id, *(i.user_id for i in inscritos)}),
+        numeros=frozenset(los_que_organizan(competition) | {i.user_id for i in inscritos}),
     )
 
 

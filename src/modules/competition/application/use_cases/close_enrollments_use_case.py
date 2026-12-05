@@ -30,8 +30,14 @@ from src.modules.competition.application.services.handicaps_al_cerrar import Han
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     en_espera_las_pendientes,
 )
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
-from src.modules.competition.application.services.numero_del_icono import numeros_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    invitados_de,
+    las_que_contaban,
+    numeros_de_los_invitados,
+)
+from src.modules.competition.application.services.numero_del_icono import (
+    numeros_de_la_competicion,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
@@ -180,7 +186,7 @@ class CloseEnrollmentsUseCase:
         if competition.stroke_play is not None and competition.status is CompetitionStatus.ACTIVE:
             # Quien sigue solo en espera se queda sin plaza y sale (A4, 28 oct
             # 2026); después, que cada aprobado tenga su franja (8 oct 2026)
-            sin_sitio = await FranjasAlCerrar(self._uow, self._usuarios()).al_cerrar(competition)
+            sin_sitio = await FranjasAlCerrar(self._uow, self._users).al_cerrar(competition)
             await self._handicaps().fijar(competition)
 
         # 3. Contar inscripciones aprobadas: tras sacar a los que esperaban
@@ -210,12 +216,20 @@ class CloseEnrollmentsUseCase:
         # 6. Las invitaciones pendientes esperan a que se reabra (P1, 15 nov
         #    2026; hasta entonces se quedaban sin plaza, #710)
         en_espera = await en_espera_las_pendientes(self._uow, competition.id)
-        # 7. El número del icono: a cada invitado que esperaba (por su cuenta y por su
-        #    correo verificado) y al organizador (sus solicitudes por aprobar, solo
-        #    abierta; sus sesiones sin partidos, ya en juego), una vez (ADR-063)
-        await self._buzon.encola(
-            numeros_de(await invitados_de(en_espera, self._users) | {competition.creator_id})
-        )
+        # 7. El número del icono, una vez (ADR-063): a cada invitado que contaba (por su
+        #    cuenta y por su correo verificado) y, desde abierta, al organizador (sus
+        #    solicitudes por aprobar). Desde en juego vuelven a contar los hándicaps sin
+        #    actualizar: el organizador, los capitanes y cada inscrito
+        contaban = las_que_contaban(en_espera)
+        if desde_abierta:
+            avisos = await numeros_de_los_invitados(
+                contaban, self._users, tambien=[competition.creator_id]
+            )
+        else:
+            avisos = await numeros_de_la_competicion(
+                self._uow, competition, tambien=await invitados_de(contaban, self._users)
+            )
+        await self._buzon.encola(avisos)
         return _Cierre(
             competition,
             total_enrollments,
@@ -253,11 +267,8 @@ class CloseEnrollmentsUseCase:
             closed_at=competition.updated_at,
         )
 
-    def _usuarios(self) -> UserRepositoryInterface:
-        return self._users
-
     def _handicaps(self) -> HandicapsAlCerrar:
-        return HandicapsAlCerrar(self._uow, self._usuarios())
+        return HandicapsAlCerrar(self._uow, self._users)
 
 
 @dataclass(frozen=True)

@@ -31,8 +31,10 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
     AlLlenarse,
     avisar_al_llenarse,
 )
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
-from src.modules.competition.application.services.numero_del_icono import numeros_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    las_que_contaban,
+    numeros_de_los_invitados,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -201,9 +203,10 @@ class HandleEnrollmentUseCase:
             # Una solicitud menos por aprobar: el número del organizador; y si se llenó,
             # el de los invitados que se quedaron sin plaza (ADR-063), una vez
             await self._buzon.encola(
-                numeros_de(
-                    {competition.creator_id}
-                    | await invitados_de(sin_plaza.cerradas, self._user_repo)
+                await numeros_de_los_invitados(
+                    las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+                    self._user_repo,
+                    tambien=[competition.creator_id],
                 )
             )
 

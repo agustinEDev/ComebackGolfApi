@@ -22,6 +22,17 @@ correo, que no tiene aviso en Actividad.
     V9   apuntarse a la última plaza                       | organizador y el invitado
     V9b  el invitado por correo se apunta a la pública     | él (su invitación queda aceptada)
     V10  se cancela la competición                         | el invitado (y los demás)
+    V11  rechaza una que esperaba (no contaba)             | no a ella
+    V12  la acepta con la competición en juego (sin plaza) | esa cuenta (fase 1, guardada)
+    V13  se intenta retirar una ya respondida              | nadie, ni un `encola`
+    V14  se retira una que esperaba (no contaba)           | no a ella
+    V15  la inscripción la cierra el plazo                 | como a mano: ella y el organizador
+    V16  el organizador rechaza una solicitud              | solo el organizador
+    V17  se llena cerrada: la que esperaba queda sin plaza | no a ella (no contaba)
+    V18  se cierra una en juego con una pendiente colada   | también a ella
+    V19  al cerrar, una pendiente ya caducada              | no a ella (ya no contaba)
+    V20  al llenarse, otra pendiente ya caducada           | no a su invitado
+    V21  responder una ya caducada                         | no a ella
 """
 
 from datetime import date, timedelta
@@ -70,6 +81,8 @@ from src.modules.competition.application.use_cases.respond_to_invitation_use_cas
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
 from src.modules.competition.domain.exceptions.competition_violations import (
+    InvalidInvitationStatusViolation,
+    InvitationNoRoomViolation,
     InvitationOnHoldViolation,
 )
 from src.modules.competition.domain.services.location_builder import LocationBuilder
@@ -442,3 +455,192 @@ async def test_v10_cancelar_la_competicion():
     )
 
     assert {e.invitada.id, e.organizador, e.otro} <= buzon.una_dentro
+
+
+async def _cierra(e: Escena) -> None:
+    await CloseEnrollmentsUseCase(e.uow, e.usuarios.users).execute(
+        CloseEnrollmentsRequestDTO(competition_id=e.comp_id.value), e.organizador
+    )
+
+
+def _sin(buzon: Buzon, quien: UserId) -> bool:
+    return all(quien not in usuarios for usuarios, _ in buzon.llamadas)
+
+
+async def test_v11_rechazar_una_que_esperaba_no_le_avisa():
+    """Given una invitación en espera (cerrada) / When la rechaza / Then no le cambia el número."""
+    e = await _escena()
+    await _cierra(e)
+    buzon = Buzon(e.uow)
+
+    await _responde(e, buzon, "DECLINE")
+
+    assert _sin(buzon, e.invitada.id)
+
+
+async def test_v12_aceptarla_en_juego_se_queda_sin_plaza_y_avisa():
+    """Given una pendiente con la competición en juego / When la acepta / Then sin plaza y BADGE."""
+    e = await _escena()
+    await set_competition_status(e.uow, e.comp_id.value, "IN_PROGRESS")
+    buzon = Buzon(e.uow)
+
+    with pytest.raises(InvitationNoRoomViolation):
+        await _responde(e, buzon, "ACCEPT")
+
+    assert buzon.una_dentro == {e.invitada.id}
+
+
+async def test_v13_retirar_una_ya_respondida_no_encola():
+    """Given una invitación rechazada / When se intenta retirar / Then error y ni un `encola`."""
+    e = await _escena()
+    await _responde(e, Buzon(e.uow), "DECLINE")
+    buzon = Buzon(e.uow)
+
+    with pytest.raises(InvalidInvitationStatusViolation):
+        await CancelInvitationUseCase(e.uow, usuarios=e.usuarios.users, buzon=buzon).execute(
+            e.invitacion.id.value, e.organizador.value
+        )
+
+    assert buzon.llamadas == []
+
+
+async def test_v14_retirar_una_que_esperaba_no_le_avisa():
+    """Given una invitación en espera / When se retira / Then no le cambia el número."""
+    e = await _escena()
+    await _cierra(e)
+    buzon = Buzon(e.uow)
+
+    await CancelInvitationUseCase(e.uow, usuarios=e.usuarios.users, buzon=buzon).execute(
+        e.invitacion.id.value, e.organizador.value
+    )
+
+    assert _sin(buzon, e.invitada.id)
+
+
+class _PlazoQueToca:
+    async def le_toca_cerrarse(self, _competition):
+        return True
+
+
+async def test_v15_cerrarla_por_el_plazo_avisa_como_a_mano():
+    """Given una pendiente por correo / When la cierra el plazo / Then ella y el organizador."""
+    e = await _escena()
+    buzon = Buzon(e.uow)
+
+    await CloseEnrollmentsUseCase(
+        e.uow, e.usuarios.users, plazo=_PlazoQueToca(), buzon=buzon
+    ).cerrar_por_el_plazo(e.comp_id)
+
+    assert buzon.una_dentro == {e.invitada.id, e.organizador}
+
+
+async def _solicitud(e: Escena) -> Enrollment:
+    solicitud = Enrollment.request(
+        id=EnrollmentId.generate(), competition_id=e.comp_id, user_id=UserId(uuid4())
+    )
+    async with e.uow:
+        await e.uow.enrollments.add(solicitud)
+    return solicitud
+
+
+async def test_v16_rechazar_una_solicitud_solo_avisa_al_organizador():
+    """Given una solicitud / When el organizador la rechaza / Then solo su número."""
+    e = await _escena()
+    solicitud = await _solicitud(e)
+    buzon = Buzon(e.uow)
+
+    await HandleEnrollmentUseCase(e.uow, _Usuarios(e), buzon=buzon).execute(
+        HandleEnrollmentRequestDTO(enrollment_id=solicitud.id.value, action="REJECT"),
+        e.organizador,
+    )
+
+    assert buzon.una_dentro == {e.organizador}
+
+
+async def test_v17_llenarse_cerrada_no_avisa_a_la_que_esperaba():
+    """
+    Given tres plazas, dos inscritos, cerrada con la invitación en espera y una solicitud
+    When se aprueba (se llena) y la que esperaba se queda sin plaza
+    Then no le cambia el número: no contaba
+    """
+    e = await _escena(plazas=3)
+    solicitud = await _solicitud(e)
+    await _cierra(e)
+    buzon = Buzon(e.uow)
+
+    await HandleEnrollmentUseCase(e.uow, _Usuarios(e), buzon=buzon).execute(
+        HandleEnrollmentRequestDTO(enrollment_id=solicitud.id.value, action="APPROVE"),
+        e.organizador,
+    )
+
+    assert buzon.una_dentro == {e.organizador}
+
+
+async def _caduca(uow, invitacion: Invitation) -> None:
+    async with uow:
+        guardada = await uow.invitations.find_by_id(invitacion.id)
+        guardada._expires_at = ahora_utc_sin_zona() - timedelta(minutes=1)
+        await uow.invitations.update(guardada)
+
+
+async def test_v18_cerrar_una_en_juego_con_una_pendiente_le_avisa():
+    """Given en juego con una pendiente por correo / When se cierra / Then también a ella."""
+    e = await _escena()
+    await set_competition_status(e.uow, e.comp_id.value, "IN_PROGRESS")
+    buzon = Buzon(e.uow)
+
+    await CloseEnrollmentsUseCase(e.uow, e.usuarios.users, buzon=buzon).execute(
+        CloseEnrollmentsRequestDTO(competition_id=e.comp_id.value), e.organizador
+    )
+
+    assert e.invitada.id in buzon.una_dentro
+
+
+async def test_v19_al_cerrar_una_ya_caducada_no_le_avisa():
+    """Given la pendiente ya caducada / When se cierra / Then solo el organizador."""
+    e = await _escena()
+    await _caduca(e.uow, e.invitacion)
+    buzon = Buzon(e.uow)
+
+    await CloseEnrollmentsUseCase(e.uow, e.usuarios.users, buzon=buzon).execute(
+        CloseEnrollmentsRequestDTO(competition_id=e.comp_id.value), e.organizador
+    )
+
+    assert buzon.una_dentro == {e.organizador}
+
+
+async def test_v20_al_llenarse_otra_ya_caducada_no_avisa_a_su_invitado():
+    """
+    Given tres plazas, dos inscritos, la invitación por correo y otra a una cuenta, caducada
+    When la primera se acepta (se llena)
+    Then el de la caducada no recibe nada: ya no le contaba
+    """
+    e = await _escena(plazas=3)
+    otro_invitado = UserId(uuid4())
+    caducada = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=e.comp_id,
+        inviter_id=e.organizador,
+        invitee_email="otro@example.com",
+        invitee_user_id=otro_invitado,
+    )
+    async with e.uow:
+        await e.uow.invitations.add(caducada)
+    await _caduca(e.uow, caducada)
+    buzon = Buzon(e.uow)
+
+    await _responde(e, buzon, "ACCEPT")
+
+    assert buzon.una_dentro == {e.invitada.id, e.organizador}
+
+
+async def test_v21_responder_una_ya_caducada_no_le_avisa():
+    """Given la invitación ya caducada / When la rechaza / Then error y su número no cambia."""
+    e = await _escena()
+    await _caduca(e.uow, e.invitacion)
+    buzon = Buzon(e.uow)
+
+    with pytest.raises(InvalidInvitationStatusViolation):
+        await _responde(e, buzon, "DECLINE")
+
+    assert _sin(buzon, e.invitada.id)

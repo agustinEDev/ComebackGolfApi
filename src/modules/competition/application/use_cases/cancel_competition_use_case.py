@@ -21,7 +21,10 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     al_cancelar,
 )
-from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    invitados_de,
+    las_que_contaban,
+)
 from src.modules.competition.application.services.numero_del_icono import (
     numeros_de_la_competicion,
 )
@@ -136,7 +139,9 @@ class CancelCompetitionUseCase:
                 await numeros_de_la_competicion(
                     self._uow,
                     competition,
-                    tambien=await invitados_de(invitaciones.tocadas, self._usuarios),
+                    tambien=await invitados_de(
+                        las_que_contaban(invitaciones.tocadas), self._usuarios
+                    ),
                 )
             )
 

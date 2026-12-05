@@ -17,6 +17,7 @@ BADGE va en la misma transacción, una sola vez, sin actor.
     A5  la arranca el primer golpe de un partido        | los del partido y el organizador
     A6  la arranca el primer hoyo de una partida        | los de la partida y el organizador
     A7  la arranca el organizador corrigiendo un hoyo   | los de la partida y el organizador
+    A8  iniciarla con un capitán ya sin inscripción     | también ese capitán (sus sobres)
 """
 
 from datetime import timedelta
@@ -237,3 +238,20 @@ async def test_a7_la_arranca_el_organizador_corrigiendo_un_hoyo():
     )
 
     assert {*partida.user_ids, escenario.creador} <= buzon.una_dentro
+
+
+async def test_a8_iniciarla_avisa_a_los_capitanes_aunque_no_esten_inscritos():
+    """Given el capitán B se retiró (baja de antes) / When se inicia / Then también él."""
+    uow, comp_id, _, equipo_a, equipo_b = await _montar()
+    async with uow:
+        inscripcion = await uow.enrollments.find_by_user_and_competition(equipo_b[0], comp_id)
+        inscripcion.withdraw()
+        await uow.enrollments.update(inscripcion)
+        await uow.commit()
+    buzon = Buzon(uow)
+
+    await StartCompetitionUseCase(uow, buzon=buzon).execute(
+        StartCompetitionRequestDTO(competition_id=comp_id.value), equipo_a[0]
+    )
+
+    assert equipo_b[0] in buzon.una_dentro
