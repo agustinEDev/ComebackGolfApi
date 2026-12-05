@@ -54,7 +54,17 @@ configured and off in tests), each part in its own session:
   `invitation_expiry_notices` (invitation, expiry); a new deadline that expires is notified
   again. The invitee is the account, or the one with that email verified (one query).
 
-Markers older than 7 days are purged hourly.
+Markers older than 7 days are purged hourly. All the openings of a pass are marked in one
+statement (`INSERT … ON CONFLICT DO NOTHING RETURNING`), and only those it inserts are
+notified.
+
+## Follow-ups
+
+- An index for the openings candidates (rounds by date with a tee sheet) if the table grows;
+  today the pass reads a three-day window.
+- Invitations answered, withdrawn or closed with no Activity row (an invitee by email who
+  registered later), and team assignment, captains, the schedule and the competition's
+  status changes: the next PR.
 
 ## What the apps read
 

@@ -36,7 +36,9 @@ Apple's 410 or FCM's `UNREGISTERED`; the hourly cleanup drops any left on revoke
 **Idleness does not remove it** (owner, 3 Dec): the session still expires after 24 h, but
 the phone keeps getting notifications, and tapping one leads to sign in. Never logged nor
 returned. **Accepted risk:** a token PUT from another account moves there (logged as a
-security event); it is not guessable and the provider binds it to its device.
+security event); it is not guessable and the provider binds it to its device. **Accepted
+risk:** blocking and unblocking refresh both numbers, so the blocked user may see theirs
+change at that moment (the same as when someone unfriends them).
 
 **The outbox** (owner's table, 4 Dec 2026). Table `push_outbox`, written **in the same
 transaction** as its cause (a port on the cause's session; Activity through one hook for the
