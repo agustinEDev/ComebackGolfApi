@@ -25,7 +25,11 @@ from src.modules.competition.application.services.handicaps_de_la_competicion im
     HandicapsDeLaCompeticion,
     para_jugar_la_ryder,
 )
-from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
+from src.modules.competition.application.services.numero_del_icono import (
+    jugadores_de,
+    los_que_organizan,
+    numeros_de,
+)
 from src.modules.competition.application.services.team_roster import TeamRoster
 from src.modules.competition.domain.entities.competition import (
     Competition,
@@ -154,8 +158,10 @@ class EnvelopeDesk:
                 sobre la MISMA Unit of Work. Los proveedores de la API lo
                 inyectan siempre; sin el, abrir no crea partidos
             buzon: El número del icono cuando se abren solos al mirarlos (ADR-063),
-                en la misma transacción que los abre. Quien los abre a mano o al
-                entregar ya avisa por su cuenta: no hace falta pasárselo
+                en la misma transacción que los abre: la mesa junta a quién avisar y
+                quien la usa lo encola una vez al final (`avisa_lo_abierto`). Quien
+                los abre a mano o al entregar ya avisa por su cuenta: no hace falta
+                pasárselo
         """
         self._uow = uow
         self._generador = generador
@@ -163,6 +169,8 @@ class EnvelopeDesk:
         self._clock = clock or ahora_en_utc
         self._timezone = timezone_service
         self._buzon = buzon
+        # A quién cambió el número lo que se abrió solo en esta transacción
+        self._abierto_para: set[UserId] = set()
 
     @property
     def ahora(self) -> datetime:
@@ -454,12 +462,23 @@ class EnvelopeDesk:
 
         await self._abrir(ronda, competition, sobres, relleno)
         await self.generar_los_partidos(ronda, competition)
-        # Se han abierto solos, sin que nadie escribiera: el número del organizador, los
-        # capitanes y los jugadores de los partidos que salen cambia (ADR-063)
-        await self._buzon.encola(
-            numeros_de_la_ronda(competition, await self._uow.matches.find_by_round(ronda.id))
+        # Se han abierto solos, sin que nadie escribiera: cambia el número del
+        # organizador, los capitanes y los jugadores de los partidos que salen (ADR-063).
+        # Se junta y se encola una vez al final (`avisa_lo_abierto`)
+        self._abierto_para |= los_que_organizan(competition) | jugadores_de(
+            await self._uow.matches.find_by_round(ronda.id)
         )
         return True
+
+    async def avisa_lo_abierto(self) -> None:
+        """
+        Encola, de una vez y en la transacción abierta, el número de todos a los que les
+        cambió lo que se abrió solo: un solo encolado por transacción toma las filas de
+        la cola siempre en el mismo orden.
+        """
+        if self._abierto_para:
+            abierto_para, self._abierto_para = self._abierto_para, set()
+            await self._buzon.encola(numeros_de(abierto_para))
 
     async def generar_los_partidos(self, ronda: Round, competition: Competition) -> None:
         """Crea los partidos de una sesion recien abierta (BE #361).

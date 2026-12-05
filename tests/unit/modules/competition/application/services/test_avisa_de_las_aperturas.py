@@ -19,6 +19,7 @@ import pytest
 from src.modules.competition.application.services.avisa_de_las_aperturas import (
     AvisaDeLasAperturas,
 )
+from src.modules.competition.domain.entities.partida import Partida
 from src.modules.competition.domain.value_objects.hoja_de_salidas import HojaDeSalidas
 from src.modules.competition.domain.value_objects.session_type import SessionType
 from src.modules.user.domain.value_objects.aviso_push import PushKind
@@ -72,7 +73,7 @@ class Uow:
         partido = MagicMock()
         partido.team_a_players = [MagicMock(user_id=ANA)]
         partido.team_b_players = [MagicMock(user_id=LUIS)]
-        partida = MagicMock(user_ids=[LUIS, EVA])
+        partida = MagicMock(spec=Partida, user_ids=[LUIS, EVA])
         self.matches = MagicMock()
         self.partidas = MagicMock()
 
@@ -95,8 +96,10 @@ class Uow:
 class Buzon:
     def __init__(self):
         self.avisos = []
+        self.llamadas = 0
 
     async def encola(self, avisos):
+        self.llamadas += 1
         self.avisos.extend(avisos)
         return len(avisos)
 
@@ -177,3 +180,22 @@ class TestAvisaDeLasAperturas:
         await _vuelta(aperturas, buzon, datetime(2026, 12, 6, 5, 1))
 
         assert len(buzon.avisos) == 6
+
+
+async def test_several_openings_in_one_pass_are_enqueued_once():
+    """
+    Given: Dos rondas que abren a la vez (mañana y franja a las 6:00)
+    When: Pasa la vuelta
+    Then: Un solo encolado con todos sus jugadores, sin repetir: las filas de la cola se
+          toman siempre en el mismo orden (sin riesgo de interbloqueo)
+    """
+    hoja = HojaDeSalidas(time(6), time(7), 5, 4)
+    aperturas, buzon = Aperturas(_ronda(), _ronda(hoja=hoja)), Buzon()
+
+    resumen = await _vuelta(aperturas, buzon, datetime(2026, 12, 5, 5, 1))
+
+    assert buzon.llamadas == 1
+    assert sorted(str(a.user_id.value) for a in buzon.avisos) == sorted(
+        str(u.value) for u in (ANA, LUIS, EVA)
+    )
+    assert (resumen.aperturas, resumen.jugadores) == (2, 3)

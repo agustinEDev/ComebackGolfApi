@@ -18,6 +18,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.services.handicap_service import HandicapService
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,7 @@ class UpdateMultipleHandicapsUseCase:
         }
 
         encontrados: list[tuple[UserId, float]] = []
+        numeros: list[AvisoPush] = []
         async with self._uow:
             for user_id in user_ids:
                 # 1. Buscar usuario
@@ -105,7 +107,7 @@ class UpdateMultipleHandicapsUseCase:
                         tenia_handicap = user.handicap is not None
                         user.update_handicap(handicap_value)
                         await self._uow.users.save(user)
-                        await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+                        numeros.extend(numero_si_cambia_el_hueco(user, tenia_handicap))
                         stats["updated"] += 1
                         encontrados.append((user_id, handicap_value))
                     else:
@@ -123,6 +125,12 @@ class UpdateMultipleHandicapsUseCase:
                         user.id,
                         type(e).__name__,
                     )
+
+            # El número del icono de los que ganaron o perdieron el hándicap (ADR-063), de
+            # una vez y al final: en la misma transacción que sus cambios, pero sin tener
+            # filas de la cola bloqueadas mientras se pregunta a la RFEG (una llamada de
+            # red por jugador), y tomándolas siempre en el mismo orden
+            await self._buzon.encola(numeros)
 
             # El context manager (__aexit__) hace commit automático al final (transacción única)
 

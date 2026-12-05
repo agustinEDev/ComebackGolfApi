@@ -300,6 +300,42 @@ class TestSeRellenaSola:
         assert set(esperan[:3]) <= set(await e.plazas(e.manana))
         assert await e.espera(e.manana) == [esperan[3]]
 
+    async def test_growing_it_badges_who_got_a_place_from_the_waiting_list(self, e):
+        """
+        Given: Una franja llena con cuatro esperando y un buzón (ADR-063)
+        When: Se amplía y entran tres
+        Then: En el mismo encolado de la ronda, el BADGE de los tres que entran (una plaza
+              de la lista de espera cuenta en su número); el cuarto no
+        """
+
+        class Buzon:
+            def __init__(self):
+                self.llamadas = []
+
+            async def encola(self, avisos):
+                self.llamadas.append({a.user_id for a in avisos})
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        await e.torneo()
+        await e.llena(e.manana)
+        esperan = [await e.aprobado() for _ in range(4)]
+        for j in esperan:
+            await e.esperar(e.manana, j)
+        dos_salidas = TeeSheetDTO(
+            first_tee_time=time(9, 0), last_tee_time=time(9, 10), interval_minutes=10, group_size=3
+        )
+        buzon = Buzon()
+
+        await UpdateRoundUseCase(e.uow, buzon=buzon).execute(
+            UpdateRoundRequestDTO(round_id=e.manana.id.value, tee_sheet=dos_salidas), e.creador
+        )
+
+        (avisados,) = buzon.llamadas
+        assert set(esperan[:3]) <= avisados
+        assert esperan[3] not in avisados
+
     async def test_se_salta_al_que_ya_juega_ese_dia(self, e):
         await e.torneo()
         dentro = await e.llena(e.manana)

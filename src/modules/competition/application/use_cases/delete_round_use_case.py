@@ -118,7 +118,8 @@ class DeleteRoundUseCase:
                 raise RoundNotModifiableError("No se puede eliminar una franja ya jugada")
 
             # 5d. Sus partidas se van con ella: en memoria no hay cascada
-            await self._uow.partidas.borrar(await self._uow.partidas.de_la_franja(round_id))
+            partidas = await self._uow.partidas.de_la_franja(round_id)
+            await self._uow.partidas.borrar(partidas)
 
             # 6. Eliminar partidos asociados en cascada
             matches = await self._uow.matches.find_by_round(round_id)
@@ -134,7 +135,7 @@ class DeleteRoundUseCase:
             # 7. Eliminar la ronda
             await self._uow.rounds.delete(round_id)
             # Sin la sesión ni sus partidos: organizador, capitanes y quienes los jugaban
-            await self._buzon.encola(numeros_de_la_ronda(competition, matches))
+            await self._buzon.encola(numeros_de_la_ronda(competition, matches, partidas))
 
         # Ya borrada: sus avisos de salida retirados se quedarian huerfanos
         # (revisor sin contexto, 22 oct 2026)

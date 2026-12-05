@@ -15,6 +15,11 @@ from collections.abc import Iterable
 
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.match import Match
+from src.modules.competition.domain.entities.partida import Partida
+from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
+    CompetitionUnitOfWorkInterface,
+)
+from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -29,9 +34,25 @@ def numeros_de(usuarios: Iterable[UserId]) -> list[AvisoPush]:
     ]
 
 
-def jugadores_de(partidos: Iterable[Match]) -> set[UserId]:
-    """Los jugadores de unos partidos, de los dos bandos."""
-    return {p.user_id for m in partidos for p in (*m.team_a_players, *m.team_b_players)}
+def jugadores_de(grupos: Iterable[Match | Partida]) -> set[UserId]:
+    """Los jugadores de unos partidos (los dos bandos) o de unas partidas de franja."""
+    jugadores: set[UserId] = set()
+    for grupo in grupos:
+        if isinstance(grupo, Partida):
+            jugadores.update(grupo.user_ids)
+        else:
+            jugadores.update(p.user_id for p in (*grupo.team_a_players, *grupo.team_b_players))
+    return jugadores
+
+
+async def grupos_de_la_ronda(
+    uow: CompetitionUnitOfWorkInterface, round_id: RoundId
+) -> list[Match | Partida]:
+    """Lo que se juega en una ronda: sus partidos (Ryder) y sus partidas de franja."""
+    return [
+        *await uow.matches.find_by_round(round_id),
+        *await uow.partidas.de_la_franja(round_id),
+    ]
 
 
 def numeros_del_partido(match: Match) -> list[AvisoPush]:
@@ -56,12 +77,17 @@ def los_que_organizan(competition: Competition) -> set[UserId]:
     return quienes
 
 
-def numeros_de_la_ronda(competition: Competition, *partidos: Iterable[Match]) -> list[AvisoPush]:
+def numeros_de_la_ronda(
+    competition: Competition,
+    *grupos: Iterable[Match | Partida],
+    tambien: Iterable[UserId] = (),
+) -> list[AvisoPush]:
     """
-    Una ronda que cambia: el organizador y los capitanes, y los jugadores de los partidos
-    que se dan (los de antes y los de después, si cambian).
+    Una ronda que cambia: el organizador y los capitanes, los jugadores de los partidos y
+    las partidas de franja que se dan (los de antes y los de después, si cambian) y
+    `tambien` (a quien la ronda le dio plaza, por ejemplo).
     """
-    jugadores: set[UserId] = set()
-    for grupo in partidos:
+    jugadores: set[UserId] = set(tambien)
+    for grupo in grupos:
         jugadores |= jugadores_de(grupo)
     return numeros_de(los_que_organizan(competition) | jugadores)

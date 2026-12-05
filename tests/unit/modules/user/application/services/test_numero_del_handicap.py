@@ -115,3 +115,41 @@ async def test_every_handicap_path_badges_when_the_missing_one_is_set():
 
     for avisos in (pedido, refrescado, en_lote, del_admin):
         assert [a.kind for a in avisos] == [PushKind.BADGE]
+
+
+async def test_bulk_update_enqueues_once_after_asking_the_rfeg_for_everyone():
+    """
+    Given: Tres cuentas sin hándicap y la RFEG que las encuentra
+    When: Se actualizan en lote
+    Then: Un solo encolado, con los tres BADGE, y después de la última consulta a la RFEG
+          (nada de la cola queda bloqueado mientras se espera a la red)
+    """
+    from src.modules.user.application.use_cases.update_multiple_handicaps_use_case import (
+        UpdateMultipleHandicapsUseCase,
+    )
+    from src.modules.user.domain.services.handicap_service import HandicapService
+
+    orden: list[str] = []
+
+    class Rfeg(HandicapService):
+        async def search_handicap(self, full_name):
+            orden.append("rfeg")
+            return 10.0
+
+    class Buzon(BuzonQueApunta):
+        async def encola(self, avisos):
+            orden.append("encola")
+            await super().encola(avisos)
+
+    uow = InMemoryUnitOfWork()
+    usuarios = [
+        User.create("Ana", f"P{i}", f"lote{i}@example.com", "P@ssw0rd123!") for i in range(3)
+    ]
+    for usuario in usuarios:
+        await uow.users.save(usuario)
+    buzon = Buzon()
+
+    await UpdateMultipleHandicapsUseCase(uow, Rfeg(), buzon=buzon).execute([u.id for u in usuarios])
+
+    assert orden == ["rfeg", "rfeg", "rfeg", "encola"]
+    assert {a.user_id for a in buzon.avisos} == {u.id for u in usuarios}

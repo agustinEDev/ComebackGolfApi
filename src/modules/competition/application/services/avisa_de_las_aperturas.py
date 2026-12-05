@@ -18,6 +18,7 @@ from src.modules.competition.application.ports.aperturas_avisadas_port import (
 )
 from src.modules.competition.application.ports.competition_timezone import ICompetitionTimezone
 from src.modules.competition.application.services.numero_del_icono import (
+    grupos_de_la_ronda,
     jugadores_de,
     numeros_de,
 )
@@ -68,6 +69,7 @@ class AvisaDeLasAperturas:
         ahora = self._reloj()
         ahora_con_zona = ahora.replace(tzinfo=UTC)
         resumen = ResumenDeLasAperturas()
+        avisados: set[UserId] = set()
         async with self._uow:
             # Un día a cada lado: en la zona del campo, «hoy» puede ser otra fecha en UTC
             rondas = await self._aperturas.rondas_entre(
@@ -93,16 +95,18 @@ class AvisaDeLasAperturas:
                 if not await self._aperturas.marca(ronda.id, abre_utc, ahora):
                     continue
                 jugadores = await self._jugadores(ronda)
-                await self._buzon.encola(numeros_de(jugadores))
+                avisados |= jugadores
                 resumen.aperturas += 1
-                resumen.jugadores += len(jugadores)
+            # Todos de una vez, al final: un solo encolado por transacción toma las filas
+            # de la cola siempre en el mismo orden (varios, en órdenes distintos, podrían
+            # bloquearse con otra transacción)
+            await self._buzon.encola(numeros_de(avisados))
+            resumen.jugadores = len(avisados)
         return resumen
 
     async def _jugadores(self, ronda: Round) -> set[UserId]:
         """Los de sus partidos (Ryder) y los de sus partidas de franja (stroke play)."""
-        partidos = await self._uow.matches.find_by_round(ronda.id)
-        partidas = await self._uow.partidas.de_la_franja(ronda.id)
-        return jugadores_de(partidos) | {u for p in partidas for u in p.user_ids}
+        return jugadores_de(await grupos_de_la_ronda(self._uow, ronda.id))
 
     async def purga(self) -> int:
         """Las marcas de hace más de una semana, fuera."""

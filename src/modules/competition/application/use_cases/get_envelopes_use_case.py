@@ -93,6 +93,7 @@ class GetEnvelopesUseCase:
             # quedar caducada, y leerle un atributo revienta en asincrono
             id_de_la_ronda = ronda.id
             await self._desk.revelar_si_toca(ronda, competition, sobres)
+            await self._desk.avisa_lo_abierto()
             # Abrir puede haber creado los partidos o apuntado por que no: la
             # sesion se vuelve a leer para contar lo que hay de verdad
             ronda = await self._uow.rounds.find_by_id(id_de_la_ronda) or ronda

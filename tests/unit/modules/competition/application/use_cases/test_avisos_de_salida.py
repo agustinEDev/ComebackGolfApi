@@ -1174,8 +1174,10 @@ class TestElNumeroCuandoLosSobresSeAbrenSolos:
     class _Buzon:
         def __init__(self):
             self.avisos = []
+            self.llamadas = 0
 
         async def encola(self, avisos):
+            self.llamadas += 1
             self.avisos.extend(avisos)
 
         async def traslada_origenes(self, de_a):
@@ -1217,6 +1219,37 @@ class TestElNumeroCuandoLosSobresSeAbrenSolos:
             GetScheduleRequestDTO(competition_id=torneo.comp_id.value)
         )
 
+        assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+        assert buzon.llamadas == 1
+
+    async def test_the_desk_gathers_and_its_user_enqueues_once(self):
+        """
+        Given: La mesa con el buzón y los sobres de una sesión a su hora
+        When: Se abren solos y quien la usa avisa (dos veces)
+        Then: Abrir no encola nada; avisar encola una vez a todos, y la segunda nada: un
+              solo encolado por transacción, aunque se abran varias sesiones
+        """
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+        mesa = EnvelopeDesk(
+            torneo.uow,
+            torneo.usuarios,
+            _Reloj(_PASADO_EL_PLAZO),
+            _Zona(),
+            torneo.generador(),
+            buzon=buzon,
+        )
+
+        async with torneo.uow:
+            ronda, competicion = await mesa.ronda_y_competicion(torneo.ronda_id)
+            sobres = {s.team: s for s in await torneo.uow.envelopes.find_by_round(ronda.id)}
+            assert await mesa.revelar_si_toca(ronda, competicion, sobres)
+            assert buzon.llamadas == 0
+            await mesa.avisa_lo_abierto()
+            await mesa.avisa_lo_abierto()
+
+        assert buzon.llamadas == 1
         assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
 
     async def test_before_their_time_reading_badges_nobody(self):
