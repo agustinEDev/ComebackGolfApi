@@ -1,7 +1,7 @@
 """
 La migración e7b1c3d5f9a2 (ADR-063, parte 2): la tabla `push_outbox`. Aditiva; cuelga
-del head anterior y es el único head. Los mappers la conocen con su cascada desde la
-cuenta y las mismas restricciones e índices.
+del head anterior. Los mappers la conocen con las mismas restricciones e índices; su clave
+ajena a la cuenta la quitó d7f9b1c3e5a8 (ADR-063).
 """
 
 import importlib.util
@@ -69,7 +69,7 @@ def test_migration_and_mapper_share_constraints_and_indexes(monkeypatch):
     """
     Given: La migración y el mapper (los tests construyen el esquema con el mapper)
     When: Se comparan sus restricciones CHECK, sus índices y la clave ajena
-    Then: Son los mismos, con la cascada desde la cuenta
+    Then: Son los mismos; la clave ajena ya no está (la quitó d7f9b1c3e5a8)
     """
     _, op = _sube(monkeypatch)
     start_all_mappers()
@@ -93,5 +93,4 @@ def test_migration_and_mapper_share_constraints_and_indexes(monkeypatch):
         for i in tabla.indexes
     }
     assert indices_migracion == indices_mapper
-    (clave,) = tabla.c.user_id.foreign_keys
-    assert (clave.column.table.name, clave.ondelete) == ("users", "CASCADE")
+    assert tabla.c.user_id.foreign_keys == set()

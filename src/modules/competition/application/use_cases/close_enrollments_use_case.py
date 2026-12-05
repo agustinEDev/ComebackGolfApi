@@ -30,6 +30,13 @@ from src.modules.competition.application.services.handicaps_al_cerrar import Han
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     en_espera_las_pendientes,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    invitados_de,
+    las_que_contaban,
+)
+from src.modules.competition.application.services.numero_del_icono import (
+    numeros_de_la_competicion,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
@@ -44,6 +51,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -74,10 +82,11 @@ class CloseEnrollmentsUseCase:
     def __init__(
         self,
         uow: CompetitionUnitOfWorkInterface,
-        user_repository: UserRepositoryInterface | None = None,
+        user_repository: UserRepositoryInterface,
         lanzador: LanzadorDeActualizaciones | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -88,6 +97,8 @@ class CloseEnrollmentsUseCase:
         """
         self._uow = uow
         self._plazo = plazo
+        # El número del icono, en la misma transacción que el cierre (ADR-063)
+        self._buzon = buzon
         # Los avisos de Actividad: las invitaciones que se cierran (22 oct 2026)
         self._actividad = AvisosDeActividad(actividad)
         # Para el hándicap de cada inscrito en un stroke play (#251)
@@ -174,7 +185,7 @@ class CloseEnrollmentsUseCase:
         if competition.stroke_play is not None and competition.status is CompetitionStatus.ACTIVE:
             # Quien sigue solo en espera se queda sin plaza y sale (A4, 28 oct
             # 2026); después, que cada aprobado tenga su franja (8 oct 2026)
-            sin_sitio = await FranjasAlCerrar(self._uow, self._usuarios()).al_cerrar(competition)
+            sin_sitio = await FranjasAlCerrar(self._uow, self._users).al_cerrar(competition)
             await self._handicaps().fijar(competition)
 
         # 3. Contar inscripciones aprobadas: tras sacar a los que esperaban
@@ -198,12 +209,23 @@ class CloseEnrollmentsUseCase:
         await self._uow.competitions.update(competition)
 
         # 5b. Las listas de espera solo funcionan con las inscripciones abiertas (#251)
+        #     Quien esperaba, para su número (ADR-063)
+        esperaban: set[UserId] = set()
         if desde_abierta:
+            esperaban = {
+                e.user_id for e in await self._uow.esperas.de_la_competicion(competition.id)
+            }
             await self._uow.esperas.vaciar(competition.id)
 
         # 6. Las invitaciones pendientes esperan a que se reabra (P1, 15 nov
         #    2026; hasta entonces se quedaban sin plaza, #710)
         en_espera = await en_espera_las_pendientes(self._uow, competition.id)
+        # 7. El número del icono, una vez (ADR-063)
+        await self._numero_al_cerrar(
+            competition,
+            las_que_contaban(en_espera),
+            esperaban | {i.user_id for i in sin_sitio},
+        )
         return _Cierre(
             competition,
             total_enrollments,
@@ -212,6 +234,25 @@ class CloseEnrollmentsUseCase:
             actualizacion,
             por_el_plazo,
             estaba_avisada,
+        )
+
+    async def _numero_al_cerrar(
+        self,
+        competition: Competition,
+        contaban: list[Invitation],
+        esperaban: set[UserId],
+    ) -> None:
+        """
+        Cerrada, la competición se juega: lo suyo cuenta para el organizador (sus sesiones
+        sin partidos; sus solicitudes por aprobar dejan de contar), los capitanes, cada
+        inscrito y los jugadores de lo que se juega (las partidas que salieron antes de
+        reabrir, también las de quien se retiró), y vuelven a contar los hándicaps sin
+        actualizar. Además, cada invitado que contaba (por su cuenta y por su correo
+        verificado) y, en un stroke play, quien esperaba franja o salió sin ninguna.
+        """
+        invitados = await invitados_de(contaban, self._users)
+        await self._buzon.encola(
+            await numeros_de_la_competicion(self._uow, competition, tambien=invitados | esperaban)
         )
 
     async def _despues(self, cierre: "_Cierre") -> CloseEnrollmentsResponseDTO:
@@ -241,13 +282,8 @@ class CloseEnrollmentsUseCase:
             closed_at=competition.updated_at,
         )
 
-    def _usuarios(self) -> UserRepositoryInterface:
-        if self._users is None:
-            raise RuntimeError("Hace falta el repositorio de usuarios para un stroke play")
-        return self._users
-
     def _handicaps(self) -> HandicapsAlCerrar:
-        return HandicapsAlCerrar(self._uow, self._usuarios())
+        return HandicapsAlCerrar(self._uow, self._users)
 
 
 @dataclass(frozen=True)

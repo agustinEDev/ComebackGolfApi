@@ -27,12 +27,21 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     en_espera_las_pendientes,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    invitados_de,
+    las_que_contaban,
+)
+from src.modules.competition.application.services.numero_del_icono import (
+    los_que_organizan,
+    numeros_de_la_ronda,
+)
 from src.modules.competition.domain.entities.competition import CaptainNotEnrolledError
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
@@ -62,6 +71,7 @@ class NameCaptainsUseCase:
         actividad: CompetitionActivityPublisherInterface | None = None,
         *,
         usuarios: UserRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -72,6 +82,8 @@ class NameCaptainsUseCase:
         """
         self._uow = uow
         self._usuarios = usuarios
+        # El número del icono, en la misma transacción que los capitanes (ADR-063)
+        self._buzon = buzon
         # Los avisos de Actividad: las invitaciones que se cierran (22 oct 2026)
         self._actividad = AvisosDeActividad(actividad)
         # Nombrarlos con las inscripciones abiertas las cierra: también se
@@ -123,6 +135,8 @@ class NameCaptainsUseCase:
             }
             reparto = await self._uow.team_assignments.find_by_competition(competition_id)
             estaba = competition.status
+            # Los de antes: si se cambian, sus sobres se van con ellos
+            organizaban = los_que_organizan(competition)
             competition.name_captains(
                 team_a, team_b, approved_player_ids=aprobados, has_teams=reparto is not None
             )
@@ -142,6 +156,15 @@ class NameCaptainsUseCase:
             if estaba != competition.status:
                 en_espera = await en_espera_las_pendientes(self._uow, competition_id)
                 actualizacion = await self._actualizaciones.al_cerrar(competition_id)
+            # El organizador y los capitanes, los de antes y los de ahora (sus sobres), y
+            # los invitados que esperan (ya no les cuenta), una vez (ADR-063)
+            await self._buzon.encola(
+                numeros_de_la_ronda(
+                    competition,
+                    tambien=organizaban
+                    | await invitados_de(las_que_contaban(en_espera), self._usuarios),
+                )
+            )
 
         self._actualizaciones.lanzar(actualizacion)
         await self._actividad.invitations_closed(en_espera)

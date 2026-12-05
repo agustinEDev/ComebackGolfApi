@@ -104,6 +104,10 @@ class _Usuarios:
             email_verified=user_id not in self.sin_verificar,
         )
 
+    async def find_by_emails(self, _emails):
+        """El número del icono de los invitados por correo: aquí no se mira (ADR-063)."""
+        return []
+
 
 class _Zona:
     async def for_competition(self, competition):

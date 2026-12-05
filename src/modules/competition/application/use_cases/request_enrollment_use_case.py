@@ -48,9 +48,13 @@ from src.modules.competition.application.services.inscripcion_que_vuelve import 
     viva,
 )
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
+    AlLlenarse,
     avisar_al_llenarse,
 )
-from src.modules.competition.application.services.numero_del_icono import numero_del_organizador
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    las_que_contaban,
+    numeros_de_los_invitados,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -291,8 +295,7 @@ class RequestEnrollmentUseCase:
                 await self._uow.enrollments.update(enrollment)
             aceptada = await self._aceptar_su_invitacion(competition, user_id)
             cerradas = await al_entrar_uno(self._uow, competition, aprobadas_antes)
-            # Una solicitud (o un jugador) más: el número del organizador (ADR-063)
-            await self._buzon.encola([numero_del_organizador(competition.creator_id)])
+            await self._numero_al_entrar(competition, aceptada, cerradas)
 
         # Ya guardado: lo que se le cuenta a cada uno (A1, A2)
         if aceptada is not None:
@@ -392,6 +395,24 @@ class RequestEnrollmentUseCase:
             raise TooManyEnrollmentsError(
                 f"Ya estás en {MAX_ENROLLMENTS_PER_USER} competiciones, el máximo a la vez."
             ) from e
+
+    async def _numero_al_entrar(
+        self, competition: Competition, aceptada: Invitation | None, llena: AlLlenarse
+    ) -> None:
+        """
+        Dentro de la transacción, una vez (ADR-063): una solicitud (o un jugador) más, el
+        número del organizador; la suya, si aceptó su invitación; y si se llenó, el de los
+        invitados que se quedaron sin plaza (por su cuenta y por su correo verificado).
+        """
+        invitaciones = [
+            *([aceptada] if aceptada is not None else []),
+            *las_que_contaban(llena.cerradas, llena.esperaban),
+        ]
+        await self._buzon.encola(
+            await numeros_de_los_invitados(
+                invitaciones, self._user_repo, tambien=[competition.creator_id]
+            )
+        )
 
     async def _plaza_o_espera(
         self,

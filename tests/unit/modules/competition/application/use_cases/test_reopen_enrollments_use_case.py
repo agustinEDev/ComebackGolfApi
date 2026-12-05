@@ -83,7 +83,7 @@ class TestReopenEnrollmentsUseCase:
         """
         created = await self._create_closed_competition(uow, creator_id)
 
-        use_case = ReopenEnrollmentsUseCase(uow)
+        use_case = ReopenEnrollmentsUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         request = ReopenEnrollmentsRequestDTO(competition_id=created.id)
         response = await use_case.execute(request, creator_id)
 
@@ -104,7 +104,7 @@ class TestReopenEnrollmentsUseCase:
         When: Se intenta reabrir inscripciones
         Then: Se lanza CompetitionNotFoundError
         """
-        use_case = ReopenEnrollmentsUseCase(uow)
+        use_case = ReopenEnrollmentsUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         request = ReopenEnrollmentsRequestDTO(competition_id=uuid4())
 
         with pytest.raises(CompetitionNotFoundError):
@@ -120,7 +120,7 @@ class TestReopenEnrollmentsUseCase:
         """
         created = await self._create_closed_competition(uow, creator_id)
 
-        use_case = ReopenEnrollmentsUseCase(uow)
+        use_case = ReopenEnrollmentsUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         request = ReopenEnrollmentsRequestDTO(competition_id=created.id)
 
         with pytest.raises(NotCompetitionCreatorError):
@@ -146,7 +146,7 @@ class TestReopenEnrollmentsUseCase:
         )
         created = await create_use_case.execute(create_request, creator_id)
 
-        use_case = ReopenEnrollmentsUseCase(uow)
+        use_case = ReopenEnrollmentsUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         request = ReopenEnrollmentsRequestDTO(competition_id=created.id)
 
         with pytest.raises(CompetitionStateError):
@@ -168,7 +168,7 @@ class TestReopenEnrollmentsUseCase:
             await uow.competitions.update(competition)
             await uow.commit()
 
-        use_case = ReopenEnrollmentsUseCase(uow)
+        use_case = ReopenEnrollmentsUseCase(uow, usuarios=USUARIOS_CON_GENERO)
         request = ReopenEnrollmentsRequestDTO(competition_id=created.id)
 
         with pytest.raises(CompetitionStateError):

@@ -418,9 +418,9 @@ class TestInscripciones:
     async def test_b11_cancelar_la_competicion_avisa(self, uow, registro):
         competition_id, creator = await _abierta(uow)
 
-        await CancelCompetitionUseCase(uow, actividad=registro).execute(
-            CancelCompetitionRequestDTO(competition_id=competition_id.value), creator
-        )
+        await CancelCompetitionUseCase(
+            uow, actividad=registro, usuarios=USUARIOS_CON_GENERO
+        ).execute(CancelCompetitionRequestDTO(competition_id=competition_id.value), creator)
 
         assert registro.avisos == [("cancelled", competition_id)]
 
@@ -615,9 +615,9 @@ class TestInvitaciones:
         competition_id = CompetitionId((await create_competition(uow, creador.id)).id)
         invitacion = await self._invitacion(uow, competition_id, creador.id, invitado)
 
-        await CancelInvitationUseCase(uow, actividad=registro).execute(
-            invitacion.id.value, creador.id.value
-        )
+        await CancelInvitationUseCase(
+            uow, actividad=registro, usuarios=USUARIOS_CON_GENERO
+        ).execute(invitacion.id.value, creador.id.value)
 
         assert registro.avisos == [("invitation_withdrawn", invitacion.id, invitado.id)]
 
@@ -626,9 +626,9 @@ class TestInvitaciones:
         competition_id = CompetitionId((await create_competition(uow, creador.id)).id)
         invitacion = await self._invitacion(uow, competition_id, creador.id, None)
 
-        await CancelInvitationUseCase(uow, actividad=registro).execute(
-            invitacion.id.value, creador.id.value
-        )
+        await CancelInvitationUseCase(
+            uow, actividad=registro, usuarios=USUARIOS_CON_GENERO
+        ).execute(invitacion.id.value, creador.id.value)
 
         assert registro.avisos == []
 
@@ -789,7 +789,11 @@ class TestVisibilidadYBorrado:
 
     async def _con_visibilidad(self, uow, competition_id, creator, visibilidad, actividad=None):
         await UpdateCompetitionUseCase(
-            uow, LocationBuilder(uow.countries), _campos(), actividad=actividad
+            uow,
+            LocationBuilder(uow.countries),
+            _campos(),
+            actividad=actividad,
+            usuarios=USUARIOS_CON_GENERO,
         ).execute(competition_id, UpdateCompetitionRequestDTO(visibility=visibilidad), creator)
 
     async def test_1_pasar_de_publica_a_privada_avisa(self, uow, registro):
@@ -817,7 +821,11 @@ class TestVisibilidadYBorrado:
         await self._con_visibilidad(uow, competition_id, creator, "PUBLIC")
 
         await UpdateCompetitionUseCase(
-            uow, LocationBuilder(uow.countries), _campos(), actividad=registro
+            uow,
+            LocationBuilder(uow.countries),
+            _campos(),
+            actividad=registro,
+            usuarios=USUARIOS_CON_GENERO,
         ).execute(competition_id, UpdateCompetitionRequestDTO(name="Otro nombre"), creator)
 
         assert registro.avisos == []

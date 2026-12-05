@@ -61,6 +61,7 @@ def test_el_proveedor_usa_la_zona_del_primer_campo():
             golf_course_uow=GC_UOW,
             actividad=object(),
             plazo=PLAZO,
+            user_uow=USER_UOW,
         ),
     ],
     ids=[

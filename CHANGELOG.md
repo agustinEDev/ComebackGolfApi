@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la
-cola y el envío por APNs y FCM. Cinco migraciones, aditivas: `c4f8a2d6e1b9` (la tabla
-`push_tokens`, que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los
-jugadores de un partido, creados CONCURRENTLY: no bloquean escrituras), `e7b1c3d5f9a2` (la
-tabla `push_outbox`), `f8c2d4e6a1b3` (la tabla `round_opening_notices`, tras `a9c3e5f7b2d4`)
-y `b6d8f0a2c4e7` (la tabla `invitation_expiry_notices`). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe, MIT), porque
-APNs solo habla HTTP/2.
+Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la cola y
+el envío por APNs y FCM. Seis migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`,
+que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los jugadores de un
+partido, creados CONCURRENTLY: no bloquean escrituras), `e7b1c3d5f9a2` (la tabla
+`push_outbox`), `f8c2d4e6a1b3` (la tabla `round_opening_notices`, tras `a9c3e5f7b2d4`),
+`b6d8f0a2c4e7` (la tabla `invitation_expiry_notices`) y `d7f9b1c3e5a8` (quita la clave ajena
+de `push_outbox` a `users`: encolar y borrar una cuenta se esperaban en cruz; la
+anonimización borra su cola). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe,
+MIT), porque APNs solo habla HTTP/2.
 
 Idioma y zona horaria de la cuenta (ADR-064): migración aditiva `a9c3e5f7b2d4` (dos columnas
 de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
@@ -30,33 +32,41 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   horas de silencio en esa zona (sin ella, Madrid); la hora de salida sigue en la del campo.
   Borrar la cuenta los quita. La zona no va a ningún log.
 
-- **La cola de avisos al móvil (ADR-063; el detalle, en `docs/PUSH_NOTIFICATIONS.md`)**: tabla `push_outbox`, escrita en la misma
-  transacción que lo que causa el aviso (si se deshace, no se manda nada; un proveedor caído
-  nunca lo frena). Suenan (con texto en el idioma de la cuenta, o según su país, y la
-  ruta interna donde se actúa: las invitaciones, el horario del torneo, la partida, la
-  competición): la invitación y «ya puedes aceptarla», lo de la
-  inscripción, la salida («Tu salida en X: sábado 9:10»), el resultado de un partido, el
-  puesto final y la partida rápida propios, la solicitud de amistad y los avisos al
-  organizador («3 jugadores se han apuntado a X», agrupados 10 minutos). Quien pulsa
-  «Terminar» en una partida rápida no recibe la alerta de cómo acabó (solo el número); al
-  cerrarse sola, la reciben todos. En silencio, solo el número: lo de los amigos, los logros
-  propios, Actividad vista, amistades y bloqueos (los dos lados), lo que Actividad retira
-  (también al cancelar o reabrir un torneo y al volver a publicar su cierre), invitaciones,
-  solicitudes e inscripciones (cancelar, retirarse), cada cambio de la anotación (hoyos y
-  tarjetas de partido y de franja, retirarse de una franja, lo que el organizador corrige,
-  borra, reabre, valida, marca o cierra en las franjas, retirar a un jugador de un fourball,
-  conceder, walkover, reasignar),
-  sobres (también los que se abren solos al mirarlos, en esa misma transacción), rondas y partidos
+- **La cola de avisos al móvil (ADR-063; el detalle, en `docs/PUSH_NOTIFICATIONS.md`)**: tabla
+  `push_outbox`, escrita en la misma transacción que lo que causa el aviso (si se deshace, no
+  se manda nada; un proveedor caído nunca lo frena). Suenan (con texto en el idioma de la
+  cuenta, o según su país, y la ruta interna donde se actúa: las invitaciones, el horario del
+  torneo, la partida, la competición): la invitación y «ya puedes aceptarla», lo de la
+  inscripción, la salida («Tu salida en X: sábado 9:10»), el resultado de un partido, el puesto
+  final y la partida rápida propios, la solicitud de amistad y los avisos al organizador («3
+  jugadores se han apuntado a X», agrupados 10 minutos). Quien pulsa «Terminar» en una partida
+  rápida no recibe la alerta de cómo acabó (solo el número); al cerrarse sola, la reciben
+  todos. En silencio, solo el número: lo de los amigos, los logros propios, Actividad vista,
+  amistades y bloqueos (los dos lados), lo que Actividad retira (también al cancelar o reabrir
+  un torneo y al volver a publicar su cierre), invitaciones, solicitudes e inscripciones
+  (cancelar, retirarse), cada cambio de la anotación (hoyos y tarjetas de partido y de franja,
+  retirarse de una franja, lo que el organizador corrige, borra, reabre, valida, marca o cierra
+  en las franjas, retirar a un jugador de un fourball, conceder, walkover, reasignar), sobres
+  (también los que se abren solos al mirarlos, en esa misma transacción), rondas y partidos
   generados, el hándicap que falta (ponerlo o quitarlo) y las partidas rápidas que empiezan o
-  se cancelan. Nada para quien no tiene token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
-  denuncia en el texto. Al enviarla, una alerta ya no suena si su origen se fue (el aviso
-  retirado, la solicitud contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro
-  igual (otra pasada de la RFEG, la misma clasificación) solo cambia el número. Cerrar un
-  torneo y apagar la publicación en Actividad también cambian el número de quien lo ve. Una
-  solicitud de amistad repetida por la misma persona en 24 h solo cambia el número. Cada transacción encola una
-  vez, al final y con todos (las filas se bloquean siempre en el mismo orden). Solo
-  espera un número por usuario (los nuevos se juntan en él), y encolar a miles de
-  destinatarios va por lotes.
+  se cancelan. Una invitación que se responde, se retira o se cierra (al cerrar la inscripción,
+  nombrar capitanes, llenarse o cancelarse) avisa en su misma transacción a su cuenta y a la
+  que tiene verificado el correo al que se mandó, también sin aviso en Actividad. Formar o
+  deshacer los equipos, nombrar o cubrir capitanes y la agenda automática avisan al organizador
+  y a los capitanes (los de antes y los de ahora); cancelar, terminar o devolver el torneo a
+  cerrada o a en juego, además, a cada inscrito. Reabrir la inscripción (a mano o al mover las
+  fechas) avisa al organizador, a los capitanes, a cada inscrito y a los invitados cuyas
+  invitaciones vuelven; empezar la competición (a mano o por su primer hoyo), al organizador y
+  a cada inscrito. Los casos de uso que resuelven invitados por correo exigen el repositorio de
+  usuarios: no se puede montar uno sin él. Nada para quien no tiene token ni causado por
+  alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una denuncia en el texto.
+  Al enviarla, una alerta ya no suena si su origen se fue (el aviso retirado, la solicitud
+  contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro igual (otra pasada de la
+  RFEG, la misma clasificación) solo cambia el número. Cerrar un torneo y apagar la publicación
+  en Actividad también cambian el número de quien lo ve. Una solicitud de amistad repetida por
+  la misma persona en 24 h solo cambia el número. Cada transacción encola una vez, al final y
+  con todos (las filas se bloquean siempre en el mismo orden). Solo espera un número por
+  usuario (los nuevos se juntan en él), y encolar a miles de destinatarios va por lotes.
 - **Lo que cambia el número solo con la hora**: una tarea cada minuto (con avisos
   configurados y fuera de los tests, su propio candado) avisa en silencio a los jugadores de
   una ronda cuando su anotación se abre sola (6:00, 12:00 o 18:00 en la zona del campo, o la

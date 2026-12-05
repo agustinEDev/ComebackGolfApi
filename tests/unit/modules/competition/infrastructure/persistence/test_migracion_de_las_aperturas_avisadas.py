@@ -69,12 +69,16 @@ def test_the_mapper_knows_the_composite_key_and_the_cascade():
 REVISION_DE_LAS_CADUCADAS = "b6d8f0a2c4e7"
 
 
-def test_expiry_migration_hangs_from_the_openings_and_is_the_only_head():
-    """Given las migraciones / Then la de las caducadas va tras la de las aperturas y es el head."""
+def test_expiry_migration_hangs_from_the_openings_and_is_in_the_line_of_the_head():
+    """Given las migraciones / Then la de las caducadas va tras la de las aperturas, en la línea
+    del único head (después vino d7f9b1c3e5a8)."""
     scripts = ScriptDirectory.from_config(Config(str(RAIZ / "alembic.ini")))
 
     assert scripts.get_revision(REVISION_DE_LAS_CADUCADAS).down_revision == REVISION
-    assert scripts.get_heads() == [REVISION_DE_LAS_CADUCADAS]
+    (head,) = scripts.get_heads()
+    assert REVISION_DE_LAS_CADUCADAS in {
+        r.revision for r in scripts.iterate_revisions(head, "base")
+    }
 
 
 def test_expiry_migration_creates_only_its_table_and_drops_it_on_downgrade(monkeypatch):

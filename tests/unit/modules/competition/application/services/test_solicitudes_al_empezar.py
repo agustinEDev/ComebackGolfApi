@@ -108,7 +108,7 @@ async def _estado(uow, enrollment: Enrollment) -> EnrollmentStatus:
 
 
 async def _cerrar_a_mano(uow, competition_id: CompetitionId, creator_id: UserId) -> None:
-    await CloseEnrollmentsUseCase(uow).execute(
+    await CloseEnrollmentsUseCase(uow, user_repository=USUARIOS_CON_GENERO).execute(
         CloseEnrollmentsRequestDTO(competition_id=competition_id.value), creator_id
     )
 

@@ -79,6 +79,9 @@ from src.shared.domain.services.instante_utc import ahora_en_utc, ahora_utc_sin_
 from src.shared.domain.value_objects.country_code import CountryCode
 from src.shared.domain.value_objects.play_mode import PlayMode
 from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
+from tests.unit.modules.competition.application.use_cases.test_numero_de_los_invitados import (
+    Buzon,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -365,6 +368,41 @@ class TestA4AlCerrar:
             await self._cerrar(e)
 
         assert e.actividad.de("no_place") == []
+
+
+class TestA4AlCerrarElNumero:
+    """El número del icono al cerrar un stroke play (ADR-063): quien sale y quien esperaba."""
+
+    async def _cerrar(self, e, buzon):
+        await CloseEnrollmentsUseCase(e.uow, USUARIOS_CON_GENERO, buzon=buzon).execute(
+            CloseEnrollmentsRequestDTO(competition_id=e.competicion.id.value), e.creador
+        )
+
+    async def test_quien_sale_por_seguir_solo_en_espera_recibe_su_numero(self, e):
+        _, espera = await e.llena_con_uno_esperando(e.nueve)
+        buzon = Buzon(e.uow)
+
+        await self._cerrar(e, buzon)
+
+        assert {espera, e.creador} <= buzon.una_dentro
+
+    async def test_quien_entro_esperando_y_ya_no_espera_sale_con_su_numero(self, e):
+        quien = await e.inscrito(entro_esperando=True)
+        buzon = Buzon(e.uow)
+
+        await self._cerrar(e, buzon)
+
+        assert {quien, e.creador} <= buzon.una_dentro
+
+    async def test_quien_tiene_plaza_y_esperaba_otra_recibe_su_numero(self, e):
+        for _ in range(3):
+            await e.inscrito(e.nueve)
+        quien = await e.inscrito(e.diez, espera=[e.nueve])
+        buzon = Buzon(e.uow)
+
+        await self._cerrar(e, buzon)
+
+        assert {quien, e.creador} <= buzon.una_dentro
 
 
 class TestBorrarUnaFranja:

@@ -6,6 +6,7 @@ from src.modules.competition.application.exceptions import (
     CompetitionNotFoundError,
     NotCompetitionCreatorError,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.team_assignment_writer import (
     TeamAssignmentWriter,
 )
@@ -13,6 +14,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -40,8 +42,10 @@ class UndoTeamsUseCase:
     draft, sobres y subcapitanes; los capitanes se quedan y se repite el draft.
     """
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
+    def __init__(self, uow: CompetitionUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         self._uow = uow
+        # Las sesiones vuelven a esperar equipos: sin sobres ni bloqueos (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, competition_id: UUID, user_id: UserId, is_admin: bool = False) -> None:
         """
@@ -72,3 +76,4 @@ class UndoTeamsUseCase:
                 raise NoTeamsError("No hay equipos formados")
             if not await TeamAssignmentWriter.deshacer(self._uow, competition):
                 raise TeamsLockedError("Los equipos ya no se pueden deshacer")
+            await self._buzon.encola(numeros_de_la_ronda(competition))

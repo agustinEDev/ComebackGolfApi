@@ -8,7 +8,10 @@ Lo que cambia el número del icono en las competiciones (ADR-063): el aviso sile
   tiene por aprobar) y quien se inscribe.
 - Una ronda que se crea, cambia o se borra, sus partidos generados y sus sobres: el
   organizador (sesiones sin partidos), los capitanes (sobres por entregar) y los
-  jugadores de sus partidos.
+  jugadores de sus partidos. Lo mismo al formar o deshacer los equipos, nombrar o
+  cubrir capitanes y rehacer la agenda (sin jugadores: aún no hay partidos).
+- La competición entera cambia de estado (se cancela, se termina, vuelve atrás): además,
+  cada inscrito aprobado (sus partidos en juego y sus hándicaps con la RFEG).
 """
 
 from collections.abc import Iterable
@@ -19,6 +22,7 @@ from src.modules.competition.domain.entities.partida import Partida
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -60,14 +64,6 @@ def numeros_del_partido(match: Match) -> list[AvisoPush]:
     return numeros_de(jugadores_de([match]))
 
 
-def numero_del_organizador(organizador_id: UserId) -> AvisoPush:
-    """
-    El BADGE del organizador por una solicitud que llega o se resuelve. Sin actor: solo
-    refresca su número (con actor, un bloqueo lo descartaría).
-    """
-    return AvisoPush.numero(organizador_id)
-
-
 def los_que_organizan(competition: Competition) -> set[UserId]:
     """El organizador y, en una Ryder, los capitanes (sus sobres)."""
     quienes = {competition.creator_id}
@@ -91,3 +87,37 @@ def numeros_de_la_ronda(
     for grupo in grupos:
         jugadores |= jugadores_de(grupo)
     return numeros_de(los_que_organizan(competition) | jugadores)
+
+
+async def numeros_de_la_competicion(
+    uow: CompetitionUnitOfWorkInterface,
+    competition: Competition,
+    tambien: Iterable[UserId] = (),
+) -> list[AvisoPush]:
+    """
+    La competición entera cambia de estado: los de la competición y `tambien` (los
+    invitados de las invitaciones que se cierran, por ejemplo).
+    """
+    return numeros_de(await quienes_de_la_competicion(uow, competition) | set(tambien))
+
+
+async def quienes_de_la_competicion(
+    uow: CompetitionUnitOfWorkInterface, competition: Competition
+) -> set[UserId]:
+    """
+    El organizador, los capitanes (estén o no inscritos), cada inscrito aprobado y los
+    jugadores de lo que se juega: los partidos y las partidas que siguen ahí, también los
+    de quien se retiró con su partida ya en juego (le cuenta mientras se juegue). Cuatro
+    lecturas, dentro de la transacción de quien llama.
+    """
+    inscritos = await uow.enrollments.find_by_competition_and_status(
+        competition.id, EnrollmentStatus.APPROVED
+    )
+    rondas = [r.id for r in await uow.rounds.find_by_competition(competition.id)]
+    jugando = jugadores_de(
+        [
+            *(await uow.matches.find_by_rounds(rondas) if rondas else []),
+            *await uow.partidas.de_la_competicion(competition.id),
+        ]
+    )
+    return los_que_organizan(competition) | {e.user_id for e in inscritos} | jugando

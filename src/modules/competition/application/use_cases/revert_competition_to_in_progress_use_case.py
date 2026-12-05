@@ -18,10 +18,12 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_competicion
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -50,8 +52,11 @@ class RevertCompetitionToInProgressUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # En juego otra vez: el número de todos, en la misma transacción (ADR-063)
+        self._buzon = buzon
         # Los avisos de Actividad (BE-2); sin el, no se avisa
         self._actividad = AvisosDeActividad(actividad)
 
@@ -95,6 +100,7 @@ class RevertCompetitionToInProgressUseCase:
 
             # 4. Persistir cambios
             await self._uow.competitions.update(competition)
+            await self._buzon.encola(await numeros_de_la_competicion(self._uow, competition))
 
         # 5. Ya guardada: su clasificacion final deja de valer en Actividad; al
         #    volver a cerrarla sale la nueva (BE-2)

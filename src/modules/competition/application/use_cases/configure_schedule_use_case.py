@@ -18,6 +18,7 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
 from src.modules.competition.application.services.franjas import comprobar_agenda
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -28,6 +29,7 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.schedule_config_mode import ScheduleConfigMode
 from src.modules.competition.domain.value_objects.session_type import SessionType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -56,9 +58,12 @@ class ConfigureScheduleUseCase:
         uow: CompetitionUnitOfWorkInterface,
         schedule_format_service: ScheduleFormatService | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """`actividad` olvida lo que Actividad guardaba de las sesiones sustituidas."""
         self._uow = uow
+        # Las sesiones sustituidas: sus bloqueos y sus sobres (ADR-063)
+        self._buzon = buzon
         self._format_service = schedule_format_service or ScheduleFormatService()
         self._actividad = AvisosDeActividad(actividad)
 
@@ -168,6 +173,8 @@ class ConfigureScheduleUseCase:
                 if session_in_day >= sessions_per_day:
                     session_in_day = 0
                     current_date += timedelta(days=1)
+
+            await self._buzon.encola(numeros_de_la_ronda(competition))
 
         # Ya guardado: Actividad olvida lo que tenia de las sesiones sustituidas
         # (revision final de bugs, 22 oct 2026), como al borrar una suelta

@@ -239,15 +239,15 @@ async def _estado(uow, invitacion: Invitation) -> InvitationStatus:
 
 
 async def _cierra(uow, comp_id, organizador, actividad=None, lanzador=None):
-    return await CloseEnrollmentsUseCase(uow, lanzador=lanzador, actividad=actividad).execute(
-        CloseEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-    )
+    return await CloseEnrollmentsUseCase(
+        uow, lanzador=lanzador, actividad=actividad, user_repository=USUARIOS_CON_GENERO
+    ).execute(CloseEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
 
 async def _reabre(uow, comp_id, organizador, actividad=None):
-    return await ReopenEnrollmentsUseCase(uow, actividad=actividad).execute(
-        ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-    )
+    return await ReopenEnrollmentsUseCase(
+        uow, actividad=actividad, usuarios=USUARIOS_CON_GENERO
+    ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
 
 def _responde(usuarios, uow, invitacion, invitado, accion, actividad=None):
@@ -349,7 +349,9 @@ class TestP1AlCerrarEsperan:
         uow, comp_id, organizador, _, _, _, invitacion = await _abierta_con_invitado()
         await _cierra(uow, comp_id, organizador)
 
-        await CancelInvitationUseCase(uow).execute(invitacion.id.value, organizador.value)
+        await CancelInvitationUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
+            invitacion.id.value, organizador.value
+        )
 
         assert await _estado(uow, invitacion) is InvitationStatus.CANCELLED
 
@@ -470,6 +472,7 @@ class TestP2AlReabrirVuelven:
             r3._Campos(),
             actividad=actividad,
             plazo=r3._plazo(r3.DESPUES),
+            usuarios=USUARIOS_CON_GENERO,
         ).execute(competition.id, r3._fechas(7), competition.creator_id)
 
         assert await _estado(uow, invitacion) is InvitationStatus.PENDING
@@ -532,9 +535,9 @@ class TestP3AlEmpezarOCancelarSinPlaza:
         uow, comp_id, organizador, invitacion = await _cerrada_con_equipos_y_en_espera()
         actividad = _Actividad()
 
-        await CancelCompetitionUseCase(uow, actividad=actividad).execute(
-            CancelCompetitionRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await CancelCompetitionUseCase(
+            uow, actividad=actividad, usuarios=USUARIOS_CON_GENERO
+        ).execute(CancelCompetitionRequestDTO(competition_id=comp_id.value), organizador)
 
         assert await _estado(uow, invitacion) is InvitationStatus.NO_ROOM
         [(competicion, sin_plaza)] = actividad.de("invitations_no_place")
@@ -554,7 +557,7 @@ class TestP3AlEmpezarOCancelarSinPlaza:
         uow, comp_id, _, invitacion = await _cerrada_con_equipos_y_en_espera()
 
         async with uow:
-            cerrado = await cerrar_lo_pendiente(uow, comp_id)
+            cerrado = await cerrar_lo_pendiente(uow, await uow.competitions.find_by_id(comp_id))
             await uow.commit()
 
         assert [i.id for i in cerrado.invitaciones] == [invitacion.id]
@@ -943,9 +946,9 @@ class TestP3CancelarAbierta:
         )
         actividad = _Actividad()
 
-        await CancelCompetitionUseCase(uow, actividad=actividad).execute(
-            CancelCompetitionRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await CancelCompetitionUseCase(
+            uow, actividad=actividad, usuarios=USUARIOS_CON_GENERO
+        ).execute(CancelCompetitionRequestDTO(competition_id=comp_id.value), organizador)
 
         assert await _estado(uow, invitacion) is InvitationStatus.NO_ROOM
         assert await _estado(uow, caducada) is InvitationStatus.EXPIRED
@@ -963,7 +966,7 @@ class TestP3CancelarAbierta:
         )
         espia = await _con_espia(uow)
 
-        await CancelCompetitionUseCase(uow).execute(
+        await CancelCompetitionUseCase(uow, usuarios=USUARIOS_CON_GENERO).execute(
             CancelCompetitionRequestDTO(competition_id=comp_id.value), organizador
         )
 
@@ -1207,9 +1210,9 @@ class TestO2CorreoAlReabrir:
         )
         correos = _Correos()
 
-        await ReopenEnrollmentsUseCase(uow, correos=correos, user_uow=UsuariosEnMemoria()).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await ReopenEnrollmentsUseCase(
+            uow, correos=correos, user_uow=UsuariosEnMemoria(), usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
         async with uow:
             vuelta = await uow.invitations.find_by_id(sin_cuenta.id)
@@ -1233,9 +1236,9 @@ class TestO2CorreoAlReabrir:
         uow, comp_id, organizador, _ = await _cerrada_ryder()
         sin_cuenta = await _en_espera(uow, comp_id)
 
-        await ReopenEnrollmentsUseCase(uow, correos=_Rotos(), user_uow=UsuariosEnMemoria()).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await ReopenEnrollmentsUseCase(
+            uow, correos=_Rotos(), user_uow=UsuariosEnMemoria(), usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
         assert await _estado(uow, sin_cuenta) is InvitationStatus.PENDING
 
@@ -1267,9 +1270,9 @@ class TestO2CorreoAlReabrir:
         await _en_espera(uow, comp_id, _inviter_id=org.id)
         correos = _Correos()
 
-        await ReopenEnrollmentsUseCase(uow, correos=correos, user_uow=usuarios).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await ReopenEnrollmentsUseCase(
+            uow, correos=correos, user_uow=usuarios, usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
         [enviado] = correos.enviados
         # No está inscrito en ella, así que no pidió su nombre legal: el de siempre
@@ -1564,7 +1567,11 @@ class TestO1MoverConLaSalaAbierta:
 
         with pytest.raises(DraftInProgressError, match="mover las fechas"):
             await UpdateCompetitionUseCase(
-                uow, LocationBuilder(uow.countries), r3._Campos(), plazo=r3._plazo(r3.DESPUES)
+                uow,
+                LocationBuilder(uow.countries),
+                r3._Campos(),
+                plazo=r3._plazo(r3.DESPUES),
+                usuarios=USUARIOS_CON_GENERO,
             ).execute(competition.id, r3._fechas(7), competition.creator_id)
 
         assert rondas.await_count == 0
@@ -1615,9 +1622,9 @@ class TestSinTrabajoDeMas:
         busca = AsyncMock(wraps=usuarios.users.find_by_ids)
         usuarios.users.find_by_ids = busca
 
-        await ReopenEnrollmentsUseCase(uow, correos=_Correos(), user_uow=usuarios).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await ReopenEnrollmentsUseCase(
+            uow, correos=_Correos(), user_uow=usuarios, usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
         assert busca.await_count == 0
 
@@ -1673,9 +1680,9 @@ class TestO2UnCorreoQueFallaNoParaLosDemas:
             await _en_espera(uow, comp_id)
         correos = _FallaElSegundo()
 
-        await ReopenEnrollmentsUseCase(uow, correos=correos, user_uow=UsuariosEnMemoria()).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-        )
+        await ReopenEnrollmentsUseCase(
+            uow, correos=correos, user_uow=UsuariosEnMemoria(), usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
         assert len(correos.intentos) == 3
         assert correos.enviados == [correos.intentos[0], correos.intentos[2]]
@@ -1690,9 +1697,9 @@ class TestO2UnCorreoQueFallaNoParaLosDemas:
         correos = _Correos()
 
         with caplog.at_level(logging.WARNING):
-            await ReopenEnrollmentsUseCase(uow, correos=correos, user_uow=usuarios).execute(
-                ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador
-            )
+            await ReopenEnrollmentsUseCase(
+                uow, correos=correos, user_uow=usuarios, usuarios=USUARIOS_CON_GENERO
+            ).execute(ReopenEnrollmentsRequestDTO(competition_id=comp_id.value), organizador)
 
         assert correos.enviados == []
         # Ni se intenta ninguno: un solo aviso, el de la lectura

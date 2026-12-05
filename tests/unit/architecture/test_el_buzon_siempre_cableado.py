@@ -75,4 +75,23 @@ def test_the_guard_sees_the_known_ones():
         "MarkFeedAsSeenUseCase",
         "StartQuickMatchUseCase",
         "SubmitHoleScoreUseCase",
+        # Las invitaciones y la competición entera (la PR que sigue a la #131)
+        "RespondToInvitationUseCase",
+        "CancelInvitationUseCase",
+        "CloseEnrollmentsUseCase",
+        "CancelCompetitionUseCase",
+        "AssignTeamsUseCase",
+        "RevertCompetitionStatusUseCase",
+        # Reabrir y empezar (decisión del dueño del 5 dic 2026)
+        "ReopenEnrollmentsUseCase",
+        "UpdateCompetitionUseCase",
+        "StartCompetitionUseCase",
+        "UndoTeamsUseCase",
+        "ConfigureScheduleUseCase",
+        "NameCaptainsUseCase",
+        "FillCaptainUseCase",
+        "CompleteCompetitionUseCase",
+        "RevertCompetitionToInProgressUseCase",
+        "HandleEnrollmentUseCase",
+        "RequestEnrollmentUseCase",
     } <= set(clases)

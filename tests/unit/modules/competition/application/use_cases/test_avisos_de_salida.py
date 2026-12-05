@@ -140,6 +140,7 @@ from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_wor
 from src.shared.domain.value_objects.country_code import CountryCode
 from src.shared.domain.value_objects.match_format import MatchFormat
 from src.shared.domain.value_objects.play_mode import PlayMode
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 from tests.unit.modules.competition.application.use_cases.test_anotar_hoyo_de_partida_use_case import (
     A_LAS_NUEVE_Y_CINCO,
 )
@@ -499,7 +500,9 @@ class TestG4yG5:
         escenario, jugadores = await _generadas(5)
         salidas = _Salidas()
 
-        await ReopenEnrollmentsUseCase(escenario.uow, actividad=salidas).execute(
+        await ReopenEnrollmentsUseCase(
+            escenario.uow, actividad=salidas, usuarios=USUARIOS_CON_GENERO
+        ).execute(
             ReopenEnrollmentsRequestDTO(competition_id=escenario.competicion.id.value),
             escenario.creador,
         )

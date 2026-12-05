@@ -42,11 +42,13 @@ from src.modules.competition.application.ports.tournament_achievements_publisher
     TournamentAchievementsPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_competicion
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
@@ -77,6 +79,7 @@ class CompleteCompetitionUseCase:
         uow: CompetitionUnitOfWorkInterface,
         achievements: TournamentAchievementsPublisherInterface | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -90,6 +93,8 @@ class CompleteCompetitionUseCase:
         """
         self._uow = uow
         self._achievements = achievements
+        # Terminada, nada espera: el número de todos, en la misma transacción (ADR-063)
+        self._buzon = buzon
         self._actividad = AvisosDeActividad(actividad)
 
     async def execute(
@@ -145,6 +150,7 @@ class CompleteCompetitionUseCase:
 
             # 4. Persistir cambios
             await self._uow.competitions.update(competition)
+            await self._buzon.encola(await numeros_de_la_competicion(self._uow, competition))
 
         # 5. Publicar los logros del torneo en el feed de los amigos. El puerto
         # pide el id como texto: es el que va al `payload` y al candado
