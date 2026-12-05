@@ -30,7 +30,7 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   horas de silencio en esa zona (sin ella, Madrid); la hora de salida sigue en la del campo.
   Borrar la cuenta los quita. La zona no va a ningún log.
 
-- **La cola de avisos al móvil (ADR-063)**: tabla `push_outbox`, escrita en la misma
+- **La cola de avisos al móvil (ADR-063; el detalle, en `docs/PUSH_NOTIFICATIONS.md`)**: tabla `push_outbox`, escrita en la misma
   transacción que lo que causa el aviso (si se deshace, no se manda nada; un proveedor caído
   nunca lo frena). Suenan (con texto en el idioma de la cuenta, o según su país, y la
   ruta interna donde se actúa: las invitaciones, el horario del torneo, la partida, la
@@ -43,7 +43,9 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   propios, Actividad vista, amistades y bloqueos (los dos lados), lo que Actividad retira
   (también al cancelar o reabrir un torneo y al volver a publicar su cierre), invitaciones,
   solicitudes e inscripciones (cancelar, retirarse), cada cambio de la anotación (hoyos y
-  tarjetas de partido y de franja, retirarse de una franja, conceder, walkover, reasignar),
+  tarjetas de partido y de franja, retirarse de una franja, lo que el organizador corrige,
+  borra, reabre, valida, marca o cierra en las franjas, retirar a un jugador de un fourball,
+  conceder, walkover, reasignar),
   sobres (también los que se abren solos al mirarlos, en esa misma transacción), rondas y partidos
   generados, el hándicap que falta (ponerlo o quitarlo) y las partidas rápidas que empiezan o
   se cancelan. Nada para quien no tiene token ni causado por alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una
@@ -58,7 +60,7 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
 - **Lo que cambia el número solo con la hora**: una tarea cada minuto (con avisos
   configurados y fuera de los tests, su propio candado) avisa en silencio a los jugadores de
   una ronda cuando su anotación se abre sola (6:00, 12:00 o 18:00 en la zona del campo, o la
-  primera salida de una franja), y al invitado de una invitación sin responder que caduca
+  primera salida de una franja, esté la ronda en el estado que esté), y al invitado de una invitación sin responder que caduca
   (su cuenta, o la que tiene verificado el correo al que se mandó; mira el último día, 500
   por vuelta; una caída de más de un día deja las anteriores al siguiente cambio). Una vez por apertura y por caducidad: lo apunta en `round_opening_notices` o
   `invitation_expiry_notices` en la misma transacción; las marcas se purgan a los 7 días.

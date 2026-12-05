@@ -19,18 +19,10 @@ WebView cannot set the iOS icon number; with the app closed only a push can chan
 
 **The number** (owner, 3 Dec 2026; `GET /api/v1/users/me/badge`), capped at 99: the Activity
 `unseen_count` (the feed's rule) **plus one per thing waiting for the user**, the same as
-the dashboard's «Requiere tu atención»: tournament invitations not answered (pending, not
-expired), each match open for scoring today (in progress, or scheduled for today in the
-course's time and past its opening hour, the own scorecard not handed in) or with rival
-holes to validate, counted **once per match**, quick matches in progress, each own
-competition with requests to approve,
-envelopes to deliver, sessions without matches, places assigned from the waiting list,
-handicaps not updated with the RFEG, pending friend requests (one in all, like the card)
-and a missing handicap. Something pending is counted **once**: its unseen Activity entry
-(matched by type and source: the invitation, the round of a waiting-list place, the
-competition of handicaps not updated or not found; a friend request) does not add another
-while that item is counted; once it is not, the entry counts like any other. It goes down by
-itself when each is resolved. A fixed number of queries, no N+1.
+the dashboard's «Requiere tu atención» (the list is in `docs/PUSH_NOTIFICATIONS.md`).
+Something pending is counted **once**: its unseen Activity entry does not add another while
+the item is counted. It goes down by itself when each is resolved. A fixed number of
+queries, no N+1.
 
 **The tokens.** Table `push_tokens`: one per `user_devices` row (FK, cascade), `platform`
 `IOS`|`ANDROID`, the token (≤ 1024: a unique btree rejects keys over ~2700 bytes), and for
@@ -59,20 +51,14 @@ them. Params come from a closed list.
   route is **where the user acts**: invitations, the tournament schedule, the match, else
   the competition. Who pressed «Terminar» gets only the number of their quick match result.
 - `BADGE` (silent; no actor: it only refreshes the recipient's own number): anything else
-  that changes it (friends' events, own achievements, Activity seen or withdrawn,
-  friendships, blocks and unblocks (both sides: the blocked user may notice the number
-  change; accepted), invitations, requests, enrollments, every scoring change (a tee group
-  withdrawal too), envelopes (also those opening by themselves when read), rounds (their
-  match and tee group players, before and after), generated matches, a handicap set or
-  cleared). A job (every minute) adds what changes with nothing written, once each: scoring
-  that opens by itself and invitations that expired in the last day (a longer outage leaves
-  older ones to the next change; a marker table in the same transaction, `ON CONFLICT DO
-  NOTHING`, purged after 7 days). One waits per user (partial unique index): a new one
-  merges into it and locks it until its cause commits, so each transaction enqueues
-  **once**, at its end, with every user (rows always locked in the same order). What
-  Activity withdraws is noted for the open transaction only. A notice replacing an identical
-  one (another RFEG pass) and a friend request repeated within 24 h only refresh the number;
-  the replacement takes over the pending alerts of the one it replaces.
+  that changes it, including what changes with nothing written (scoring that opens by
+  itself, invitations that expire), which a job notifies once each with a marker table. One
+  waits per user (partial unique index): a new one merges into it and locks it until its
+  cause commits, so each transaction enqueues **once**, at its end. What Activity withdraws
+  belongs to the open transaction. A notice replacing an identical one (another RFEG pass)
+  and a friend request repeated within 24 h only refresh the number; the replacement takes
+  over the pending alerts of the one it replaces. Every cause, the job and the payload are
+  listed in `docs/PUSH_NOTIFICATIONS.md`.
 
 **The sender.** Every 10 s, under an advisory lock, claims whole users, those with alerts
 first (`SKIP LOCKED`, 3-minute lease by the database clock; a minute must be left before
@@ -91,17 +77,9 @@ equal to the last one that device got (`push_tokens.last_badge`, reset when a to
 saved) is not sent again; an alert always carries it. Retries after 30 s, 2 min, 10 min,
 10 min; dropped at the 5th failure; purged after 7 days. Off in tests.
 
-**The payload** (what the apps read):
-
-- iOS (APNs, HTTP/2, provider JWT ES256 cached 50 min, a **.p8 only for APNs**, topic
-  `APPLE_BUNDLE_ID`): alert `{"aps": {"alert": {"body"}, "badge", "sound": "default"},
-  "route"}`, priority 10; silent `{"aps": {"badge"}}`, priority 5, push type `alert`.
-- Android (FCM HTTP v1, service account): alert `notification.body`,
-  `android.notification.notification_count`, `data.route`, `data.badge` (a string);
-  silent: data only, `data.badge`.
-- 410 (only if the token was saved before its `timestamp`), `BadDeviceToken`,
-  `UNREGISTERED`, `SENDER_ID_MISMATCH` drop the token. Off (404) while both providers are
-  missing; a half provider does not start outside development. Hosts are fixed in code.
+**The payload** (what the apps read): APNs over HTTP/2 with a provider JWT (ES256, a `.p8`
+only for APNs) and FCM HTTP v1, alert and silent forms, and which provider errors drop a
+token: see `docs/PUSH_NOTIFICATIONS.md`. Off (404) while both providers are missing.
 
 ## Alternatives Considered
 
