@@ -8,7 +8,10 @@ Lo que cambia el número del icono en las competiciones (ADR-063): el aviso sile
   tiene por aprobar) y quien se inscribe.
 - Una ronda que se crea, cambia o se borra, sus partidos generados y sus sobres: el
   organizador (sesiones sin partidos), los capitanes (sobres por entregar) y los
-  jugadores de sus partidos.
+  jugadores de sus partidos. Lo mismo al formar o deshacer los equipos, nombrar o
+  cubrir capitanes y rehacer la agenda (sin jugadores: aún no hay partidos).
+- La competición entera cambia de estado (se cancela, se termina, vuelve atrás): además,
+  cada inscrito aprobado (sus partidos en juego y sus hándicaps con la RFEG).
 """
 
 from collections.abc import Iterable
@@ -19,6 +22,7 @@ from src.modules.competition.domain.entities.partida import Partida
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -91,3 +95,22 @@ def numeros_de_la_ronda(
     for grupo in grupos:
         jugadores |= jugadores_de(grupo)
     return numeros_de(los_que_organizan(competition) | jugadores)
+
+
+async def numeros_de_la_competicion(
+    uow: CompetitionUnitOfWorkInterface,
+    competition: Competition,
+    tambien: Iterable[UserId] = (),
+) -> list[AvisoPush]:
+    """
+    La competición entera cambia de estado: el organizador y los capitanes, cada inscrito
+    aprobado y `tambien` (los invitados de las invitaciones que se cierran, por ejemplo).
+    Una lectura de las inscripciones, dentro de la transacción de quien llama.
+    """
+    inscritos = {
+        e.user_id
+        for e in await uow.enrollments.find_by_competition_and_status(
+            competition.id, EnrollmentStatus.APPROVED
+        )
+    }
+    return numeros_de_la_ronda(competition, tambien=inscritos | set(tambien))

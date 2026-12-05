@@ -13,10 +13,12 @@ from src.modules.competition.application.exceptions import (
     CompetitionNotFoundError,
     NotCompetitionCreatorError,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_competicion
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -40,8 +42,10 @@ class RevertCompetitionStatusUseCase:
     5. Commit de la transacción
     """
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
+    def __init__(self, uow: CompetitionUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         self._uow = uow
+        # Cerrada otra vez: el número de todos, en la misma transacción (ADR-063)
+        self._buzon = buzon
 
     async def execute(
         self, request: RevertCompetitionStatusRequestDTO, user_id: UserId, is_admin: bool = False
@@ -80,6 +84,7 @@ class RevertCompetitionStatusUseCase:
 
             # 4. Persistir cambios
             await self._uow.competitions.update(competition)
+            await self._buzon.encola(await numeros_de_la_competicion(self._uow, competition))
 
         # 5. Retornar DTO de respuesta
         return RevertCompetitionStatusResponseDTO(

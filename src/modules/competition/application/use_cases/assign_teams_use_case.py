@@ -21,6 +21,7 @@ from src.modules.competition.application.services.draft_roster import DraftRoste
 from src.modules.competition.application.services.equipos_formados import (
     exigir_sin_equipos_formados,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.team_assignment_writer import (
     TeamAssignmentWriter,
 )
@@ -38,6 +39,7 @@ from src.modules.competition.domain.value_objects.competition_id import Competit
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.team_assignment_mode import TeamAssignmentMode
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import UserRepositoryInterface
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -78,8 +80,11 @@ class AssignTeamsUseCase:
         user_repository: UserRepositoryInterface,
         snake_draft_service: SnakeDraftService | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # Las sesiones pasan a esperar partidos: los sobres de los capitanes (ADR-063)
+        self._buzon = buzon
         # Formarlos retira los avisos de equipos deshechos (B3); sin el, nada
         self._actividad = AvisosDeActividad(actividad)
         self._user_repo = user_repository
@@ -146,6 +151,7 @@ class AssignTeamsUseCase:
             assignment = await TeamAssignmentWriter.guardar(
                 self._uow, competition, mode, team_a_ids, team_b_ids
             )
+            await self._buzon.encola(numeros_de_la_ronda(competition))
 
         # Ya guardados: «los equipos se han deshecho» ya no pide nada (B3, 15 nov 2026)
         await self._actividad.teams_formed(competition)

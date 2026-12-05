@@ -31,7 +31,8 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
     AlLlenarse,
     avisar_al_llenarse,
 )
-from src.modules.competition.application.services.numero_del_icono import numero_del_organizador
+from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
+from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -197,8 +198,14 @@ class HandleEnrollmentUseCase:
 
             # 5. Persistir cambios
             await self._uow.enrollments.update(enrollment)
-            # Una solicitud menos por aprobar: el número del organizador (ADR-063)
-            await self._buzon.encola([numero_del_organizador(competition.creator_id)])
+            # Una solicitud menos por aprobar: el número del organizador; y si se llenó,
+            # el de los invitados que se quedaron sin plaza (ADR-063), una vez
+            await self._buzon.encola(
+                numeros_de(
+                    {competition.creator_id}
+                    | await invitados_de(sin_plaza.cerradas, self._user_repo)
+                )
+            )
 
         # 6. Ya guardado, a Actividad: aceptado (y sus amigos, si es público) o
         #    rechazado a mano (BE-2)

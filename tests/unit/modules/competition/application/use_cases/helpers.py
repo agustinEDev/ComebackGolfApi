@@ -62,6 +62,10 @@ class UsuariosConGenero:
     async def find_by_ids(self, user_ids):
         return [await self.find_by_id(u) for u in user_ids]
 
+    async def find_by_emails(self, _emails):
+        """Sin correo: ninguna cuenta tiene verificado el de una invitación (F-07)."""
+        return []
+
     async def lock_active(self, user_id):
         """Activas salvo las `inactivos`: crear, apuntarse y nombrar bloquean (ADR-059)."""
         self.bloqueadas.append(user_id)

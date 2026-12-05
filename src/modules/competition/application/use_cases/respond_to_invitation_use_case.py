@@ -39,6 +39,8 @@ from src.modules.competition.application.services.nombre_de_quien_invita import 
     nombre_de_quien_invita,
     quieren_su_nombre_legal,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
+from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -63,6 +65,7 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -79,9 +82,13 @@ class RespondToInvitationUseCase:
         user_uow: UserUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
         self._user_uow = user_uow
+        # El número del icono del invitado (por su cuenta y por su correo verificado),
+        # en la misma transacción que la invitación (ADR-063)
+        self._buzon = buzon
         # Pasado el plazo de inscripción no se acepta (C2, 15 nov 2026); sin él, no se mira
         self._plazo = plazo
         # Los avisos de Actividad (BE-2); sin el, no se avisa
@@ -161,6 +168,7 @@ class RespondToInvitationUseCase:
                 enrollment_id, competition_name = enrollment.id.value, str(competition.name)
             else:
                 await self._handle_decline(invitation, current_user_id)
+            await self._numero_al_responder(invitation, sin_plaza_ya, inscrito)
 
         # Ya respondida, su aviso de invitado no pide nada: se retira (tabla
         # del 22 oct 2026, C). Luego, si entro, lo de inscrito
@@ -249,6 +257,12 @@ class RespondToInvitationUseCase:
                 await self._uow.invitations.update(invitation)
                 cerrada_ahora = invitation
 
+            # La que se cierra aquí deja de contarle: su número, en esta transacción
+            if cerrada_ahora is not None:
+                await self._buzon.encola(
+                    numeros_de(await invitados_de([cerrada_ahora], self._user_uow.users))
+                )
+
         # Ya guardada: fuera su aviso de invitado (Agustin, 22 oct 2026)
         if cerrada_ahora is not None:
             await self._actividad.invitations_closed([cerrada_ahora])
@@ -261,6 +275,22 @@ class RespondToInvitationUseCase:
         """
         if inscrito is not None:
             await self._actividad.enrolled(*inscrito, accepted_request=False)
+
+    async def _numero_al_responder(
+        self,
+        invitation: Invitation,
+        sin_plaza: AlLlenarse,
+        inscrito: tuple[Competition, Enrollment] | None,
+    ) -> None:
+        """
+        Dentro de la transacción: ya no le cuenta (por su cuenta y por su correo
+        verificado), ni a los de las que se cerraron al llenarse; si entró, el organizador
+        (un inscrito más, una solicitud suya aprobada sola). Una vez (ADR-063).
+        """
+        quienes = await invitados_de([invitation, *sin_plaza.cerradas], self._user_uow.users)
+        if inscrito is not None:
+            quienes.add(inscrito[0].creator_id)
+        await self._buzon.encola(numeros_de(quienes))
 
     async def _bloquea_su_cuenta_si_acepta(self, action: str, user_id: UserId) -> None:
         """

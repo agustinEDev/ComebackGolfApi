@@ -30,6 +30,8 @@ from src.modules.competition.application.services.handicaps_al_cerrar import Han
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     en_espera_las_pendientes,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import invitados_de
+from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
@@ -44,6 +46,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -78,6 +81,7 @@ class CloseEnrollmentsUseCase:
         lanzador: LanzadorDeActualizaciones | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -88,6 +92,8 @@ class CloseEnrollmentsUseCase:
         """
         self._uow = uow
         self._plazo = plazo
+        # El número del icono, en la misma transacción que el cierre (ADR-063)
+        self._buzon = buzon
         # Los avisos de Actividad: las invitaciones que se cierran (22 oct 2026)
         self._actividad = AvisosDeActividad(actividad)
         # Para el hándicap de cada inscrito en un stroke play (#251)
@@ -204,6 +210,12 @@ class CloseEnrollmentsUseCase:
         # 6. Las invitaciones pendientes esperan a que se reabra (P1, 15 nov
         #    2026; hasta entonces se quedaban sin plaza, #710)
         en_espera = await en_espera_las_pendientes(self._uow, competition.id)
+        # 7. El número del icono: a cada invitado que esperaba (por su cuenta y por su
+        #    correo verificado) y al organizador (sus solicitudes por aprobar, solo
+        #    abierta; sus sesiones sin partidos, ya en juego), una vez (ADR-063)
+        await self._buzon.encola(
+            numeros_de(await invitados_de(en_espera, self._users) | {competition.creator_id})
+        )
         return _Cierre(
             competition,
             total_enrollments,

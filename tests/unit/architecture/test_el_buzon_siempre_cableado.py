@@ -75,4 +75,11 @@ def test_the_guard_sees_the_known_ones():
         "MarkFeedAsSeenUseCase",
         "StartQuickMatchUseCase",
         "SubmitHoleScoreUseCase",
+        # Las invitaciones y la competición entera (la PR que sigue a la #131)
+        "RespondToInvitationUseCase",
+        "CancelInvitationUseCase",
+        "CloseEnrollmentsUseCase",
+        "CancelCompetitionUseCase",
+        "AssignTeamsUseCase",
+        "RevertCompetitionStatusUseCase",
     } <= set(clases)
