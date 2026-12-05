@@ -268,8 +268,6 @@ class PublishCompetitionNoticesUseCase:
         confirmar; si algo falla, se deshacen con lo demás.
         """
         async with self._social_uow:
-            # Lo de una transacción anterior que no llegó a confirmarse no cuenta
-            self._social_uow.activity_events.pop_withdrawn()
             yield
             await avisa_lo_retirado(self._social_uow, self._buzon)
 

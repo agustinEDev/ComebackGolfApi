@@ -69,16 +69,17 @@ class AvisaDeLasInvitacionesCaducadas:
         return len(jugadores)
 
     async def _cuentas_verificadas(self, correos: set[str]) -> set[UserId]:
-        """Las cuentas que tienen verificado alguno de esos correos (pocos por vuelta)."""
-        cuentas: set[UserId] = set()
+        """Las cuentas que tienen verificado alguno de esos correos, en una consulta."""
+        validos: list[Email] = []
         for correo in sorted(correos):
             try:
-                cuenta = await self._usuarios.find_by_email(Email(correo))
+                validos.append(Email(correo))
             except InvalidEmailError:
                 continue
-            if cuenta is not None and cuenta.is_email_verified():
-                cuentas.add(cuenta.id)
-        return cuentas
+        if not validos:
+            return set()
+        cuentas = await self._usuarios.find_by_emails(validos)
+        return {c.id for c in cuentas if c.is_email_verified()}
 
     async def purga(self) -> int:
         """Las marcas de hace más de una semana, fuera."""

@@ -61,11 +61,12 @@ class Cuenta:
 class Usuarios:
     def __init__(self, **cuentas):
         self.cuentas = cuentas
-        self.buscados = []
+        self.consultas = []
 
-    async def find_by_email(self, email):
-        self.buscados.append(str(email.value))
-        return self.cuentas.get(str(email.value).split("@")[0])
+    async def find_by_emails(self, emails):
+        buscados = sorted(str(e.value) for e in emails)
+        self.consultas.append(buscados)
+        return [c for b in buscados if (c := self.cuentas.get(b.split("@")[0])) is not None]
 
 
 class Uow:
@@ -154,7 +155,7 @@ class TestAvisaDeLasInvitacionesCaducadas:
         await _servicio(caducadas, buzon, usuarios).execute()
 
         assert [a.user_id for a in buzon.avisos] == [ANA]
-        assert usuarios.buscados == ["ana@example.com"]
+        assert usuarios.consultas == [["ana@example.com"]]
 
     async def test_window_is_the_last_day_and_one_batch(self):
         """I5. Given la vuelta / Then pide las caducadas desde hace un día hasta ahora, en tanda."""
@@ -173,3 +174,33 @@ class TestAvisaDeLasInvitacionesCaducadas:
 
         assert caducadas.purgadas == [AHORA - CONSERVA_LAS_MARCAS]
         assert CONSERVA_LAS_MARCAS > VENTANA
+
+
+async def test_every_email_of_the_pass_is_looked_up_in_one_query():
+    """
+    Given: Tres invitaciones solo a correos (uno mal guardado) que caducan a la vez
+    When: Pasa la vuelta
+    Then: Una sola consulta con los correos válidos; BADGE a las cuentas verificadas
+    """
+    caducadas = Caducadas(
+        InvitadoQueCaduca(None, "ana@example.com"),
+        InvitadoQueCaduca(None, "luis@example.com"),
+        InvitadoQueCaduca(None, "no es correo"),
+    )
+    buzon = Buzon()
+    usuarios = Usuarios(ana=Cuenta(ANA, True), luis=Cuenta(LUIS, True))
+
+    await _servicio(caducadas, buzon, usuarios).execute()
+
+    assert usuarios.consultas == [["ana@example.com", "luis@example.com"]]
+    assert {a.user_id for a in buzon.avisos} == {ANA, LUIS}
+
+
+async def test_without_email_only_invitations_no_query():
+    """Given solo invitaciones a cuentas / Then no se consulta ningún correo."""
+    caducadas = Caducadas(InvitadoQueCaduca(ANA, "ana@example.com"))
+    usuarios = Usuarios()
+
+    await _servicio(caducadas, Buzon(), usuarios).execute()
+
+    assert usuarios.consultas == []

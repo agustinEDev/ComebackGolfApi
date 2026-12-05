@@ -126,6 +126,22 @@ class TestForget:
         assert borrados == 2
         assert con_campo_nuevo == [BEA]
 
+    async def test_o5_nothing_withdrawn_stays_noted_for_a_later_notice(self):
+        """
+        Given: Lo que publicó una partida que se borra de verdad (no avisa, decisión del 5
+               dic 2026)
+        When: Se olvida
+        Then: No queda nada apuntado como retirado que otro aviso pudiera recoger después
+        """
+        uow = InMemorySocialUnitOfWork()
+        await uow.activity_events.add_many(
+            [_evento(T.NEW_COURSE, "m", golf_course_id="campo"), _evento(T.BIRDIE, "m")]
+        )
+
+        await ForgetQuickMatchActivityUseCase(uow).execute("m", [ANA])
+
+        assert uow.activity_events.pop_withdrawn() == []
+
     async def test_o3_it_does_not_commit_on_its_own(self):
         uow = InMemorySocialUnitOfWork()
         uow.committed = False

@@ -863,3 +863,40 @@ async def test_q31_withdrawals_are_noted_for_the_badge_and_then_cleared(db_sessi
     (retirado,) = repo.pop_withdrawn()
     assert (retirado.user_id, retirado.type) == (ana.id, ActivityEventType.ENROLLMENT_CONFIRMED)
     assert repo.pop_withdrawn() == []
+
+
+async def test_q32_withdrawals_are_forgotten_when_their_transaction_ends(db_session):
+    """
+    Q32. Given avisos de Ana retirados sin pedirlos
+    When: Acaba un SAVEPOINT, y luego la transacción (se deshace) y otra (confirma)
+    Then: El SAVEPOINT no los olvida; el fin de cada transacción, sí: nada se cuela en el
+          aviso de una transacción posterior
+    """
+    # El id antes de confirmar: tras un rollback la entidad caduca y leerla es E/S
+    ana_id = (await _cuenta(db_session, "q32@example.com")).id
+    await db_session.commit()
+    repo = SQLAlchemyActivityEventRepository(db_session)
+
+    async def publica_y_retira(origen):
+        await repo.add_many(
+            [
+                ActivityEvent.create(
+                    user_id=ana_id,
+                    type=ActivityEventType.ENROLLMENT_CONFIRMED,
+                    occurred_at=AHORA,
+                    source_match_id=origen,
+                    payload={**TORNEO, "competition_id": origen},
+                )
+            ]
+        )
+        await repo.delete_for_competition(origen, [ActivityEventType.ENROLLMENT_CONFIRMED])
+
+    async with db_session.begin_nested():
+        await publica_y_retira("c-1")
+    assert len(repo.pop_withdrawn()) == 1
+    await publica_y_retira("c-2")
+    await db_session.rollback()
+    assert repo.pop_withdrawn() == []
+    await publica_y_retira("c-3")
+    await db_session.commit()
+    assert repo.pop_withdrawn() == []

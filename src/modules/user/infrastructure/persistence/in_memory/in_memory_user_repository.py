@@ -55,6 +55,10 @@ class InMemoryUserRepository(UserRepositoryInterface):
                 return user
         return None
 
+    async def find_by_emails(self, emails: Collection[Email]) -> list[User]:
+        buscados = set(emails)
+        return [u for u in self._users.values() if u.email in buscados]
+
     async def find_by_alias(self, alias: str) -> User | None:
         normalized = alias.strip().lower()
         if not normalized:

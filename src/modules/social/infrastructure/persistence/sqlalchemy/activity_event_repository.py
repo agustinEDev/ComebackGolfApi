@@ -13,6 +13,7 @@ from sqlalchemy import (
     cast,
     column,
     delete,
+    event as eventos_de_sqlalchemy,
     exists,
     func,
     literal_column,
@@ -29,6 +30,7 @@ from sqlalchemy.dialects.postgresql import (
     insert as pg_insert,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
@@ -61,12 +63,20 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
 
     def __init__(self, session: AsyncSession):
         self._session = session
-        # Lo retirado y aún sin avisar al móvil (ADR-063): lo vacía `pop_withdrawn`
+        # Lo retirado y aún sin avisar al móvil (ADR-063): lo vacía `pop_withdrawn`, y
+        # se olvida al acabar la transacción, la cierre quien la cierre (otra unidad de
+        # trabajo sobre la misma sesión)
         self._retirados: list[WithdrawnEvent] = []
+        self._escucha_la_transaccion = False
 
     def pop_withdrawn(self) -> list[WithdrawnEvent]:
         retirados, self._retirados = self._retirados, []
         return retirados
+
+    def _al_acabar(self, _session: Session, transaccion: SessionTransaction) -> None:
+        """La transacción de verdad (no un SAVEPOINT) acabó: lo suyo ya no es de nadie."""
+        if transaccion.parent is None and not transaccion.nested:
+            self._retirados = []
 
     async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
@@ -211,6 +221,12 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 )
             )
         ).all()
+        if filas and not self._escucha_la_transaccion:
+            # La primera vez que apunta algo: desde ahí, cada fin de transacción lo olvida
+            eventos_de_sqlalchemy.listen(
+                self._session.sync_session, "after_transaction_end", self._al_acabar
+            )
+            self._escucha_la_transaccion = True
         self._retirados.extend(
             WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
         )

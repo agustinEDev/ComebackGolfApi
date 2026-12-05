@@ -71,9 +71,12 @@ class InMemorySocialUnitOfWork(SocialUnitOfWorkInterface):
 
     async def commit(self) -> None:
         self.committed = True
+        # Lo retirado es de la transacción: se olvida al acabar (como en SQL, ADR-063)
+        self._activity_events.olvida_lo_retirado()
 
     async def rollback(self) -> None:
         self.committed = False
+        self._activity_events.olvida_lo_retirado()
 
     async def flush(self) -> None:
         pass

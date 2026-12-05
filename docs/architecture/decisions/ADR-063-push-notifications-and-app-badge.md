@@ -60,15 +60,19 @@ them. Params come from a closed list.
   the competition. Who pressed «Terminar» gets only the number of their quick match result.
 - `BADGE` (silent; no actor: it only refreshes the recipient's own number): anything else
   that changes it (friends' events, own achievements, Activity seen or withdrawn,
-  friendships and blocks, invitations, requests, enrollments, every scoring change (a tee
-  group withdrawal too), envelopes (also those opening by themselves when read, in that
-  transaction), rounds, generated matches, a handicap set or cleared). A job (every minute)
-  adds what changes with nothing written, once each: scoring that opens by itself and
-  invitations that expire (a marker table in the same transaction, `ON CONFLICT DO NOTHING`,
-  purged after 7 days). One waits per user (partial unique index): a new one merges into it
-  and locks it until its cause commits. A notice replacing an identical one (another RFEG
-  pass) and a friend request repeated within 24 h only refresh the number; the replacement
-  takes over the pending alerts of the one it replaces.
+  friendships, blocks and unblocks (both sides: the blocked user may notice the number
+  change; accepted), invitations, requests, enrollments, every scoring change (a tee group
+  withdrawal too), envelopes (also those opening by themselves when read), rounds (their
+  match and tee group players, before and after), generated matches, a handicap set or
+  cleared). A job (every minute) adds what changes with nothing written, once each: scoring
+  that opens by itself and invitations that expired in the last day (a longer outage leaves
+  older ones to the next change; a marker table in the same transaction, `ON CONFLICT DO
+  NOTHING`, purged after 7 days). One waits per user (partial unique index): a new one
+  merges into it and locks it until its cause commits, so each transaction enqueues
+  **once**, at its end, with every user (rows always locked in the same order). What
+  Activity withdraws is noted for the open transaction only. A notice replacing an identical
+  one (another RFEG pass) and a friend request repeated within 24 h only refresh the number;
+  the replacement takes over the pending alerts of the one it replaces.
 
 **The sender.** Every 10 s, under an advisory lock, claims whole users, those with alerts
 first (`SKIP LOCKED`, 3-minute lease by the database clock; a minute must be left before

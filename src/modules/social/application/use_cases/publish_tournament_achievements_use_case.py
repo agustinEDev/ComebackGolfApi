@@ -199,8 +199,6 @@ class PublishTournamentAchievementsUseCase:
                 eventos = await stamp_for_publication(self._user_uow, eventos)
 
             async with self._social_uow:
-                # Lo retirado en una transacción anterior que no confirmó no cuenta
-                self._social_uow.activity_events.pop_withdrawn()
                 # El mismo candado que la reapertura y los avisos del torneo
                 await self._social_uow.activity_events.lock_scope(competition_id_raw)
                 # Comparten sesion: esta lectura va dentro de la transaccion
@@ -302,8 +300,6 @@ class PublishTournamentAchievementsUseCase:
 
         async with self._social_uow:
             repo = self._social_uow.activity_events
-            # Lo retirado en una transacción anterior que no confirmó no cuenta
-            repo.pop_withdrawn()
             # Los mismos candados, en el mismo orden, que una publicacion
             await repo.lock_scope(competition_id_raw)
             ahora = await self._competition_uow.competitions.find_status_mark(competition_id)

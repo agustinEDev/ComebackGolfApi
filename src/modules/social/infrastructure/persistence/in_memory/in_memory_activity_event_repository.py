@@ -85,6 +85,10 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         retirados, self._retirados = self._retirados, []
         return retirados
 
+    def olvida_lo_retirado(self) -> None:
+        """Al acabar la transacción (la unidad de trabajo en memoria lo pide), como en SQL."""
+        self._retirados = []
+
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
         """Borra y apunta los logros que se van, como en SQL."""
         antes = len(self._events)

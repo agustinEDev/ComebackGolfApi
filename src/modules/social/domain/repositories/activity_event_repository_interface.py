@@ -97,6 +97,10 @@ class ActivityEventRepositoryInterface(ABC):
         Los eventos retirados (con sus apuntes) desde la última vez que se pidieron, y la
         lista vuelve a quedar vacía. Con ellos se avisa al móvil de que el número del
         icono de alguien bajó, en la misma transacción que el borrado (ADR-063).
+
+        La lista es **de la transacción abierta**: se vacía sola al acabar (confirme o se
+        deshaga, la cierre quien la cierre; un SAVEPOINT no cuenta). Lo retirado y no
+        pedido no se cuela nunca en el aviso de otra transacción.
         """
 
     @abstractmethod

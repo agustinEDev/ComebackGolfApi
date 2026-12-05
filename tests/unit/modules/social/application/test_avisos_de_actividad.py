@@ -16,6 +16,7 @@ Lo que Actividad publica, avisado al móvil (ADR-063, tabla del dueño del 4 dic
     A8  nunca un dato fuera de la lista (hándicap, nombre) | el payload no se cuela
 """
 
+import contextlib
 from datetime import datetime
 from uuid import uuid4
 
@@ -505,3 +506,30 @@ class TestQuienTerminaYLoRetirado:
             (ANA, PushKind.BADGE),
             (LUIS, PushKind.ALERT),
         }
+
+
+class TestLoRetiradoEsDeSuTransaccion:
+    @pytest.mark.parametrize("acaba", ["commit", "rollback"])
+    async def test_what_was_withdrawn_is_forgotten_when_its_transaction_ends(self, acaba):
+        """
+        Given: Un aviso retirado sin avisar en una transacción
+        When: La transacción confirma o se deshace
+        Then: Ya no queda apuntado: no se cuela en el aviso de otra transacción posterior
+        """
+        uow = InMemorySocialUnitOfWork()
+        await uow.activity_events.add_many(
+            [_evento(ANA, ActivityEventType.ENROLLMENT_CONFIRMED, TORNEO, "c-1")]
+        )
+        with contextlib.suppress(_DeshaceError):
+            async with uow:
+                await uow.activity_events.delete_for_competition(
+                    "c-1", [ActivityEventType.ENROLLMENT_CONFIRMED]
+                )
+                if acaba == "rollback":
+                    raise _DeshaceError
+
+        assert uow.activity_events.pop_withdrawn() == []
+
+
+class _DeshaceError(Exception):
+    """Para que la unidad de trabajo se deshaga."""

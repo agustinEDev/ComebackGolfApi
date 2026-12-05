@@ -51,7 +51,8 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   retirado, la solicitud contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro
   igual (otra pasada de la RFEG, la misma clasificación) solo cambia el número. Cerrar un
   torneo y apagar la publicación en Actividad también cambian el número de quien lo ve. Una
-  solicitud de amistad repetida por la misma persona en 24 h solo cambia el número. Solo
+  solicitud de amistad repetida por la misma persona en 24 h solo cambia el número. Cada transacción encola una
+  vez, al final y con todos (las filas se bloquean siempre en el mismo orden). Solo
   espera un número por usuario (los nuevos se juntan en él), y encolar a miles de
   destinatarios va por lotes.
 - **Lo que cambia el número solo con la hora**: una tarea cada minuto (con avisos
@@ -59,7 +60,7 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   una ronda cuando su anotación se abre sola (6:00, 12:00 o 18:00 en la zona del campo, o la
   primera salida de una franja), y al invitado de una invitación sin responder que caduca
   (su cuenta, o la que tiene verificado el correo al que se mandó; mira el último día, 500
-  por vuelta). Una vez por apertura y por caducidad: lo apunta en `round_opening_notices` o
+  por vuelta; una caída de más de un día deja las anteriores al siguiente cambio). Una vez por apertura y por caducidad: lo apunta en `round_opening_notices` o
   `invitation_expiry_notices` en la misma transacción; las marcas se purgan a los 7 días.
 - **El envío, cada 10 s**: una tarea del `lifespan` (con APNs o FCM y fuera de los tests)
   reclama usuarios enteros con candado de Postgres, `SKIP LOCKED` y un plazo de 3 minutos
