@@ -18,6 +18,9 @@ from datetime import datetime, timedelta
 from src.modules.competition.application.ports.invitaciones_caducadas_port import (
     IInvitacionesCaducadas,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    cuentas_verificadas,
+)
 from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -26,8 +29,6 @@ from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvis
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
-from src.modules.user.domain.value_objects.email import Email, InvalidEmailError
-from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 # Hasta dónde mira atrás cada vuelta, y las marcas que guarda (más que eso: una marca
@@ -66,22 +67,9 @@ class AvisaDeLasInvitacionesCaducadas:
             # les contaba (por cuenta y por correo, F-07)
             con_cuenta = {i.user_id for i in invitados if i.user_id is not None}
             correos = {i.email for i in invitados}
-            jugadores = con_cuenta | await self._cuentas_verificadas(correos)
+            jugadores = con_cuenta | await cuentas_verificadas(self._usuarios, correos)
             await self._buzon.encola(numeros_de(jugadores))
         return len(jugadores)
-
-    async def _cuentas_verificadas(self, correos: set[str]) -> set[UserId]:
-        """Las cuentas que tienen verificado alguno de esos correos, en una consulta."""
-        validos: list[Email] = []
-        for correo in sorted(correos):
-            try:
-                validos.append(Email(correo))
-            except InvalidEmailError:
-                continue
-        if not validos:
-            return set()
-        cuentas = await self._usuarios.find_by_emails(validos)
-        return {c.id for c in cuentas if c.is_email_verified()}
 
     async def purga(self) -> int:
         """Las marcas de hace más de una semana, fuera."""
