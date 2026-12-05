@@ -62,7 +62,22 @@ Markers older than 7 days are purged hourly. All the openings of a pass are mark
 statement (`INSERT … ON CONFLICT DO NOTHING RETURNING`), and only those it inserts are
 notified.
 
+## Deleting an account
+
+`push_outbox` has no foreign key to `users` (ADR-063): enqueueing does not lock the account,
+so it never crosses an account deletion (account first, then its rows). Anonymising the
+account deletes its rows (the user module's personal data deleter). A row left behind (an
+enqueue that committed after it) belongs to an account without tokens: the sender drops it
+and the purge removes it after 7 days.
+
+## Pending causes
+
+- Verifying or changing an email: invitations sent to that address start or stop counting
+  for the account, and nothing refreshes its number until the next change.
+
 ## Follow-ups
+
+Internal improvements, not causes:
 
 - An index for the openings candidates (rounds by date with a tee sheet) if the table grows;
   today the pass reads a three-day window.

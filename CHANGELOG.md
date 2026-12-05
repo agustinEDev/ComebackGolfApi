@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la
-cola y el envío por APNs y FCM. Cinco migraciones, aditivas: `c4f8a2d6e1b9` (la tabla
-`push_tokens`, que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los
-jugadores de un partido, creados CONCURRENTLY: no bloquean escrituras), `e7b1c3d5f9a2` (la
-tabla `push_outbox`), `f8c2d4e6a1b3` (la tabla `round_opening_notices`, tras `a9c3e5f7b2d4`)
-y `b6d8f0a2c4e7` (la tabla `invitation_expiry_notices`). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe, MIT), porque
-APNs solo habla HTTP/2.
+Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la cola y
+el envío por APNs y FCM. Seis migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`,
+que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los jugadores de un
+partido, creados CONCURRENTLY: no bloquean escrituras), `e7b1c3d5f9a2` (la tabla
+`push_outbox`), `f8c2d4e6a1b3` (la tabla `round_opening_notices`, tras `a9c3e5f7b2d4`),
+`b6d8f0a2c4e7` (la tabla `invitation_expiry_notices`) y `d7f9b1c3e5a8` (quita la clave ajena
+de `push_outbox` a `users`: encolar y borrar una cuenta se esperaban en cruz; la
+anonimización borra su cola). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe,
+MIT), porque APNs solo habla HTTP/2.
 
 Idioma y zona horaria de la cuenta (ADR-064): migración aditiva `a9c3e5f7b2d4` (dos columnas
 de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).

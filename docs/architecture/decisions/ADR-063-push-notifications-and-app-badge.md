@@ -45,7 +45,11 @@ transaction** as its cause (a port on the cause's session; Activity through one 
 events it actually inserts and every one it withdraws, by competition too), so a rollback
 sends nothing and a provider outage never blocks the cause. Nothing is queued while no
 provider is configured, for a user without a token, nor caused by someone in a block with
-them. Params come from a closed list.
+them. Params come from a closed list. **No foreign key to `users`** (owner, 5 Dec): through
+it, enqueueing took FOR KEY SHARE on the recipient after the cause had locked its rows, and
+deleting an account (the account, then its rows; ADR-059) waited the other way round. The
+account's anonymisation deletes its rows; one left for an account without tokens is
+dropped by the sender and purged.
 
 - `ALERT` (sound, in the account's language, else Spanish or English by its country;
   ADR-064): the user's own notices (invitation, enrollment, tee time, own results, organizer
@@ -93,8 +97,9 @@ token: see `docs/PUSH_NOTIFICATIONS.md`. Off (404) while both providers are miss
 
 ## Consequences
 
-- Five additive migrations: `push_tokens`, GIN indexes on the match players (built
-  concurrently), `push_outbox` (with `push_tokens.last_badge`) and the two marker tables.
+- Six additive migrations: `push_tokens`, GIN indexes on the match players (built
+  concurrently), `push_outbox` (with `push_tokens.last_badge`), the two marker tables and
+  dropping the outbox's foreign key.
   New dependency: `httpx[http2]` (h2, MIT). Device paths are masked in Sentry and the h2
   logs.
 - Manual steps: Push Notifications on the App ID and a new APNs key; a Firebase project for
