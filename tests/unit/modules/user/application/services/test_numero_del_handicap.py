@@ -153,3 +153,40 @@ async def test_bulk_update_enqueues_once_after_asking_the_rfeg_for_everyone():
 
     assert orden == ["rfeg", "rfeg", "rfeg", "encola"]
     assert {a.user_id for a in buzon.avisos} == {u.id for u in usuarios}
+
+
+async def test_refresh_decides_the_gap_from_the_row_it_locks_to_write():
+    """
+    Given: Una cuenta sin hándicap que, mientras se pregunta a la RFEG, recibe uno a mano
+    When: La RFEG contesta y se guarda su valor
+    Then: Se guarda sobre la fila releída con bloqueo: ya tenía hándicap, así que el hueco
+          no cambia y no hay BADGE (con la lectura de antes, sí lo habría)
+    """
+    import copy
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.modules.user.application.dto.user_dto import RefreshOwnHandicapRequestDTO
+    from src.modules.user.application.use_cases.refresh_own_handicap_use_case import (
+        RefreshOwnHandicapUseCase,
+    )
+
+    uow = InMemoryUnitOfWork()
+    user = User.create("Ana", "Pérez", "carrera@example.com", "P@ssw0rd123!", country_code_str="ES")
+    await uow.users.save(user)
+
+    async def la_rfeg_tarda(_nombre):
+        a_mano = copy.deepcopy(await uow.users.find_by_id(user.id))
+        a_mano.update_handicap(8.0)
+        await uow.users.save(a_mano)
+        return 10.0
+
+    rfeg = MagicMock()
+    rfeg.search_handicap = AsyncMock(side_effect=la_rfeg_tarda)
+    buzon = BuzonQueApunta()
+
+    await RefreshOwnHandicapUseCase(uow, rfeg, buzon=buzon).execute(
+        RefreshOwnHandicapRequestDTO(user_id=user.id.value)
+    )
+
+    assert buzon.avisos == []
+    assert (await uow.users.find_by_id(user.id)).handicap.value == 10.0

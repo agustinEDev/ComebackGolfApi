@@ -97,11 +97,7 @@ class RefreshOwnHandicapUseCase:
         # Lo que hay guardado ahora: si el guardado falla, es lo que sigue siendo cierto
         handicap_guardado = user.handicap.value if user.handicap else None
         try:
-            tenia_handicap = user.handicap is not None
-            user.update_handicap(handicap_value)
-            async with self._uow:
-                await self._uow.users.save(user)
-                await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+            guardado = await self._guarda(user.id, handicap_value)
         except Exception:
             logger.error(
                 "Failed to persist RFEG handicap for user %s",
@@ -112,8 +108,26 @@ class RefreshOwnHandicapUseCase:
             # sería afirmar algo que la BD no tiene, y null diría que no hay ninguno
             return RefreshOwnHandicapResponseDTO(needs_handicap=True, handicap=handicap_guardado)
 
-        await avisar_de_la_rfeg(self._al_encontrarlo, user.id, handicap_value)
-        return self._resultado(user, needs_handicap=False)
+        if guardado is not None:
+            await avisar_de_la_rfeg(self._al_encontrarlo, guardado.id, handicap_value)
+        return self._resultado(guardado, needs_handicap=False) if guardado else None
+
+    async def _guarda(self, user_id: UserId, handicap_value: float) -> User | None:
+        """
+        Guarda el hándicap de la RFEG sobre la fila releída con bloqueo: mientras se
+        preguntaba pudo cambiar (un hándicap a mano), y lo leído antes no vale para decidir
+        si el hueco del hándicap cambia (ADR-063) ni para guardar encima. None si la cuenta
+        ya no existe.
+        """
+        async with self._uow:
+            user = await self._uow.users.find_by_id_for_update(user_id)
+            if user is None:
+                return None
+            tenia_handicap = user.handicap is not None
+            user.update_handicap(handicap_value)
+            await self._uow.users.save(user)
+            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+        return user
 
     async def _consultar_rfeg(self, user: User) -> float | None:
         """

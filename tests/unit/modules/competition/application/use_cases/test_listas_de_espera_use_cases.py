@@ -266,6 +266,42 @@ class TestSeRellenaSola:
 
         assert espera in await e.plazas(e.manana)
 
+    async def test_withdrawing_badges_who_got_the_place_from_the_waiting_list(self, e):
+        """
+        Given: Una franja llena con uno esperando y un buzón (ADR-063)
+        When: Uno de dentro se retira y el que esperaba entra
+        Then: En el mismo encolado, el BADGE del que entra (una plaza de la lista de espera
+              cuenta en su número), además del que se va
+        """
+
+        class Buzon:
+            def __init__(self):
+                self.llamadas = []
+
+            async def encola(self, avisos):
+                self.llamadas.append({a.user_id for a in avisos})
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        await e.torneo()
+        dentro = await e.llena(e.manana)
+        espera = await e.aprobado()
+        await e.esperar(e.manana, espera)
+        (inscripcion,) = [
+            i
+            for i in await e.uow.enrollments.find_by_competition(e.competicion.id)
+            if i.user_id == dentro[0]
+        ]
+        buzon = Buzon()
+
+        await WithdrawEnrollmentUseCase(e.uow, buzon=buzon).execute(
+            WithdrawEnrollmentRequestDTO(enrollment_id=inscripcion.id.value), dentro[0]
+        )
+
+        (avisados,) = buzon.llamadas
+        assert {dentro[0], espera} <= avisados
+
     async def test_al_retirarse_sale_de_las_listas(self, e):
         await e.torneo()
         await e.llena(e.manana)

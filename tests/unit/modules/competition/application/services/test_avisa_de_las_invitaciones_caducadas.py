@@ -196,11 +196,31 @@ async def test_every_email_of_the_pass_is_looked_up_in_one_query():
     assert {a.user_id for a in buzon.avisos} == {ANA, LUIS}
 
 
-async def test_without_email_only_invitations_no_query():
-    """Given solo invitaciones a cuentas / Then no se consulta ningún correo."""
-    caducadas = Caducadas(InvitadoQueCaduca(ANA, "ana@example.com"))
+async def test_without_invitations_no_query():
+    """Given ninguna invitación caducada / Then no se consulta ningún correo ni se avisa."""
     usuarios = Usuarios()
+    buzon = Buzon()
 
-    await _servicio(caducadas, Buzon(), usuarios).execute()
+    await _servicio(Caducadas(), buzon, usuarios).execute()
 
-    assert usuarios.consultas == []
+    assert (usuarios.consultas, buzon.avisos) == ([], [])
+
+
+async def test_an_invitation_to_an_account_also_badges_who_has_its_email_verified():
+    """
+    Given: Una invitación a la cuenta de Ana enviada a un correo que hoy tiene verificado Luis
+           (a los dos les contaba: por cuenta y por correo, F-07)
+    When: Caduca y pasa la vuelta
+    Then: BADGE para los dos, sin repetir
+    """
+    caducadas = Caducadas(
+        InvitadoQueCaduca(ANA, "luis@example.com"), InvitadoQueCaduca(ANA, "luis@example.com")
+    )
+    buzon = Buzon()
+    usuarios = Usuarios(luis=Cuenta(LUIS, True))
+
+    await _servicio(caducadas, buzon, usuarios).execute()
+
+    assert sorted(str(a.user_id.value) for a in buzon.avisos) == sorted(
+        str(u.value) for u in (ANA, LUIS)
+    )

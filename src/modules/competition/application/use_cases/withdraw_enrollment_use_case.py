@@ -155,9 +155,12 @@ class WithdrawEnrollmentUseCase:
 
             # 5. Persistir cambios
             await self._uow.enrollments.update(enrollment)
-            # Una inscripción menos: el número de quien se va y del organizador
+            # Una inscripción menos: el número de quien se va, del organizador y de quien
+            # recibe su plaza desde la lista de espera
             organizan = los_que_organizan(competition) if competition is not None else set()
-            await self._buzon.encola(numeros_de({enrollment.user_id} | organizan))
+            await self._buzon.encola(
+                numeros_de({enrollment.user_id, *organizan, *(u for _, u in asignadas)})
+            )
 
         # 6. Ya guardado: sus amigos dejan de verlo apuntado (BE-2), y a quien
         #    se recoloca por su baja se le dice (G3)

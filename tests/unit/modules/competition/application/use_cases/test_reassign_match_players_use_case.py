@@ -271,8 +271,8 @@ class TestReassignMatchPlayersUseCase:
             (player2, player4),
             (player4, player2),
         }
-        # ADR-063: los que salen y los que entran
-        assert {x.user_id for x in buzon.avisos} >= {player2, player4}
+        # ADR-063: los que salen (1 y 3) y los que entran (2 y 4), y nadie más
+        assert {x.user_id for x in buzon.avisos} == {player1, player2, player3, player4}
 
     async def _partido_listo_para_reasignar(self, uow, creator_id, golf_course_id):
         """Un partido SCHEDULED (1 contra 3) y la petición de cambiarlo por 2 contra 4."""

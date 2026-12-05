@@ -7,8 +7,8 @@ alto. Esta vuelta (dentro de la tarea de las aperturas, cada minuto) avisa en si
 (BADGE), **una vez por caducidad**: la marca y los avisos van en la misma transacción, y la
 marca es única (con varios procesos, o tras un reinicio, la segunda no avisa).
 
-El invitado es su cuenta o, si se invitó a un correo, la cuenta que lo tiene **verificado**
-(la única a la que le contaba, F-07). Mira el último día: una caída más larga deja sin
+El invitado es su cuenta y, además, la cuenta que tenga **verificado** el correo al que se
+mandó (también le contaba, F-07). Mira el último día: una caída más larga deja sin
 aviso lo que caducó antes (el número se corrige con el siguiente cambio).
 """
 
@@ -62,9 +62,11 @@ class AvisaDeLasInvitacionesCaducadas:
             invitados = await self._caducadas.marca_las_caducadas(
                 ahora - VENTANA, ahora, ahora, TANDA
             )
+            # A quien iba (su cuenta) y a quien tiene hoy verificado su correo: a los dos
+            # les contaba (por cuenta y por correo, F-07)
             con_cuenta = {i.user_id for i in invitados if i.user_id is not None}
-            solo_correo = {i.email for i in invitados if i.user_id is None}
-            jugadores = con_cuenta | await self._cuentas_verificadas(solo_correo)
+            correos = {i.email for i in invitados}
+            jugadores = con_cuenta | await self._cuentas_verificadas(correos)
             await self._buzon.encola(numeros_de(jugadores))
         return len(jugadores)
 

@@ -29,8 +29,8 @@ the same order (several calls could deadlock with another transaction).
 | Activity | events published for the author's friends, own achievements, the feed seen | author / friends / viewer |
 | Activity | anything withdrawn (also by competition: a tournament cancelled or reopened, a close republished) | whoever saw it: author, friends |
 | Friendships | request sent, answered, removed; block and unblock | both sides (the blocked user may notice; accepted) |
-| Invitations | answered or withdrawn | the invitee |
-| Enrollment | request arrives, is resolved or cancelled; withdrawal | the player, the organizer, the captains |
+| Invitations | answered, withdrawn or closed (even with no Activity entry) | the invitee |
+| Enrollment | request arrives, is resolved or cancelled; withdrawal | the player, the organizer, the captains (and who gets the place from the waiting list) |
 | Ryder scoring | a hole, a validation, a card, concede, walkover, reassign, fourball player withdrawn | the match players |
 | Stroke-play scoring | a hole, handing in, withdrawing (player or organizer), organizer corrections, deletions, reopening, no-show, validating a lone player, closing the window | the tee group players (and those moved) |
 | Envelopes | delivered, revealed, reset, opening by themselves when read | organizer, captains, match players |
@@ -52,7 +52,7 @@ configured and off in tests), each part in its own session:
 - **Invitations that expire**: pending ones that expired in the **last day** (a longer outage
   leaves older ones to the next change of that user), 500 a pass, with a marker in
   `invitation_expiry_notices` (invitation, expiry); a new deadline that expires is notified
-  again. The invitee is the account, or the one with that email verified (one query).
+  again. Notified: the account it was sent to and whoever has its email verified (one query).
 
 Markers older than 7 days are purged hourly. All the openings of a pass are marked in one
 statement (`INSERT … ON CONFLICT DO NOTHING RETURNING`), and only those it inserts are

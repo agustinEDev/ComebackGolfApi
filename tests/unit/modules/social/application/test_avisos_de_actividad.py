@@ -533,3 +533,41 @@ class TestLoRetiradoEsDeSuTransaccion:
 
 class _DeshaceError(Exception):
     """Para que la unidad de trabajo se deshaga."""
+
+
+class TestLaInvitacionQueYaNoPideNada:
+    """
+    Una invitación contestada, retirada o cerrada baja el número de su invitado aunque no
+    tuviera aviso en Actividad (la invitación cuenta por sí misma, ADR-063).
+    """
+
+    def _avisos(self):
+        from src.modules.social.application.use_cases.publish_competition_notices_use_case import (
+            PublishCompetitionNoticesUseCase,
+        )
+        from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+            InMemoryUnitOfWork,
+        )
+
+        buzon = BuzonQueApunta()
+        return PublishCompetitionNoticesUseCase(
+            InMemorySocialUnitOfWork(), InMemoryUnitOfWork(), buzon
+        ), buzon
+
+    @pytest.mark.parametrize("como", ["invitation_answered", "invitation_withdrawn"])
+    async def test_answered_or_withdrawn_without_an_activity_row_still_badges(self, como):
+        avisos, buzon = self._avisos()
+
+        await getattr(avisos, como)(ANA, "inv-sin-aviso")
+
+        assert [(a.user_id, a.kind) for a in buzon.avisos] == [(ANA, PushKind.BADGE)]
+
+    async def test_closed_without_activity_rows_badges_every_invitee_once(self):
+        avisos, buzon = self._avisos()
+
+        await avisos.invitations_closed([(ANA, "inv-1"), (LUIS, "inv-2"), (ANA, "inv-3")])
+
+        assert sorted(str(a.user_id.value) for a in buzon.avisos) == sorted(
+            str(u.value) for u in (ANA, LUIS)
+        )
+        assert {a.kind for a in buzon.avisos} == {PushKind.BADGE}

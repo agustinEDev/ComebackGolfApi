@@ -22,7 +22,7 @@ vuelve a sonar).
   el número (`silenciados`, decisión del dueño del 4 dic 2026).
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -175,9 +175,14 @@ def _lo_ven_sus_amigos(retirado: WithdrawnEvent) -> bool:
     return audience_of(retirado.type).seen_by_friends and retirado.visible_to_friends
 
 
-async def avisa_lo_retirado(uow: SocialUnitOfWorkInterface, buzon: IBuzonDeAvisos) -> None:
-    """Encola, en la transacción abierta, el número de quien veía lo que se acaba de retirar."""
-    await avisa_de_lo_nuevo(uow, buzon, ())
+async def avisa_lo_retirado(
+    uow: SocialUnitOfWorkInterface, buzon: IBuzonDeAvisos, tambien: Iterable[UserId] = ()
+) -> None:
+    """
+    Encola, en la transacción abierta, el número de quien veía lo que se acaba de retirar
+    y el de `tambien` (a quien le cambia aunque no hubiera nada en Actividad), de una vez.
+    """
+    await avisa_de_lo_nuevo(uow, buzon, (), tambien=tambien)
 
 
 async def publica_y_avisa(
@@ -202,13 +207,16 @@ async def avisa_de_lo_nuevo(
     nuevos: Sequence[ActivityEvent],
     repetidos: Collection[UUID] = (),
     silenciados: Collection[UserId] = (),
+    tambien: Iterable[UserId] = (),
 ) -> None:
     """
-    Encola los avisos de lo que acaba de entrar (lo publique quien lo publique) y el número
-    de quien veía lo que se retiró antes en la transacción, todo en una vez.
+    Encola los avisos de lo que acaba de entrar (lo publique quien lo publique), el número
+    de quien veía lo que se retiró antes en la transacción y el de `tambien`, todo en una vez.
     """
     retirados = uow.activity_events.pop_withdrawn()
-    avisos = await avisos_de_lo_retirado(uow, retirados) if retirados else []
+    avisos = [AvisoPush.numero(user_id) for user_id in tambien]
+    if retirados:
+        avisos += await avisos_de_lo_retirado(uow, retirados)
     if nuevos:
         avisos += await avisos_de_los_eventos(uow, nuevos, repetidos, silenciados)
     if avisos:

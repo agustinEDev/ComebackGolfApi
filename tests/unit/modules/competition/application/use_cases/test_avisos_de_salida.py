@@ -132,6 +132,7 @@ from src.modules.social.infrastructure.adapters.competition_activity_publisher i
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_social_unit_of_work import (
     InMemorySocialUnitOfWork,
 )
+from src.modules.user.domain.value_objects.aviso_push import PushKind
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork as InMemoryUserUnitOfWork,
@@ -1251,6 +1252,28 @@ class TestElNumeroCuandoLosSobresSeAbrenSolos:
 
         assert buzon.llamadas == 1
         assert {a.user_id for a in buzon.avisos} >= set(torneo.equipo_a + torneo.equipo_b)
+
+    async def test_revealing_by_hand_badges_organizer_captains_and_the_new_matches(self):
+        """
+        Given: Los dos sobres entregados, un generador que crea los partidos y un buzón
+        When: El organizador los abre a mano
+        Then: Salen los partidos y un solo encolado, sin actor, lleva al organizador, a los
+              capitanes y a todos los jugadores de esos partidos
+        """
+        torneo = TestG2AlAbrirLosSobres._con_avisos(await _montar(), _Salidas())
+        await torneo.entregan_los_dos()
+        buzon = self._Buzon()
+
+        await RevealEnvelopesUseCase(
+            torneo.uow, torneo.usuarios, _Zona(None), generador=torneo.generador(), buzon=buzon
+        ).execute(torneo.ronda_id.value, torneo.organizador)
+
+        partidos = await torneo.uow.matches.find_by_round(torneo.ronda_id)
+        jugadores = {p.user_id for m in partidos for p in (*m.team_a_players, *m.team_b_players)}
+        assert partidos
+        assert buzon.llamadas == 1
+        assert {a.user_id for a in buzon.avisos} >= jugadores | {torneo.organizador}
+        assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in buzon.avisos)
 
     async def test_without_an_outbox_the_desk_gathers_nothing_nor_reads_more(self):
         """

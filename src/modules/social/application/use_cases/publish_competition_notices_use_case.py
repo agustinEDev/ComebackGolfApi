@@ -1,6 +1,6 @@
 """Caso de Uso: Los avisos de Actividad que salen de una competicion (BE-2)."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -261,15 +261,16 @@ class PublishCompetitionNoticesUseCase:
         self._buzon = buzon
 
     @asynccontextmanager
-    async def _transaccion(self) -> AsyncIterator[None]:
+    async def _transaccion(self, tambien: Iterable[UserId] = ()) -> AsyncIterator[None]:
         """
         La transacción de Actividad, con los avisos al móvil de lo que en ella se retira:
-        el número de quien veía cada aviso baja (ADR-063). Se encolan al final, antes de
-        confirmar; si algo falla, se deshacen con lo demás.
+        el número de quien veía cada aviso baja (ADR-063), y el de `tambien` aunque no se
+        retire nada. Se encolan al final, de una vez, antes de confirmar; si algo falla,
+        se deshacen con lo demás.
         """
         async with self._social_uow:
             yield
-            await avisa_lo_retirado(self._social_uow, self._buzon)
+            await avisa_lo_retirado(self._social_uow, self._buzon, tambien)
 
     # === Inscripcion ===
 
@@ -378,8 +379,9 @@ class PublishCompetitionNoticesUseCase:
         """
         if not invitations:
             return
-        # Un solo borrado para todo el lote y sus dos tipos, no uno por invitacion
-        async with self._transaccion():
+        # Un solo borrado para todo el lote y sus dos tipos, no uno por invitacion. Su
+        # número baja aunque no tuvieran aviso: la invitación cuenta por sí misma
+        async with self._transaccion(tambien=[user_id for user_id, _ in invitations]):
             await self._social_uow.activity_events.delete_pairs_of(_DE_INVITACION, invitations)
 
     async def invitations_acceptable_again(
@@ -1051,7 +1053,12 @@ class PublishCompetitionNoticesUseCase:
     async def _retirar(
         self, origen: str, tipos: list[ActivityEventType], user_id: UserId | None = None
     ) -> None:
-        async with self._transaccion():
+        """
+        Retira esos avisos (de ese usuario, si se dice). Si son de alguien, su número se
+        refresca aunque no hubiera nada que retirar: lo que pedían (una invitación, un
+        aviso al organizador) cuenta también por sí mismo.
+        """
+        async with self._transaccion(tambien=[user_id] if user_id is not None else []):
             await self._social_uow.activity_events.delete_from_source(origen, tipos, user_id)
 
 
