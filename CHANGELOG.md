@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.87.0] - 2026-12-08
+
+**Los avisos al móvil quedan APAGADOS en PRO hasta poner en Render sus variables** (`APNS_KEY_ID`,
+`APNS_PRIVATE_KEY`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID` para APNs; `FCM_SERVICE_ACCOUNT_JSON` para
+FCM): sin ellas las rutas del token responden 404, no se encola nada y la tarea de envío no
+arranca. `GET /users/me/badge` y las preferencias funcionan desde el despliegue.
+
 Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la cola y
 el envío por APNs y FCM. Seis migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`,
 que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los jugadores de un
@@ -25,9 +32,13 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
 - **Idioma y zona horaria de la cuenta (ADR-064)**: `users.language` («es» o «en») y
   `users.time_zone` (un nombre IANA que conoce `zoneinfo`, de 64 como mucho). El registro,
   Google y Apple aceptan un `language` opcional, el de la web, que guarda solo la cuenta que
-  se crea en esa petición (uno que no se entiende se ignora: el alta nunca falla por él).
+  se crea en esa petición (uno que no se entiende se ignora: el alta nunca falla por él), o la
+  cuenta sin verificar que Google o Apple toman (con el idioma de ese acceso, o ninguno, y sin
+  la zona que le puso quien la creó).
   `PATCH /api/v1/users/me/preferences` cambia uno o los dos (sesión, CSRF, 20 por minuto;
-  422 sin repetir lo recibido) y devuelve los dos. El usuario (current-user, login, alta...)
+  422 sin repetir lo recibido; una zona desconocida se ignora si llega con un idioma válido, y
+  sola es un 422; `localtime` y otras entradas de tzdata que no son zonas, también) y devuelve
+  los dos. El usuario (current-user, login, alta...)
   los trae, null sin ellos. Los avisos al móvil usan ese idioma (sin él, el del país) y las
   horas de silencio en esa zona (sin ella, Madrid); la hora de salida sigue en la del campo.
   Borrar la cuenta los quita. La zona no va a ningún log.
@@ -142,6 +153,8 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
   franja con hoja de salidas) pasa al dominio (`ScoringOpeningService`); la agenda la usa
   igual. «Las plazas asignadas» lee sus competiciones y franjas de una vez, no una por
   competición.
+- Los proveedores de la agenda, los sobres y la generación de partidos pasan a
+  `src/config/dependencies/competicion_agenda.py`.
 
 ### Fixed
 
