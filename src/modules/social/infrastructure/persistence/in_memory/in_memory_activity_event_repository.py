@@ -243,12 +243,14 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         source_id: str,
         types: Collection[ActivityEventType],
         user_id: UserId | None = None,
+        only_from_quick_matches: bool = False,
     ) -> int:
         return self._borrar(
             lambda e: (
                 e.source_match_id == source_id
                 and e.type in types
                 and (user_id is None or e.user_id == user_id)
+                and not (only_from_quick_matches and e.payload.get("from_tournament"))
             )
         )
 

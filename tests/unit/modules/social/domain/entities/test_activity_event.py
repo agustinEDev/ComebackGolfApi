@@ -244,4 +244,6 @@ class TestTipos:
             # Invitaciones con la inscripción cerrada (15 nov 2026)
             "INVITATION_ACCEPTABLE_AGAIN",
             "TEAMS_UNDONE_BY_ENTRY",
+            # Partida rápida reabierta por su creador (API #146, 8 dic 2026)
+            "QUICK_MATCH_REOPENED",
         }

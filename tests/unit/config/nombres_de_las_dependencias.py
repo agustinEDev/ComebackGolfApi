@@ -24,6 +24,9 @@ NOMBRES_DE_ANTES = (
     # La cola de avisos al móvil, sobre la sesión de la petición (ADR-063, 4 dic 2026)
     "get_buzon_de_avisos",
     "buzon_sobre",
+    # Reabrir una partida rápida terminada (API #146, ADR-065, 8 dic 2026)
+    "get_reopen_quick_match_use_case",
+    "get_quick_match_reopening",
     # El número del icono de la app (ADR-063, 3 dic 2026)
     "get_my_badge_use_case",
     # El cifrado de los secretos de Apple (ADR-060, 3 dic 2026)

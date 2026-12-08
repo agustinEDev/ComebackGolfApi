@@ -36,6 +36,10 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     NotAssignedScorerViolation,
     NotQuickMatchParticipantViolation,
     QuickMatchFullViolation,
+    QuickMatchNotCompletedViolation,
+    ReopenedQuickMatchCannotBeCancelledViolation,
+    ReopenLimitReachedViolation,
+    ReopenWindowClosedViolation,
 )
 
 CODIGOS: dict[type[Exception], int] = {
@@ -60,6 +64,11 @@ CODIGOS: dict[type[Exception], int] = {
     DuplicateParticipantViolation: status.HTTP_409_CONFLICT,
     InvalidQuickMatchStatusViolation: status.HTTP_409_CONFLICT,
     QuickMatchIdTakenError: status.HTTP_409_CONFLICT,
+    # Reabrir (API #146): con su código en la raíz, ver CON_SU_CODIGO
+    QuickMatchNotCompletedViolation: status.HTTP_409_CONFLICT,
+    ReopenWindowClosedViolation: status.HTTP_409_CONFLICT,
+    ReopenedQuickMatchCannotBeCancelledViolation: status.HTTP_409_CONFLICT,
+    ReopenLimitReachedViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
     IncompleteRosterViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAllowanceViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -69,3 +78,14 @@ CODIGOS: dict[type[Exception], int] = {
     InvalidTeeSelectionError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     QuickMatchFullViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
+
+# Las que responden también con su `error_code` en la raíz, como SCORING_NOT_OPEN_YET: la
+# web distingue «ya no está terminada» de «ya no se puede reabrir» (API #146)
+CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
+    {
+        QuickMatchNotCompletedViolation,
+        ReopenWindowClosedViolation,
+        ReopenedQuickMatchCannotBeCancelledViolation,
+        ReopenLimitReachedViolation,
+    }
+)

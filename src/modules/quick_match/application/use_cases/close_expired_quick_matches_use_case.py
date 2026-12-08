@@ -6,8 +6,13 @@ Lo lanza un proceso periódico, no una petición. Cada partida pasado su plazo
 
 - En juego con algún golpe (una raya también) -> COMPLETED con lo anotado,
   como si la finalizara el creador: se publican sus logros y su resultado,
-  salvo que se cierre más de 2 días tarde.
+  salvo que se cierre más de 2 días tarde (una reabierta, siempre: ya fue pública).
 - En juego sin ningún golpe, o sin empezar -> CANCELLED: no hay nada que contar.
+- Reabierta (API #146) -> COMPLETED siempre, tenga o no golpes nuevos: ya terminó una
+  vez (decisión 4 del dueño). Su plazo cuenta desde la reapertura.
+
+Al cerrarse cambia el número del icono de cada jugador con cuenta (una partida menos en
+juego): su BADGE va en la transacción del cierre, publique o no (decisión 9).
 
 Cada partida se cierra en su propia transacción y bloqueada, mirando otra vez
 su estado: si el creador la terminó mientras tanto, no se toca. Un fallo en una
@@ -26,6 +31,7 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
     RoundAchievementsPublisherInterface,
 )
+from src.modules.quick_match.application.services.numero_del_icono import numeros_de_la_partida
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
@@ -36,6 +42,7 @@ from src.modules.quick_match.domain.services.quick_match_closing import (
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
@@ -59,8 +66,11 @@ class CloseExpiredQuickMatchesUseCase:
         golf_course_uow: GolfCourseUnitOfWorkInterface,
         achievements: RoundAchievementsPublisherInterface | None = None,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # Sobre la sesión de `uow`: el número, en la transacción del cierre (ADR-063)
+        self._buzon = buzon
         self._golf_course_uow = golf_course_uow
         self._achievements = achievements
         self._reloj = reloj
@@ -93,7 +103,10 @@ class CloseExpiredQuickMatchesUseCase:
                 cancelled += 1
                 continue
             completed += 1
-            if publishes_when_closed(plazo, ahora) and await self._publica(abierta.id, jugada):
+            # Una reabierta se vuelve a publicar SIEMPRE: lo suyo ya fue público, y si no
+            # se publica se pierden sus resultados y logros (/code-review, API #146)
+            publica = abierta.reopened_at is not None or publishes_when_closed(plazo, ahora)
+            if publica and await self._publica(abierta.id, jugada):
                 published += 1
         return ClosedQuickMatches(completed, cancelled, published)
 
@@ -119,14 +132,17 @@ class CloseExpiredQuickMatchesUseCase:
             plazo = _plazo(_Abierta.de(actual), zona)
             if plazo is None or ahora < plazo:
                 return None
-            con_golpes = actual.status.is_in_progress() and bool(
-                await self._uow.quick_match_hole_scores.find_by_match(actual.id)
+            # Una reabierta ya terminó una vez: vuelve a terminada aunque no tenga golpes
+            termina = actual.status.is_in_progress() and (
+                actual.reopened_at is not None
+                or bool(await self._uow.quick_match_hole_scores.find_by_match(actual.id))
             )
-            if con_golpes:
-                actual.complete()
+            if termina:
+                actual.complete(ahora)
             else:
                 actual.cancel()
             await self._uow.quick_matches.update(actual)
+            await self._buzon.encola(numeros_de_la_partida(actual))
             return actual.status, plazo, actual.played_at
 
     async def _publica(self, quick_match_id: QuickMatchId, jugada: datetime) -> bool:
@@ -155,6 +171,7 @@ class _Abierta:
     created_at: datetime
     started_at: datetime | None
     golf_course_id: GolfCourseId
+    reopened_at: datetime | None
 
     @classmethod
     def de(cls, partida: QuickMatch) -> "_Abierta":
@@ -164,6 +181,7 @@ class _Abierta:
             partida.created_at,
             partida.started_at,
             partida.golf_course_id,
+            partida.reopened_at,
         )
 
 
@@ -173,6 +191,7 @@ def _plazo(abierta: _Abierta, zona: str | None) -> datetime | None:
         created_at=abierta.created_at,
         started_at=abierta.started_at,
         timezone=zona,
+        reopened_at=abierta.reopened_at,
     )
 
 

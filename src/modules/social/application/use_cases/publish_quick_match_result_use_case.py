@@ -83,6 +83,19 @@ class _Lectura:
     strokes: dict[ParticipantId, ParticipantStrokes]
     # El índice con el que jugó cada uno la partida: el que desempata (H)
     handicaps: dict[ParticipantId, Decimal | None]
+    # El fin leído, como VALOR: la versión con la que se escribe (API #146). No vale
+    # mirarlo en `match` al escribir: con la sesión compartida, el candado
+    # (populate_existing) refresca ese mismo objeto
+    finished_at: datetime | None = None
+
+
+def _fuera(match: QuickMatch, participant_id: ParticipantId) -> bool:
+    """
+    Si a ese jugador no se le publica: solo en una REABIERTA (vuelta a terminar) que tiene
+    en su papelera. La primera publicación, y una republicación de las de siempre, le
+    publican como hasta ahora: la papelera lo esconde al leer.
+    """
+    return match.reopened_at is not None and match.is_hidden_for(participant_id)
 
 
 class PublishQuickMatchResultUseCase:
@@ -167,7 +180,15 @@ class PublishQuickMatchResultUseCase:
             sigue = await self._quick_match_uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(quick_match_id_raw)
             )
-            if sigue is None:
+            # Y sigue terminada con el MISMO fin que se leyó (API #146): si el creador la
+            # reabrió entretanto, lo leído ya no vale; si la terminó otra vez, publica
+            # quien la terminó. `finished_at` hace de versión
+            if sigue is None or not sigue.is_still_finished_as(lectura.finished_at):
+                return 0
+            # La papelera, en la partida bloqueada: quien la tiró entre leer y escribir
+            # tampoco recibe (CodeRabbit). El total de la clasificación no cambia
+            eventos = [e for e in eventos if not _fuera(sigue, ParticipantId(e.user_id.value))]
+            if not eventos:
                 return 0
             # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
             silenciados = (finished_by,) if finished_by is not None else ()
@@ -195,7 +216,13 @@ class PublishQuickMatchResultUseCase:
             scores.setdefault(anotado.participant_id, {})[anotado.hole_number] = anotado.score
         handicaps = self._indices(match, users)
         return _Lectura(
-            match, course, scores, users, self._golpes(match, course, handicaps), handicaps
+            match,
+            course,
+            scores,
+            users,
+            self._golpes(match, course, handicaps),
+            handicaps,
+            finished_at=match.finished_at,
         )
 
     @staticmethod
@@ -255,7 +282,9 @@ class PublishQuickMatchResultUseCase:
         eventos = []
         for vuelta in vueltas:
             user_id = vuelta.participant.user_id
-            if user_id is None:
+            # Cuenta en la clasificación, pero en una reabierta a quien la tiró no se le
+            # publica: para él la partida ya no existe (revisión API #146)
+            if user_id is None or _fuera(match, vuelta.participant.participant_id):
                 continue
             payload = self._payload_de_clasificacion(
                 match,
@@ -398,7 +427,7 @@ class PublishQuickMatchResultUseCase:
 
         eventos = []
         for p in match.participants:
-            if p.user_id is None:
+            if p.user_id is None or _fuera(match, p.participant_id):
                 continue
             mio = bando_a if p.participant_id in bando_a else bando_b
             payload = {

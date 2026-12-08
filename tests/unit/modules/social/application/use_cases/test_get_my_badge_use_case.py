@@ -20,6 +20,9 @@ El número del icono de la app (ADR-063, casos 10, 13, 15 y 16 de la tabla).
          con su pendiente contado                                     | pendiente
     B10  el aviso de una plaza ya vista (sin pendiente contado), o    | suma, como
          de otra franja o competición que la contada                  | cualquier aviso
+    N1   el aviso «reabierta» sin ver de una partida que sigue en     | no suma: ya
+         juego (API #146, decisión 6)                                 | cuenta la partida
+    N1   el de una que ya se terminó otra vez                         | suma
 """
 
 from datetime import datetime, timedelta
@@ -31,6 +34,7 @@ from src.modules.social.application.dto.badge_dto import GetMyBadgeRequestDTO
 from src.modules.social.application.ports.pending_actions_interface import (
     CompetitionPendingActions,
     CompetitionPendingActionsInterface,
+    QuickMatchesInPlay,
     QuickMatchesInPlayInterface,
 )
 from src.modules.social.application.use_cases.get_my_badge_use_case import GetMyBadgeUseCase
@@ -68,9 +72,10 @@ class _Competiciones(CompetitionPendingActionsInterface):
 class _Rapidas(QuickMatchesInPlayInterface):
     def __init__(self, cuantas: int = 0):
         self.cuantas = cuantas
+        self.ids: tuple[str, ...] = ()
 
-    async def count_in_play(self, user_id):
-        return self.cuantas
+    async def in_play(self, user_id):
+        return QuickMatchesInPlay(total=self.cuantas or len(self.ids), ids=frozenset(self.ids))
 
 
 class _Escena:
@@ -281,3 +286,25 @@ async def test_badge_invitation_notice_not_counted_as_pending_counts(e):
     await e.avisos(yo, (ActivityEventType.INVITED_TO_TOURNAMENT, "inv-ajena"))
 
     assert await e.numero(yo) == 1
+
+
+class TestPartidaReabierta:
+    async def test_n1_the_reopened_notice_of_a_match_in_play_counts_once(self, e):
+        ana = await e.persona()
+        e.rapidas.ids = ("m1",)
+        await e.avisos(ana, (ActivityEventType.QUICK_MATCH_REOPENED, "m1"))
+
+        assert await e.numero(ana) == 1
+
+    async def test_n1_once_finished_again_its_notice_counts(self, e):
+        ana = await e.persona()
+        await e.avisos(ana, (ActivityEventType.QUICK_MATCH_REOPENED, "m1"))
+
+        assert await e.numero(ana) == 1
+
+    async def test_n1_only_the_notice_of_that_match(self, e):
+        ana = await e.persona()
+        e.rapidas.ids = ("m1",)
+        await e.avisos(ana, (ActivityEventType.QUICK_MATCH_REOPENED, "m2"))
+
+        assert await e.numero(ana) == 2

@@ -1,6 +1,6 @@
 """
 Lo que cambia el número del icono en las partidas rápidas (ADR-063): una partida que
-empieza o se cancela cambia las «en juego» de cada jugador con cuenta. El aviso
+empieza, se cancela, se termina o se reabre cambia las «en juego» de cada jugador con cuenta. El aviso
 silencioso (BADGE) se encola en la misma transacción que el cambio.
 """
 

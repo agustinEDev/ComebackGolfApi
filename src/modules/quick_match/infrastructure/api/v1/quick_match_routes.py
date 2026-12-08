@@ -26,6 +26,7 @@ from src.config.dependencies import (
     get_include_quick_match_in_stats_use_case,
     get_list_my_quick_matches_use_case,
     get_remove_quick_match_participant_use_case,
+    get_reopen_quick_match_use_case,
     get_set_quick_match_participant_handicap_use_case,
     get_start_quick_match_use_case,
     get_submit_quick_match_hole_score_use_case,
@@ -50,6 +51,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchResponseDTO,
     QuickStartPlayerDTO,
     RemoveParticipantRequestDTO,
+    ReopenQuickMatchRequestDTO,
     SetParticipantHandicapRequestDTO,
     SharedQuickMatchDetailResponseDTO,
     StartQuickMatchRequestDTO,
@@ -98,6 +100,9 @@ from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_cas
 )
 from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
     RemoveParticipantUseCase,
+)
+from src.modules.quick_match.application.use_cases.reopen_quick_match_use_case import (
+    ReopenQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.set_participant_handicap_use_case import (
     SetParticipantHandicapUseCase,
@@ -552,10 +557,39 @@ async def complete_quick_match(
 
 
 @router.post(
+    "/quick-matches/{quick_match_id}/reopen",
+    response_model=QuickMatchResponseDTO,
+    summary="Reopen a finished quick match",
+    description=(
+        "The creator puts a completed quick match back in play, up to 7 days after it "
+        "was last finished (`reopen_until`). Its Activity results and achievements are "
+        "withdrawn until it is finished again, and the other players with an account "
+        "are notified. 403 if the caller is not the creator; 404 if the match does not "
+        "exist, the caller does not play it or trashed it; 409 with "
+        "`error_code` `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED` or "
+        "`REOPEN_LIMIT_REACHED` (at most 3 reopenings) at the root."
+    ),
+)
+@limiter.limit("20/hour")
+async def reopen_quick_match(
+    request: Request,  # noqa: ARG001 - Required by SlowAPI for rate limiting
+    quick_match_id: UUID,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: ReopenQuickMatchUseCase = Depends(get_reopen_quick_match_use_case),
+):
+    return await use_case.execute(
+        ReopenQuickMatchRequestDTO(quick_match_id=quick_match_id, requester_id=current_user.id)
+    )
+
+
+@router.post(
     "/quick-matches/{quick_match_id}/cancel",
     response_model=QuickMatchResponseDTO,
     summary="Cancel quick match",
-    description="Creator cancels the quick match.",
+    description=(
+        "Creator cancels the quick match. A reopened one cannot be cancelled (409 "
+        "`REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` at the root): finish it instead."
+    ),
 )
 async def cancel_quick_match(
     quick_match_id: UUID,

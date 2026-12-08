@@ -239,6 +239,127 @@ class TestLaPartidaBorradaMientrasSePublica:
         assert await publicar(match) == 0
         assert await _de(social_uow, ana) == []
 
+    @pytest.mark.parametrize("terminada_otra_vez", [False, True])
+    async def test_p1_p2_nada_de_una_partida_reabierta_mientras_tanto(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow, terminada_otra_vez
+    ):
+        """
+        Given una partida leida terminada, que su creador reabre (y quiza termina otra
+              vez) antes de escribir el resultado
+        When llega la escritura
+        Then no publica nada: el fin leido ya no es el suyo (API #146)
+        """
+        import copy
+        from datetime import timedelta
+
+        ana = await _user(user_uow, "Ana")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(qm_uow, course, ana, [_tarjeta(4)])
+        leida = await qm_uow.quick_matches.find_by_id(match.id)
+
+        async def _reabierta(_quick_match_id):
+            otra = copy.deepcopy(leida)
+            otra.reopen(otra.finished_at + timedelta(hours=1))
+            if terminada_otra_vez:
+                otra.complete(otra.reopened_at + timedelta(hours=1))
+            return otra
+
+        qm_uow.quick_matches.find_by_id_for_update = _reabierta
+
+        assert await publicar(match) == 0
+        assert await _de(social_uow, ana) == []
+
+
+class TestLaPapelera:
+    async def test_nada_para_quien_la_tiene_en_su_papelera(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow
+    ):
+        """
+        Given un Stableford de Ana y Eva que Eva tiró a su papelera (reabierto y vuelto a
+              terminar por Ana)
+        When se publica cómo acabó
+        Then solo el de Ana; Eva cuenta en la clasificación pero no recibe nada
+             (revisión API #146: su aviso abriría una partida que para ella no existe)
+        """
+        ana = await _user(user_uow, "Ana")
+        eva = await _user(user_uow, "Eva")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(
+            qm_uow,
+            course,
+            ana,
+            [_tarjeta(4), _tarjeta(5)],
+            otros=[QuickMatchParticipant.for_user(eva.id)],
+        )
+        guardada = await qm_uow.quick_matches.find_by_id(match.id)
+        guardada.hide_for(guardada.participants[1].participant_id)
+        # Se tiró terminada; el creador la reabrió y la volvió a terminar
+        guardada.reopen(guardada.finished_at)
+        guardada.complete()
+
+        assert await publicar(match) == 1
+        (de_ana,) = await _de(social_uow, ana)
+        assert de_ana.payload["total_players"] == 2
+        assert await _de(social_uow, eva) == []
+
+    async def test_quien_la_tira_entre_leer_y_escribir_tampoco_recibe(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow
+    ):
+        """
+        CodeRabbit: una reabierta y vuelta a terminar que Eva tira entre la lectura y la
+        escritura: se mira la papelera en la partida BLOQUEADA. El total no cambia.
+        """
+        import copy
+
+        ana = await _user(user_uow, "Ana")
+        eva = await _user(user_uow, "Eva")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(
+            qm_uow,
+            course,
+            ana,
+            [_tarjeta(4), _tarjeta(5)],
+            otros=[QuickMatchParticipant.for_user(eva.id)],
+        )
+        guardada = await qm_uow.quick_matches.find_by_id(match.id)
+        guardada.reopen(guardada.finished_at)
+        guardada.complete()
+
+        async def _tirada_por_eva(_quick_match_id):
+            otra = copy.deepcopy(guardada)
+            otra.hide_for(otra.participants[1].participant_id)
+            return otra
+
+        qm_uow.quick_matches.find_by_id_for_update = _tirada_por_eva
+
+        assert await publicar(match) == 1
+        (de_ana,) = await _de(social_uow, ana)
+        assert de_ana.payload["total_players"] == 2
+        assert await _de(social_uow, eva) == []
+
+    async def test_la_primera_publicacion_es_como_siempre(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow
+    ):
+        """
+        Nunca reabierta (la primera publicación, o una republicación al fusionar campos):
+        como hasta ahora, se publica también para quien la tiró y la papelera lo esconde.
+        """
+        ana = await _user(user_uow, "Ana")
+        eva = await _user(user_uow, "Eva")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(
+            qm_uow,
+            course,
+            ana,
+            [_tarjeta(4), _tarjeta(5)],
+            otros=[QuickMatchParticipant.for_user(eva.id)],
+        )
+        guardada = await qm_uow.quick_matches.find_by_id(match.id)
+        guardada.hide_for(guardada.participants[1].participant_id)
+
+        assert await publicar(match) == 2
+        assert len(await _de(social_uow, eva)) == 1
+
 
 class TestStableford:
     async def test_d16_cada_uno_su_puesto_y_sus_puntos_tambien_el_ultimo(

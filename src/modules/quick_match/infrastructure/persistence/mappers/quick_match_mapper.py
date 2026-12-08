@@ -262,6 +262,12 @@ quick_matches_table = Table(
     # Cuándo empezó, para cerrarla sola al acabar el día siguiente; las de
     # antes de guardarlo, NULL (cuentan desde `created_at`)
     Column("started_at", DateTime, nullable=True),
+    # El último fin (la ventana de 7 días para reabrirla) y la última reapertura (el
+    # plazo del cierre automático), API #146. NULL: sin terminar, o de antes
+    Column("finished_at", DateTime, nullable=True),
+    Column("reopened_at", DateTime, nullable=True),
+    # Cuántas veces se reabrió: como mucho 3 (API #146)
+    Column("reopen_count", Integer, nullable=False, server_default="0", default=0),
     CheckConstraint(
         "(match_format IS NULL) <> (scoring_format IS NULL)",
         name="ck_quick_matches_exactly_one_format",
@@ -324,6 +330,9 @@ def start_quick_match_mappers() -> None:
                 "_created_at": quick_matches_table.c.created_at,
                 "_updated_at": quick_matches_table.c.updated_at,
                 "_started_at": quick_matches_table.c.started_at,
+                "_finished_at": quick_matches_table.c.finished_at,
+                "_reopened_at": quick_matches_table.c.reopened_at,
+                "_reopen_count": quick_matches_table.c.reopen_count,
             },
         )
 

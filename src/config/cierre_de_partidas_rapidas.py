@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.config.candado_de_postgres import con_candado
 from src.config.dependencies import (
+    buzon_sobre,
     get_activity_units_of_work,
     get_publish_quick_match_result_use_case,
     get_publish_round_achievements_use_case,
@@ -100,4 +101,6 @@ class CierreDePartidasRapidas:
                 SQLAlchemyGolfCourseUnitOfWork(sesion),
                 publicador,
                 reloj=self._reloj,
+                # Sobre la sesión del cierre: el número va en su transacción (decisión 9)
+                buzon=buzon_sobre(sesion),
             ).execute()

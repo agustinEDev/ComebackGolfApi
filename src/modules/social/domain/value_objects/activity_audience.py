@@ -75,6 +75,8 @@ AUDIENCE_BY_TYPE: dict[ActivityEventType, ActivityAudience] = {
     # organizador, que son quienes los reciben
     ActivityEventType.INVITATION_ACCEPTABLE_AGAIN: ActivityAudience.SELF,
     ActivityEventType.TEAMS_UNDONE_BY_ENTRY: ActivityAudience.SELF,
+    # «X ha reabierto la partida» (API #146): asunto de quien la jugó
+    ActivityEventType.QUICK_MATCH_REOPENED: ActivityAudience.SELF,
 }
 
 

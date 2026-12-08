@@ -14,6 +14,8 @@ ve, y nadie vuelve a pulsar la papelera.
   U5  devuelve cuantas borro                        | para el registro
   U6  una que falla no para a las demas             | es una limpieza: lo que no
                                                     | se pueda, se queda como estaba
+  U7  una reabierta, en juego, en la papelera del    | sigue: una partida en juego
+      unico jugador activo que queda                 | nunca se borra de verdad
 """
 
 from collections.abc import Sequence
@@ -96,6 +98,29 @@ class TestPurgeTrashedQuickMatches:
         assert borradas == 1
         assert await qm_uow.quick_matches.find_by_id(qm.id) is None
         assert actividad.olvidadas == [str(qm.id.value)]
+
+    async def test_u7_a_reopened_match_in_play_is_never_purged(self, qm_uow, user_uow):
+        """
+        R14 (/code-review, API #146): Ana la tiró terminada, Bea (la creadora) la reabrió y
+        borra su cuenta con la partida en juego. Solo Ana sigue activa y la tiene en su
+        papelera, pero una partida en juego no se borra de verdad.
+        """
+        from datetime import timedelta
+
+        bea = await create_user(user_uow, "bea-u7@test.com")
+        ana = await create_user(user_uow, "ana-u7@test.com")
+        qm = await _terminada(qm_uow, bea, ana, tiran=[ana])
+        qm.reopen(qm.finished_at + timedelta(hours=1))
+        await _borrar_cuenta(user_uow, bea)
+        actividad = _Actividad()
+
+        borradas = await PurgeTrashedQuickMatchesUseCase(qm_uow, user_uow, actividad).execute(
+            str(bea.id.value)
+        )
+
+        assert borradas == 0
+        assert await qm_uow.quick_matches.find_by_id(qm.id) is not None
+        assert actividad.olvidadas == []
 
     async def test_u2_a_match_nobody_trashed_stays(self, qm_uow, user_uow):
         ana = await create_user(user_uow, "ana-u2@test.com")

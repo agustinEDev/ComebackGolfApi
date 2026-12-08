@@ -210,3 +210,40 @@ class TestRevisionDeLosTextos:
 
         assert "@" not in texto.cuerpo
         assert texto.cuerpo == queda
+
+
+class TestPartidaReabierta:
+    """API #146: «Ana ha reabierto la partida en Montealegre», a la anotación."""
+
+    @pytest.mark.parametrize(
+        ("idioma", "datos", "cuerpo"),
+        [
+            (
+                "es",
+                {"quick_match_id": "q-1", "course_name": "Montealegre"},
+                "Ana ha reabierto la partida en Montealegre",
+            ),
+            (
+                "en",
+                {"quick_match_id": "q-1", "course_name": "Montealegre"},
+                "Ana has reopened the match at Montealegre",
+            ),
+            ("es", {"quick_match_id": "q-1"}, "Ana ha reabierto vuestra partida rápida"),
+            ("en", {"quick_match_id": "q-1"}, "Ana has reopened your quick match"),
+        ],
+    )
+    def test_redacta_quick_match_reopened(self, idioma, datos, cuerpo):
+        texto = redacta(PushReason.QUICK_MATCH_REOPENED, datos, idioma, actor="Ana")
+
+        assert texto.cuerpo == cuerpo
+        assert texto.ruta == "/quick-matches/q-1/scoring"
+
+    def test_a_course_name_never_carries_an_email(self):
+        texto = redacta(
+            PushReason.QUICK_MATCH_REOPENED,
+            {"quick_match_id": "q-1", "course_name": "x@y.com"},
+            "es",
+            actor="Ana",
+        )
+
+        assert "@" not in texto.cuerpo

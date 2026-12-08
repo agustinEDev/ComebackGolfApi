@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Reabrir una partida rápida terminada (API #146, ADR-065). Migración aditiva `a9c1e3f5b7d2`
+(tres columnas de `quick_matches`: `finished_at` y `reopened_at`, que admiten NULL, y
+`reopen_count`, no nula con 0 por defecto; sin índice): las terminadas cuyo `updated_at` es de
+la última semana reciben como fin la hora del despliegue (7 días desde entonces). Se mira
+`updated_at`, no cuándo terminaron: una terminada antes pero tocada esta semana (tirada a la
+papelera o dejada fuera de las estadísticas) también entra. Las demás no se pueden reabrir.
+
+### Added
+
+- `POST /api/v1/quick-matches/{id}/reopen`: el creador vuelve a poner en juego su partida
+  durante 7 días desde que la terminó y como mucho 3 veces (409 `QUICK_MATCH_NOT_COMPLETED`,
+  `REOPEN_WINDOW_CLOSED` o `REOPEN_LIMIT_REACHED` en la raíz). Se retiran de Actividad su
+  resultado y sus logros (los logros vuelven al terminarla, con su fecha). Reciben el aviso
+  `QUICK_MATCH_REOPENED` en Actividad los demás jugadores con cuenta activa, sin quien la tiene
+  en su papelera ni las cuentas desactivadas o borradas; en el móvil, solo con token, sin
+  bloqueo con el creador y con el límite diario.
+- La partida devuelve `finished_at`, `reopen_until`, `can_reopen`, `reopens_left`,
+  `reopened_at` y `can_cancel`.
+- Una partida reabierta no se puede cancelar (409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` en
+  la raíz): para devolverla, el creador la termina.
+
+### Changed
+
+- Anti acoso: una sola alerta al día por (destinatario, partida, motivo) para «reabierta» y
+  «terminada»; las demás, solo el número.
+- El cierre automático cuenta el plazo de una reabierta desde la reapertura, la devuelve a
+  terminada aunque no tenga golpes nuevos y la vuelve a publicar aunque llegue tarde.
+- Una partida en juego nunca cuenta como «tirada por todos»: borrar una cuenta no se lleva de
+  verdad una reabierta que otro tiene en su papelera.
+- Un aviso «reabierta» sin ver de una partida que sigue en juego no suma otra vez al número.
+
+### Fixed
+
+- Terminar o cancelar una partida (a mano o por el cierre automático) actualiza el número de
+  todos sus jugadores, aunque no se publique nada.
+- Los publicadores de Actividad no publican una partida reabierta entre su lectura y su
+  escritura. Al terminar una REABIERTA no dan su resultado ni sus logros de tarjeta a quien la
+  tiene en su papelera (mirado en la partida bloqueada); la primera vez que se termina, esos
+  eventos se crean como siempre y la papelera los esconde al leer.
+- El límite diario de alertas de una partida cuenta también desde que la anterior se envió.
+- Lo que cubría un anotador que tiene la partida en su papelera pasa a los demás anotadores.
+
 ## [2.87.0] - 2026-12-08
 
 **Los avisos al móvil quedan APAGADOS en PRO hasta poner en Render sus variables** (`APNS_KEY_ID`,

@@ -336,7 +336,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         tipos = sorted(t for t in ActivityEventType if t.may_come_from_a_quick_match)
         return and_(
             tabla.type.in_(tipos),
-            tabla.payload["from_tournament"].astext.is_distinct_from("true"),
+            _no_viene_de_un_torneo(),
             exists().where(
                 cast(partidas.c.id, String) == tabla.source_match_id,
                 or_(
@@ -467,6 +467,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         source_id: str,
         types: Collection[ActivityEventType],
         user_id: UserId | None = None,
+        only_from_quick_matches: bool = False,
     ) -> int:
         if not types:
             return 0
@@ -476,6 +477,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         )
         if user_id is not None:
             stmt = stmt.where(activity_events_table.c.user_id == user_id)
+        if only_from_quick_matches:
+            stmt = stmt.where(_no_viene_de_un_torneo())
         return await self._borrar(stmt)
 
     async def forget_source(self, source_id: str, types: Collection[ActivityEventType]) -> int:
@@ -484,7 +487,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         tabla = activity_events_table.c
         de_ese_origen = (
             tabla.source_match_id == source_id,
-            tabla.payload["from_tournament"].astext.is_distinct_from("true"),
+            _no_viene_de_un_torneo(),
         )
         exclusivos = sorted(t for t in types if t.is_exclusive_by_date)
         resto = sorted(t for t in types if not t.is_exclusive_by_date)
@@ -776,3 +779,12 @@ def _sumar_apuntes(nuevo) -> dict:
         "golf_course_id": func.coalesce(nuevo.golf_course_id, viejo.golf_course_id),
         "withdrawn_at": nuevo.withdrawn_at,
     }
+
+
+def _no_viene_de_un_torneo() -> ColumnElement[bool]:
+    """
+    Lo que no trae `from_tournament`: lo que salió de una partida rápida (los logros de
+    un torneo pueden compartir origen con ella). El mismo filtro en el borrado, la
+    retirada al reabrir (API #146) y la papelera.
+    """
+    return activity_events_table.c.payload["from_tournament"].astext.is_distinct_from("true")

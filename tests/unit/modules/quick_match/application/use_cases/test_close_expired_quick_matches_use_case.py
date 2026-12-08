@@ -12,6 +12,10 @@ El cierre de las partidas rápidas que nadie termina (Agustín, 23 oct 2026).
 | B8   | Campo borrado o sin zona                     | Plazo en UTC                             |
 |      | Ya terminada (o cerrada a mano entretanto)   | No se toca                               |
 |      | Publicar falla                               | La partida queda cerrada y se sigue      |
+| C1   | Reabierta sin golpes nuevos (o sin ninguno)  | COMPLETED (no CANCELLED) y se publica    |
+| C2   | Reabierta: el plazo cuenta desde la reapertura | Antes de él, sigue en juego            |
+| C3   | Reabierta, más de 2 días tarde de ese plazo  | COMPLETED y se publica igual (ya lo fue) |
+| C4   | Se cancela o se termina                      | BADGE a cada jugador con cuenta (dec. 9) |
 """
 
 import copy
@@ -102,12 +106,24 @@ async def _partida(
     return qm
 
 
-async def _cierra(qm_uow, golf_course_uow, ahora, publicador=None):
+async def _cierra(qm_uow, golf_course_uow, ahora, publicador=None, buzon=None):
     publicador = publicador or _Publicador()
     resumen = await CloseExpiredQuickMatchesUseCase(
-        qm_uow, golf_course_uow, publicador, reloj=lambda: ahora
+        qm_uow, golf_course_uow, publicador, reloj=lambda: ahora, buzon=buzon or _Buzon()
     ).execute()
     return resumen, publicador
+
+
+class _Buzon:
+    def __init__(self):
+        self.tandas: list[list] = []
+
+    async def encola(self, avisos):
+        self.tandas.append(list(avisos))
+        return len(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
 
 
 async def _estado(qm_uow, qm):
@@ -286,3 +302,87 @@ class TestWhatIsCounted:
         resumen, _ = await _cierra(qm_uow, golf_course_uow, PLAZO, publicador)
 
         assert (resumen.completed, resumen.published) == (1, 0)
+
+
+# Reabierta el jueves 22 a las 10:00 UTC: en un campo sin zona se cierra el sábado 24 a
+# las 00:00 UTC
+REABIERTA = datetime(2026, 10, 22, 10, 0)
+PLAZO_DE_LA_REABIERTA = datetime(2026, 10, 24, 0, 0)
+
+
+async def _reabierta(qm_uow, golpes: int):
+    qm = await _partida(qm_uow, golpes=golpes)
+    stored = await qm_uow.quick_matches.find_by_id(qm.id)
+    stored.complete(REABIERTA - timedelta(days=1))
+    stored.reopen(REABIERTA)
+    return qm
+
+
+class TestReopened:
+    @pytest.mark.parametrize("golpes", [0, 1])
+    async def test_c1_without_new_strokes_it_completes_again(self, qm_uow, golf_course_uow, golpes):
+        """Decisión 4 del dueño: vuelve a terminada (no se cancela) y se publica."""
+        qm = await _reabierta(qm_uow, golpes)
+
+        resumen, publicador = await _cierra(qm_uow, golf_course_uow, PLAZO_DE_LA_REABIERTA)
+
+        assert await _estado(qm_uow, qm) == T.COMPLETED
+        assert publicador.publicadas == [str(qm.id.value)]
+        # Sale el día que se jugó, no el de la reapertura
+        assert publicador.fechas == [EMPEZO]
+        assert (resumen.completed, resumen.cancelled) == (1, 0)
+        assert (await qm_uow.quick_matches.find_by_id(qm.id)).finished_at == PLAZO_DE_LA_REABIERTA
+
+    async def test_c2_its_deadline_counts_from_the_reopening(self, qm_uow, golf_course_uow):
+        qm = await _reabierta(qm_uow, 1)
+
+        await _cierra(qm_uow, golf_course_uow, PLAZO_DE_LA_REABIERTA - timedelta(seconds=1))
+
+        assert await _estado(qm_uow, qm) == T.IN_PROGRESS
+
+    async def test_c3_more_than_two_days_late_it_is_still_published(self, qm_uow, golf_course_uow):
+        """
+        /code-review: lo suyo ya fue público antes de reabrirla; si el cierre llega tarde
+        y no se publica, sus resultados y logros se pierden para siempre. Una reabierta se
+        vuelve a publicar siempre, con su fecha de juego.
+        """
+        qm = await _reabierta(qm_uow, 1)
+
+        _, publicador = await _cierra(
+            qm_uow, golf_course_uow, PLAZO_DE_LA_REABIERTA + timedelta(days=30)
+        )
+
+        assert await _estado(qm_uow, qm) == T.COMPLETED
+        assert publicador.publicadas == [str(qm.id.value)]
+        assert publicador.fechas == [EMPEZO]
+
+
+class TestTheBadge:
+    """Decisión 9 del dueño: el número cambia al cerrarse, publique o no."""
+
+    async def test_c4_cancelling_badges_every_player(self, qm_uow, golf_course_uow):
+        qm = await _partida(qm_uow, golpes=0)
+        buzon = _Buzon()
+
+        await _cierra(qm_uow, golf_course_uow, PLAZO, buzon=buzon)
+
+        (tanda,) = buzon.tandas
+        assert {a.user_id for a in tanda} == {p.user_id for p in qm.participants}
+        assert all(a.actor_id is None and a.reason is None for a in tanda)
+
+    async def test_c4_completing_badges_every_player(self, qm_uow, golf_course_uow):
+        qm = await _partida(qm_uow, golpes=1)
+        buzon = _Buzon()
+
+        await _cierra(qm_uow, golf_course_uow, PLAZO, buzon=buzon)
+
+        (tanda,) = buzon.tandas
+        assert {a.user_id for a in tanda} == {p.user_id for p in qm.participants}
+
+    async def test_c4_nothing_when_nothing_closes(self, qm_uow, golf_course_uow):
+        await _partida(qm_uow, golpes=1)
+        buzon = _Buzon()
+
+        await _cierra(qm_uow, golf_course_uow, PLAZO - timedelta(seconds=1), buzon=buzon)
+
+        assert buzon.tandas == []

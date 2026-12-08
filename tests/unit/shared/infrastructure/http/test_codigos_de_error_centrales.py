@@ -134,6 +134,11 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidAllowanceViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidHoleScoreViolation": 400,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidQuickMatchStatusViolation": 409,
+    # Reabrir una partida rápida (API #146)
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.QuickMatchNotCompletedViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenWindowClosedViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenedQuickMatchCannotBeCancelledViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenLimitReachedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidScorerConfigurationViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidTeamAssignmentViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
@@ -428,6 +433,15 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "src.modules.competition.domain.entities.invitation.InvitationMessageWithLinkError",
         # Un jugador del emparejamiento que ya no está (ADR-059): ídem
         "src.modules.competition.application.exceptions.PlayerNoLongerAvailableError",
+        # Reabrir una partida rápida (API #146): la web distingue los dos 409
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "QuickMatchNotCompletedViolation",
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "ReopenWindowClosedViolation",
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "ReopenedQuickMatchCannotBeCancelledViolation",
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "ReopenLimitReachedViolation",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

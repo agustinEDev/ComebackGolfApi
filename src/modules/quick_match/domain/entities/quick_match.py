@@ -7,7 +7,7 @@ competition por composicion, no por herencia ni acoplamiento de persistencia.
 """
 
 from collections.abc import Collection
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
@@ -30,6 +30,10 @@ from ..exceptions.quick_match_violations import (
     InvalidTeamAssignmentViolation,
     NotQuickMatchParticipantViolation,
     QuickMatchFullViolation,
+    QuickMatchNotCompletedViolation,
+    ReopenedQuickMatchCannotBeCancelledViolation,
+    ReopenLimitReachedViolation,
+    ReopenWindowClosedViolation,
 )
 from ..value_objects.participant_id import ParticipantId
 from ..value_objects.quick_match_id import QuickMatchId
@@ -39,6 +43,11 @@ from ..value_objects.quick_match_status import QuickMatchStatus
 MAX_SCORERS = 4
 MAX_NAME_LENGTH = 100
 MAX_FREE_PLAY_PLAYERS = 4
+# El creador puede reabrir una partida terminada durante 7x24 h desde que la
+# terminó la última vez, con el reloj de la aplicación (API #146, ADR-065)
+REOPEN_WINDOW = timedelta(days=7)
+# Y como mucho 3 veces en total (decisión del dueño, 8 dic 2026)
+MAX_REOPENS = 3
 
 
 class QuickMatch:
@@ -75,6 +84,9 @@ class QuickMatch:
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+        reopened_at: datetime | None = None,
+        reopen_count: int = 0,
     ):
         self._validate_format(match_format, scoring_format)
         self._validate_allowance(allowance_percentage)
@@ -99,6 +111,11 @@ class QuickMatch:
         self._updated_at = updated_at or ahora_utc_sin_zona()
         # Cuándo empezó, para cerrarla sola; las de antes de guardarlo no lo tienen
         self._started_at = started_at
+        # Cuándo se terminó la última vez (la ventana para reabrirla) y cuándo se
+        # reabrió la última vez (el plazo del cierre automático), API #146
+        self._finished_at = finished_at
+        self._reopened_at = reopened_at
+        self._reopen_count = reopen_count
 
     @staticmethod
     def _validate_format(
@@ -209,6 +226,9 @@ class QuickMatch:
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+        reopened_at: datetime | None = None,
+        reopen_count: int = 0,
     ) -> "QuickMatch":
         """Reconstruye una partida rapida desde la base de datos."""
         return cls(
@@ -227,6 +247,9 @@ class QuickMatch:
             created_at=created_at,
             updated_at=updated_at,
             started_at=started_at,
+            finished_at=finished_at,
+            reopened_at=reopened_at,
+            reopen_count=reopen_count,
         )
 
     # ===========================================
@@ -357,6 +380,59 @@ class QuickMatch:
     def updated_at(self) -> datetime:
         return self._updated_at
 
+    @property
+    def finished_at(self) -> datetime | None:
+        """Cuándo se terminó la última vez; None si no está terminada o es de antes."""
+        return self._finished_at
+
+    @property
+    def reopened_at(self) -> datetime | None:
+        """Cuándo se reabrió la última vez; None si nunca se reabrió."""
+        return self._reopened_at
+
+    @property
+    def reopen_count(self) -> int:
+        """Cuántas veces se ha reabierto."""
+        return self._reopen_count
+
+    @property
+    def reopens_left(self) -> int:
+        """Cuántas veces más se puede reabrir (de las `MAX_REOPENS`)."""
+        return max(MAX_REOPENS - self._reopen_count, 0)
+
+    @property
+    def reopen_deadline(self) -> datetime | None:
+        """
+        Hasta cuándo se puede reabrir: 7x24 h desde el último fin. Sin fin guardado
+        (no terminada, o terminada antes de guardarlo) no hay plazo.
+        """
+        if self._status != QuickMatchStatus.COMPLETED or self._finished_at is None:
+            return None
+        return self._finished_at + REOPEN_WINDOW
+
+    def _is_reopened(self) -> bool:
+        """En juego tras reabrirla: no se cancela (se termina)."""
+        return self._status.is_in_progress() and self._reopened_at is not None
+
+    def can_be_cancelled(self) -> bool:
+        """Si `cancel()` la aceptaría: pendiente o en juego, y no reabierta."""
+        return self._status.can_transition_to(QuickMatchStatus.CANCELLED) and not (
+            self._is_reopened()
+        )
+
+    def is_still_finished_as(self, finished_at: datetime | None) -> bool:
+        """
+        Si sigue terminada con ese mismo fin: la «versión» con la que publica quien
+        leyó la partida terminada (API #146). Reabierta entretanto, no; terminada otra
+        vez, tampoco: su fin es otro, y publica quien la terminó.
+        """
+        return self._status == QuickMatchStatus.COMPLETED and self._finished_at == finished_at
+
+    def can_be_reopened_at(self, now: datetime) -> bool:
+        """Si en `now` sigue terminada, dentro de su ventana (inclusiva) y con reaperturas."""
+        plazo = self.reopen_deadline
+        return plazo is not None and now <= plazo and self.reopens_left > 0
+
     # ===========================================
     # METODOS DE CONSULTA (QUERIES)
     # ===========================================
@@ -372,6 +448,22 @@ class QuickMatch:
 
     def is_scorer(self, participant_id: ParticipantId) -> bool:
         return participant_id in self._scorer_ids
+
+    def active_scorer_ids(self) -> list[ParticipantId]:
+        """
+        Los anotadores que siguen viendo la partida: sin quien la tiró a su papelera (una
+        reabierta vuelve a estar en juego, pero para él ya no existe). Lo que cubría pasa a
+        los demás en el reparto. Sin nadie en la papelera, `scorer_ids` tal cual; y fuera
+        de juego, también (una terminada se pinta como se anotó). El creador nunca sale:
+        el reparto lo exige, y en juego no puede tenerla en su papelera.
+        """
+        if not self._status.is_in_progress():
+            return list(self._scorer_ids)
+        return [
+            s
+            for s in self._scorer_ids
+            if s == self.creator_participant_id or s not in self._hidden_by_participant_ids
+        ]
 
     def is_hidden_for(self, participant_id: ParticipantId) -> bool:
         return participant_id in self._hidden_by_participant_ids
@@ -565,9 +657,12 @@ class QuickMatch:
         tirarla, asi que no la retiene. Con un solo jugador, el es «todos».
 
         Hace falta que alguien la haya tirado: una partida que nadie tiro no
-        esta «tirada por todos» por quedarse sin jugadores activos.
+        esta «tirada por todos» por quedarse sin jugadores activos. Y que este
+        terminada o cancelada: una reabierta en juego puede estar en la papelera
+        de otro, y borrar la cuenta del creador no puede llevarse de verdad una
+        partida que se esta jugando (API #146, defensa en profundidad).
         """
-        if not self._hidden_by_participant_ids:
+        if not self._status.is_final() or not self._hidden_by_participant_ids:
             return False
 
         activos = set(active_participant_ids)
@@ -703,22 +798,66 @@ class QuickMatch:
                     f"{sid} is not a registered participant and cannot be a scorer."
                 )
 
-    def complete(self) -> None:
-        """Finaliza la partida (IN_PROGRESS -> COMPLETED)."""
+    def complete(self, now: datetime | None = None) -> None:
+        """
+        Finaliza la partida (IN_PROGRESS -> COMPLETED) y apunta cuándo: desde ahí
+        cuentan los 7 días para reabrirla. `now`, el reloj de quien la cierra.
+        """
         if not self._status.can_transition_to(QuickMatchStatus.COMPLETED):
             raise InvalidQuickMatchStatusViolation(
                 f"Cannot complete a quick match in status {self._status.value}."
             )
 
-        now = ahora_utc_sin_zona()
+        now = now or ahora_utc_sin_zona()
         self._status = QuickMatchStatus.COMPLETED
+        self._finished_at = now
+        self._updated_at = now
+
+    def reopen(self, now: datetime) -> None:
+        """
+        Vuelve a poner en juego una partida terminada (API #146, ADR-065).
+
+        Solo desde COMPLETED y dentro de su ventana; NO es una transición de la
+        tabla general: con ella, `start()` volvería a empezar una terminada. Ni
+        `started_at` ni `played_at` se mueven: la partida se jugó cuando se jugó.
+        Quién puede reabrirla (el creador) lo decide quien llama.
+        """
+        if self._status != QuickMatchStatus.COMPLETED:
+            raise QuickMatchNotCompletedViolation(
+                f"Only a completed quick match can be reopened (this one is {self._status.value})."
+            )
+        if self.reopens_left == 0:
+            raise ReopenLimitReachedViolation(
+                f"This quick match has already been reopened {MAX_REOPENS} times."
+            )
+        if not self.can_be_reopened_at(now):
+            # Sin fin guardado (de antes de guardarlo) no se sabe cuándo terminó
+            raise ReopenWindowClosedViolation(
+                "This quick match can no longer be reopened: it finished more than 7 days ago."
+                if self._finished_at is not None
+                else "This quick match can no longer be reopened."
+            )
+
+        self._status = QuickMatchStatus.IN_PROGRESS
+        self._finished_at = None
+        self._reopened_at = now
+        self._reopen_count += 1
         self._updated_at = now
 
     def cancel(self) -> None:
-        """Cancela la partida (PENDING/IN_PROGRESS -> CANCELLED)."""
+        """
+        Cancela la partida (PENDING/IN_PROGRESS -> CANCELLED). Una reabierta, no
+        (decisión del dueño, 8 dic 2026): ya se jugó, y cancelarla perdería sus
+        resultados; para devolverla se termina. El cierre automático tampoco la
+        cancela: la vuelve a terminar (decisión 4).
+        """
         if not self._status.can_transition_to(QuickMatchStatus.CANCELLED):
             raise InvalidQuickMatchStatusViolation(
                 f"Cannot cancel a quick match in status {self._status.value}."
+            )
+        if self._is_reopened():
+            raise ReopenedQuickMatchCannotBeCancelledViolation(
+                "A reopened quick match cannot be cancelled: finish it to restore it."
             )
 
         now = ahora_utc_sin_zona()

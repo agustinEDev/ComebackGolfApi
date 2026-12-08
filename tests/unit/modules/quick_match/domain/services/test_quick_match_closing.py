@@ -8,6 +8,7 @@ Cuándo se cierra sola una partida rápida que nadie termina (Agustín, 23 oct 2
 | B2   | Empezada el domingo a las 00:30 (sáb en UTC)    | el martes: cuenta el día del campo |
 |      | Cambio de hora (sáb 24 oct)                     | lun 26 a las 00:00 de invierno     |
 | B3   | Sin `started_at` (de antes)                     | con su `created_at`                |
+| C2   | Reabierta (API #146)                            | desde `reopened_at`                |
 | B4   | PENDING                                         | a los 7 días de crearse            |
 | B8   | Campo sin zona horaria                          | en UTC                             |
 |      | Terminada o cancelada                           | nunca                              |
@@ -29,12 +30,13 @@ MADRID = "Europe/Madrid"
 EN_JUEGO = QuickMatchStatus.IN_PROGRESS
 
 
-def _cierra(status=EN_JUEGO, created_at=None, started_at=None, timezone=MADRID):
+def _cierra(status=EN_JUEGO, created_at=None, started_at=None, timezone=MADRID, reopened_at=None):
     return closes_at(
         status=status,
         created_at=created_at or datetime(2026, 10, 18, 6, 0),
         started_at=started_at,
         timezone=timezone,
+        reopened_at=reopened_at,
     )
 
 
@@ -68,6 +70,17 @@ class TestInProgress:
         assert _cierra(started_at=datetime(2026, 10, 18, 23, 0), timezone="Mars/Olympus") == (
             datetime(2026, 10, 20, 0, 0)
         )
+
+
+class TestReopened:
+    """Una reabierta (API #146): su plazo cuenta desde que se reabrió, no desde que empezó."""
+
+    def test_c2_from_the_reopening(self):
+        # Empezó el sábado 18; reabierta el jueves 22 a las 10:00 UTC (12:00 en Madrid):
+        # se cierra el sábado 24 a las 00:00 en Madrid (22:00 UTC del viernes 23)
+        assert _cierra(
+            started_at=datetime(2026, 10, 18, 7, 0), reopened_at=datetime(2026, 10, 22, 10, 0)
+        ) == datetime(2026, 10, 23, 22, 0)
 
 
 class TestTheOthers:

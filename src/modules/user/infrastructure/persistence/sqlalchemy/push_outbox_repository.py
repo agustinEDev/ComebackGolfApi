@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     UUID as UUID_DE_LA_TABLA,
     String,
+    and_,
     any_,
     bindparam,
     case,
@@ -46,6 +47,8 @@ from src.modules.user.domain.repositories.push_outbox_repository_interface impor
     PushOutboxRepositoryInterface,
 )
 from src.modules.user.domain.value_objects.aviso_push import (
+    UNA_AL_DIA_POR_PARTIDA,
+    VENTANA_DE_LAS_PARTIDAS,
     VENTANA_DE_LAS_SOLICITUDES,
     AvisoPush,
     PushKind,
@@ -126,7 +129,8 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         Encola en la transacción abierta. Fuera: quien no tiene tokens en un dispositivo
         activo y la alerta causada por alguien con quien hay un bloqueo (en cualquier
         sentido). Una solicitud de amistad de la misma persona en las últimas 24 h solo
-        cambia el número (anti acoso).
+        cambia el número (anti acoso); igual una partida rápida reabierta o terminada que
+        ya sonó en las últimas 24 h para ese destinatario, esa partida y ese motivo.
 
         El número del icono, uno por usuario: si ya espera uno sin reclamar, se toca (y
         queda bloqueado hasta que esto se confirme: el envío no lo reclama antes, así que
@@ -143,6 +147,10 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
             {(a.user_id, a.actor_id) for a in avisos if _es_solicitud(a) and a.actor_id},
             ahora - VENTANA_DE_LAS_SOLICITUDES,
         )
+        ya_avisadas = await self._partidas_recientes(
+            {c for a in avisos if (c := a.clave_por_partida) is not None},
+            ahora - VENTANA_DE_LAS_PARTIDAS,
+        )
 
         alertas: list[dict] = []
         numeros: dict[UserId, dict] = {}
@@ -152,12 +160,7 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
                 continue
             if aviso.actor_id is not None and (aviso.user_id, aviso.actor_id) in bloqueos:
                 continue
-            if _es_solicitud(aviso):
-                pareja = (aviso.user_id, aviso.actor_id)
-                if pareja in ya_pedidas:
-                    aviso = AvisoPush.numero(aviso.user_id)
-                else:
-                    ya_pedidas.add(pareja)  # type: ignore[arg-type]
+            aviso = _sin_acoso(aviso, ya_pedidas, ya_avisadas)
             if aviso.kind is PushKind.BADGE:
                 numeros.setdefault(aviso.user_id, _fila(aviso, ahora))
             else:
@@ -243,6 +246,33 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         )
         hechas = {(str(u).strip(), str(a).strip()) for u, a in filas.all()}
         return {(u, a) for u, a in parejas if (str(u.value), str(a.value)) in hechas}
+
+    async def _partidas_recientes(
+        self, claves: set[tuple[UserId, str, PushReason]], desde: datetime
+    ) -> set[tuple[UserId, str, PushReason]]:
+        """
+        De esas (destinatario, partida, motivo), las que ya tienen una alerta encolada desde
+        `desde`, o ENVIADA desde entonces: una que esperó a las 08:00 (horas de silencio)
+        cuenta sus 24 h también desde que sonó (CodeRabbit).
+        """
+        if not claves:
+            return set()
+        c = push_outbox_table.c
+        partida = c.params["quick_match_id"].astext
+        filas = await self._session.execute(
+            select(c.user_id, partida, c.reason).where(
+                c.reason.in_(sorted(r.value for r in UNA_AL_DIA_POR_PARTIDA)),
+                or_(
+                    c.created_at >= desde,
+                    and_(c.status == OutboxStatus.SENT.value, c.finished_at >= desde),
+                ),
+                cast(c.user_id, String)
+                == any_(_textos("destinos_p", {str(u.value) for u, _, _ in claves})),
+                partida == any_(_textos("partidas", {p for _, p, _ in claves})),
+            )
+        )
+        hechas = {(str(u).strip(), p, r) for u, p, r in filas.all()}
+        return {(u, p, r) for u, p, r in claves if (str(u.value), p, r.value) in hechas}
 
     # === El envío ===
 
@@ -390,6 +420,29 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
             borrados += cuantos
             if cuantos < LOTE_DE_LA_PURGA:
                 return borrados
+
+
+def _sin_acoso(
+    aviso: AvisoPush,
+    ya_pedidas: set[tuple[UserId, UserId]],
+    ya_avisadas: set[tuple[UserId, str, PushReason]],
+) -> AvisoPush:
+    """
+    El aviso, o solo su número si ya sonó en las últimas 24 h uno igual: la solicitud
+    de la misma persona, o la misma partida rápida con el mismo motivo. Apunta lo que
+    suena, para que dos iguales en la misma llamada no suenen las dos.
+    """
+    if _es_solicitud(aviso):
+        pareja = (aviso.user_id, aviso.actor_id)
+        if pareja in ya_pedidas:
+            return AvisoPush.numero(aviso.user_id)
+        ya_pedidas.add(pareja)  # type: ignore[arg-type]
+    clave = aviso.clave_por_partida
+    if clave is not None:
+        if clave in ya_avisadas:
+            return AvisoPush.numero(aviso.user_id)
+        ya_avisadas.add(clave)
+    return aviso
 
 
 def _es_solicitud(aviso: AvisoPush) -> bool:

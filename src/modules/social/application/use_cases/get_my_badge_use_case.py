@@ -8,7 +8,8 @@ hándicap que falta. Con tope de 99.
 
 Algo pendiente cuenta UNA vez: su aviso en Actividad (una invitación por contestar, una
 solicitud de amistad recibida, una plaza de la lista de espera sin ver, unos hándicaps sin
-actualizar con la RFEG) no suma otra mientras el pendiente se cuente. Y cuesta un número fijo de consultas, tenga
+actualizar con la RFEG, una partida rápida reabierta que sigue en juego) no suma otra
+mientras el pendiente se cuente. Y cuesta un número fijo de consultas, tenga
 el jugador las competiciones que tenga.
 """
 
@@ -67,7 +68,7 @@ class GetMyBadgeUseCase:
         competiciones = await self._competiciones.count(
             yo, str(user.email.value) if user.email else None, user.is_email_verified()
         )
-        rapidas = await self._partidas_rapidas.count_in_play(yo)
+        rapidas = await self._partidas_rapidas.in_play(yo)
 
         # Las unidades de trabajo, en serie: comparten sesión (ver resolve_feed_scope)
         scope = await resolve_feed_scope(self._social_uow, self._user_uow, yo, self._reloj)
@@ -80,7 +81,7 @@ class GetMyBadgeUseCase:
             novedades = await count_unseen(
                 self._social_uow.activity_events,
                 scope,
-                skip_own_notices=competiciones.notices,
+                skip_own_notices=competiciones.notices | rapidas.notices,
             )
 
         # Como la tarjeta de la web: las solicitudes de amistad son UNA fila, haya las
@@ -89,5 +90,5 @@ class GetMyBadgeUseCase:
         # Sin hándicap, una: se lo pide el panel
         handicap = 1 if user.handicap is None else 0
 
-        total = novedades + amistad + handicap + competiciones.total + rapidas
+        total = novedades + amistad + handicap + competiciones.total + rapidas.total
         return BadgeResponseDTO(count=min(total, BADGE_CAP))
