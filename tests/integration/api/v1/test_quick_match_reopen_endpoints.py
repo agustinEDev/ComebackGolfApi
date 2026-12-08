@@ -16,6 +16,7 @@ Reabrir una partida rápida terminada, de punta a punta sobre PostgreSQL (API #1
 | R4     | Ya está en juego                                       | 409 QUICK_MATCH_NOT_COMPLETED      |
 | R2/R3  | Pasados los 7 días, o sin fin guardado                 | 409 REOPEN_WINDOW_CLOSED           |
 | R10    | Actividad falla a media transacción                    | 500 y la partida sigue terminada   |
+| R12    | Ana intenta cancelar la reabierta                      | 409 REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED |
 | T1     | Reabierta: tirarla o dejarla fuera de estadísticas     | 409                                |
 """
 
@@ -172,6 +173,12 @@ async def test_r5_r6_r4_who_and_when(client: AsyncClient):
     otra_vez = await _reabre(client, ana, partida)
     assert otra_vez.status_code == 409
     assert otra_vez.json()["error_code"] == "QUICK_MATCH_NOT_COMPLETED"
+
+    # R12: una reabierta no se cancela (se termina para devolverla)
+    set_auth_cookies(client, ana["cookies"])
+    cancelada = await client.post(f"/api/v1/quick-matches/{partida}/cancel")
+    assert cancelada.status_code == 409
+    assert cancelada.json()["error_code"] == "REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED"
 
     # T1: en juego no se tira ni se deja fuera de las estadísticas
     set_auth_cookies(client, bea["cookies"])

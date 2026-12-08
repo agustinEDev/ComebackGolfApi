@@ -21,7 +21,11 @@ fix the card. The owner decided (8 Dec 2026, nine questions) that the creator ca
 would restart a finished match. `complete(now)` stores `finished_at`, so the 7 days count from
 the **last** finish. `reopen_deadline` / `can_be_reopened_at` live only in the domain; the
 DTO asks them. `started_at` and `played_at` never move. Errors carry their `error_code` at the
-root of the 409: `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED`.
+root of the 409: `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED`. A reopened match
+(`IN_PROGRESS` with `reopened_at`) **cannot be cancelled** (owner, 8 Dec 2026): it was
+played, and cancelling would lose its results; the creator finishes it to restore it.
+`cancel()` answers 409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED`, and the automatic close
+never reaches it (it completes a reopened match instead).
 
 **Route.** `POST /api/v1/quick-matches/{id}/reopen` (session, CSRF, 20/hour) → 200 with the
 match. 404 if it does not exist, the caller does not play it or the creator trashed it; 403
@@ -73,6 +77,4 @@ time (a fresh week); older ones stay NULL and cannot be reopened.
 ## Consequences
 
 - Trash and stats exclusion stay forbidden while in progress (409); exclusion marks survive.
-- The creator can still cancel a reopened match (an `IN_PROGRESS` rule); its results then
-  stay withdrawn.
 - The web adds the «Reopen match» button on the finished match (its own PR).

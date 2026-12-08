@@ -715,7 +715,7 @@ every path (manual, automatic, envelopes, after the draft).
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/start` | Start a quick match | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/complete` | Complete a quick match | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/reopen` | Reopen a finished quick match, creator only, up to 7 days (ADR-065) | ✅ |
-| `POST` | `/api/v1/quick-matches/{quick_match_id}/cancel` | Cancel a quick match | ✅ |
+| `POST` | `/api/v1/quick-matches/{quick_match_id}/cancel` | Cancel a quick match (not a reopened one: 409, ADR-065) | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/hide` | Hide it from my history | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants` | Add a friend | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants/guest` | Add a guest | ✅ |

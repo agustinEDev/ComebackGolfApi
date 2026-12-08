@@ -89,3 +89,12 @@ class ReopenWindowClosedViolation(BusinessRuleViolation):
     """Pasaron los 7 días desde que se terminó, o se terminó antes de guardarse cuándo."""
 
     error_code = "REOPEN_WINDOW_CLOSED"
+
+
+class ReopenedQuickMatchCannotBeCancelledViolation(InvalidQuickMatchStatusViolation):
+    """
+    Una partida reabierta no se cancela (decisión del dueño, 8 dic 2026): ya se jugó, y
+    cancelarla perdería sus resultados. Para devolverla, el creador la termina.
+    """
+
+    error_code = "REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED"

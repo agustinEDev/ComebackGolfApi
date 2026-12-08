@@ -585,7 +585,10 @@ async def reopen_quick_match(
     "/quick-matches/{quick_match_id}/cancel",
     response_model=QuickMatchResponseDTO,
     summary="Cancel quick match",
-    description="Creator cancels the quick match.",
+    description=(
+        "Creator cancels the quick match. A reopened one cannot be cancelled (409 "
+        "`REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` at the root): finish it instead."
+    ),
 )
 async def cancel_quick_match(
     quick_match_id: UUID,

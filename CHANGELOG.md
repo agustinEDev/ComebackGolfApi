@@ -20,6 +20,8 @@ pueden reabrir.
   (vuelven al terminarla, con su fecha), y los demás jugadores con cuenta reciben el aviso
   `QUICK_MATCH_REOPENED` (Actividad y móvil).
 - La partida devuelve `finished_at`, `reopen_until` y `can_reopen`.
+- Una partida reabierta no se puede cancelar (409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` en
+  la raíz): para devolverla, el creador la termina.
 
 ### Changed
 

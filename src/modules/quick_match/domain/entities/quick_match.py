@@ -31,6 +31,7 @@ from ..exceptions.quick_match_violations import (
     NotQuickMatchParticipantViolation,
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
+    ReopenedQuickMatchCannotBeCancelledViolation,
     ReopenWindowClosedViolation,
 )
 from ..value_objects.participant_id import ParticipantId
@@ -790,10 +791,19 @@ class QuickMatch:
         self._updated_at = now
 
     def cancel(self) -> None:
-        """Cancela la partida (PENDING/IN_PROGRESS -> CANCELLED)."""
+        """
+        Cancela la partida (PENDING/IN_PROGRESS -> CANCELLED). Una reabierta, no
+        (decisión del dueño, 8 dic 2026): ya se jugó, y cancelarla perdería sus
+        resultados; para devolverla se termina. El cierre automático tampoco la
+        cancela: la vuelve a terminar (decisión 4).
+        """
         if not self._status.can_transition_to(QuickMatchStatus.CANCELLED):
             raise InvalidQuickMatchStatusViolation(
                 f"Cannot cancel a quick match in status {self._status.value}."
+            )
+        if self._status.is_in_progress() and self._reopened_at is not None:
+            raise ReopenedQuickMatchCannotBeCancelledViolation(
+                "A reopened quick match cannot be cancelled: finish it to restore it."
             )
 
         now = ahora_utc_sin_zona()

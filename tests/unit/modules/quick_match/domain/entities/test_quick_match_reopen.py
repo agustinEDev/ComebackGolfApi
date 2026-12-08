@@ -8,6 +8,7 @@ Reabrir una partida rápida terminada (API #146, ADR-065).
 | R2   | Un segundo después                            | REOPEN_WINDOW_CLOSED                       |
 | R3   | Terminada antes de guardar el fin (sin fecha) | REOPEN_WINDOW_CLOSED                       |
 | R4   | En juego, pendiente o cancelada               | QUICK_MATCH_NOT_COMPLETED                  |
+| R12  | Reabierta: cancelarla                         | REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED    |
 | R9   | Reabierta                                     | `started_at` y `played_at`, intactos       |
 |      | Terminada otra vez                            | Fin nuevo: los 7 días cuentan desde el último |
 |      | `start()` sobre una terminada                 | Sigue sin poder: no es una transición general |
@@ -23,6 +24,7 @@ from src.modules.quick_match.domain.entities.quick_match import REOPEN_WINDOW, Q
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     InvalidQuickMatchStatusViolation,
     QuickMatchNotCompletedViolation,
+    ReopenedQuickMatchCannotBeCancelledViolation,
     ReopenWindowClosedViolation,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
@@ -194,3 +196,32 @@ class TestTheVersion:
 
         assert not qm.is_still_finished_as(TERMINADA)
         assert qm.is_still_finished_as(TERMINADA + timedelta(hours=2))
+
+
+class TestCancelling:
+    """R12 (decisión del dueño, 8 dic 2026): una reabierta no se cancela; se termina."""
+
+    def test_r12_a_reopened_match_cannot_be_cancelled(self):
+        qm = _terminada()
+        qm.reopen(TERMINADA + timedelta(hours=1))
+
+        with pytest.raises(ReopenedQuickMatchCannotBeCancelledViolation) as error:
+            qm.cancel()
+
+        assert error.value.error_code == "REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED"
+        assert qm.status == QuickMatchStatus.IN_PROGRESS
+
+    def test_r12_finishing_it_restores_it(self):
+        qm = _terminada()
+        qm.reopen(TERMINADA + timedelta(hours=1))
+
+        qm.complete(TERMINADA + timedelta(hours=2))
+
+        assert qm.status == QuickMatchStatus.COMPLETED
+
+    def test_r12_one_never_reopened_is_still_cancelled(self):
+        qm = _en_juego()
+
+        qm.cancel()
+
+        assert qm.status == QuickMatchStatus.CANCELLED

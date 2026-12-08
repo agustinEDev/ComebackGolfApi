@@ -137,6 +137,7 @@ CODIGOS_DE_DEVELOP = {
     # Reabrir una partida rápida (API #146)
     "src.modules.quick_match.domain.exceptions.quick_match_violations.QuickMatchNotCompletedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenWindowClosedViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenedQuickMatchCannotBeCancelledViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidScorerConfigurationViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidTeamAssignmentViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
@@ -436,6 +437,8 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "QuickMatchNotCompletedViolation",
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "ReopenWindowClosedViolation",
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "ReopenedQuickMatchCannotBeCancelledViolation",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

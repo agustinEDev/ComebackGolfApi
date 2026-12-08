@@ -37,6 +37,7 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     NotQuickMatchParticipantViolation,
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
+    ReopenedQuickMatchCannotBeCancelledViolation,
     ReopenWindowClosedViolation,
 )
 
@@ -65,6 +66,7 @@ CODIGOS: dict[type[Exception], int] = {
     # Reabrir (API #146): con su código en la raíz, ver CON_SU_CODIGO
     QuickMatchNotCompletedViolation: status.HTTP_409_CONFLICT,
     ReopenWindowClosedViolation: status.HTTP_409_CONFLICT,
+    ReopenedQuickMatchCannotBeCancelledViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
     IncompleteRosterViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAllowanceViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -78,5 +80,9 @@ CODIGOS: dict[type[Exception], int] = {
 # Las que responden también con su `error_code` en la raíz, como SCORING_NOT_OPEN_YET: la
 # web distingue «ya no está terminada» de «ya no se puede reabrir» (API #146)
 CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
-    {QuickMatchNotCompletedViolation, ReopenWindowClosedViolation}
+    {
+        QuickMatchNotCompletedViolation,
+        ReopenWindowClosedViolation,
+        ReopenedQuickMatchCannotBeCancelledViolation,
+    }
 )
