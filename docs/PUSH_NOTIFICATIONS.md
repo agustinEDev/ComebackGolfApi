@@ -47,7 +47,8 @@ the same order (several calls could deadlock with another transaction).
 Not notified (owner's decision): hard deletion of a quick match.
 
 **Anti-harassment.** A friend request sounds at most once a day per (recipient, actor); a
-quick match reopened or finished, at most once a day per (recipient, match, reason). The
+quick match reopened or finished, at most once a day per (recipient, match, reason), counted
+from when the last one was enqueued or sent. The
 rest only move the number.
 
 ## What changes with nothing written

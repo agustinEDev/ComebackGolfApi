@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     UUID as UUID_DE_LA_TABLA,
     String,
+    and_,
     any_,
     bindparam,
     case,
@@ -249,7 +250,11 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
     async def _partidas_recientes(
         self, claves: set[tuple[UserId, str, PushReason]], desde: datetime
     ) -> set[tuple[UserId, str, PushReason]]:
-        """De esas (destinatario, partida, motivo), las que ya tienen una alerta desde `desde`."""
+        """
+        De esas (destinatario, partida, motivo), las que ya tienen una alerta encolada desde
+        `desde`, o ENVIADA desde entonces: una que esperó a las 08:00 (horas de silencio)
+        cuenta sus 24 h también desde que sonó (CodeRabbit).
+        """
         if not claves:
             return set()
         c = push_outbox_table.c
@@ -257,7 +262,10 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         filas = await self._session.execute(
             select(c.user_id, partida, c.reason).where(
                 c.reason.in_(sorted(r.value for r in UNA_AL_DIA_POR_PARTIDA)),
-                c.created_at >= desde,
+                or_(
+                    c.created_at >= desde,
+                    and_(c.status == OutboxStatus.SENT.value, c.finished_at >= desde),
+                ),
                 cast(c.user_id, String)
                 == any_(_textos("destinos_p", {str(u.value) for u, _, _ in claves})),
                 partida == any_(_textos("partidas", {p for _, p, _ in claves})),

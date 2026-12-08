@@ -60,7 +60,6 @@ class ReopenQuickMatchUseCase:
 
     async def execute(self, request: ReopenQuickMatchRequestDTO) -> QuickMatchResponseDTO:
         requester_id = UserId(request.requester_id)
-        ahora = self._reloj()
 
         async with self._uow:
             quick_match = await self._uow.quick_matches.find_by_id_for_update(
@@ -78,6 +77,9 @@ class ReopenQuickMatchUseCase:
             if quick_match.creator_id != requester_id:
                 raise NotQuickMatchCreatorError("Only the creator can reopen the quick match.")
 
+            # La hora, con la fila ya bloqueada: si la ventana se cierra mientras se espera
+            # el candado, no se reabre. La misma para todo lo que sigue (CodeRabbit)
+            ahora = self._reloj()
             quick_match.reopen(ahora)
             await self._uow.quick_matches.update(quick_match)
 

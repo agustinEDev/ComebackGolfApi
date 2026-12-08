@@ -9,6 +9,7 @@ pero para quien la tiró «no existe» (su detalle da 404). Tampoco puede anotar
 | S1   | Bea (anotadora) la tiró; anota su hoyo                  | QuickMatchNotFoundError |
 | S1   | Bea (anotadora) la tiró; anota el de otro               | QuickMatchNotFoundError |
 | S1   | Ana (anotadora, no la tiró) anota                       | Se guarda               |
+| S2   | Lo que cubría Bea (su tarjeta incluida)                 | Pasa a quien la ve      |
 """
 
 from datetime import datetime, timedelta
@@ -101,3 +102,42 @@ async def test_s1_the_others_keep_scoring(qm_uow):
     )
 
     assert respuesta.score == 4
+
+
+async def test_s2_the_card_of_a_hidden_scorer_passes_to_a_visible_scorer(qm_uow):
+    """
+    CodeRabbit: lo que cubría un anotador que tiene la partida en su papelera (también
+    su propia tarjeta) se reparte entre los anotadores que la ven: Ana puede anotar a Bea.
+    """
+    qm, _ = await _reabierta_en_la_papelera_de_bea(qm_uow)
+
+    respuesta = await SubmitProxyHoleScoreUseCase(qm_uow, ScoringCoverageService()).execute(
+        SubmitProxyHoleScoreRequestDTO(
+            quick_match_id=qm.id.value,
+            scorer_user_id=ANA.value,
+            target_participant_id=BEA.value,
+            hole_number=1,
+            score=5,
+        )
+    )
+
+    assert respuesta.participant_id == BEA.value
+
+
+async def test_s2_active_scorers_leave_out_only_who_trashed_it():
+    qm = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=ANA,
+        golf_course_id=GolfCourseId(uuid4()),
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+    qm.add_participant(QuickMatchParticipant.for_user(BEA))
+    todos = [qm.creator_participant_id, ParticipantId(BEA.value)]
+    qm.start(todos)
+
+    assert qm.active_scorer_ids() == todos
+    qm.complete(TERMINADA)
+    qm.hide_for(ParticipantId(BEA.value))
+    qm.reopen(TERMINADA + timedelta(hours=1))
+
+    assert qm.active_scorer_ids() == [qm.creator_participant_id]

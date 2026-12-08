@@ -96,3 +96,23 @@ async def test_a10_other_recipients_are_not_held_back(db_session):
     await con_reloj(repo, AHORA + timedelta(hours=1)).encola([_aviso(bea, REABIERTA, "m1")])
 
     assert await _tipos(db_session) == ["ALERT", "ALERT"]
+
+
+async def test_a10_the_day_also_counts_from_when_it_was_sent(db_session):
+    """
+    CodeRabbit: una alerta encolada a las 23:00 que salió a las 08:00 (horas de silencio)
+    cuenta las 24 h también desde que salió: otra a las 25 h de encolarla, pero a 15 h de
+    sonar, solo mueve el número.
+    """
+    ana = await _cuenta(db_session, "a10f@example.com", "e6" * 32)
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    await con_reloj(repo, AHORA).encola([_aviso(ana, REABIERTA, "m1")])
+    await db_session.execute(
+        text("update push_outbox set status = 'SENT', finished_at = :salio"),
+        {"salio": AHORA + timedelta(hours=10)},
+    )
+
+    await con_reloj(repo, AHORA + timedelta(hours=25)).encola([_aviso(ana, REABIERTA, "m1")])
+    await con_reloj(repo, AHORA + timedelta(hours=35)).encola([_aviso(ana, REABIERTA, "m1")])
+
+    assert await _tipos(db_session) == ["ALERT", "BADGE", "ALERT"]

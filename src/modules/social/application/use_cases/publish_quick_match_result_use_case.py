@@ -185,6 +185,11 @@ class PublishQuickMatchResultUseCase:
             # quien la terminó. `finished_at` hace de versión
             if sigue is None or not sigue.is_still_finished_as(lectura.finished_at):
                 return 0
+            # La papelera, en la partida bloqueada: quien la tiró entre leer y escribir
+            # tampoco recibe (CodeRabbit). El total de la clasificación no cambia
+            eventos = [e for e in eventos if not _fuera(sigue, ParticipantId(e.user_id.value))]
+            if not eventos:
+                return 0
             # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
             silenciados = (finished_by,) if finished_by is not None else ()
             await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)

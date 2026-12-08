@@ -54,7 +54,8 @@ player with an account, the creator included, gets a BADGE. The entry stays when
 finished again; a new reopening replaces it.
 
 **Anti-harassment.** At most one ALERT per (recipient, match, reason) in 24 h for
-`QUICK_MATCH_REOPENED` and `QUICK_MATCH_FINISHED`; the rest become BADGE. Friend requests keep
+`QUICK_MATCH_REOPENED` and `QUICK_MATCH_FINISHED`, counted from when the last one was enqueued
+or sent (one held by quiet hours); the rest become BADGE. Friend requests keep
 their (recipient, actor) rule. `course_name` joins the allowed push keys (public).
 
 **Badge.** An unseen «reopened» notice of a match still in play counts once (the match).
@@ -75,7 +76,8 @@ first publication keeps today's behaviour (published, hidden by the trash on rea
 
 **Trash.** A reopened match may sit in another player's trash: it is never «trashed by
 everyone» while in play, so deleting the creator's account cannot hard-delete it. For that
-player it does not exist: no detail, no reopening and no scoring (404).
+player it does not exist: no detail, no reopening and no scoring (404); what they covered
+as a scorer passes to the others (`active_scorer_ids`).
 
 **Migration** `a9c1e3f5b7d2`: three columns (`finished_at`, `reopened_at` nullable;
 `reopen_count` NOT NULL DEFAULT 0), no index, no read (valid offline). Matches completed whose

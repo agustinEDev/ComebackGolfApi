@@ -973,3 +973,38 @@ async def test_a_first_publication_still_goes_to_who_trashed_it(
     await _use_case(social_uow, qm_uow, golf_course_uow, user_uow).execute(str(match.id.value))
 
     assert ActivityEventType.BIRDIE in {e.type for e in await _feed_de(social_uow, bea)}
+
+
+async def test_who_trashes_it_between_reading_and_writing_gets_no_card_achievements(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """El punto gemelo del publicador de resultados: la papelera, en la partida bloqueada."""
+    import copy
+
+    ana = await _create_user(user_uow)
+    bea = await _create_user(user_uow)
+    course = await _create_course(golf_course_uow, ana.id)
+    tarjeta = dict.fromkeys(range(1, 19), PAR)
+    tarjeta[1] = PAR - 1
+    match = await _played_match(
+        qm_uow,
+        course,
+        ana,
+        scores_by_hole=tarjeta,
+        others=[QuickMatchParticipant.for_user(bea.id)],
+    )
+    guardada = await qm_uow.quick_matches.find_by_id(match.id)
+    guardada.reopen(guardada.finished_at)
+    guardada.complete()
+
+    async def _tirada_por_bea(_quick_match_id):
+        otra = copy.deepcopy(guardada)
+        otra.hide_for(otra.participants[1].participant_id)
+        return otra
+
+    qm_uow.quick_matches.find_by_id_for_update = _tirada_por_bea
+
+    await _use_case(social_uow, qm_uow, golf_course_uow, user_uow).execute(str(match.id.value))
+
+    assert ActivityEventType.BIRDIE in {e.type for e in await _feed_de(social_uow, ana)}
+    assert ActivityEventType.BIRDIE not in {e.type for e in await _feed_de(social_uow, bea)}

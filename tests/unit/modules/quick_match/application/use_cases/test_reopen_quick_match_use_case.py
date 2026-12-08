@@ -345,3 +345,31 @@ class TestTheLimitInTheResponse:
         )
 
         assert (dto.can_reopen, dto.reopens_left) == (False, 0)
+
+
+class TestTheClock:
+    async def test_r2_the_clock_is_read_after_the_lock(self, qm_uow, user_uow, golf_course_uow):
+        """
+        CodeRabbit: la hora se lee con la fila ya bloqueada. Si la ventana se cierra
+        mientras se espera el candado, 409; y esa misma hora es la de la reapertura.
+        """
+        ana = await create_user(user_uow, unique_email("ana"))
+        qm, _ = await _terminada(qm_uow, golf_course_uow, ana.id)
+        dentro, fuera = TERMINADA + timedelta(days=7), TERMINADA + timedelta(days=7, seconds=1)
+        estado = {"bloqueada": False}
+        original = qm_uow.quick_matches.find_by_id_for_update
+
+        async def bloquea(quick_match_id):
+            estado["bloqueada"] = True
+            return await original(quick_match_id)
+
+        qm_uow.quick_matches.find_by_id_for_update = bloquea
+
+        with pytest.raises(ReopenWindowClosedViolation):
+            await ReopenQuickMatchUseCase(
+                qm_uow,
+                user_uow,
+                golf_course_uow,
+                _Actividad(),
+                reloj=lambda: fuera if estado["bloqueada"] else dentro,
+            ).execute(_pide(qm, ana.id))

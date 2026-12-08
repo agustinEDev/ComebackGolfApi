@@ -46,6 +46,15 @@ class ReopenQuickMatchActivityUseCase:
         reopened_at = request.reopened_at
         repo = self._social_uow.activity_events
         await lock_players(repo, players)
+        # Los avisos «reabierta» de antes, por jugador: sus alertas aún por salir (las horas
+        # de silencio) pasan a los nuevos. Si no, al borrarlos se descartarían y, con el
+        # límite diario, los nuevos solo moverían el número (CodeRabbit)
+        previos = {
+            e.user_id: str(e.id)
+            for e in await repo.find_from_source(
+                quick_match_id, [ActivityEventType.QUICK_MATCH_REOPENED]
+            )
+        }
         tipos = [t for t in ActivityEventType if t.may_come_from_a_quick_match]
         retirados = await repo.delete_from_source(
             quick_match_id, tipos, only_from_quick_matches=True
@@ -70,5 +79,8 @@ class ReopenQuickMatchActivityUseCase:
             for user_id in (UserId(n) for n in request.notified)
         ]
         nuevos = await repo.add_many(avisos) if avisos else []
+        traslados = {previos[e.user_id]: str(e.id) for e in nuevos if e.user_id in previos}
+        if traslados:
+            await self._buzon.traslada_origenes(traslados)
         await avisa_de_lo_nuevo(self._social_uow, self._buzon, nuevos, tambien=players)
         return ReopenQuickMatchActivityResponseDTO(withdrawn=retirados, notices=len(nuevos))

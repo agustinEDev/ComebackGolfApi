@@ -50,13 +50,14 @@ CAMPO = "6f1c2b9e-1d2c-4b8a-9f3e-2a1b3c4d5e6f"
 class _Buzon:
     def __init__(self):
         self.tandas: list[list] = []
+        self.traslados: dict[str, str] = {}
 
     async def encola(self, avisos):
         self.tandas.append(list(avisos))
         return len(avisos)
 
     async def traslada_origenes(self, de_a):
-        return None
+        self.traslados.update(de_a)
 
 
 def _evento(tipo, origen="m", user=ANA, **payload) -> ActivityEvent:
@@ -197,3 +198,28 @@ class TestThePhone:
         # número tiene que cambiar igual (la partida vuelve a estar en juego)
         numeros = {a.user_id for a in tanda if a.kind is PushKind.BADGE}
         assert numeros == {ANA, BEA, CARLA}
+
+
+class TestTheReplacedNotice:
+    async def test_a8_pending_alerts_follow_the_new_notice(self):
+        """
+        CodeRabbit: la alerta aún por salir de la reapertura anterior (las horas de silencio)
+        pasa al aviso nuevo; si no, al borrar el viejo se descartaría y, con el límite
+        diario, el nuevo solo movería el número: Bea no se enteraría.
+        """
+        uow = InMemorySocialUnitOfWork()
+        await _reabre(uow, _Buzon())
+        (viejo,) = await _todos(uow, BEA)
+        buzon = _Buzon()
+
+        await _reabre(uow, buzon, cuando=REABIERTA + timedelta(hours=2))
+
+        (nuevo,) = await _todos(uow, BEA)
+        assert buzon.traslados == {str(viejo.id): str(nuevo.id)}
+
+    async def test_a8_nothing_to_move_the_first_time(self):
+        buzon = _Buzon()
+
+        await _reabre(InMemorySocialUnitOfWork(), buzon)
+
+        assert buzon.traslados == {}

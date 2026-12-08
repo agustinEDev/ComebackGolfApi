@@ -449,6 +449,22 @@ class QuickMatch:
     def is_scorer(self, participant_id: ParticipantId) -> bool:
         return participant_id in self._scorer_ids
 
+    def active_scorer_ids(self) -> list[ParticipantId]:
+        """
+        Los anotadores que siguen viendo la partida: sin quien la tiró a su papelera (una
+        reabierta vuelve a estar en juego, pero para él ya no existe). Lo que cubría pasa a
+        los demás en el reparto. Sin nadie en la papelera, `scorer_ids` tal cual; y fuera
+        de juego, también (una terminada se pinta como se anotó). El creador nunca sale:
+        el reparto lo exige, y en juego no puede tenerla en su papelera.
+        """
+        if not self._status.is_in_progress():
+            return list(self._scorer_ids)
+        return [
+            s
+            for s in self._scorer_ids
+            if s == self.creator_participant_id or s not in self._hidden_by_participant_ids
+        ]
+
     def is_hidden_for(self, participant_id: ParticipantId) -> bool:
         return participant_id in self._hidden_by_participant_ids
 
