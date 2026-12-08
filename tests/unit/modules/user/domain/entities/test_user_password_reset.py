@@ -14,6 +14,7 @@ Estructura:
 
 import secrets
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -88,10 +89,12 @@ class TestGeneratePasswordResetToken:
         # secrets.token_urlsafe() genera tokens con caracteres [A-Za-z0-9_-]
         assert all(c.isalnum() or c in ["-", "_"] for c in token)
 
-        # 3. Se guarda su hash, nunca el token (el valor exacto, en el test de C3 de
-        #    test_enlaces_con_hash_y_caducidad: los tests no calculan el hash del token)
+        # 3. Se guarda su hash, nunca el token: con un token fijo, el SHA-256 de ese
+        #    texto (los tests no calculan el hash del token que devuelve)
         assert user.password_reset_token != token
-        assert len(user.password_reset_token) == 64
+        with patch.object(secrets, "token_urlsafe", return_value="enlace-fijo"):
+            user.generate_password_reset_token()
+        assert user.password_reset_token == hash_del_enlace("enlace-fijo")
 
         # 4. Verificar que se estableció la fecha de expiración (1 hora desde ahora, fase 3)
         assert user.reset_token_expires_at is not None
@@ -104,9 +107,7 @@ class TestGeneratePasswordResetToken:
         # 5. Verificar que se actualizó updated_at
         assert user.updated_at is not None
 
-    def test_generate_password_reset_token_overwrites_previous_token(
-        self, sample_user_data, monkeypatch
-    ):
+    def test_generate_password_reset_token_overwrites_previous_token(self, sample_user_data):
         """
         Test: Generar nuevo token sobrescribe el anterior
         Given: Usuario con token previo no utilizado
@@ -122,15 +123,15 @@ class TestGeneratePasswordResetToken:
         )
 
         # Tokens fijos: el hash esperado sale de un texto conocido, no del token
-        fijos = iter(["enlace-primero", "enlace-segundo"])
-        monkeypatch.setattr(secrets, "token_urlsafe", lambda _n: next(fijos))
+        with patch.object(
+            secrets, "token_urlsafe", side_effect=["enlace-primero", "enlace-segundo"]
+        ):
+            # Generar primer token
+            first_token = user.generate_password_reset_token()
+            first_expiration = user.reset_token_expires_at
 
-        # Generar primer token
-        first_token = user.generate_password_reset_token()
-        first_expiration = user.reset_token_expires_at
-
-        # Act: Generar segundo token (simular solicitud duplicada)
-        second_token = user.generate_password_reset_token()
+            # Act: Generar segundo token (simular solicitud duplicada)
+            second_token = user.generate_password_reset_token()
 
         # Assert
         # 1. Los tokens son diferentes

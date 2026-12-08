@@ -98,7 +98,7 @@ def test_v3_sin_hash_pedido_no_es_vigente_ni_rompe():
     user = _usuaria()
     user.generate_password_reset_token()
 
-    assert user.tiene_vigente_el_enlace(None) is False  # type: ignore[arg-type]
-    assert user.can_reset_password(None) is False  # type: ignore[arg-type]
-    assert user.gasta_el_enlace_de_recuperacion(None) is False  # type: ignore[arg-type]
+    assert user.tiene_vigente_el_enlace(None) is False
+    assert user.can_reset_password(None) is False
+    assert user.gasta_el_enlace_de_recuperacion(None) is False
     assert user.password_reset_token is not None

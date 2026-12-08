@@ -1265,7 +1265,7 @@ class User:
 
         return token
 
-    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str) -> bool:
+    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str | None) -> bool:
         """
         Deja sin valor el enlace de restablecer si sigue siendo ese (ADR-057: al tercer
         rechazo por «contraseña ya usada», o si la contraseña cambió entretanto).
@@ -1285,7 +1285,7 @@ class User:
         return True
 
     def tiene_vigente_el_enlace(
-        self, hash_del_enlace_pedido: str, ahora: datetime | None = None
+        self, hash_del_enlace_pedido: str | None, ahora: datetime | None = None
     ) -> bool:
         """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo.
         Nunca lanza: sin solicitud activa, False (`can_reset_password` lanza)."""
@@ -1295,7 +1295,7 @@ class User:
             and (ahora or ahora_utc_sin_zona()) <= self.reset_token_expires_at
         )
 
-    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str) -> bool:
+    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str | None) -> bool:
         """Si ese hash es el del enlace guardado (compare_digest: sin atajos por el
         tiempo). Sin enlace guardado, o sin hash pedido, ninguno lo es."""
         return bool(self.password_reset_token) and secrets.compare_digest(
@@ -1303,7 +1303,7 @@ class User:
         )
 
     def can_reset_password(
-        self, hash_del_enlace_pedido: str, ahora: datetime | None = None
+        self, hash_del_enlace_pedido: str | None, ahora: datetime | None = None
     ) -> bool:
         """
         Si el enlace de restablecer vigente es ese y no ha caducado (1 hora).
@@ -1333,7 +1333,7 @@ class User:
 
     def reset_password(
         self,
-        hash_del_enlace_pedido: str,
+        hash_del_enlace_pedido: str | None,
         new_password: str | Password,
     ) -> None:
         """

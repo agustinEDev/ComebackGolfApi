@@ -322,8 +322,12 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
 
         Note:
             - Busca por el SHA-256 del token, que es lo que se guarda (fase 3, C3)
+            - ÚNICA comprobación del token: igualdad EXACTA del SHA-256 (filter_by,
+              «=»); nunca LIKE, prefijos ni sin distinguir mayúsculas. Un token
+              guardado en claro antes del cambio no se encuentra
             - Usa índice ix_users_password_reset_token para búsqueda rápida
-            - NO valida expiración (esa lógica está en User.can_reset_password())
+            - NO mira la caducidad ni que haya enlace: eso es del dominio
+              (User.can_reset_password, con el hash guardado de esta cuenta)
         """
         if not token:
             return None

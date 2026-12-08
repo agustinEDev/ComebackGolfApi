@@ -63,7 +63,8 @@ class ValidateResetTokenUseCase:
             >>> else:
             ...     # Redirigir a /forgot-password con mensaje de error
         """
-        # Buscar usuario por token de reseteo
+        # Buscar la cuenta por el SHA-256 del token (igualdad exacta): es la comprobación
+        # del token
         user = await self._uow.users.find_by_password_reset_token(request.token)
 
         # CASO 1: Token no encontrado
@@ -73,9 +74,9 @@ class ValidateResetTokenUseCase:
                 message="Token de reseteo inválido o expirado. Solicita un nuevo enlace.",
             )
 
-        # CASO 2: Token encontrado → Validar expiración
+        # CASO 2: Token encontrado → solo queda la caducidad
         try:
-            # Por el hash que guarda la cuenta (la encontró por él), sin volver a
+            # Con el hash que guarda la cuenta (la encontró por él), sin volver a
             # calcular nada del token
             is_valid = user.can_reset_password(user.password_reset_token or "")
         except ValueError:

@@ -301,12 +301,14 @@ class UserRepositoryInterface(ABC):
 
         Security:
             - Busca por el SHA-256 del token, que es lo que se guarda (fase 3)
-            - ESTA es la comprobación del token: igualdad EXACTA del hash (vacío,
-              casi igual o de otra cuenta → None). Los casos de uso pasan luego al
-              dominio el hash guardado de la cuenta encontrada, así que el dominio solo
-              mira la caducidad. Contrato fijado en test_busca_el_enlace_exacto_*
+            - ÚNICA comprobación del token: igualdad EXACTA de su SHA-256 con el
+              guardado; nunca LIKE, prefijos ni sin distinguir mayúsculas. Vacío, casi
+              igual o de otra cuenta → None
+            - El dominio (User.can_reset_password) solo mira que haya enlace y que no
+              haya caducado: recibe el hash guardado de la cuenta encontrada aquí
+            - Contrato fijado en test_busca_el_enlace_exacto_* (en memoria y Postgres)
             - Solo busca tokens activos (no nulos)
-            - NO valida expiración (esa lógica está en User.can_reset_password())
+            - NO mira la caducidad: eso es del dominio
             - Usa índice único ix_users_password_reset_token para búsqueda rápida
 
         Example:
