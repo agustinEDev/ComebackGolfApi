@@ -74,11 +74,15 @@ achievements (it ranks them); their «new course» stays held by it, hidden by t
 first publication keeps today's behaviour (published, hidden by the trash on read).
 
 **Trash.** A reopened match may sit in another player's trash: it is never «trashed by
-everyone» while in play, so deleting the creator's account cannot hard-delete it.
+everyone» while in play, so deleting the creator's account cannot hard-delete it. For that
+player it does not exist: no detail, no reopening and no scoring (404).
 
-**Migration** `a9c1e3f5b7d2`: two nullable columns, no index, no read (valid offline).
-Matches completed whose `updated_at` is in the last 7 days get `finished_at` = deployment
-time (a fresh week); older ones stay NULL and cannot be reopened.
+**Migration** `a9c1e3f5b7d2`: three columns (`finished_at`, `reopened_at` nullable;
+`reopen_count` NOT NULL DEFAULT 0), no index, no read (valid offline). Matches completed whose
+`updated_at` is in the last 7 days get `finished_at` = deployment time (a fresh week); older
+ones stay NULL and cannot be reopened. Accepted: during the Render rollout an old instance
+that finishes a match after the migration leaves `finished_at` NULL (not reopenable), a
+window of seconds.
 
 ## Alternatives Considered
 

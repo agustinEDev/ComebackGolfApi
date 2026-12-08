@@ -8,20 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 Reabrir una partida rápida terminada (API #146, ADR-065). Migración aditiva `a9c1e3f5b7d2`
-(dos columnas de `quick_matches` que admiten NULL, sin índice): las terminadas en la última
+(tres columnas de `quick_matches`: `finished_at` y `reopened_at`, que admiten NULL, y
+`reopen_count`, no nula con 0 por defecto; sin índice): las terminadas en la última
 semana reciben como fin la hora del despliegue (7 días desde entonces); las anteriores no se
 pueden reabrir.
 
 ### Added
 
 - `POST /api/v1/quick-matches/{id}/reopen`: el creador vuelve a poner en juego su partida
-  durante 7 días desde que la terminó (409 `QUICK_MATCH_NOT_COMPLETED` /
-  `REOPEN_WINDOW_CLOSED` en la raíz). Se retiran de Actividad su resultado y sus logros
+  durante 7 días desde que la terminó y como mucho 3 veces (409 `QUICK_MATCH_NOT_COMPLETED`,
+  `REOPEN_WINDOW_CLOSED` o `REOPEN_LIMIT_REACHED` en la raíz). Se retiran de Actividad su resultado y sus logros
   (vuelven al terminarla, con su fecha), y los demás jugadores con cuenta reciben el aviso
   `QUICK_MATCH_REOPENED` (Actividad y móvil).
-- La partida devuelve `finished_at`, `reopen_until` y `can_reopen`.
-- Como mucho 3 reaperturas por partida (409 `REOPEN_LIMIT_REACHED`); la partida devuelve también
-  `reopens_left`, `reopened_at` y `can_cancel`.
+- La partida devuelve `finished_at`, `reopen_until`, `can_reopen`, `reopens_left`,
+  `reopened_at` y `can_cancel`.
 - Una partida reabierta no se puede cancelar (409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` en
   la raíz): para devolverla, el creador la termina.
 

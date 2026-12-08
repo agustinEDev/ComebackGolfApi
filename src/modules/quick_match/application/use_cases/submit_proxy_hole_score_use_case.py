@@ -58,6 +58,11 @@ class SubmitProxyHoleScoreUseCase:
             if not quick_match:
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
 
+            # Para el anotador que la tiró a su papelera ya no existe (una reabierta vuelve
+            # a estar en juego; revisión de seguridad, API #146)
+            if quick_match.is_hidden_for(scorer_participant_id):
+                raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
+
             if quick_match.status != QuickMatchStatus.IN_PROGRESS:
                 raise InvalidQuickMatchStatusViolation(
                     "Scores can only be submitted while the quick match is IN_PROGRESS."

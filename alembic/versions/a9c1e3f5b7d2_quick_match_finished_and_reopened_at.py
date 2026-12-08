@@ -11,7 +11,8 @@ terminaron en la ultima semana —su `updated_at`, que escribio el fin o algo po
 tienen 7 dias enteros desde hoy. Las demas se quedan a NULL: sin ventana, no se
 reabren. Las que no estan terminadas, tambien a NULL.
 
-Dos columnas nulas y un contador con valor por defecto constante (solo catalogo), sin indice y un UPDATE sobre pocas filas: va en la transaccion, sin
+Tres columnas: dos nulas y un contador no nulo con valor por defecto constante (solo
+catalogo), sin indice, y un UPDATE sobre pocas filas: va en la transaccion, sin
 CONCURRENTLY, y no lee nada, asi que vale en modo offline (`--sql`).
 
 Revision ID: a9c1e3f5b7d2
