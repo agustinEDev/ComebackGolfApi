@@ -29,8 +29,10 @@ pueden reabrir.
 
 - Anti acoso: una sola alerta al día por (destinatario, partida, motivo) para «reabierta» y
   «terminada»; las demás, solo el número.
-- El cierre automático cuenta el plazo de una reabierta desde la reapertura y la devuelve a
-  terminada aunque no tenga golpes nuevos.
+- El cierre automático cuenta el plazo de una reabierta desde la reapertura, la devuelve a
+  terminada aunque no tenga golpes nuevos y la vuelve a publicar aunque llegue tarde.
+- Una partida en juego nunca cuenta como «tirada por todos»: borrar una cuenta no se lleva de
+  verdad una reabierta que otro tiene en su papelera.
 - Un aviso «reabierta» sin ver de una partida que sigue en juego no suma otra vez al número.
 
 ### Fixed

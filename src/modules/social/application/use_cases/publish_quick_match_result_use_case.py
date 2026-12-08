@@ -89,6 +89,15 @@ class _Lectura:
     finished_at: datetime | None = None
 
 
+def _fuera(match: QuickMatch, participant_id: ParticipantId) -> bool:
+    """
+    Si a ese jugador no se le publica: solo en una REABIERTA (vuelta a terminar) que tiene
+    en su papelera. La primera publicación, y una republicación de las de siempre, le
+    publican como hasta ahora: la papelera lo esconde al leer.
+    """
+    return match.reopened_at is not None and match.is_hidden_for(participant_id)
+
+
 class PublishQuickMatchResultUseCase:
     """
     Al terminar una partida rapida, como acabo cada jugador con cuenta.
@@ -268,9 +277,9 @@ class PublishQuickMatchResultUseCase:
         eventos = []
         for vuelta in vueltas:
             user_id = vuelta.participant.user_id
-            # Cuenta en la clasificación, pero a quien la tiró no se le publica: para él
-            # la partida ya no existe (revisión API #146)
-            if user_id is None or match.is_hidden_for(vuelta.participant.participant_id):
+            # Cuenta en la clasificación, pero en una reabierta a quien la tiró no se le
+            # publica: para él la partida ya no existe (revisión API #146)
+            if user_id is None or _fuera(match, vuelta.participant.participant_id):
                 continue
             payload = self._payload_de_clasificacion(
                 match,
@@ -413,7 +422,7 @@ class PublishQuickMatchResultUseCase:
 
         eventos = []
         for p in match.participants:
-            if p.user_id is None or match.is_hidden_for(p.participant_id):
+            if p.user_id is None or _fuera(match, p.participant_id):
                 continue
             mio = bando_a if p.participant_id in bando_a else bando_b
             payload = {

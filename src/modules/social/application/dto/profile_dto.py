@@ -173,7 +173,10 @@ class ActivityEventDTO(BaseModel):
             "En `INVITATION_ACCEPTABLE_AGAIN` (se reabrió y ya puedes aceptar la "
             "invitación; su origen es la invitación): los cuatro del torneo. En "
             "`TEAMS_UNDONE_BY_ENTRY` (entró alguien y los equipos se deshicieron, para el "
-            "organizador): los cuatro del torneo, más `player_id` y `player_name`"
+            "organizador): los cuatro del torneo, más `player_id` y `player_name`. "
+            "En `QUICK_MATCH_REOPENED` (su creador reabrió una partida rápida que "
+            "jugaste; su origen es la partida, ADR-065): `golf_course_id`, "
+            "`course_name`, `player_id` y `player_name` (el creador) y `reopened_at`"
         ),
     )
     source_match_id: str = Field(

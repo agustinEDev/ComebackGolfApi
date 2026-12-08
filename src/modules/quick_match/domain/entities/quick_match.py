@@ -641,9 +641,12 @@ class QuickMatch:
         tirarla, asi que no la retiene. Con un solo jugador, el es «todos».
 
         Hace falta que alguien la haya tirado: una partida que nadie tiro no
-        esta «tirada por todos» por quedarse sin jugadores activos.
+        esta «tirada por todos» por quedarse sin jugadores activos. Y que este
+        terminada o cancelada: una reabierta en juego puede estar en la papelera
+        de otro, y borrar la cuenta del creador no puede llevarse de verdad una
+        partida que se esta jugando (API #146, defensa en profundidad).
         """
-        if not self._hidden_by_participant_ids:
+        if not self._status.is_final() or not self._hidden_by_participant_ids:
             return False
 
         activos = set(active_participant_ids)
@@ -812,8 +815,11 @@ class QuickMatch:
                 f"This quick match has already been reopened {MAX_REOPENS} times."
             )
         if not self.can_be_reopened_at(now):
+            # Sin fin guardado (de antes de guardarlo) no se sabe cuándo terminó
             raise ReopenWindowClosedViolation(
                 "This quick match can no longer be reopened: it finished more than 7 days ago."
+                if self._finished_at is not None
+                else "This quick match can no longer be reopened."
             )
 
         self._status = QuickMatchStatus.IN_PROGRESS

@@ -61,15 +61,20 @@ their (recipient, actor) rule. `course_name` joins the allowed push keys (public
 
 **Automatic close.** A reopened match's deadline counts from `reopened_at` (end of the next
 day, course time); when it closes it goes back to `COMPLETED` even with no new strokes, and it
-publishes unless it is more than 2 days late. Finishing or cancelling (by hand or by the job)
+always publishes again, however late (it was public before; otherwise its results and «new
+course» would be lost). Finishing or cancelling (by hand or by the job)
 enqueues a BADGE for every player with an account in its own transaction.
 
 **Race.** Both publishers re-read the match locked in their write transaction and publish
 only if it is still `COMPLETED` with the `finished_at` they read (a version): a reopening in
 between publishes nothing, and a second finish publishes its own. The version is kept as a
-value: under the shared session the lock refreshes the same object that was read. Neither
-publisher gives a player who trashed the match its result or card achievements (it ranks
-them); their «new course» stays held by it, hidden by the trash as before.
+value: under the shared session the lock refreshes the same object that was read. Once a
+match was reopened, neither publisher gives a player who trashed it its result or card
+achievements (it ranks them); their «new course» stays held by it, hidden by the trash. A
+first publication keeps today's behaviour (published, hidden by the trash on read).
+
+**Trash.** A reopened match may sit in another player's trash: it is never «trashed by
+everyone» while in play, so deleting the creator's account cannot hard-delete it.
 
 **Migration** `a9c1e3f5b7d2`: two nullable columns, no index, no read (valid offline).
 Matches completed whose `updated_at` is in the last 7 days get `finished_at` = deployment

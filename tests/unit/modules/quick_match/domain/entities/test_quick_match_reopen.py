@@ -10,6 +10,7 @@ Reabrir una partida rápida terminada (API #146, ADR-065).
 | R4   | En juego, pendiente o cancelada               | QUICK_MATCH_NOT_COMPLETED                  |
 | R12  | Reabierta: cancelarla                         | REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED    |
 | R13  | Cuarta reapertura (ya van 3)                  | REOPEN_LIMIT_REACHED; terminarla, sí        |
+| R14  | Reabierta en la papelera de otro jugador      | Nunca «tirada por todos» mientras se juega |
 | R9   | Reabierta                                     | `started_at` y `played_at`, intactos       |
 |      | Terminada otra vez                            | Fin nuevo: los 7 días cuentan desde el último |
 |      | `start()` sobre una terminada                 | Sigue sin poder: no es una transición general |
@@ -293,3 +294,41 @@ class TestTheLimit:
         self._reabre_y_termina(qm, 1)
 
         assert (qm.reopen_count, qm.reopens_left) == (1, 2)
+
+
+class TestTheTrashOfAReopenedOne:
+    """
+    R14 (/code-review): una reabierta puede estar en la papelera de otro jugador. Nunca
+    cuenta como «tirada por todos» mientras no esté terminada o cancelada: borrar la
+    cuenta del creador no puede llevarse de verdad una partida en juego.
+    """
+
+    def test_r14_a_match_in_play_is_never_trashed_by_everyone(self):
+        qm = _terminada()
+        rival = qm.participants[1].participant_id
+        qm.hide_for(rival)
+        qm.reopen(TERMINADA + timedelta(hours=1))
+
+        # Solo el rival sigue activo (el creador borró su cuenta) y la tiene en su papelera
+        assert not qm.is_trashed_by_everyone([rival])
+
+    def test_r14_once_finished_again_it_counts_as_before(self):
+        qm = _terminada()
+        rival = qm.participants[1].participant_id
+        qm.hide_for(rival)
+        qm.reopen(TERMINADA + timedelta(hours=1))
+        qm.complete(TERMINADA + timedelta(hours=2))
+
+        assert qm.is_trashed_by_everyone([rival])
+
+
+class TestTheWindowMessage:
+    def test_r3_without_a_kept_finish_the_message_is_neutral(self):
+        """El código es el mismo; el texto no dice «hace más de 7 días» si no se sabe."""
+        qm = _terminada()
+        qm._finished_at = None
+
+        with pytest.raises(ReopenWindowClosedViolation) as error:
+            qm.reopen(TERMINADA)
+
+        assert str(error.value) == "This quick match can no longer be reopened."

@@ -14,7 +14,7 @@ El cierre de las partidas rápidas que nadie termina (Agustín, 23 oct 2026).
 |      | Publicar falla                               | La partida queda cerrada y se sigue      |
 | C1   | Reabierta sin golpes nuevos (o sin ninguno)  | COMPLETED (no CANCELLED) y se publica    |
 | C2   | Reabierta: el plazo cuenta desde la reapertura | Antes de él, sigue en juego            |
-| C3   | Reabierta, más de 2 días tarde de ese plazo  | COMPLETED sin publicar                   |
+| C3   | Reabierta, más de 2 días tarde de ese plazo  | COMPLETED y se publica igual (ya lo fue) |
 | C4   | Se cancela o se termina                      | BADGE a cada jugador con cuenta (dec. 9) |
 """
 
@@ -340,15 +340,21 @@ class TestReopened:
 
         assert await _estado(qm_uow, qm) == T.IN_PROGRESS
 
-    async def test_c3_more_than_two_days_late_it_is_not_published(self, qm_uow, golf_course_uow):
+    async def test_c3_more_than_two_days_late_it_is_still_published(self, qm_uow, golf_course_uow):
+        """
+        /code-review: lo suyo ya fue público antes de reabrirla; si el cierre llega tarde
+        y no se publica, sus resultados y logros se pierden para siempre. Una reabierta se
+        vuelve a publicar siempre, con su fecha de juego.
+        """
         qm = await _reabierta(qm_uow, 1)
 
         _, publicador = await _cierra(
-            qm_uow, golf_course_uow, PLAZO_DE_LA_REABIERTA + timedelta(days=2, seconds=1)
+            qm_uow, golf_course_uow, PLAZO_DE_LA_REABIERTA + timedelta(days=30)
         )
 
         assert await _estado(qm_uow, qm) == T.COMPLETED
-        assert publicador.publicadas == []
+        assert publicador.publicadas == [str(qm.id.value)]
+        assert publicador.fechas == [EMPEZO]
 
 
 class TestTheBadge:

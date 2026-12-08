@@ -565,8 +565,9 @@ async def complete_quick_match(
         "was last finished (`reopen_until`). Its Activity results and achievements are "
         "withdrawn until it is finished again, and the other players with an account "
         "are notified. 403 if the caller is not the creator; 404 if the match does not "
-        "exist, the caller does not play it or the creator trashed it; 409 with "
-        "`error_code` `QUICK_MATCH_NOT_COMPLETED` or `REOPEN_WINDOW_CLOSED` at the root."
+        "exist, the caller does not play it or trashed it; 409 with "
+        "`error_code` `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED` or "
+        "`REOPEN_LIMIT_REACHED` (at most 3 reopenings) at the root."
     ),
 )
 @limiter.limit("20/hour")

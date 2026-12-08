@@ -293,11 +293,37 @@ class TestLaPapelera:
         )
         guardada = await qm_uow.quick_matches.find_by_id(match.id)
         guardada.hide_for(guardada.participants[1].participant_id)
+        # Se tiró terminada; el creador la reabrió y la volvió a terminar
+        guardada.reopen(guardada.finished_at)
+        guardada.complete()
 
         assert await publicar(match) == 1
         (de_ana,) = await _de(social_uow, ana)
         assert de_ana.payload["total_players"] == 2
         assert await _de(social_uow, eva) == []
+
+    async def test_la_primera_publicacion_es_como_siempre(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow
+    ):
+        """
+        Nunca reabierta (la primera publicación, o una republicación al fusionar campos):
+        como hasta ahora, se publica también para quien la tiró y la papelera lo esconde.
+        """
+        ana = await _user(user_uow, "Ana")
+        eva = await _user(user_uow, "Eva")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(
+            qm_uow,
+            course,
+            ana,
+            [_tarjeta(4), _tarjeta(5)],
+            otros=[QuickMatchParticipant.for_user(eva.id)],
+        )
+        guardada = await qm_uow.quick_matches.find_by_id(match.id)
+        guardada.hide_for(guardada.participants[1].participant_id)
+
+        assert await publicar(match) == 2
+        assert len(await _de(social_uow, eva)) == 1
 
 
 class TestStableford:

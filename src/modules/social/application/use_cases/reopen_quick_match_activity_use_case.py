@@ -1,9 +1,10 @@
 """Caso de Uso: lo que pasa en Actividad cuando se reabre una partida rápida (API #146)."""
 
-from collections.abc import Sequence
-from datetime import datetime
-
 from src.modules.social.application.avisos_de_actividad import avisa_de_lo_nuevo
+from src.modules.social.application.dto.quick_match_reopening_dto import (
+    ReopenQuickMatchActivityRequestDTO,
+    ReopenQuickMatchActivityResponseDTO,
+)
 from src.modules.social.application.exclusive_achievements import lock_players
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
@@ -38,27 +39,23 @@ class ReopenQuickMatchActivityUseCase:
         self._buzon = buzon
 
     async def execute(
-        self,
-        *,
-        quick_match_id: str,
-        golf_course_id: str,
-        course_name: str | None,
-        creator_id: UserId,
-        creator_name: str | None,
-        reopened_at: datetime,
-        players: Sequence[UserId],
-        notified: Sequence[UserId],
-    ) -> None:
+        self, request: ReopenQuickMatchActivityRequestDTO
+    ) -> ReopenQuickMatchActivityResponseDTO:
+        players = [UserId(p) for p in request.players]
+        quick_match_id = request.quick_match_id
+        reopened_at = request.reopened_at
         repo = self._social_uow.activity_events
         await lock_players(repo, players)
         tipos = [t for t in ActivityEventType if t.may_come_from_a_quick_match]
-        await repo.delete_from_source(quick_match_id, tipos, only_from_quick_matches=True)
+        retirados = await repo.delete_from_source(
+            quick_match_id, tipos, only_from_quick_matches=True
+        )
 
         payload = {
-            "golf_course_id": golf_course_id,
-            "course_name": course_name,
-            "player_id": str(creator_id.value),
-            "player_name": creator_name,
+            "golf_course_id": request.golf_course_id,
+            "course_name": request.course_name,
+            "player_id": str(request.creator_id),
+            "player_name": request.creator_name,
             "reopened_at": reopened_at.isoformat(),
         }
         avisos = [
@@ -70,7 +67,8 @@ class ReopenQuickMatchActivityUseCase:
                 published_at=reopened_at,
                 payload={k: v for k, v in payload.items() if v is not None},
             )
-            for user_id in notified
+            for user_id in (UserId(n) for n in request.notified)
         ]
         nuevos = await repo.add_many(avisos) if avisos else []
         await avisa_de_lo_nuevo(self._social_uow, self._buzon, nuevos, tambien=players)
+        return ReopenQuickMatchActivityResponseDTO(withdrawn=retirados, notices=len(nuevos))

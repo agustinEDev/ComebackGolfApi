@@ -6,7 +6,7 @@ Lo lanza un proceso periódico, no una petición. Cada partida pasado su plazo
 
 - En juego con algún golpe (una raya también) -> COMPLETED con lo anotado,
   como si la finalizara el creador: se publican sus logros y su resultado,
-  salvo que se cierre más de 2 días tarde.
+  salvo que se cierre más de 2 días tarde (una reabierta, siempre: ya fue pública).
 - En juego sin ningún golpe, o sin empezar -> CANCELLED: no hay nada que contar.
 - Reabierta (API #146) -> COMPLETED siempre, tenga o no golpes nuevos: ya terminó una
   vez (decisión 4 del dueño). Su plazo cuenta desde la reapertura.
@@ -103,7 +103,10 @@ class CloseExpiredQuickMatchesUseCase:
                 cancelled += 1
                 continue
             completed += 1
-            if publishes_when_closed(plazo, ahora) and await self._publica(abierta.id, jugada):
+            # Una reabierta se vuelve a publicar SIEMPRE: lo suyo ya fue público, y si no
+            # se publica se pierden sus resultados y logros (/code-review, API #146)
+            publica = abierta.reopened_at is not None or publishes_when_closed(plazo, ahora)
+            if publica and await self._publica(abierta.id, jugada):
                 published += 1
         return ClosedQuickMatches(completed, cancelled, published)
 

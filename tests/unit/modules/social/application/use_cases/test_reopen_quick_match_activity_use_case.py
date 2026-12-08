@@ -17,6 +17,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from src.modules.social.application.dto.quick_match_reopening_dto import (
+    ReopenQuickMatchActivityRequestDTO,
+)
 from src.modules.social.application.use_cases.reopen_quick_match_activity_use_case import (
     ReopenQuickMatchActivityUseCase,
 )
@@ -74,15 +77,17 @@ async def _todos(uow, user) -> list[ActivityEvent]:
 
 
 async def _reabre(uow, buzon, cuando=REABIERTA, avisados=(BEA,)):
-    await ReopenQuickMatchActivityUseCase(uow, buzon).execute(
-        quick_match_id="m",
-        golf_course_id=CAMPO,
-        course_name="Real Montealegre",
-        creator_id=ANA,
-        creator_name="Ana",
-        reopened_at=cuando,
-        players=(ANA, BEA, CARLA),
-        notified=avisados,
+    return await ReopenQuickMatchActivityUseCase(uow, buzon).execute(
+        ReopenQuickMatchActivityRequestDTO(
+            quick_match_id="m",
+            golf_course_id=CAMPO,
+            course_name="Real Montealegre",
+            creator_id=ANA.value,
+            creator_name="Ana",
+            reopened_at=cuando,
+            players=[ANA.value, BEA.value, CARLA.value],
+            notified=[a.value for a in avisados],
+        )
     )
 
 
@@ -98,10 +103,11 @@ class TestWithdrawing:
             ]
         )
 
-        await _reabre(uow, _Buzon())
+        respuesta = await _reabre(uow, _Buzon())
 
         assert await _todos(uow, ANA) == []
         assert [e.type for e in await _todos(uow, BEA)] == [T.QUICK_MATCH_REOPENED]
+        assert (respuesta.withdrawn, respuesta.notices) == (4, 1)
 
     async def test_a2_other_matches_and_tournament_events_stay(self):
         uow = InMemorySocialUnitOfWork()
