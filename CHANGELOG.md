@@ -158,6 +158,10 @@ de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
 
 ### Fixed
 
+- **CodeQL `py/weak-sensitive-data-hashing` (#6) cerrada sin descartarla** (#143): el dominio
+  recibe el hash guardado del enlace de recuperación y nunca el token en claro; la búsqueda
+  exacta por el SHA-256 en el repositorio es la comprobación del token (documentada y fijada
+  con tests de contrato en memoria y en Postgres). Sin cambios para el usuario.
 - **Los tests ya no pueden mandar correos de verdad**: el 4 dic 2026 los de integración
   mandaron avisos reales (el del buzón «[Cuenta] Account deleted by its owner») con las
   claves del `.env` local. Como con `SENTRY_DSN`, `tests/conftest.py` vacía
