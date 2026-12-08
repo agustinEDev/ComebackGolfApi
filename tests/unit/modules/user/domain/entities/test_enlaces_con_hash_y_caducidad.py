@@ -18,6 +18,7 @@ Los enlaces de verificación y de restablecer, con hash y caducidad (fase 3, F-0
   H2  correos de restablecer                       | 10 por cuenta en 24 h; el 11.º no
 """
 
+import secrets
 from datetime import datetime, timedelta
 
 import pytest
@@ -228,17 +229,19 @@ def test_c1_confirming_ownership_by_another_path_clears_the_link():
 # --- C2 / C3: restablecer -------------------------------------------------------------
 
 
-def test_c3_the_reset_token_is_stored_as_its_sha256_for_one_hour():
+def test_c3_the_reset_token_is_stored_as_its_sha256_for_one_hour(monkeypatch):
     """
-    Given: Una cuenta
+    Given: Una cuenta (y un token fijo: el hash esperado sale de un texto conocido)
     When: Pide restablecer la contraseña
     Then: Se guarda el SHA-256 del token y caduca a la hora
     """
     ana = _ana()
+    monkeypatch.setattr(secrets, "token_urlsafe", lambda _n: "enlace-de-prueba")
 
     token = ana.generate_password_reset_token(ahora=AHORA)
 
-    assert ana.password_reset_token == _sha(token)
+    assert token == "enlace-de-prueba"
+    assert ana.password_reset_token == _sha("enlace-de-prueba")
     assert ana.reset_token_expires_at == AHORA + timedelta(hours=1)
 
 
@@ -258,9 +261,10 @@ def test_c2_the_reset_link_lasts_one_hour(pasado, vale):
     Then: Vale hasta la hora justa; después, no (antes valía 24 h)
     """
     ana = _ana()
-    token = ana.generate_password_reset_token(ahora=AHORA)
+    ana.generate_password_reset_token(ahora=AHORA)
+    enlace = ana.password_reset_token  # el hash guardado
 
-    assert ana.can_reset_password(token, ahora=AHORA + pasado) is vale
+    assert ana.can_reset_password(enlace, ahora=AHORA + pasado) is vale
 
 
 def test_c2_asking_for_another_link_voids_the_previous_one():
@@ -270,9 +274,11 @@ def test_c2_asking_for_another_link_voids_the_previous_one():
     Then: El de antes ya no vale; el nuevo sí
     """
     ana = _ana()
-    primero = ana.generate_password_reset_token(ahora=AHORA)
+    ana.generate_password_reset_token(ahora=AHORA)
+    primero = ana.password_reset_token  # los hashes guardados
 
-    segundo = ana.generate_password_reset_token(ahora=AHORA + timedelta(minutes=5))
+    ana.generate_password_reset_token(ahora=AHORA + timedelta(minutes=5))
+    segundo = ana.password_reset_token
 
     assert ana.can_reset_password(primero, ahora=AHORA + timedelta(minutes=6)) is False
     assert ana.can_reset_password(segundo, ahora=AHORA + timedelta(minutes=6)) is True
@@ -285,11 +291,12 @@ def test_c2_a_reset_link_is_used_once():
     Then: InvalidResetTokenError
     """
     ana = _ana()
-    token = ana.generate_password_reset_token()
-    ana.reset_password(token, NUEVA)
+    ana.generate_password_reset_token()
+    enlace = ana.password_reset_token
+    ana.reset_password(enlace, NUEVA)
 
     with pytest.raises(InvalidResetTokenError):
-        ana.reset_password(token, "Otr4S3cur3P@ss!")
+        ana.reset_password(enlace, "Otr4S3cur3P@ss!")
 
 
 def test_c2_an_expired_link_cannot_reset():
@@ -299,10 +306,10 @@ def test_c2_an_expired_link_cannot_reset():
     Then: InvalidResetTokenError y la contraseña no cambia
     """
     ana = _ana()
-    token = ana.generate_password_reset_token(ahora=ahora_utc_sin_zona() - timedelta(hours=2))
+    ana.generate_password_reset_token(ahora=ahora_utc_sin_zona() - timedelta(hours=2))
 
     with pytest.raises(InvalidResetTokenError):
-        ana.reset_password(token, NUEVA)
+        ana.reset_password(ana.password_reset_token, NUEVA)
 
     assert ana.verify_password("SecureP@ssw0rd123!")
 
@@ -317,7 +324,23 @@ def test_c3_a_plaintext_reset_token_from_before_does_not_work():
     ana._password_reset_token = "reset-en-claro-de-antes-0123456789abcdef012"
     ana._reset_token_expires_at = ahora_utc_sin_zona() + timedelta(hours=10)
 
-    assert ana.can_reset_password("reset-en-claro-de-antes-0123456789abcdef012") is False
+    assert ana.can_reset_password(_sha("reset-en-claro-de-antes-0123456789abcdef012")) is False
+
+
+def test_c3_the_domain_takes_the_link_hash_not_the_token():
+    """
+    Given: Un enlace de restablecer vigente
+    When: Se le pasa al dominio el token en claro en vez de su hash
+    Then: No vale ni restablece: el hash lo calcula quien lo busca, no el dominio
+    """
+    ana = _ana()
+    token = ana.generate_password_reset_token()
+
+    assert ana.can_reset_password(token) is False
+    with pytest.raises(InvalidResetTokenError):
+        ana.reset_password(token, NUEVA)
+    assert ana.verify_password("SecureP@ssw0rd123!")
+    assert ana.can_reset_password(ana.password_reset_token) is True
 
 
 # --- B2: el aviso al dueño, uno cada 24 h ---------------------------------------------

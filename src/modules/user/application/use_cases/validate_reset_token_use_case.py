@@ -75,7 +75,9 @@ class ValidateResetTokenUseCase:
 
         # CASO 2: Token encontrado → Validar expiración
         try:
-            is_valid = user.can_reset_password(request.token)
+            # Por el hash que guarda la cuenta (la encontró por él), sin volver a
+            # calcular nada del token
+            is_valid = user.can_reset_password(user.password_reset_token or "")
         except ValueError:
             # No hay token de reseteo activo (caso edge)
             return ValidateResetTokenResponseDTO(

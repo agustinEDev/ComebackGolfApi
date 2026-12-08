@@ -239,7 +239,7 @@ async def test_b2_4_someone_spends_the_token_during_the_bcrypt(monkeypatch):
     async def otro_lo_gasta():
         async with uow:
             otro = await uow.users.find_by_id(user.id)
-            otro.reset_password(token, Password.from_plain_text(OTRA))
+            otro.reset_password(otro.password_reset_token, Password.from_plain_text(OTRA))
             await uow.users.save(otro)
 
     _entretanto(monkeypatch, reset_password_use_case, otro_lo_gasta)
@@ -424,7 +424,7 @@ async def test_b2_4_a_token_spent_during_the_bcrypt_is_logged_as_a_failed_reset(
     async def otro_lo_gasta():
         async with uow:
             otro = await uow.users.find_by_id(user.id)
-            otro.reset_password(token, Password.from_plain_text(OTRA))
+            otro.reset_password(otro.password_reset_token, Password.from_plain_text(OTRA))
             await uow.users.save(otro)
 
     _entretanto(monkeypatch, reset_password_use_case, otro_lo_gasta)

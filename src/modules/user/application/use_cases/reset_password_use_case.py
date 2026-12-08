@@ -361,7 +361,7 @@ class ResetPasswordUseCase:
         # Lo barato antes del bcrypt y sin transacción (BE #283): un enlace que no vale
         # responde sin calcular nada; luego la política y el hash de la nueva
         try:
-            if not user.can_reset_password(request.token):
+            if not user.can_reset_password(clave_del_enlace):
                 raise InvalidResetTokenError()
             # La clave del enlace es el hash que ya guarda la cuenta (el código nuevo no
             # calcula hashes del token: CodeQL lo confundía con la contraseña nueva)
@@ -416,11 +416,12 @@ class ResetPasswordUseCase:
             # Validar token y expiración usando lógica de dominio
             try:
                 # reset_password() internamente llama a can_reset_password()
-                # Si el token es inválido/expirado, lanza ValueError
-                # El token, otra vez sobre la fila bloqueada (otro pudo gastarlo
-                # entretanto); la contraseña ya va calculada, sin bcrypt aquí
+                # Si el enlace no vale o ha caducado, lanza ValueError
+                # El enlace, otra vez sobre la fila bloqueada (otro pudo gastarlo
+                # entretanto), por el hash con el que se encontró la cuenta; la
+                # contraseña ya va calculada, sin bcrypt aquí
                 user.reset_password(
-                    token=request.token,
+                    hash_del_enlace_pedido=clave_del_enlace,
                     new_password=nueva,
                 )
             except ValueError as e:

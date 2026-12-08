@@ -307,7 +307,7 @@ class UserRepositoryInterface(ABC):
 
         Example:
             >>> user = await repository.find_by_password_reset_token("abc123...")
-            >>> if user and user.can_reset_password("abc123..."):
+            >>> if user and user.can_reset_password(user.password_reset_token):
             ...     # Token válido y no expirado
         """
         pass

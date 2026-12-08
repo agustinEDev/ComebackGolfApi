@@ -263,7 +263,7 @@ async def test_h2_the_eleventh_reset_email_of_the_day_is_not_sent():
 
     assert correo.send_password_reset_email.await_count == 10
     assert ana.password_reset_token == hash_antes
-    assert ana.can_reset_password(ultimo) is True
+    assert ana.can_reset_password(_sha(ultimo)) is True
     assert respuesta == normal
 
 
