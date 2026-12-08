@@ -112,6 +112,10 @@ class TestWhoCanReopen:
         assert respuesta.status == "IN_PROGRESS"
         assert respuesta.can_reopen is False
         assert respuesta.finished_at is None
+        # La web distingue una reabierta: cuándo, y que no se puede cancelar
+        assert respuesta.reopened_at.replace(tzinfo=None) == AHORA
+        assert respuesta.reopened_at.tzinfo is not None
+        assert respuesta.can_cancel is False
         assert len(actividad.reabiertas) == 1
 
     async def test_r2_after_the_window(self, qm_uow, user_uow, golf_course_uow):
@@ -158,6 +162,20 @@ class TestWhoCanReopen:
             await _caso(qm_uow, user_uow, golf_course_uow, _Actividad()).execute(
                 ReopenQuickMatchRequestDTO(quick_match_id=uuid4(), requester_id=uuid4())
             )
+
+    async def test_r7_another_player_who_trashed_it_is_told_it_does_not_exist(
+        self, qm_uow, user_uow, golf_course_uow
+    ):
+        """Para quien la tiró ya no existe: 404, no 403 (revisión, 8 dic 2026)."""
+        ana = await create_user(user_uow, unique_email("ana"))
+        bea = await create_user(user_uow, unique_email("bea"))
+        qm, _ = await _terminada(
+            qm_uow, golf_course_uow, ana.id, QuickMatchParticipant.for_user(bea.id)
+        )
+        qm.hide_for(qm.participants[1].participant_id)
+
+        with pytest.raises(QuickMatchNotFoundError):
+            await _caso(qm_uow, user_uow, golf_course_uow, _Actividad()).execute(_pide(qm, bea.id))
 
     async def test_r7_the_creator_trashed_it(self, qm_uow, user_uow, golf_course_uow):
         ana = await create_user(user_uow, unique_email("ana"))
@@ -278,3 +296,52 @@ class TestWhatTheResponseOffers:
         qm.hide_for(qm.creator_participant_id)
 
         assert (await self._dto(qm, user_uow, ana.id, AHORA)).can_reopen is False
+
+
+class TestCanCancel:
+    async def test_only_the_creator_and_not_once_reopened(self, qm_uow, user_uow, golf_course_uow):
+        from src.modules.quick_match.application.mappers.quick_match_mapper import (
+            QuickMatchDTOMapper,
+        )
+
+        ana = await create_user(user_uow, unique_email("ana"))
+        bea = await create_user(user_uow, unique_email("bea"))
+        qm, _ = await _terminada(
+            qm_uow, golf_course_uow, ana.id, QuickMatchParticipant.for_user(bea.id), terminar=False
+        )
+
+        def dto(quien):
+            return QuickMatchDTOMapper.to_response_dto(qm, user_uow, requester_id=quien, now=AHORA)
+
+        assert (await dto(ana.id)).can_cancel is True
+        assert (await dto(bea.id)).can_cancel is False
+        assert (await dto(ana.id)).reopened_at is None
+        qm.complete(TERMINADA)
+        qm.reopen(AHORA)
+        assert (await dto(ana.id)).can_cancel is False
+
+
+class TestTheLimitInTheResponse:
+    async def test_r13_can_reopen_is_false_once_the_limit_is_reached(
+        self, qm_uow, user_uow, golf_course_uow
+    ):
+        from src.modules.quick_match.application.mappers.quick_match_mapper import (
+            QuickMatchDTOMapper,
+        )
+
+        ana = await create_user(user_uow, unique_email("ana"))
+        qm, _ = await _terminada(qm_uow, golf_course_uow, ana.id)
+        cuando = TERMINADA
+        dto = await QuickMatchDTOMapper.to_response_dto(
+            qm, user_uow, requester_id=ana.id, now=cuando
+        )
+        assert (dto.can_reopen, dto.reopens_left) == (True, 3)
+        for _ in range(3):
+            qm.reopen(cuando)
+            qm.complete(cuando)
+
+        dto = await QuickMatchDTOMapper.to_response_dto(
+            qm, user_uow, requester_id=ana.id, now=cuando
+        )
+
+        assert (dto.can_reopen, dto.reopens_left) == (False, 0)

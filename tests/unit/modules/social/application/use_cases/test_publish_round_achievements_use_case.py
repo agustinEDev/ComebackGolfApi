@@ -909,3 +909,36 @@ async def test_p1_p2_nothing_from_a_match_reopened_meanwhile(
 
     assert publicados == 0
     assert await _feed_de(social_uow, user) == []
+
+
+async def test_nothing_for_a_player_who_has_it_in_the_trash(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given una partida con birdies de Ana y de Bea, que Bea tiró a su papelera (la tiró
+          terminada, el creador la reabrió y la volvió a terminar)
+    When se publican sus logros
+    Then los de su tarjeta, solo los de Ana: para Bea la partida ya no existe (revisión
+         API #146). Su «campo nuevo» se queda, oculto por la papelera: la partida lo
+         sigue reteniendo frente a una vuelta posterior (26 nov 2026)
+    """
+    ana = await _create_user(user_uow)
+    bea = await _create_user(user_uow)
+    course = await _create_course(golf_course_uow, ana.id)
+    tarjeta = dict.fromkeys(range(1, 19), PAR)
+    tarjeta[1] = PAR - 1
+    match = await _played_match(
+        qm_uow,
+        course,
+        ana,
+        scores_by_hole=tarjeta,
+        others=[QuickMatchParticipant.for_user(bea.id)],
+    )
+    guardada = await qm_uow.quick_matches.find_by_id(match.id)
+    guardada.hide_for(guardada.participants[1].participant_id)
+
+    await _use_case(social_uow, qm_uow, golf_course_uow, user_uow).execute(str(match.id.value))
+
+    tarjeta_de = {ActivityEventType.BIRDIE}
+    assert {e.type for e in await _feed_de(social_uow, ana)} & tarjeta_de
+    assert not {e.type for e in await _feed_de(social_uow, bea)} & tarjeta_de

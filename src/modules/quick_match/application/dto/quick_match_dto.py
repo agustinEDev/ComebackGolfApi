@@ -328,6 +328,24 @@ class QuickMatchResponseDTO(BaseModel):
             "dentro de su ventana y no la ha tirado a su papelera."
         ),
     )
+    reopens_left: int = Field(
+        default=0,
+        description="Cuantas veces mas se puede reabrir, de 3 en total (API #146).",
+    )
+    reopened_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Cuando se reabrio la ultima vez, en UTC con su zona; null si nunca. Una en "
+            "juego con este campo es una reabierta (API #146)."
+        ),
+    )
+    can_cancel: bool = Field(
+        default=False,
+        description=(
+            "True si QUIEN PREGUNTA puede cancelarla: es el creador y esta pendiente o en "
+            "juego sin haberse reabierto (una reabierta se termina, no se cancela)."
+        ),
+    )
 
 
 class HideQuickMatchResponseDTO(QuickMatchResponseDTO):
@@ -473,6 +491,9 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
     finished_at: datetime | None = None
     reopen_until: datetime | None = None
     can_reopen: bool = False
+    reopens_left: int = 0
+    reopened_at: datetime | None = None
+    can_cancel: bool = False
     hole_scores: list[HoleScoreResponseDTO]
     standing: QuickMatchStandingResponseDTO | None = None
     scoring_assignments: list[SharedScoringAssignmentDTO] = Field(default_factory=list)

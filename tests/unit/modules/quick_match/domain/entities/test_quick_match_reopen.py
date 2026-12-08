@@ -9,6 +9,7 @@ Reabrir una partida rápida terminada (API #146, ADR-065).
 | R3   | Terminada antes de guardar el fin (sin fecha) | REOPEN_WINDOW_CLOSED                       |
 | R4   | En juego, pendiente o cancelada               | QUICK_MATCH_NOT_COMPLETED                  |
 | R12  | Reabierta: cancelarla                         | REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED    |
+| R13  | Cuarta reapertura (ya van 3)                  | REOPEN_LIMIT_REACHED; terminarla, sí        |
 | R9   | Reabierta                                     | `started_at` y `played_at`, intactos       |
 |      | Terminada otra vez                            | Fin nuevo: los 7 días cuentan desde el último |
 |      | `start()` sobre una terminada                 | Sigue sin poder: no es una transición general |
@@ -20,11 +21,16 @@ from uuid import uuid4
 import pytest
 
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
-from src.modules.quick_match.domain.entities.quick_match import REOPEN_WINDOW, QuickMatch
+from src.modules.quick_match.domain.entities.quick_match import (
+    MAX_REOPENS,
+    REOPEN_WINDOW,
+    QuickMatch,
+)
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     InvalidQuickMatchStatusViolation,
     QuickMatchNotCompletedViolation,
     ReopenedQuickMatchCannotBeCancelledViolation,
+    ReopenLimitReachedViolation,
     ReopenWindowClosedViolation,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
@@ -225,3 +231,65 @@ class TestCancelling:
         qm.cancel()
 
         assert qm.status == QuickMatchStatus.CANCELLED
+
+    def test_r12_can_be_cancelled_says_the_same_as_cancel(self):
+        """La regla vive en un sitio: `cancel()` y el DTO (`can_cancel`) la preguntan."""
+        en_juego = _en_juego()
+        reabierta = _terminada()
+        reabierta.reopen(TERMINADA + timedelta(hours=1))
+        terminada = _terminada()
+
+        assert en_juego.can_be_cancelled()
+        assert not reabierta.can_be_cancelled()
+        assert not terminada.can_be_cancelled()
+
+
+class TestTheLimit:
+    """R13 (decisión del dueño, 8 dic 2026): como mucho 3 reaperturas en total."""
+
+    def _reabre_y_termina(self, qm, veces: int) -> datetime:
+        cuando = TERMINADA
+        for _ in range(veces):
+            cuando += timedelta(hours=1)
+            qm.reopen(cuando)
+            cuando += timedelta(hours=1)
+            qm.complete(cuando)
+        return cuando
+
+    def test_r13_first_second_and_third_are_allowed(self):
+        qm = _terminada()
+
+        self._reabre_y_termina(qm, 3)
+
+        assert qm.reopen_count == MAX_REOPENS == 3
+        assert qm.status == QuickMatchStatus.COMPLETED
+
+    def test_r13_the_fourth_is_refused(self):
+        qm = _terminada()
+        cuando = self._reabre_y_termina(qm, 3)
+
+        with pytest.raises(ReopenLimitReachedViolation) as error:
+            qm.reopen(cuando + timedelta(hours=1))
+
+        assert error.value.error_code == "REOPEN_LIMIT_REACHED"
+        assert qm.status == QuickMatchStatus.COMPLETED
+        assert qm.reopen_count == 3
+        assert not qm.can_be_reopened_at(cuando + timedelta(hours=1))
+        assert qm.reopens_left == 0
+
+    def test_r13_after_the_third_it_can_still_be_finished(self):
+        qm = _terminada()
+        cuando = self._reabre_y_termina(qm, 2)
+        qm.reopen(cuando + timedelta(hours=1))
+
+        qm.complete(cuando + timedelta(hours=2))
+
+        assert qm.status == QuickMatchStatus.COMPLETED
+
+    def test_r13_reopens_left_counts_down(self):
+        qm = _terminada()
+        assert (qm.reopen_count, qm.reopens_left) == (0, 3)
+
+        self._reabre_y_termina(qm, 1)
+
+        assert (qm.reopen_count, qm.reopens_left) == (1, 2)

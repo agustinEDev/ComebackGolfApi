@@ -32,6 +32,7 @@ from ..exceptions.quick_match_violations import (
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
     ReopenedQuickMatchCannotBeCancelledViolation,
+    ReopenLimitReachedViolation,
     ReopenWindowClosedViolation,
 )
 from ..value_objects.participant_id import ParticipantId
@@ -45,6 +46,8 @@ MAX_FREE_PLAY_PLAYERS = 4
 # El creador puede reabrir una partida terminada durante 7x24 h desde que la
 # terminó la última vez, con el reloj de la aplicación (API #146, ADR-065)
 REOPEN_WINDOW = timedelta(days=7)
+# Y como mucho 3 veces en total (decisión del dueño, 8 dic 2026)
+MAX_REOPENS = 3
 
 
 class QuickMatch:
@@ -83,6 +86,7 @@ class QuickMatch:
         started_at: datetime | None = None,
         finished_at: datetime | None = None,
         reopened_at: datetime | None = None,
+        reopen_count: int = 0,
     ):
         self._validate_format(match_format, scoring_format)
         self._validate_allowance(allowance_percentage)
@@ -111,6 +115,7 @@ class QuickMatch:
         # reabrió la última vez (el plazo del cierre automático), API #146
         self._finished_at = finished_at
         self._reopened_at = reopened_at
+        self._reopen_count = reopen_count
 
     @staticmethod
     def _validate_format(
@@ -223,6 +228,7 @@ class QuickMatch:
         started_at: datetime | None = None,
         finished_at: datetime | None = None,
         reopened_at: datetime | None = None,
+        reopen_count: int = 0,
     ) -> "QuickMatch":
         """Reconstruye una partida rapida desde la base de datos."""
         return cls(
@@ -243,6 +249,7 @@ class QuickMatch:
             started_at=started_at,
             finished_at=finished_at,
             reopened_at=reopened_at,
+            reopen_count=reopen_count,
         )
 
     # ===========================================
@@ -384,6 +391,16 @@ class QuickMatch:
         return self._reopened_at
 
     @property
+    def reopen_count(self) -> int:
+        """Cuántas veces se ha reabierto."""
+        return self._reopen_count
+
+    @property
+    def reopens_left(self) -> int:
+        """Cuántas veces más se puede reabrir (de las `MAX_REOPENS`)."""
+        return max(MAX_REOPENS - self._reopen_count, 0)
+
+    @property
     def reopen_deadline(self) -> datetime | None:
         """
         Hasta cuándo se puede reabrir: 7x24 h desde el último fin. Sin fin guardado
@@ -392,6 +409,16 @@ class QuickMatch:
         if self._status != QuickMatchStatus.COMPLETED or self._finished_at is None:
             return None
         return self._finished_at + REOPEN_WINDOW
+
+    def _is_reopened(self) -> bool:
+        """En juego tras reabrirla: no se cancela (se termina)."""
+        return self._status.is_in_progress() and self._reopened_at is not None
+
+    def can_be_cancelled(self) -> bool:
+        """Si `cancel()` la aceptaría: pendiente o en juego, y no reabierta."""
+        return self._status.can_transition_to(QuickMatchStatus.CANCELLED) and not (
+            self._is_reopened()
+        )
 
     def is_still_finished_as(self, finished_at: datetime | None) -> bool:
         """
@@ -402,9 +429,9 @@ class QuickMatch:
         return self._status == QuickMatchStatus.COMPLETED and self._finished_at == finished_at
 
     def can_be_reopened_at(self, now: datetime) -> bool:
-        """Si en `now` sigue terminada y dentro de su ventana (inclusiva)."""
+        """Si en `now` sigue terminada, dentro de su ventana (inclusiva) y con reaperturas."""
         plazo = self.reopen_deadline
-        return plazo is not None and now <= plazo
+        return plazo is not None and now <= plazo and self.reopens_left > 0
 
     # ===========================================
     # METODOS DE CONSULTA (QUERIES)
@@ -780,6 +807,10 @@ class QuickMatch:
             raise QuickMatchNotCompletedViolation(
                 f"Only a completed quick match can be reopened (this one is {self._status.value})."
             )
+        if self.reopens_left == 0:
+            raise ReopenLimitReachedViolation(
+                f"This quick match has already been reopened {MAX_REOPENS} times."
+            )
         if not self.can_be_reopened_at(now):
             raise ReopenWindowClosedViolation(
                 "This quick match can no longer be reopened: it finished more than 7 days ago."
@@ -788,6 +819,7 @@ class QuickMatch:
         self._status = QuickMatchStatus.IN_PROGRESS
         self._finished_at = None
         self._reopened_at = now
+        self._reopen_count += 1
         self._updated_at = now
 
     def cancel(self) -> None:
@@ -801,7 +833,7 @@ class QuickMatch:
             raise InvalidQuickMatchStatusViolation(
                 f"Cannot cancel a quick match in status {self._status.value}."
             )
-        if self._status.is_in_progress() and self._reopened_at is not None:
+        if self._is_reopened():
             raise ReopenedQuickMatchCannotBeCancelledViolation(
                 "A reopened quick match cannot be cancelled: finish it to restore it."
             )

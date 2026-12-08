@@ -38,6 +38,7 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
     ReopenedQuickMatchCannotBeCancelledViolation,
+    ReopenLimitReachedViolation,
     ReopenWindowClosedViolation,
 )
 
@@ -67,6 +68,7 @@ CODIGOS: dict[type[Exception], int] = {
     QuickMatchNotCompletedViolation: status.HTTP_409_CONFLICT,
     ReopenWindowClosedViolation: status.HTTP_409_CONFLICT,
     ReopenedQuickMatchCannotBeCancelledViolation: status.HTTP_409_CONFLICT,
+    ReopenLimitReachedViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
     IncompleteRosterViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAllowanceViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -84,5 +86,6 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         QuickMatchNotCompletedViolation,
         ReopenWindowClosedViolation,
         ReopenedQuickMatchCannotBeCancelledViolation,
+        ReopenLimitReachedViolation,
     }
 )

@@ -17,6 +17,12 @@ Reabrir una partida rápida terminada, de punta a punta sobre PostgreSQL (API #1
 | R2/R3  | Pasados los 7 días, o sin fin guardado                 | 409 REOPEN_WINDOW_CLOSED           |
 | R10    | Actividad falla a media transacción                    | 500 y la partida sigue terminada   |
 | R12    | Ana intenta cancelar la reabierta                      | 409 REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED |
+| P1/P2  | Reabierta y terminada otra vez entre la lectura y la    | Ninguno de los dos publicadores     |
+|        | escritura de cada publicador (sesión real)              | publica lo leído                   |
+| A11    | Bea la tiró; Ana la reabre y la termina otra vez       | Nada nuevo para Bea (ni Actividad   |
+|        |                                                        | ni alerta)                          |
+| N2     | Las partidas en juego de Ana, en SQL                   | Su id, sin cargar entidades         |
+| R13    | Cuarta reapertura                                      | 409 REOPEN_LIMIT_REACHED            |
 | T1     | Reabierta: tirarla o dejarla fuera de estadísticas     | 409                                |
 """
 
@@ -53,7 +59,7 @@ async def _con_token(client: AsyncClient, persona: dict, email: str) -> None:
     assert r.status_code == 204, r.text
 
 
-async def _escena(client: AsyncClient, prefijo: str):
+async def _escena(client: AsyncClient, prefijo: str, antes_de_terminar=None):
     admin = await create_admin_user(client, f"{prefijo}_adm@test.com", PASSWORD, "Admin", "Reabre")
     ana = await create_authenticated_user(
         client, f"{prefijo}_ana@test.com", PASSWORD, "Ana", "Reabre"
@@ -90,6 +96,8 @@ async def _escena(client: AsyncClient, prefijo: str):
             json={"score": 3 if hoyo == 1 else 5},
         )
         assert r.status_code == 200, r.text
+    if antes_de_terminar is not None:
+        antes_de_terminar(partida)
     r = await client.post(f"/api/v1/quick-matches/{partida}/complete")
     assert r.status_code == 200, r.text
     return ana, bea, partida
@@ -220,3 +228,118 @@ async def test_r10_if_activity_fails_nothing_is_reopened(client: AsyncClient, mo
     assert {e["type"] for e in await _de_la_partida(client, bea, partida)} >= {
         "QUICK_MATCH_FINISHED"
     }
+
+
+async def test_p1_p2_a_stale_read_is_not_published_with_a_real_session(
+    client: AsyncClient, monkeypatch
+):
+    """
+    Con la sesión de verdad (la lectura y el candado comparten sesión y objeto): justo
+    antes del candado de cada publicador, la partida se «reabre y termina otra vez» en
+    otra transacción (su fin cambia). Lo leído ya no vale: no se publica nada de ella.
+    """
+    from src.modules.quick_match.infrastructure.persistence.sqlalchemy import (
+        quick_match_repository,
+    )
+
+    clase = quick_match_repository.SQLAlchemyQuickMatchRepository
+    original = clase.find_by_id_for_update
+    estado = {"armada": False, "llamadas": 0}
+
+    async def con_carrera(self, quick_match_id):
+        if estado["armada"]:
+            estado["llamadas"] += 1
+            # La primera es el candado de «Terminar»; las demás, las de los publicadores
+            if estado["llamadas"] > 1:
+                await sql_en_la_bd_de_test(
+                    "update quick_matches set finished_at = finished_at + interval '1 hour' "
+                    "where id = :id",
+                    id=str(quick_match_id.value),
+                )
+        return await original(self, quick_match_id)
+
+    monkeypatch.setattr(clase, "find_by_id_for_update", con_carrera)
+
+    _, bea, partida = await _escena(
+        client, "rq5", antes_de_terminar=lambda _p: estado.update(armada=True)
+    )
+
+    assert estado["llamadas"] >= 3
+    assert await _de_la_partida(client, bea, partida) == []
+
+
+async def test_a11_who_trashed_it_gets_nothing_when_it_finishes_again(client: AsyncClient):
+    ana, bea, partida = await _escena(client, "rq6")
+    set_auth_cookies(client, bea["cookies"])
+    assert (await client.post(f"/api/v1/quick-matches/{partida}/hide")).status_code == 200
+    assert (await _reabre(client, ana, partida)).status_code == 200
+    antes = await sql_en_la_bd_de_test(
+        "select count(*) from push_outbox where kind = 'ALERT' and user_id = :u",
+        u=bea["user"]["id"],
+    )
+    alertas_antes = antes.scalar_one()
+
+    set_auth_cookies(client, ana["cookies"])
+    assert (await client.post(f"/api/v1/quick-matches/{partida}/complete")).status_code == 200
+
+    de_bea = await sql_en_la_bd_de_test(
+        "select type from activity_events where user_id = :u and source_match_id = :p",
+        u=bea["user"]["id"],
+        p=partida,
+    )
+    # Ni su resultado ni los logros de su tarjeta; su «campo nuevo» sigue en la partida
+    # (oculto por la papelera), como desde el 26 nov
+    assert set(de_bea.scalars().all()) <= {"NEW_COURSE"}
+    despues = await sql_en_la_bd_de_test(
+        "select count(*) from push_outbox where kind = 'ALERT' and user_id = :u",
+        u=bea["user"]["id"],
+    )
+    assert despues.scalar_one() == alertas_antes
+    tipos_de_ana = {e["type"] for e in await _de_la_partida(client, ana, partida)}
+    assert "QUICK_MATCH_FINISHED" in tipos_de_ana
+
+
+async def test_n2_the_ids_in_play_come_from_sql(client: AsyncClient):
+    import contextlib
+
+    from main import app as fastapi_app
+    from src.config.dependencies import get_db_session
+    from src.modules.quick_match.infrastructure.persistence.sqlalchemy.quick_match_unit_of_work import (
+        SQLAlchemyQuickMatchUnitOfWork,
+    )
+    from src.modules.social.infrastructure.adapters.quick_matches_in_play_adapter import (
+        QuickMatchesInPlayAdapter,
+    )
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    ana, bea, partida = await _escena(client, "rq7")
+    assert (await _reabre(client, ana, partida)).status_code == 200
+
+    override = fastapi_app.dependency_overrides[get_db_session]
+    async with contextlib.aclosing(override()) as sesiones:
+        async for sesion in sesiones:
+            adaptador = QuickMatchesInPlayAdapter(SQLAlchemyQuickMatchUnitOfWork(sesion))
+            de_bea = await adaptador.in_play(UserId(bea["user"]["id"]))
+            break
+
+    assert (de_bea.total, de_bea.ids) == (1, frozenset({partida}))
+
+
+async def test_r13_the_fourth_reopening_is_refused(client: AsyncClient):
+    ana, _, partida = await _escena(client, "rq8")
+    for _ in range(3):
+        assert (await _reabre(client, ana, partida)).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"/api/v1/quick-matches/{partida}/complete")).status_code == 200
+
+    r = await _reabre(client, ana, partida)
+
+    assert r.status_code == 409
+    assert r.json()["error_code"] == "REOPEN_LIMIT_REACHED"
+    set_auth_cookies(client, ana["cookies"])
+    detalle = (await client.get(f"/api/v1/quick-matches/{partida}")).json()
+    assert (detalle["can_reopen"], detalle["reopens_left"], detalle["status"]) == (
+        False,
+        0,
+        "COMPLETED",
+    )

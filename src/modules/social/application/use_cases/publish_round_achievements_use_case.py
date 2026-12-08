@@ -286,6 +286,12 @@ class PublishRoundAchievementsUseCase:
                 if user is None:
                     continue
                 visibles[participant.user_id] = user.share_activity
+                # Quien la tiró a su papelera no recibe los logros de su tarjeta (una
+                # reabierta y terminada otra vez, revisión API #146): para él ya no
+                # existe. Su «campo nuevo» sí, oculto como todo lo de esa partida: la
+                # partida sigue reteniéndolo frente a otra vuelta posterior (26 nov)
+                if match.is_hidden_for(participant.participant_id):
+                    continue
 
                 scores_by_hole = {
                     score.hole_number: score.score

@@ -83,6 +83,10 @@ class _Lectura:
     strokes: dict[ParticipantId, ParticipantStrokes]
     # El índice con el que jugó cada uno la partida: el que desempata (H)
     handicaps: dict[ParticipantId, Decimal | None]
+    # El fin leído, como VALOR: la versión con la que se escribe (API #146). No vale
+    # mirarlo en `match` al escribir: con la sesión compartida, el candado
+    # (populate_existing) refresca ese mismo objeto
+    finished_at: datetime | None = None
 
 
 class PublishQuickMatchResultUseCase:
@@ -170,7 +174,7 @@ class PublishQuickMatchResultUseCase:
             # Y sigue terminada con el MISMO fin que se leyó (API #146): si el creador la
             # reabrió entretanto, lo leído ya no vale; si la terminó otra vez, publica
             # quien la terminó. `finished_at` hace de versión
-            if sigue is None or not sigue.is_still_finished_as(lectura.match.finished_at):
+            if sigue is None or not sigue.is_still_finished_as(lectura.finished_at):
                 return 0
             # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
             silenciados = (finished_by,) if finished_by is not None else ()
@@ -198,7 +202,13 @@ class PublishQuickMatchResultUseCase:
             scores.setdefault(anotado.participant_id, {})[anotado.hole_number] = anotado.score
         handicaps = self._indices(match, users)
         return _Lectura(
-            match, course, scores, users, self._golpes(match, course, handicaps), handicaps
+            match,
+            course,
+            scores,
+            users,
+            self._golpes(match, course, handicaps),
+            handicaps,
+            finished_at=match.finished_at,
         )
 
     @staticmethod
@@ -258,7 +268,9 @@ class PublishQuickMatchResultUseCase:
         eventos = []
         for vuelta in vueltas:
             user_id = vuelta.participant.user_id
-            if user_id is None:
+            # Cuenta en la clasificación, pero a quien la tiró no se le publica: para él
+            # la partida ya no existe (revisión API #146)
+            if user_id is None or match.is_hidden_for(vuelta.participant.participant_id):
                 continue
             payload = self._payload_de_clasificacion(
                 match,
@@ -401,7 +413,7 @@ class PublishQuickMatchResultUseCase:
 
         eventos = []
         for p in match.participants:
-            if p.user_id is None:
+            if p.user_id is None or match.is_hidden_for(p.participant_id):
                 continue
             mio = bando_a if p.participant_id in bando_a else bando_b
             payload = {

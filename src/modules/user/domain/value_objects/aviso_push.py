@@ -93,6 +93,7 @@ VENTANA_DE_LAS_SOLICITUDES = timedelta(hours=24)
 UNA_AL_DIA_POR_PARTIDA = frozenset(
     {PushReason.QUICK_MATCH_REOPENED, PushReason.QUICK_MATCH_FINISHED}
 )
+VENTANA_DE_LAS_PARTIDAS = timedelta(hours=24)
 
 # Los que se agrupan por competición: el primero sale ya; los que llegan en los 10
 # minutos siguientes, juntos («3 jugadores se han apuntado»)

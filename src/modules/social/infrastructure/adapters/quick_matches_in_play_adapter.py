@@ -27,9 +27,9 @@ class QuickMatchesInPlayAdapter(QuickMatchesInPlayInterface):
         en_juego = QuickMatchStatus.IN_PROGRESS
         async with self._uow:
             total = await self._uow.quick_matches.count_for_user(user_id, status=en_juego)
-            partidas = (
-                await self._uow.quick_matches.list_for_user(user_id, status=en_juego, limit=MAX_IDS)
+            ids = (
+                await self._uow.quick_matches.list_ids_for_user(user_id, en_juego, MAX_IDS)
                 if total
                 else []
             )
-        return QuickMatchesInPlay(total=total, ids=frozenset(str(p.id.value) for p in partidas))
+        return QuickMatchesInPlay(total=total, ids=frozenset(str(i.value) for i in ids))

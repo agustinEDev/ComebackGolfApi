@@ -47,6 +47,7 @@ from src.modules.user.domain.repositories.push_outbox_repository_interface impor
 )
 from src.modules.user.domain.value_objects.aviso_push import (
     UNA_AL_DIA_POR_PARTIDA,
+    VENTANA_DE_LAS_PARTIDAS,
     VENTANA_DE_LAS_SOLICITUDES,
     AvisoPush,
     PushKind,
@@ -147,7 +148,7 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
         )
         ya_avisadas = await self._partidas_recientes(
             {c for a in avisos if (c := a.clave_por_partida) is not None},
-            ahora - VENTANA_DE_LAS_SOLICITUDES,
+            ahora - VENTANA_DE_LAS_PARTIDAS,
         )
 
         alertas: list[dict] = []

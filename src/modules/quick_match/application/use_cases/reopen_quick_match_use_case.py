@@ -67,12 +67,12 @@ class ReopenQuickMatchUseCase:
                 QuickMatchId(request.quick_match_id)
             )
             yo = ParticipantId(requester_id.value)
-            # A quien no es de la partida, y al creador que la tiró a su papelera (para
-            # él ya no existe), lo mismo que si no existiera
+            # A quien no es de la partida, y a quien la tiró a su papelera (para él ya no
+            # existe), lo mismo que si no existiera
             if (
                 quick_match is None
                 or not quick_match.is_participant(yo)
-                or (quick_match.creator_id == requester_id and quick_match.is_hidden_for(yo))
+                or quick_match.is_hidden_for(yo)
             ):
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
             if quick_match.creator_id != requester_id:

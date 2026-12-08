@@ -117,4 +117,7 @@ class QuickMatchDTOMapper:
             finished_at=en_utc(quick_match.finished_at),
             reopen_until=en_utc(plazo),
             can_reopen=puede_reabrir,
+            reopens_left=quick_match.reopens_left,
+            reopened_at=en_utc(quick_match.reopened_at),
+            can_cancel=quick_match.creator_id == requester_id and quick_match.can_be_cancelled(),
         )

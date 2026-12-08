@@ -20,6 +20,8 @@ pueden reabrir.
   (vuelven al terminarla, con su fecha), y los demás jugadores con cuenta reciben el aviso
   `QUICK_MATCH_REOPENED` (Actividad y móvil).
 - La partida devuelve `finished_at`, `reopen_until` y `can_reopen`.
+- Como mucho 3 reaperturas por partida (409 `REOPEN_LIMIT_REACHED`); la partida devuelve también
+  `reopens_left`, `reopened_at` y `can_cancel`.
 - Una partida reabierta no se puede cancelar (409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` en
   la raíz): para devolverla, el creador la termina.
 
@@ -36,7 +38,7 @@ pueden reabrir.
 - Terminar o cancelar una partida (a mano o por el cierre automático) actualiza el número de
   todos sus jugadores, aunque no se publique nada.
 - Los publicadores de Actividad no publican una partida reabierta entre su lectura y su
-  escritura.
+  escritura, ni dan su resultado o sus logros de tarjeta a quien la tiene en su papelera.
 
 ## [2.87.0] - 2026-12-08
 

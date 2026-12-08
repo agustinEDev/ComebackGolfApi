@@ -16,27 +16,31 @@ fix the card. The owner decided (8 Dec 2026, nine questions) that the creator ca
 ## Decision
 
 **Domain.** `QuickMatch.reopen(now)`, only from `COMPLETED` and while
-`now <= finished_at + 7x24 h` (app clock, inclusive) → `IN_PROGRESS`, `finished_at = NULL`,
-`reopened_at = now`. It is **not** a transition of the general table: with it, `start()`
+`now <= finished_at + 7x24 h` (app clock, inclusive) and **at most 3 times** in total
+(`MAX_REOPENS`, `reopen_count`) → `IN_PROGRESS`, `finished_at = NULL`, `reopened_at = now`. It is **not** a transition of the general table: with it, `start()`
 would restart a finished match. `complete(now)` stores `finished_at`, so the 7 days count from
 the **last** finish. `reopen_deadline` / `can_be_reopened_at` live only in the domain; the
 DTO asks them. `started_at` and `played_at` never move. Errors carry their `error_code` at the
-root of the 409: `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED`. A reopened match
+root of the 409: `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED`, `REOPEN_LIMIT_REACHED`
+(a 4th reopening; finishing after the 3rd still works). A reopened match
 (`IN_PROGRESS` with `reopened_at`) **cannot be cancelled** (owner, 8 Dec 2026): it was
 played, and cancelling would lose its results; the creator finishes it to restore it.
-`cancel()` answers 409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED`, and the automatic close
-never reaches it (it completes a reopened match instead).
+`cancel()` answers 409 `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED` (`can_be_cancelled()` is
+the same rule), and the automatic close never reaches it (it completes a reopened match).
 
 **Route.** `POST /api/v1/quick-matches/{id}/reopen` (session, CSRF, 20/hour) → 200 with the
 match. 404 if it does not exist, the caller does not play it or the creator trashed it; 403
-for another player. The DTO adds `finished_at`, `reopen_until` and `can_reopen` (the caller is
-the creator, it is completed, inside the window and not in their trash).
+for another player (404 if that player trashed it: for them it does not exist). The DTO adds
+`finished_at`, `reopen_until`, `reopens_left`, `reopened_at`, `can_reopen` (the caller is the
+creator, completed, inside the window, with reopenings left and not in their trash) and
+`can_cancel` (the creator, and the domain says it can be cancelled).
 
 **One transaction** with the match row locked: reopen and save; then, through the port
 `QuickMatchReopeningInterface` on the same session, Activity locks the players, withdraws
 `QUICK_MATCH_FINISHED` and the round achievements of **every** player (not the ones flagged
-`from_tournament`), keeping the withdrawal notes so they come back with their date and hidden
-state; replaces any earlier `QUICK_MATCH_REOPENED` and publishes the new one; and enqueues the
+`from_tournament`): hole in one, eagle, birdie, personal best («best card») and new course,
+whatever the round publisher emits, keeping the withdrawal notes so they come back with their
+date and hidden state when it is finished again; replaces any earlier `QUICK_MATCH_REOPENED` and publishes the new one; and enqueues the
 push once. If anything fails, nothing is reopened. «New course» is withdrawn, not handed over:
 `keep_only_the_oldest` gives it back on the next finish.
 
@@ -62,7 +66,10 @@ enqueues a BADGE for every player with an account in its own transaction.
 
 **Race.** Both publishers re-read the match locked in their write transaction and publish
 only if it is still `COMPLETED` with the `finished_at` they read (a version): a reopening in
-between publishes nothing, and a second finish publishes its own.
+between publishes nothing, and a second finish publishes its own. The version is kept as a
+value: under the shared session the lock refreshes the same object that was read. Neither
+publisher gives a player who trashed the match its result or card achievements (it ranks
+them); their «new course» stays held by it, hidden by the trash as before.
 
 **Migration** `a9c1e3f5b7d2`: two nullable columns, no index, no read (valid offline).
 Matches completed whose `updated_at` is in the last 7 days get `finished_at` = deployment

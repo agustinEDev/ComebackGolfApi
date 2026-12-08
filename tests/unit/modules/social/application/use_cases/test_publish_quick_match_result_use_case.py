@@ -270,6 +270,36 @@ class TestLaPartidaBorradaMientrasSePublica:
         assert await _de(social_uow, ana) == []
 
 
+class TestLaPapelera:
+    async def test_nada_para_quien_la_tiene_en_su_papelera(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow
+    ):
+        """
+        Given un Stableford de Ana y Eva que Eva tiró a su papelera (reabierto y vuelto a
+              terminar por Ana)
+        When se publica cómo acabó
+        Then solo el de Ana; Eva cuenta en la clasificación pero no recibe nada
+             (revisión API #146: su aviso abriría una partida que para ella no existe)
+        """
+        ana = await _user(user_uow, "Ana")
+        eva = await _user(user_uow, "Eva")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(
+            qm_uow,
+            course,
+            ana,
+            [_tarjeta(4), _tarjeta(5)],
+            otros=[QuickMatchParticipant.for_user(eva.id)],
+        )
+        guardada = await qm_uow.quick_matches.find_by_id(match.id)
+        guardada.hide_for(guardada.participants[1].participant_id)
+
+        assert await publicar(match) == 1
+        (de_ana,) = await _de(social_uow, ana)
+        assert de_ana.payload["total_players"] == 2
+        assert await _de(social_uow, eva) == []
+
+
 class TestStableford:
     async def test_d16_cada_uno_su_puesto_y_sus_puntos_tambien_el_ultimo(
         self, publicar, social_uow, qm_uow, golf_course_uow, user_uow

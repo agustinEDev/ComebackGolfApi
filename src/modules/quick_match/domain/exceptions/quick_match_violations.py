@@ -98,3 +98,9 @@ class ReopenedQuickMatchCannotBeCancelledViolation(InvalidQuickMatchStatusViolat
     """
 
     error_code = "REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED"
+
+
+class ReopenLimitReachedViolation(BusinessRuleViolation):
+    """Ya se reabrió las 3 veces que se puede (decisión del dueño, 8 dic 2026)."""
+
+    error_code = "REOPEN_LIMIT_REACHED"

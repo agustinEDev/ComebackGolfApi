@@ -8,6 +8,7 @@ de antes (decisión 1 del dueño, 8 dic 2026):
 | M1   | Terminada hace más de una semana        | NULL (no se reabre)    |
 | M1   | En juego, pendiente o cancelada         | NULL                   |
 |      | Cualquiera                              | `reopened_at` NULL     |
+|      | Cualquiera                              | `reopen_count` 0       |
 """
 
 import uuid
@@ -66,9 +67,9 @@ def test_m1_only_the_ones_finished_last_week_get_a_window(base_desechable):  # n
     engine = create_engine(base_desechable)
     with engine.connect() as conn:
         filas = {
-            i: (f, r)
-            for i, f, r in conn.execute(
-                text("SELECT id::text, finished_at, reopened_at FROM quick_matches")
+            i: (f, r, c)
+            for i, f, r, c in conn.execute(
+                text("SELECT id::text, finished_at, reopened_at, reopen_count FROM quick_matches")
             ).all()
         }
     engine.dispose()
@@ -78,4 +79,6 @@ def test_m1_only_the_ones_finished_last_week_get_a_window(base_desechable):  # n
     assert filas[vieja][0] is None
     assert filas[en_juego][0] is None
     assert filas[cancelada][0] is None
-    assert all(r is None for _, r in filas.values())
+    assert all(r is None for _, r, _ in filas.values())
+    # Ninguna se ha reabierto: el contador nace a 0 (máximo 3, API #146)
+    assert all(c == 0 for _, _, c in filas.values())
