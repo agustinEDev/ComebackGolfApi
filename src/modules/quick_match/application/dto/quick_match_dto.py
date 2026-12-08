@@ -130,6 +130,13 @@ class HideQuickMatchRequestDTO(BaseModel):
     requester_id: UUID
 
 
+class ReopenQuickMatchRequestDTO(BaseModel):
+    """DTO para reabrir una partida terminada (solo el creador, API #146)."""
+
+    quick_match_id: UUID
+    requester_id: UUID
+
+
 class StartQuickMatchRequestDTO(BaseModel):
     """DTO para iniciar la partida, configurando quien anota (1 a 4 anotadores)."""
 
@@ -300,6 +307,27 @@ class QuickMatchResponseDTO(BaseModel):
             "empezo. Es la fecha que se enseña (H5)."
         ),
     )
+    finished_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Cuando se termino la ultima vez, en UTC con su zona. Null si no esta "
+            "terminada, o si se termino antes de guardarlo (API #146)."
+        ),
+    )
+    reopen_until: datetime | None = Field(
+        default=None,
+        description=(
+            "Hasta cuando se puede reabrir (7 dias desde el ultimo fin), en UTC con su "
+            "zona. Null si no hay ventana."
+        ),
+    )
+    can_reopen: bool = Field(
+        default=False,
+        description=(
+            "True si QUIEN PREGUNTA puede reabrirla ahora: es el creador, esta terminada, "
+            "dentro de su ventana y no la ha tirado a su papelera."
+        ),
+    )
 
 
 class HideQuickMatchResponseDTO(QuickMatchResponseDTO):
@@ -441,6 +469,10 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
     created_at: datetime
     updated_at: datetime
     played_at: datetime | None = None
+    # Los de reabrir (API #146), como en el detalle
+    finished_at: datetime | None = None
+    reopen_until: datetime | None = None
+    can_reopen: bool = False
     hole_scores: list[HoleScoreResponseDTO]
     standing: QuickMatchStandingResponseDTO | None = None
     scoring_assignments: list[SharedScoringAssignmentDTO] = Field(default_factory=list)

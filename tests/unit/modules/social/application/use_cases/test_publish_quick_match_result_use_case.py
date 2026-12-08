@@ -239,6 +239,36 @@ class TestLaPartidaBorradaMientrasSePublica:
         assert await publicar(match) == 0
         assert await _de(social_uow, ana) == []
 
+    @pytest.mark.parametrize("terminada_otra_vez", [False, True])
+    async def test_p1_p2_nada_de_una_partida_reabierta_mientras_tanto(
+        self, publicar, social_uow, qm_uow, golf_course_uow, user_uow, terminada_otra_vez
+    ):
+        """
+        Given una partida leida terminada, que su creador reabre (y quiza termina otra
+              vez) antes de escribir el resultado
+        When llega la escritura
+        Then no publica nada: el fin leido ya no es el suyo (API #146)
+        """
+        import copy
+        from datetime import timedelta
+
+        ana = await _user(user_uow, "Ana")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(qm_uow, course, ana, [_tarjeta(4)])
+        leida = await qm_uow.quick_matches.find_by_id(match.id)
+
+        async def _reabierta(_quick_match_id):
+            otra = copy.deepcopy(leida)
+            otra.reopen(otra.finished_at + timedelta(hours=1))
+            if terminada_otra_vez:
+                otra.complete(otra.reopened_at + timedelta(hours=1))
+            return otra
+
+        qm_uow.quick_matches.find_by_id_for_update = _reabierta
+
+        assert await publicar(match) == 0
+        assert await _de(social_uow, ana) == []
+
 
 class TestStableford:
     async def test_d16_cada_uno_su_puesto_y_sus_puntos_tambien_el_ultimo(

@@ -58,6 +58,7 @@ class PushReason(StrEnum):
     HANDICAPS_NOT_UPDATED = "HANDICAPS_NOT_UPDATED"
     RFEG_HANDICAP_NOT_FOUND = "RFEG_HANDICAP_NOT_FOUND"
     TEAMS_UNDONE_BY_ENTRY = "TEAMS_UNDONE_BY_ENTRY"
+    QUICK_MATCH_REOPENED = "QUICK_MATCH_REOPENED"
 
 
 # Lo único que puede llevar un aviso: lo que su texto y su ruta necesitan. Una lista
@@ -76,6 +77,8 @@ CLAVES_PERMITIDAS = frozenset(
         "position",
         "total_players",
         "count",
+        # El nombre del campo de una partida rápida (API #146): público
+        "course_name",
     }
 )
 MAX_LONGITUD_DE_UN_DATO = 200
@@ -83,6 +86,13 @@ MAX_LONGITUD_DE_UN_DATO = 200
 # Una solicitud de amistad suena una vez al día como mucho por pareja (anti acoso): las
 # que llegan después, solo el número
 VENTANA_DE_LAS_SOLICITUDES = timedelta(hours=24)
+
+# Una partida rápida reabierta o terminada suena una vez al día como mucho por
+# (destinatario, partida, motivo) (API #146, decisión 3 del dueño): reabrir y terminar en
+# bucle no puede convertirse en acoso. Las que llegan después, solo el número
+UNA_AL_DIA_POR_PARTIDA = frozenset(
+    {PushReason.QUICK_MATCH_REOPENED, PushReason.QUICK_MATCH_FINISHED}
+)
 
 # Los que se agrupan por competición: el primero sale ya; los que llegan en los 10
 # minutos siguientes, juntos («3 jugadores se han apuntado»)
@@ -156,6 +166,14 @@ class AvisoPush:
     def numero(cls, user_id: UserId) -> "AvisoPush":
         """Solo el número del icono, que se calcula al enviar."""
         return cls(user_id, PushKind.BADGE)
+
+    @property
+    def clave_por_partida(self) -> tuple[UserId, str, "PushReason"] | None:
+        """(destinatario, partida, motivo) de los que suenan una vez al día por partida."""
+        partida = self.params.get("quick_match_id")
+        if self.reason in UNA_AL_DIA_POR_PARTIDA and partida:
+            return (self.user_id, partida, self.reason)
+        return None
 
     @property
     def group_key(self) -> str | None:

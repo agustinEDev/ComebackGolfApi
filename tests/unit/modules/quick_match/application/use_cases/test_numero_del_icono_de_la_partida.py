@@ -144,3 +144,29 @@ class TestQuienTermina:
         )
 
         assert publicador.llamadas == [(str(qm.id.value), ana.id)]
+
+    async def test_complete_badges_every_player_even_without_events(self, qm_uow, user_uow):
+        """
+        Given: Una partida en juego de Ana contra Luis, sin un golpe (no publica nada)
+        When: Ana pulsa «Terminar»
+        Then: Un BADGE para cada uno en la transacción del fin: una partida menos en juego
+              (el punto gemelo de la decisión 9, API #146)
+        """
+        from src.modules.quick_match.application.use_cases.complete_quick_match_use_case import (
+            CompleteQuickMatchUseCase,
+        )
+
+        ana = await create_user(user_uow, "ana-termina2@test.com")
+        luis = UserId(uuid4())
+        qm = await _partida(qm_uow, ana.id, luis)
+        await _empieza(qm_uow, user_uow, BuzonQueApunta(), qm, ana.id)
+        buzon = BuzonQueApunta()
+
+        await CompleteQuickMatchUseCase(qm_uow, user_uow, None, buzon).execute(
+            str(qm.id.value), str(ana.id.value)
+        )
+
+        assert {(a.user_id, a.kind) for a in buzon.avisos} == {
+            (ana.id, PushKind.BADGE),
+            (luis, PushKind.BADGE),
+        }

@@ -77,3 +77,15 @@ class NotAssignedScorerViolation(BusinessRuleViolation):
     """El usuario no es el anotador asignado para registrar este score."""
 
     pass
+
+
+class QuickMatchNotCompletedViolation(InvalidQuickMatchStatusViolation):
+    """Solo una partida terminada se puede reabrir (API #146)."""
+
+    error_code = "QUICK_MATCH_NOT_COMPLETED"
+
+
+class ReopenWindowClosedViolation(BusinessRuleViolation):
+    """Pasaron los 7 días desde que se terminó, o se terminó antes de guardarse cuándo."""
+
+    error_code = "REOPEN_WINDOW_CLOSED"

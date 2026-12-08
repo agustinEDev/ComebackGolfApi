@@ -8,6 +8,7 @@ publica su resultado ni cuenta para nada. Se cierra:
   como los partidos de competición. El día de margen es para los golpes
   anotados sin cobertura, que pueden llegar al día siguiente. El plazo es fijo:
   un golpe tarde no lo aplaza.
+- **Reabierta** (API #146): igual, pero desde que se reabrió.
 - **Sin empezar (PENDING)**: a los 7 días de crearse. Se crean con días de
   antelación —el viernes para el domingo—, y el día siguiente las cancelaría
   antes de jugarlas.
@@ -36,6 +37,7 @@ def closes_at(
     created_at: datetime,
     started_at: datetime | None,
     timezone: str | None,
+    reopened_at: datetime | None = None,
 ) -> datetime | None:
     """El instante (UTC sin zona) en que se cierra, o None si ya está cerrada."""
     if status == QuickMatchStatus.PENDING:
@@ -43,8 +45,10 @@ def closes_at(
     if status != QuickMatchStatus.IN_PROGRESS:
         return None
 
-    # Las de antes no guardan cuándo empezaron: se crean y empiezan el mismo día
-    inicio = started_at or created_at
+    # Una reabierta cuenta desde que se reabrió (API #146): si no, se cerraría en la
+    # primera pasada. Las de antes no guardan cuándo empezaron: se crean y empiezan
+    # el mismo día
+    inicio = reopened_at or started_at or created_at
     zona = _zona(timezone)
     dia = inicio.replace(tzinfo=UTC).astimezone(zona).date()
     cierre = datetime.combine(dia + timedelta(days=DAYS_TO_FINISH), time(0), tzinfo=zona)

@@ -467,6 +467,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         source_id: str,
         types: Collection[ActivityEventType],
         user_id: UserId | None = None,
+        only_from_quick_matches: bool = False,
     ) -> int:
         if not types:
             return 0
@@ -476,6 +477,10 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         )
         if user_id is not None:
             stmt = stmt.where(activity_events_table.c.user_id == user_id)
+        if only_from_quick_matches:
+            stmt = stmt.where(
+                activity_events_table.c.payload["from_tournament"].astext.is_distinct_from("true")
+            )
         return await self._borrar(stmt)
 
     async def forget_source(self, source_id: str, types: Collection[ActivityEventType]) -> int:

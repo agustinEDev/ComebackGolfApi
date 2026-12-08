@@ -1,5 +1,7 @@
 """Mapper para convertir entidades QuickMatch a DTOs de presentacion."""
 
+from datetime import datetime
+
 from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchParticipantDTO,
     QuickMatchResponseDTO,
@@ -11,7 +13,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.services.instante_utc import en_utc
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona, en_utc
 
 
 class QuickMatchDTOMapper:
@@ -24,6 +26,7 @@ class QuickMatchDTOMapper:
         users_by_id: dict[UserId, User] | None = None,
         *,
         requester_id: UserId,
+        now: datetime | None = None,
     ) -> QuickMatchResponseDTO:
         """
         Convierte una QuickMatch a su DTO de respuesta.
@@ -39,6 +42,9 @@ class QuickMatchDTOMapper:
         olvidarlo devolvia "esta partida cuenta" para una que no cuenta —una
         respuesta equivocada en silencio, que el cliente cachea y pinta— en vez
         de un error al arrancar.
+
+        `now` (el reloj de la aplicación si no se dice) decide `can_reopen`: la regla
+        de la ventana es del dominio (`can_be_reopened_at`), aquí solo se pregunta.
         """
         if users_by_id is None:
             registered_ids = [p.user_id for p in quick_match.participants if p.user_id is not None]
@@ -82,6 +88,13 @@ class QuickMatchDTOMapper:
                 )
             )
 
+        yo = ParticipantId(requester_id.value)
+        plazo = quick_match.reopen_deadline
+        puede_reabrir = (
+            quick_match.creator_id == requester_id
+            and not quick_match.is_hidden_for(yo)
+            and quick_match.can_be_reopened_at(now or ahora_utc_sin_zona())
+        )
         return QuickMatchResponseDTO(
             id=quick_match.id.value,
             creator_id=quick_match.creator_id.value,
@@ -97,10 +110,11 @@ class QuickMatchDTOMapper:
             play_mode=quick_match.play_mode.value,
             participants=participants_dto,
             scorer_ids=[sid.value for sid in quick_match.scorer_ids],
-            excluded_from_stats=quick_match.is_stats_excluded_for(
-                ParticipantId(requester_id.value)
-            ),
+            excluded_from_stats=quick_match.is_stats_excluded_for(yo),
             created_at=quick_match.created_at,
             updated_at=quick_match.updated_at,
             played_at=en_utc(quick_match.played_at),
+            finished_at=en_utc(quick_match.finished_at),
+            reopen_until=en_utc(plazo),
+            can_reopen=puede_reabrir,
         )

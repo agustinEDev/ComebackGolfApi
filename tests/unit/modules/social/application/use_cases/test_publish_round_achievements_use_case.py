@@ -871,3 +871,41 @@ async def test_una_raya_en_stableford_se_juzga_como_doble_bogey(
         eventos = await social_uow.activity_events.find_in([_todos(user.id)], limit=50)
     birdies = [e for e in eventos if e.type == ActivityEventType.BIRDIE]
     assert [e.payload.get("holes") for e in birdies] == [[4]]
+
+
+@pytest.mark.parametrize("terminada_otra_vez", [False, True])
+async def test_p1_p2_nothing_from_a_match_reopened_meanwhile(
+    social_uow, qm_uow, golf_course_uow, user_uow, terminada_otra_vez
+):
+    """
+    Given una vuelta con birdies, leida terminada, que su creador reabre (y quiza vuelve
+          a terminar) antes de escribir
+    When llega la escritura
+    Then no publica nada: el fin leido ya no es el de la partida (API #146). Si se
+         termino otra vez, publica quien la termino
+    """
+    import copy
+    from datetime import timedelta
+
+    user = await _create_user(user_uow)
+    course = await _create_course(golf_course_uow, user.id)
+    tarjeta = dict.fromkeys(range(1, 19), PAR)
+    tarjeta[1] = PAR - 1
+    match = await _played_match(qm_uow, course, user, scores_by_hole=tarjeta)
+    leida = await qm_uow.quick_matches.find_by_id(match.id)
+
+    async def _reabierta(_quick_match_id):
+        otra = copy.deepcopy(leida)
+        otra.reopen(otra.finished_at + timedelta(hours=1))
+        if terminada_otra_vez:
+            otra.complete(otra.reopened_at + timedelta(hours=1))
+        return otra
+
+    qm_uow.quick_matches.find_by_id_for_update = _reabierta
+
+    publicados = await _use_case(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        str(match.id.value)
+    )
+
+    assert publicados == 0
+    assert await _feed_de(social_uow, user) == []

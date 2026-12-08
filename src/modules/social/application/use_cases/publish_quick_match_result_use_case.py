@@ -167,7 +167,10 @@ class PublishQuickMatchResultUseCase:
             sigue = await self._quick_match_uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(quick_match_id_raw)
             )
-            if sigue is None:
+            # Y sigue terminada con el MISMO fin que se leyó (API #146): si el creador la
+            # reabrió entretanto, lo leído ya no vale; si la terminó otra vez, publica
+            # quien la terminó. `finished_at` hace de versión
+            if sigue is None or not sigue.is_still_finished_as(lectura.match.finished_at):
                 return 0
             # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
             silenciados = (finished_by,) if finished_by is not None else ()

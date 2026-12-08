@@ -21,6 +21,9 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     QuickMatchActivityInterface,
 )
+from src.modules.quick_match.application.ports.quick_match_reopening_interface import (
+    QuickMatchReopeningInterface,
+)
 from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
     RoundAchievementsPublisherInterface,
 )
@@ -63,6 +66,9 @@ from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_cas
 from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
     RemoveParticipantUseCase,
 )
+from src.modules.quick_match.application.use_cases.reopen_quick_match_use_case import (
+    ReopenQuickMatchUseCase,
+)
 from src.modules.quick_match.application.use_cases.set_participant_handicap_use_case import (
     SetParticipantHandicapUseCase,
 )
@@ -87,11 +93,17 @@ from src.modules.social.application.use_cases.publish_quick_match_result_use_cas
 from src.modules.social.application.use_cases.publish_round_achievements_use_case import (
     PublishRoundAchievementsUseCase,
 )
+from src.modules.social.application.use_cases.reopen_quick_match_activity_use_case import (
+    ReopenQuickMatchActivityUseCase,
+)
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.infrastructure.adapters.quick_match_achievements_publisher import (
     QuickMatchAchievementsPublisher,
+)
+from src.modules.social.infrastructure.adapters.quick_match_reopening_adapter import (
+    QuickMatchReopeningAdapter,
 )
 from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
@@ -205,9 +217,32 @@ def get_complete_quick_match_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     achievements: RoundAchievementsPublisherInterface = Depends(get_round_achievements_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CompleteQuickMatchUseCase:
     """Proveedor del caso de uso CompleteQuickMatchUseCase."""
-    return CompleteQuickMatchUseCase(uow, user_uow, achievements)
+    return CompleteQuickMatchUseCase(uow, user_uow, achievements, buzon)
+
+
+def get_quick_match_reopening(
+    social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+) -> QuickMatchReopeningInterface:
+    """
+    El adaptador con el que Actividad se entera de una reapertura (API #146). Con la
+    sesión de la PETICIÓN (`get_social_uow`, `get_buzon_de_avisos`): va en la misma
+    transacción que reabre la partida.
+    """
+    return QuickMatchReopeningAdapter(ReopenQuickMatchActivityUseCase(social_uow, buzon))
+
+
+def get_reopen_quick_match_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+    activity: QuickMatchReopeningInterface = Depends(get_quick_match_reopening),
+) -> ReopenQuickMatchUseCase:
+    """Proveedor del caso de uso ReopenQuickMatchUseCase (API #146)."""
+    return ReopenQuickMatchUseCase(uow, user_uow, golf_course_uow, activity)
 
 
 def get_cancel_quick_match_use_case(

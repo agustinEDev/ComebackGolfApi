@@ -180,10 +180,13 @@ class ActivityEventRepositoryInterface(ABC):
         source_id: str,
         types: Collection[ActivityEventType],
         user_id: UserId | None = None,
+        only_from_quick_matches: bool = False,
     ) -> int:
         """
         Borra lo publicado desde ese origen (`source_match_id`) de esos tipos:
-        de un jugador, o de todos si no se dice. Devuelve cuantos borro.
+        de un jugador, o de todos si no se dice. Devuelve cuantos borro. Con
+        `only_from_quick_matches`, nada de lo que trae `from_tournament`: es como
+        se retira lo de una partida rapida que se reabre (API #146).
 
         Es como se retira un aviso que deja de ser cierto: la invitacion
         retirada, el amigo que se borra del torneo, la clasificacion de un

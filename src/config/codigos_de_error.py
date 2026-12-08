@@ -14,6 +14,7 @@ from src.modules.golf_course.infrastructure.api.codigos_de_error import (
 )
 from src.modules.quick_match.infrastructure.api.codigos_de_error import (
     CODIGOS as CODIGOS_DE_PARTIDA_RAPIDA,
+    CON_SU_CODIGO as CON_SU_CODIGO_DE_PARTIDA_RAPIDA,
 )
 from src.modules.social.infrastructure.api.codigos_de_error import CODIGOS as CODIGOS_DE_SOCIAL
 from src.modules.user.infrastructure.api.codigos_de_error import (
@@ -45,4 +46,4 @@ def todos_los_codigos() -> dict[type[Exception], int]:
 
 def los_que_llevan_su_codigo() -> frozenset[type[Exception]]:
     """Las del mapa que responden también con su `error_code` en la raíz."""
-    return CON_SU_CODIGO_DE_COMPETICION | CON_SU_CODIGO_DE_USUARIO
+    return CON_SU_CODIGO_DE_COMPETICION | CON_SU_CODIGO_DE_PARTIDA_RAPIDA | CON_SU_CODIGO_DE_USUARIO
