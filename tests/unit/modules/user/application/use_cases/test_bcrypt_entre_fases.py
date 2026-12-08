@@ -9,8 +9,8 @@ transacción (BE #283, tabla aprobada por Agustín el 7 nov 2026).
          actual incorrecta», y no se escribe la nueva
        - el correo nuevo lo coge otro durante el bcrypt → «correo en uso»
        - errores en el orden de siempre: la actual mal y el correo ocupado → la actual
-  B2-4 restablecer: otro gasta el token durante el bcrypt → «enlace no válido», y la
-       contraseña no cambia
+  B2-4 restablecer: otro gasta el token, o se pide otro enlace, durante el bcrypt →
+       «enlace no válido», y la contraseña no cambia
   B2-5 cuenta de sistema: otro proceso la crea durante el bcrypt → vale la suya
   B2-6 una contraseña nueva que no cumple la política no llega a ningún bcrypt
 """
@@ -254,6 +254,36 @@ async def test_b2_4_someone_spends_the_token_during_the_bcrypt(monkeypatch):
 
     final = await uow.users.find_by_id(user.id)
     assert final.verify_password(OTRA)
+
+
+async def test_b2_4_a_new_link_requested_during_the_bcrypt_voids_this_one(monkeypatch):
+    """
+    Given: Un enlace de restablecer válido
+    When: Se pide otro enlace mientras se calcula el bcrypt (anula el primero)
+    Then: «enlace no válido», y la contraseña sigue siendo la de antes
+    """
+    uow = InMemoryUnitOfWork()
+    user, token = await _con_token(uow)
+
+    async def pide_otro():
+        async with uow:
+            otro = await uow.users.find_by_id(user.id)
+            otro.generate_password_reset_token()
+            await uow.users.save(otro)
+
+    _entretanto(monkeypatch, reset_password_use_case, pide_otro)
+
+    with pytest.raises(InvalidResetTokenError):
+        await ResetPasswordUseCase(
+            uow,
+            AsyncMock(),
+            security_audit=SecurityAuditLogger(),
+            rechazos=RechazosDelEnlaceEnMemoria(),
+        ).execute(ResetPasswordRequestDTO(token=token, new_password=NUEVA))
+
+    final = await uow.users.find_by_id(user.id)
+    assert final.verify_password(CLAVE)
+    assert not final.verify_password(NUEVA)
 
 
 async def test_b2_4_an_expired_or_wrong_token_costs_no_bcrypt():

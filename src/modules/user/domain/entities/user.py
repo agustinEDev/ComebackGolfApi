@@ -1287,7 +1287,8 @@ class User:
     def tiene_vigente_el_enlace(
         self, hash_del_enlace_pedido: str, ahora: datetime | None = None
     ) -> bool:
-        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo."""
+        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo.
+        Nunca lanza: sin solicitud activa, False (`can_reset_password` lanza)."""
         return bool(
             self._es_el_enlace_guardado(hash_del_enlace_pedido)
             and self.reset_token_expires_at
@@ -1296,9 +1297,9 @@ class User:
 
     def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str) -> bool:
         """Si ese hash es el del enlace guardado (compare_digest: sin atajos por el
-        tiempo). Sin enlace guardado, ninguno lo es."""
+        tiempo). Sin enlace guardado, o sin hash pedido, ninguno lo es."""
         return bool(self.password_reset_token) and secrets.compare_digest(
-            (self.password_reset_token or "").encode(), hash_del_enlace_pedido.encode()
+            (self.password_reset_token or "").encode(), (hash_del_enlace_pedido or "").encode()
         )
 
     def can_reset_password(
@@ -1306,6 +1307,8 @@ class User:
     ) -> bool:
         """
         Si el enlace de restablecer vigente es ese y no ha caducado (1 hora).
+
+        Como `tiene_vigente_el_enlace` (que nunca lanza), pero sin solicitud activa lanza.
 
         Recibe el hash del enlace, no el token en claro: el dominio no calcula hashes
         del token del enlace fuera de generarlo (CodeQL confundía ese hash con el de una

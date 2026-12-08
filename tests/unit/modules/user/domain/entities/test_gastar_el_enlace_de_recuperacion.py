@@ -91,3 +91,14 @@ def test_la_app_le_pasa_el_tope_de_rechazos_a_la_recuperacion():
     )
 
     assert caso._rechazos is rechazos_del_enlace_de_recuperacion
+
+
+def test_v3_sin_hash_pedido_no_es_vigente_ni_rompe():
+    """Sin hash (None), como antes con el token: ni vale ni lanza otra cosa."""
+    user = _usuaria()
+    user.generate_password_reset_token()
+
+    assert user.tiene_vigente_el_enlace(None) is False  # type: ignore[arg-type]
+    assert user.can_reset_password(None) is False  # type: ignore[arg-type]
+    assert user.gasta_el_enlace_de_recuperacion(None) is False  # type: ignore[arg-type]
+    assert user.password_reset_token is not None
