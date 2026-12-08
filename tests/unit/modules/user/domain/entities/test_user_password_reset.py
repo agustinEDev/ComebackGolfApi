@@ -12,7 +12,9 @@ Estructura:
 - TestResetPassword: Tests para el proceso completo de reseteo
 """
 
+import secrets
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -87,8 +89,12 @@ class TestGeneratePasswordResetToken:
         # secrets.token_urlsafe() genera tokens con caracteres [A-Za-z0-9_-]
         assert all(c.isalnum() or c in ["-", "_"] for c in token)
 
-        # 3. Verificar que el token se almacenó en el usuario
-        assert user.password_reset_token == hash_del_enlace(token)
+        # 3. Se guarda su hash, nunca el token: con un token fijo, el SHA-256 de ese
+        #    texto (los tests no calculan el hash del token que devuelve)
+        assert user.password_reset_token != token
+        with patch.object(secrets, "token_urlsafe", return_value="enlace-fijo"):
+            user.generate_password_reset_token()
+        assert user.password_reset_token == hash_del_enlace("enlace-fijo")
 
         # 4. Verificar que se estableció la fecha de expiración (1 hora desde ahora, fase 3)
         assert user.reset_token_expires_at is not None
@@ -116,19 +122,24 @@ class TestGeneratePasswordResetToken:
             plain_password="CurrentPassword123!",
         )
 
-        # Generar primer token
-        first_token = user.generate_password_reset_token()
-        first_expiration = user.reset_token_expires_at
+        # Tokens fijos: el hash esperado sale de un texto conocido, no del token
+        with patch.object(
+            secrets, "token_urlsafe", side_effect=["enlace-primero", "enlace-segundo"]
+        ):
+            # Generar primer token
+            first_token = user.generate_password_reset_token()
+            first_expiration = user.reset_token_expires_at
 
-        # Act: Generar segundo token (simular solicitud duplicada)
-        second_token = user.generate_password_reset_token()
+            # Act: Generar segundo token (simular solicitud duplicada)
+            second_token = user.generate_password_reset_token()
 
         # Assert
         # 1. Los tokens son diferentes
         assert first_token != second_token
 
         # 2. El token actual es el segundo
-        assert user.password_reset_token == hash_del_enlace(second_token)
+        assert second_token == "enlace-segundo"
+        assert user.password_reset_token == hash_del_enlace("enlace-segundo")
 
         # 3. La expiración se actualizó
         assert user.reset_token_expires_at != first_expiration
@@ -152,10 +163,11 @@ class TestCanResetPassword:
             email_str=sample_user_data["email"],
             plain_password="CurrentPassword123!",
         )
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         # Act
-        result = user.can_reset_password(token)
+        result = user.can_reset_password(enlace)
 
         # Assert
         assert result is True
@@ -177,7 +189,7 @@ class TestCanResetPassword:
         user.generate_password_reset_token()
 
         # Act
-        result = user.can_reset_password("wrong_token_12345")
+        result = user.can_reset_password(hash_del_enlace("wrong_token_12345"))
 
         # Assert
         assert result is False
@@ -196,13 +208,14 @@ class TestCanResetPassword:
             email_str=sample_user_data["email"],
             plain_password="CurrentPassword123!",
         )
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         # Simular que pasaron 25 horas (token expirado)
         user = _rebuild_user(user, reset_token_expires_at=ahora_utc_sin_zona() - timedelta(hours=1))
 
         # Act
-        result = user.can_reset_password(token)
+        result = user.can_reset_password(enlace)
 
         # Assert
         assert result is False
@@ -227,7 +240,7 @@ class TestCanResetPassword:
         with pytest.raises(
             InvalidResetTokenError, match="No hay ninguna solicitud de reseteo de contraseña activa"
         ):
-            user.can_reset_password("any_token")
+            user.can_reset_password(hash_del_enlace("any_token"))
 
     def test_can_reset_password_at_exact_expiration_boundary(self, sample_user_data):
         """
@@ -243,14 +256,15 @@ class TestCanResetPassword:
             email_str=sample_user_data["email"],
             plain_password="CurrentPassword123!",
         )
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         caduca = ahora_utc_sin_zona()
         user = _rebuild_user(user, reset_token_expires_at=caduca)
 
         # Act / Assert: con la hora fijada, sin volver a leer el reloj
-        assert user.can_reset_password(token, ahora=caduca) is True
-        assert user.can_reset_password(token, ahora=caduca + timedelta(microseconds=1)) is False
+        assert user.can_reset_password(enlace, ahora=caduca) is True
+        assert user.can_reset_password(enlace, ahora=caduca + timedelta(microseconds=1)) is False
 
 
 class TestResetPassword:
@@ -271,11 +285,12 @@ class TestResetPassword:
             plain_password="OldPassword123!",
         )
         old_password_hash = user.password.hashed_value
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         # Act
         new_password = "NewSecurePassword456!"
-        user.reset_password(token=token, new_password=new_password)
+        user.reset_password(hash_del_enlace_pedido=enlace, new_password=new_password)
 
         # Assert
         # 1. La contraseña cambió (hash diferente)
@@ -307,7 +322,10 @@ class TestResetPassword:
 
         # Act & Assert
         with pytest.raises(ValueError, match="Token de reseteo inválido o expirado"):
-            user.reset_password(token="wrong_token_xyz", new_password="NewPassword456!")
+            user.reset_password(
+                hash_del_enlace_pedido=hash_del_enlace("wrong_token_xyz"),
+                new_password="NewPassword456!",
+            )
 
         # Verificar que la contraseña NO cambió
         assert user.password.hashed_value == old_password_hash
@@ -327,14 +345,15 @@ class TestResetPassword:
             plain_password="OldPassword123!",
         )
         old_password_hash = user.password.hashed_value
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         # Simular expiración (hace 2 horas)
         user = _rebuild_user(user, reset_token_expires_at=ahora_utc_sin_zona() - timedelta(hours=2))
 
         # Act & Assert
         with pytest.raises(ValueError, match="Token de reseteo inválido o expirado"):
-            user.reset_password(token=token, new_password="NewPassword456!")
+            user.reset_password(hash_del_enlace_pedido=enlace, new_password="NewPassword456!")
 
         # Verificar que la contraseña NO cambió
         assert user.password.hashed_value == old_password_hash
@@ -353,13 +372,14 @@ class TestResetPassword:
             email_str=sample_user_data["email"],
             plain_password="OldPassword123!",
         )
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         # Act & Assert: Contraseña débil (sin mayúsculas, números, ni símbolos)
         # El error específico puede variar según qué requisito falle primero
         with pytest.raises(Exception):  # InvalidPasswordError o ValueError
             user.reset_password(
-                token=token,
+                hash_del_enlace_pedido=enlace,
                 new_password="weakpassword",  # No cumple: mayúsculas, números, símbolos
             )
 
@@ -377,16 +397,17 @@ class TestResetPassword:
             email_str=sample_user_data["email"],
             plain_password="OldPassword123!",
         )
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
 
         # Act: Primer reseteo (exitoso)
-        user.reset_password(token=token, new_password="NewPassword456!")
+        user.reset_password(hash_del_enlace_pedido=enlace, new_password="NewPassword456!")
 
         # Assert: Segundo intento con el mismo token falla
         with pytest.raises(
             InvalidResetTokenError, match="No hay ninguna solicitud de reseteo de contraseña activa"
         ):
-            user.reset_password(token=token, new_password="AnotherPassword789!")
+            user.reset_password(hash_del_enlace_pedido=enlace, new_password="AnotherPassword789!")
 
     def test_reset_password_updates_timestamp(self, sample_user_data):
         """
@@ -402,14 +423,15 @@ class TestResetPassword:
             email_str=sample_user_data["email"],
             plain_password="OldPassword123!",
         )
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
+        enlace = user.password_reset_token  # el hash guardado del enlace
         old_updated_at = user.updated_at
 
         # Act: Esperar un pequeño momento para asegurar que el timestamp cambie
         import time
 
         time.sleep(0.01)  # 10ms
-        user.reset_password(token=token, new_password="NewPassword456!")
+        user.reset_password(hash_del_enlace_pedido=enlace, new_password="NewPassword456!")
 
         # Assert
         assert user.updated_at > old_updated_at

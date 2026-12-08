@@ -219,8 +219,8 @@ class TestClaimWithVerifiedOAuth:
         """
         user = self._cuenta(verificada=False)
         user.claim_with_verified_oauth(language=None)
-        token = user.generate_password_reset_token()
+        user.generate_password_reset_token()
 
-        user.reset_password(token, "OtraClave#2026segura")
+        user.reset_password(user.password_reset_token, "OtraClave#2026segura")
 
         assert user.verify_password("OtraClave#2026segura")
