@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Reabrir una partida rápida terminada (API #146, ADR-065). Migración aditiva `a9c1e3f5b7d2`
+(dos columnas de `quick_matches` que admiten NULL, sin índice): las terminadas en la última
+semana reciben como fin la hora del despliegue (7 días desde entonces); las anteriores no se
+pueden reabrir.
+
+### Added
+
+- `POST /api/v1/quick-matches/{id}/reopen`: el creador vuelve a poner en juego su partida
+  durante 7 días desde que la terminó (409 `QUICK_MATCH_NOT_COMPLETED` /
+  `REOPEN_WINDOW_CLOSED` en la raíz). Se retiran de Actividad su resultado y sus logros
+  (vuelven al terminarla, con su fecha), y los demás jugadores con cuenta reciben el aviso
+  `QUICK_MATCH_REOPENED` (Actividad y móvil).
+- La partida devuelve `finished_at`, `reopen_until` y `can_reopen`.
+
+### Changed
+
+- Anti acoso: una sola alerta al día por (destinatario, partida, motivo) para «reabierta» y
+  «terminada»; las demás, solo el número.
+- El cierre automático cuenta el plazo de una reabierta desde la reapertura y la devuelve a
+  terminada aunque no tenga golpes nuevos.
+- Un aviso «reabierta» sin ver de una partida que sigue en juego no suma otra vez al número.
+
+### Fixed
+
+- Terminar o cancelar una partida (a mano o por el cierre automático) actualiza el número de
+  todos sus jugadores, aunque no se publique nada.
+- Los publicadores de Actividad no publican una partida reabierta entre su lectura y su
+  escritura.
+
 ## [2.87.0] - 2026-12-08
 
 **Los avisos al móvil quedan APAGADOS en PRO hasta poner en Render sus variables** (`APNS_KEY_ID`,

@@ -1,0 +1,78 @@
+# ADR-065: Reopening a Finished Quick Match
+
+**Status:** Proposed
+**Date:** December 8, 2026
+**Version:** Unreleased
+**Context:** API #146 (a Stableford finished with a hole unscored for everyone); OWASP A01, A04
+**Related:** ADR-063 (push notifications and badge), the automatic close of quick matches
+
+---
+
+## Context
+
+`COMPLETED` was a final state: a creator who finished a quick match by mistake had no way to
+fix the card. The owner decided (8 Dec 2026, nine questions) that the creator can reopen it.
+
+## Decision
+
+**Domain.** `QuickMatch.reopen(now)`, only from `COMPLETED` and while
+`now <= finished_at + 7x24 h` (app clock, inclusive) → `IN_PROGRESS`, `finished_at = NULL`,
+`reopened_at = now`. It is **not** a transition of the general table: with it, `start()`
+would restart a finished match. `complete(now)` stores `finished_at`, so the 7 days count from
+the **last** finish. `reopen_deadline` / `can_be_reopened_at` live only in the domain; the
+DTO asks them. `started_at` and `played_at` never move. Errors carry their `error_code` at the
+root of the 409: `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED`.
+
+**Route.** `POST /api/v1/quick-matches/{id}/reopen` (session, CSRF, 20/hour) → 200 with the
+match. 404 if it does not exist, the caller does not play it or the creator trashed it; 403
+for another player. The DTO adds `finished_at`, `reopen_until` and `can_reopen` (the caller is
+the creator, it is completed, inside the window and not in their trash).
+
+**One transaction** with the match row locked: reopen and save; then, through the port
+`QuickMatchReopeningInterface` on the same session, Activity locks the players, withdraws
+`QUICK_MATCH_FINISHED` and the round achievements of **every** player (not the ones flagged
+`from_tournament`), keeping the withdrawal notes so they come back with their date and hidden
+state; replaces any earlier `QUICK_MATCH_REOPENED` and publishes the new one; and enqueues the
+push once. If anything fails, nothing is reopened. «New course» is withdrawn, not handed over:
+`keep_only_the_oldest` gives it back on the next finish.
+
+**Who is told.** Participants with an active, non-anonymised account, except the creator,
+guests and whoever trashed it. `QUICK_MATCH_REOPENED` is SELF, sounds (ALERT) with the creator
+as actor (a block silences the push, not the Activity entry) and payload `golf_course_id`,
+`course_name`, `player_id`, `player_name`, `reopened_at`. Text: «{creator} ha reabierto la
+partida en {course}» / «{creator} has reopened the match at {course}» (without a course,
+«vuestra partida rápida» / «your quick match»); route `/quick-matches/{id}/scoring`. Every
+player with an account, the creator included, gets a BADGE. The entry stays when the match is
+finished again; a new reopening replaces it.
+
+**Anti-harassment.** At most one ALERT per (recipient, match, reason) in 24 h for
+`QUICK_MATCH_REOPENED` and `QUICK_MATCH_FINISHED`; the rest become BADGE. Friend requests keep
+their (recipient, actor) rule. `course_name` joins the allowed push keys (public).
+
+**Badge.** An unseen «reopened» notice of a match still in play counts once (the match).
+
+**Automatic close.** A reopened match's deadline counts from `reopened_at` (end of the next
+day, course time); when it closes it goes back to `COMPLETED` even with no new strokes, and it
+publishes unless it is more than 2 days late. Finishing or cancelling (by hand or by the job)
+enqueues a BADGE for every player with an account in its own transaction.
+
+**Race.** Both publishers re-read the match locked in their write transaction and publish
+only if it is still `COMPLETED` with the `finished_at` they read (a version): a reopening in
+between publishes nothing, and a second finish publishes its own.
+
+**Migration** `a9c1e3f5b7d2`: two nullable columns, no index, no read (valid offline).
+Matches completed whose `updated_at` is in the last 7 days get `finished_at` = deployment
+time (a fresh week); older ones stay NULL and cannot be reopened.
+
+## Alternatives Considered
+
+- **`COMPLETED → IN_PROGRESS` in the transition table**: `start()` would restart a finished
+  match. **Withdraw only the creator's results**: the others' would describe a card that is
+  being changed. **Push to everyone with no limit**: reopen/finish in a loop would spam.
+
+## Consequences
+
+- Trash and stats exclusion stay forbidden while in progress (409); exclusion marks survive.
+- The creator can still cancel a reopened match (an `IN_PROGRESS` rule); its results then
+  stay withdrawn.
+- The web adds the «Reopen match» button on the finished match (its own PR).
