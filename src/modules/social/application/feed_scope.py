@@ -16,6 +16,7 @@ from src.modules.social.domain.entities.friendship import Friendship
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
     ActivityEventRepositoryInterface,
     ActivitySlice,
+    OwnNotices,
 )
 from src.modules.social.domain.repositories.friendship_repository_interface import (
     FriendshipRepositoryInterface,
@@ -27,6 +28,7 @@ from src.modules.social.domain.value_objects.activity_audience import (
     types_seen_by_author,
     types_seen_by_friends,
 )
+from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -151,6 +153,7 @@ async def count_unseen(
     events: ActivityEventRepositoryInterface,
     scope: FeedScope,
     requests: Sequence[Friendship] = (),
+    skip_own_notices: frozenset[tuple[ActivityEventType, str]] = frozenset(),
 ) -> int:
     """
     Cuanto de lo que veria en el feed ha llegado desde mi ultima visita, con el
@@ -163,6 +166,9 @@ async def count_unseen(
 
     Recibe el repositorio y no la unidad de trabajo para contar dentro de la
     misma que ya tenga abierta quien llama.
+
+    `skip_own_notices` deja fuera los avisos propios (por tipo y origen) de lo
+    pendiente que el número del icono ya cuenta (ADR-063).
     """
     # Sin los apuntados a torneos que ahora son privados: el feed no los enseña
     # (regla E), y el numero tiene que decir lo mismo que la pantalla
@@ -177,6 +183,9 @@ async def count_unseen(
         # Ni lo de partidas rapidas que su autor tiene en la papelera, salvo
         # lo mio (22 oct 2026)
         hide_trashed_quick_matches_from=scope.viewer_id,
+        skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices)
+        if skip_own_notices
+        else None,
     )
     solicitudes = sum(
         1

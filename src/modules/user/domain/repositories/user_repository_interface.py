@@ -126,6 +126,13 @@ class UserRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def find_by_emails(self, emails: Collection[Email]) -> list[User]:
+        """
+        Los usuarios de esas direcciones de email, en una sola consulta (las que no son de
+        nadie no salen). El orden no está garantizado.
+        """
+
+    @abstractmethod
     async def exists_by_email(self, email: Email) -> bool:
         """
         Verifica si existe un usuario con el email especificado.
@@ -294,13 +301,19 @@ class UserRepositoryInterface(ABC):
 
         Security:
             - Busca por el SHA-256 del token, que es lo que se guarda (fase 3)
+            - ÚNICA comprobación del token: igualdad EXACTA de su SHA-256 con el
+              guardado; nunca LIKE, prefijos ni sin distinguir mayúsculas. Vacío, casi
+              igual o de otra cuenta → None
+            - El dominio (User.can_reset_password) solo mira que haya enlace y que no
+              haya caducado: recibe el hash guardado de la cuenta encontrada aquí
+            - Contrato fijado en test_busca_el_enlace_exacto_* (en memoria y Postgres)
             - Solo busca tokens activos (no nulos)
-            - NO valida expiración (esa lógica está en User.can_reset_password())
+            - NO mira la caducidad: eso es del dominio
             - Usa índice único ix_users_password_reset_token para búsqueda rápida
 
         Example:
             >>> user = await repository.find_by_password_reset_token("abc123...")
-            >>> if user and user.can_reset_password("abc123..."):
+            >>> if user and user.can_reset_password(user.password_reset_token):
             ...     # Token válido y no expirado
         """
         pass

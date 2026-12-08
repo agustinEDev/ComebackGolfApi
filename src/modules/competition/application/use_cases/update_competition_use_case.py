@@ -61,6 +61,10 @@ from src.modules.competition.domain.value_objects.visibility import Visibility
 from src.modules.golf_course.domain.repositories.golf_course_repository import (
     IGolfCourseRepository,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -122,6 +126,9 @@ class UpdateCompetitionUseCase:
         correos: IInvitationEmailService | None = None,
         user_uow: UserUnitOfWorkInterface | None = None,
         cupo: ICupoDeCorreosDeInvitacion | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -133,6 +140,12 @@ class UpdateCompetitionUseCase:
                 ubicación, la entidad necesita el país de los suyos
             plazo: El plazo de inscripción (15 nov 2026): con él, una cerrada por
                 el plazo puede moverse (R3); sin él, en CLOSED no se edita
+            user_uow: Para el nombre de quien invita en el correo que se reenvía al
+                reabrirse (abre su propia unidad de trabajo, ya confirmado el cambio)
+            usuarios: El repositorio de usuarios de la misma sesión, dentro de la
+                transacción: los invitados por correo verificado, para el número del
+                icono si se reabre (ADR-063). Obligatorio
+            buzon: El número del icono, en la misma transacción (ADR-063)
         """
         # Los correos de invitación de hoy de cada organizador: reabrir gasta del mismo (V-01)
         self._cupo = cupo
@@ -146,6 +159,9 @@ class UpdateCompetitionUseCase:
         # tiene cuenta (O2, 15 nov 2026)
         self._correos = correos
         self._user_uow = user_uow
+        # Reabierta al moverla: el número del icono, en la misma transacción (ADR-063)
+        self._usuarios = usuarios
+        self._buzon = buzon
 
     async def _paises_de_los_campos(self, competition: Competition) -> list[CountryCode]:
         """El país de cada campo de golf de la competición."""
@@ -413,9 +429,11 @@ class UpdateCompetitionUseCase:
                 correos=self._correos,
                 user_uow=self._user_uow,
                 cupo=self._cupo,
+                usuarios=self._usuarios,
             )
             if reabierta:
                 await reapertura.reabrir(competition)
+                await self._buzon.encola(await reapertura.numeros(competition))
             await self._uow.competitions.update(competition)
             await self._uow.flush()
             despues = {r.id: await salidas_vigentes(self._uow, r.id) for r in rondas}

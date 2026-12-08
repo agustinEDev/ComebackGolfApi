@@ -8,6 +8,8 @@ from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
     ActivityEventRepositoryInterface,
     ActivitySlice,
+    OwnNotices,
+    WithdrawnEvent,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -25,6 +27,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
 
     def __init__(self):
         self._events: list[ActivityEvent] = []
+        self._retirados: list[WithdrawnEvent] = []
         # En memoria no hay tabla de competiciones: los tests dicen aqui que
         # torneos son privados para `skip_private_enrollments`
         self.private_competition_ids: set[str] = set()
@@ -41,7 +44,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         # Cuando se escribio cada evento, por id (`last_written_at`)
         self._escritos: dict = {}
 
-    async def add_many(self, events: list[ActivityEvent]) -> None:
+    async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
         Publica los eventos nuevos y descarta los repetidos.
 
@@ -70,24 +73,40 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 if event.type.is_exclusive_by_date and scope_of(event) in ocultos_exclusivos:
                     event.hide_from_friends()
         cards_keep_their_date(events, publicadas)
+        nuevos = []
         for event in events:
             if not self._existe(event):
                 self._events.append(event)
                 self._escritos[event.id] = escrito
+                nuevos.append(event)
+        return nuevos
+
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        retirados, self._retirados = self._retirados, []
+        return retirados
+
+    def olvida_lo_retirado(self) -> None:
+        """Al acabar la transacción (la unidad de trabajo en memoria lo pide), como en SQL."""
+        self._retirados = []
 
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
         """Borra y apunta los logros que se van, como en SQL."""
-        antes = len(self._events)
-        for e in self._events:
-            if se_borra(e) and e.type.is_achievement:
+        # Una sola pasada decide qué se va: el filtro puede no ser idempotente
+        borrados = [e for e in self._events if se_borra(e)]
+        self._retirados.extend(
+            WithdrawnEvent(e.user_id, e.type, e.visible_to_friends) for e in borrados
+        )
+        for e in borrados:
+            if e.type.is_achievement:
                 clave = (e.user_id, e.type, e.source_match_id)
                 nuevo = WithdrawnAchievement.of(
                     e.type, e.published_at, e.visible_to_friends, e.payload
                 )
                 viejo = self._apuntes.get(clave)
                 self._apuntes[clave] = nuevo if viejo is None else viejo.merged_with(nuevo)
-        self._events = [e for e in self._events if not se_borra(e)]
-        return antes - len(self._events)
+        ids = {id(e) for e in borrados}
+        self._events = [e for e in self._events if id(e) not in ids]
+        return len(borrados)
 
     def _existe(self, event: ActivityEvent) -> bool:
         return any(
@@ -115,6 +134,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_own_notices: OwnNotices | None = None,
     ) -> int:
         # Por tarjetas, como el SQL: los logros de una vuelta son una
         cuenta = len(
@@ -124,6 +144,11 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 if self._entra(e, slices)
                 and (since is None or e.published_at > since)
                 and not (skip_private_enrollments and self._apuntado_a_privado(e))
+                and not (
+                    skip_own_notices is not None
+                    and e.user_id == skip_own_notices.user_id
+                    and (e.type, e.source_match_id) in skip_own_notices.notices
+                )
                 and not (open_invitations_at is not None and self._invitacion_cerrada(e))
                 and not (
                     hide_trashed_quick_matches_from is not None
@@ -316,7 +341,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         nuevos = {(e.user_id, e.source_match_id, e.type): e for e in events}
 
         def _sobra(e: ActivityEvent) -> bool:
@@ -332,7 +357,8 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
             )
 
         self._borrar(_sobra)
-        await self.add_many(events)
+        # Lo que entró de verdad (lo igual no se tocó): lo que avisa al móvil
+        return await self.add_many(events)
 
     async def hide_from_friends(self, user_id: UserId, types: Collection[ActivityEventType]) -> int:
         ocultos = 0

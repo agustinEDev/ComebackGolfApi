@@ -25,6 +25,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
     QuickMatchParticipant,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
+from src.modules.social.application.avisos_de_actividad import publica_y_avisa
 from src.modules.social.application.publication import stamp_for_publication
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
@@ -37,6 +38,7 @@ from src.modules.social.domain.services.counted_round import (
 )
 from src.modules.social.domain.services.ranking import Puesto, rank
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -124,15 +126,23 @@ class PublishQuickMatchResultUseCase:
         user_uow: UserUnitOfWorkInterface,
         stroke_allocation: StrokeAllocationService | None = None,
         match_play: MatchPlayScoring | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._social_uow = social_uow
+        # Los avisos al móvil, en la transacción que publica (ADR-063)
+        self._buzon = buzon
         self._quick_match_uow = quick_match_uow
         self._golf_course_uow = golf_course_uow
         self._user_uow = user_uow
         self._stroke_allocation = stroke_allocation or StrokeAllocationService()
         self._match_play = match_play or MatchPlayScoring()
 
-    async def execute(self, quick_match_id_raw: str, published_at: datetime | None = None) -> int:
+    async def execute(
+        self,
+        quick_match_id_raw: str,
+        published_at: datetime | None = None,
+        finished_by: UserId | None = None,
+    ) -> int:
         """
         Publica el resultado de cada jugador con cuenta y devuelve cuantos.
         `published_at`, la fecha con la que sale en Actividad si no es ahora.
@@ -159,7 +169,9 @@ class PublishQuickMatchResultUseCase:
             )
             if sigue is None:
                 return 0
-            await self._social_uow.activity_events.add_many(eventos)
+            # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
+            silenciados = (finished_by,) if finished_by is not None else ()
+            await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)
         return len(eventos)
 
     # === Leer ===

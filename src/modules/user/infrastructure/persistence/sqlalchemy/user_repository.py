@@ -105,6 +105,14 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
 
+    async def find_by_emails(self, emails: Collection[Email]) -> list[User]:
+        """Los de esos emails, en una consulta (el email se guarda ya normalizado)."""
+        valores = sorted({e.value for e in emails})
+        if not valores:
+            return []
+        result = await self._session.execute(select(User).where(User._email_value.in_(valores)))
+        return list(result.scalars().all())
+
     def _search_filter(self, search: str | None):
         """Construye la condición ILIKE compartida por find_all/count_all."""
         if not search or not search.strip():
@@ -314,8 +322,12 @@ class SQLAlchemyUserRepository(UserRepositoryInterface):
 
         Note:
             - Busca por el SHA-256 del token, que es lo que se guarda (fase 3, C3)
+            - ÚNICA comprobación del token: igualdad EXACTA del SHA-256 (filter_by,
+              «=»); nunca LIKE, prefijos ni sin distinguir mayúsculas. Un token
+              guardado en claro antes del cambio no se encuentra
             - Usa índice ix_users_password_reset_token para búsqueda rápida
-            - NO valida expiración (esa lógica está en User.can_reset_password())
+            - NO mira la caducidad ni que haya enlace: eso es del dominio
+              (User.can_reset_password, con el hash guardado de esta cuenta)
         """
         if not token:
             return None

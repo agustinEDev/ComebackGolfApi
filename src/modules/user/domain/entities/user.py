@@ -22,7 +22,9 @@ from ..value_objects import terms_of_service
 from ..value_objects.avatar_source import AvatarSource
 from ..value_objects.email import Email, InvalidEmailError
 from ..value_objects.handicap import Handicap
+from ..value_objects.language import Language
 from ..value_objects.password import Password
+from ..value_objects.time_zone import TimeZone
 from ..value_objects.token_hash import hash_del_enlace
 from ..value_objects.user_avatar_upload_id import UserAvatarUploadId
 from ..value_objects.user_id import UserId
@@ -247,6 +249,8 @@ class User:
         reauth_code_expires_at: datetime | None = None,
         reauth_code_attempts: int = 0,
         apple_deletion_requested_at: datetime | None = None,
+        language: Language | None = None,
+        time_zone: TimeZone | None = None,
     ):
         # Asignación de atributos privados (encapsulación)
         """La cuenta, con todos sus campos (también el correo pendiente, #749)."""
@@ -301,6 +305,10 @@ class User:
         self._reauth_code_attempts = reauth_code_attempts
         # Apple pidió borrarla (account-delete) y algo en juego la retiene (ADR-062)
         self._apple_deletion_requested_at = apple_deletion_requested_at
+        # Sus preferencias (ADR-064): el idioma y la zona de los avisos al móvil. None en
+        # las cuentas de antes: el idioma sale del país y la zona es la de Madrid
+        self._language = language
+        self._time_zone = time_zone
 
     # ===========================================
     # PROPERTIES (Encapsulación — solo lectura)
@@ -683,6 +691,7 @@ class User:
         country_code_str: str | None = None,
         is_admin: bool = False,
         gender: Gender | None = None,
+        language: Language | None = None,
     ) -> "User":
         """
         Factory method para crear usuario con Value Objects.
@@ -695,6 +704,7 @@ class User:
             country_code_str: Código ISO del país (opcional, ej: "ES", "FR")
             is_admin: Si el usuario tiene privilegios de administrador (default: False)
             gender: Género del usuario (opcional, MALE/FEMALE)
+            language: El idioma de la web al darse de alta (opcional, ADR-064)
 
         Returns:
             User: Nueva instancia con ID generado y Value Objects
@@ -719,6 +729,7 @@ class User:
             country_code=country_code,
             is_admin=is_admin,
             gender=gender,
+            language=language,
         )
 
         return user
@@ -732,6 +743,7 @@ class User:
         email_verified: bool = True,
         country_code_str: str | None = None,
         gender: Gender | None = None,
+        language: Language | None = None,
     ) -> "User":
         """
         Factory method para crear usuario desde OAuth (sin password).
@@ -746,6 +758,7 @@ class User:
             email_verified: Si Google verificó el email (default True)
             country_code_str: Código ISO del país (opcional)
             gender: Género del usuario (opcional)
+            language: El idioma de la web al darse de alta (opcional, ADR-064)
 
         Returns:
             User: Nueva instancia sin password
@@ -767,6 +780,7 @@ class User:
             email_verified=email_verified,
             country_code=country_code,
             gender=gender,
+            language=language,
         )
 
         return user
@@ -783,14 +797,16 @@ class User:
             self._verification_token_expires_at = None
             self._updated_at = ahora_utc_sin_zona()
 
-    def claim_with_verified_oauth(self) -> bool:
+    def claim_with_verified_oauth(self, *, language: Language | None) -> bool:
         """
         Un proveedor que verificó el correo se queda una cuenta SIN verificar.
 
         Esa cuenta la pudo crear cualquiera con este correo (pre-captura): su
         contraseña nunca se demostró del dueño del correo, así que se quita, y la
         cuenta queda verificada. El que llama cierra sus sesiones. El dueño puede
-        ponerse contraseña con «Olvidé mi contraseña».
+        ponerse contraseña con «Olvidé mi contraseña». Las preferencias que puso quien
+        la creó tampoco valen (ADR-064): el idioma pasa a ser el de este acceso (o
+        ninguno) y la zona se quita.
 
         Returns:
             True si se la quedó; False si ya estaba verificada (no cambia nada)
@@ -803,6 +819,8 @@ class User:
         self._password_reset_token = None
         self._reset_token_expires_at = None
         self.cancel_email_change()
+        self._language = language
+        self._time_zone = None
         self.confirm_email_ownership()
         return True
 
@@ -1247,7 +1265,7 @@ class User:
 
         return token
 
-    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str) -> bool:
+    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str | None) -> bool:
         """
         Deja sin valor el enlace de restablecer si sigue siendo ese (ADR-057: al tercer
         rechazo por «contraseña ya usada», o si la contraseña cambió entretanto).
@@ -1267,28 +1285,37 @@ class User:
         return True
 
     def tiene_vigente_el_enlace(
-        self, hash_del_enlace_pedido: str, ahora: datetime | None = None
+        self, hash_del_enlace_pedido: str | None, ahora: datetime | None = None
     ) -> bool:
-        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo."""
+        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo.
+        Nunca lanza: sin solicitud activa, False (`can_reset_password` lanza)."""
         return bool(
             self._es_el_enlace_guardado(hash_del_enlace_pedido)
             and self.reset_token_expires_at
             and (ahora or ahora_utc_sin_zona()) <= self.reset_token_expires_at
         )
 
-    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str) -> bool:
+    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str | None) -> bool:
         """Si ese hash es el del enlace guardado (compare_digest: sin atajos por el
-        tiempo). Sin enlace guardado, ninguno lo es."""
+        tiempo). Sin enlace guardado, o sin hash pedido, ninguno lo es."""
         return bool(self.password_reset_token) and secrets.compare_digest(
-            (self.password_reset_token or "").encode(), hash_del_enlace_pedido.encode()
+            (self.password_reset_token or "").encode(), (hash_del_enlace_pedido or "").encode()
         )
 
-    def can_reset_password(self, token: str, ahora: datetime | None = None) -> bool:
+    def can_reset_password(
+        self, hash_del_enlace_pedido: str | None, ahora: datetime | None = None
+    ) -> bool:
         """
-        Si el token es el del enlace de restablecer vigente y no ha caducado (1 hora).
+        Si el enlace de restablecer vigente es ese y no ha caducado (1 hora).
+
+        Como `tiene_vigente_el_enlace` (que nunca lanza), pero sin solicitud activa lanza.
+
+        Recibe el hash del enlace, no el token en claro: el dominio no calcula hashes
+        del token del enlace fuera de generarlo (CodeQL confundía ese hash con el de una
+        contraseña). Quien lo llama pasa el que guarda la cuenta, que la encontró por él.
 
         Args:
-            token: Token de reseteo a validar (en claro, el del enlace)
+            hash_del_enlace_pedido: El SHA-256 del token del enlace (`hash_del_enlace`)
             ahora: La hora de referencia (por defecto, la de ahora)
 
         Returns:
@@ -1300,59 +1327,52 @@ class User:
         if not self.password_reset_token:
             raise InvalidResetTokenError("No hay ninguna solicitud de reseteo de contraseña activa")
 
-        # Se compara el hash (compare_digest, sin atajos por el tiempo): un token
-        # guardado en claro antes del cambio no es el hash de nada que llegue
-        if not secrets.compare_digest(
-            self.password_reset_token.encode(), hash_del_enlace(token or "").encode()
-        ):
-            return False
-
-        if not self.reset_token_expires_at:
-            return False
-
-        return (ahora or ahora_utc_sin_zona()) <= self.reset_token_expires_at
+        # compare_digest (sin atajos por el tiempo) y la caducidad: un token guardado
+        # en claro antes del cambio no es el hash de nada que llegue
+        return self.tiene_vigente_el_enlace(hash_del_enlace_pedido, ahora)
 
     def reset_password(
         self,
-        token: str,
+        hash_del_enlace_pedido: str | None,
         new_password: str | Password,
     ) -> None:
         """
-        Resetea la contraseña del usuario usando un token válido.
+        Resetea la contraseña del usuario con el enlace vigente.
 
         Este método:
-        1. Valida el token y su expiración
+        1. Valida el enlace (por su hash) y su caducidad
         2. Cambia la contraseña por la nueva (hasheada con bcrypt)
-        3. Invalida el token de reseteo (uso único)
+        3. Invalida el enlace (uso único)
 
         Args:
-            token: Token de reseteo generado previamente
+            hash_del_enlace_pedido: El SHA-256 del token del enlace, no el token en claro
+                (ver `can_reset_password`)
             new_password: Nueva contraseña en texto plano (será hasheada), o ya
                 calculada con `Password.from_plain_text` (BE #283). Otra, ValueError
 
         Raises:
-            ValueError: Si el token es inválido, expirado, o la contraseña no cumple la política
+            ValueError: Si el enlace no vale, ha caducado, o la contraseña no cumple la política
 
         Security:
-            - Validación de token con can_reset_password()
+            - Validación del enlace con can_reset_password()
             - Password hasheado con bcrypt 12 rounds (OWASP ASVS V2.4.1)
-            - Token invalidado después del primer uso (uso único)
+            - Enlace invalidado después del primer uso (uso único)
             - Política de contraseñas aplicada por el Value Object Password
 
         Post-Condiciones:
-            - password_reset_token = None (token invalidado)
+            - password_reset_token = None (enlace invalidado)
             - reset_token_expires_at = None (expiración limpiada)
             - Las sesiones activas las cierra el caso de uso
 
         Ejemplo:
             >>> user.reset_password(
-            ...     token="abc123...",
+            ...     hash_del_enlace_pedido=user.password_reset_token,
             ...     new_password="NewSecure123!",
             ... )
-            >>> # Password cambiado, sesiones invalidadas, token eliminado
+            >>> # Password cambiado, enlace eliminado
         """
-        # Validar el token antes de proceder
-        if not self.can_reset_password(token):
+        # Validar el enlace antes de proceder
+        if not self.can_reset_password(hash_del_enlace_pedido):
             raise InvalidResetTokenError()
 
         # Cambiar la contraseña (Password VO valida la política de seguridad); ya
@@ -1532,6 +1552,39 @@ class User:
         self._is_active = True
         self._updated_at = now
 
+    # === Preferencias: idioma y zona horaria (ADR-064) ===
+
+    @property
+    def language(self) -> Language | None:
+        """El idioma de la cuenta, o None si no lo ha guardado (cuentas de antes)."""
+        return self._language
+
+    @property
+    def time_zone(self) -> TimeZone | None:
+        """Su zona horaria, o None si no la ha guardado (cuentas de antes)."""
+        return self._time_zone
+
+    def update_preferences(
+        self, language: Language | None = None, time_zone: TimeZone | None = None
+    ) -> None:
+        """
+        Cambia las preferencias que lleguen; None deja la que tenía (no la borra).
+
+        Raises:
+            ValueError: Si no llega ninguna
+            AccountAnonymizedError: Si la cuenta está borrada
+        """
+        # Defensa en profundidad: el cuerpo de la ruta ya lo exige (UpdatePreferencesBodyDTO)
+        if language is None and time_zone is None:
+            raise ValueError("At least one preference (language or time_zone) is required")
+        if self.is_anonymized:
+            raise AccountAnonymizedError("The account is anonymized")
+        if language is not None:
+            self._language = language
+        if time_zone is not None:
+            self._time_zone = time_zone
+        self._updated_at = ahora_utc_sin_zona()
+
     # === Anonimizar al borrar (2 dic 2026, ADR-059) ===
 
     @property
@@ -1597,6 +1650,9 @@ class User:
         self._reauth_code_expires_at = None
         self._reauth_code_attempts = 0
         self._apple_deletion_requested_at = None
+        # Sus preferencias también: nada que diga dónde vive ni qué habla (ADR-064)
+        self._language = None
+        self._time_zone = None
         self._is_admin = False
         self._is_active = False
         self._anonymized_at = ahora

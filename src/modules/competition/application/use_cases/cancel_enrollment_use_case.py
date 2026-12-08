@@ -9,10 +9,15 @@ from src.modules.competition.application.dto.enrollment_dto import (
     CancelEnrollmentResponseDTO,
 )
 from src.modules.competition.application.exceptions import EnrollmentNotFoundError
+from src.modules.competition.application.services.numero_del_icono import (
+    los_que_organizan,
+    numeros_de,
+)
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -38,14 +43,16 @@ class CancelEnrollmentUseCase:
     - Una vez aprobado, debe usar withdraw en su lugar
     """
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
+    def __init__(self, uow: CompetitionUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         """
         Constructor.
 
         Args:
             uow: Unit of Work para gestionar transacciones
+            buzon: El número del icono, en la misma transacción (ADR-063)
         """
         self._uow = uow
+        self._buzon = buzon
 
     async def execute(
         self, request: CancelEnrollmentRequestDTO, user_id: UserId
@@ -82,6 +89,10 @@ class CancelEnrollmentUseCase:
 
             # 4. Persistir cambios
             await self._uow.enrollments.update(enrollment)
+            # Una solicitud menos: el número de quien la cancela y del organizador
+            competition = await self._uow.competitions.find_by_id(enrollment.competition_id)
+            organizan = los_que_organizan(competition) if competition is not None else set()
+            await self._buzon.encola(numeros_de({enrollment.user_id} | organizan))
 
         # 6. Retornar DTO
         return CancelEnrollmentResponseDTO(

@@ -167,3 +167,55 @@ async def test_not_once_the_competition_is_over(accion):
         await caso.execute(partida.id.value, a)
 
     assert (await _estado(escenario, partida)).estados_de_tarjeta[a] == EstadoDeTarjeta.JUGANDO
+
+
+class _BuzonQueApunta:
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
+async def test_handing_in_badges_every_player_of_the_group():
+    """
+    Given: Una partida de franja en juego con sus 18 hoyos validados (ADR-063)
+    When: Un jugador entrega su tarjeta
+    Then: Se encola un BADGE para cada jugador de la partida, sin actor
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+    escenario, partida = await _en_juego()
+    a, b = partida.user_ids
+    await _validar(escenario, partida, a)
+    buzon = _BuzonQueApunta()
+
+    await EntregarTarjetaDePartidaUseCase(uow=escenario.uow, buzon=buzon).execute(
+        partida.id.value, a
+    )
+
+    assert {(x.user_id, x.kind) for x in buzon.avisos} == {(a, PushKind.BADGE), (b, PushKind.BADGE)}
+    assert {x.actor_id for x in buzon.avisos} == {None}
+
+
+async def test_withdrawing_badges_every_player_of_the_group():
+    """
+    Given: Una partida de franja en juego y un buzón (ADR-063, decisión del 5 dic 2026)
+    When: Un jugador se retira
+    Then: Se encola un BADGE, sin actor, para cada jugador de la partida (cambia lo que
+          cada uno tiene por anotar o validar)
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+    escenario, partida = await _en_juego()
+    a, b = partida.user_ids
+    buzon = _BuzonQueApunta()
+
+    await RetirarseDePartidaUseCase(uow=escenario.uow, buzon=buzon).execute(partida.id.value, a)
+
+    assert [(x.user_id, x.kind, x.actor_id) for x in buzon.avisos] == sorted(
+        [(a, PushKind.BADGE, None), (b, PushKind.BADGE, None)], key=lambda t: str(t[0].value)
+    )

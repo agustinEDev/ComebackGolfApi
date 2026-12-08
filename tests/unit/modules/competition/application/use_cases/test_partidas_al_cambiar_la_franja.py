@@ -181,3 +181,42 @@ async def test_another_course_without_time_zone_is_refused():
             UpdateRoundRequestDTO(round_id=escenario.manana.id.value, golf_course_id=nuevo.value),
             escenario.creador,
         )
+
+
+async def test_moving_the_tee_sheet_badges_the_players_of_its_groups():
+    """
+    Given: Una franja con sus partidas generadas y un buzón (ADR-063)
+    When: Su primera salida se mueve (más tarde)
+    Then: Se encola, de una vez y sin actor, el BADGE de cada jugador de sus partidas
+          (lo que tienen abierto para anotar cambia) además del organizador
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+    class Buzon:
+        def __init__(self):
+            self.llamadas = []
+
+        async def encola(self, avisos):
+            self.llamadas.append(list(avisos))
+
+        async def traslada_origenes(self, de_a):
+            return None
+
+    escenario = await _generadas("4.0", "3.0", "2.0", "1.0")
+    jugadores = {u for p in await _partidas(escenario) for u in p.user_ids}
+    buzon = Buzon()
+
+    await UpdateRoundUseCase(
+        escenario.uow,
+        jugadores=JugadoresDeLaPartida(escenario.campos, escenario.usuarios),
+        buzon=buzon,
+    ).execute(
+        UpdateRoundRequestDTO(
+            round_id=escenario.manana.id.value, tee_sheet=_hoja(primera=time(9, 30))
+        ),
+        escenario.creador,
+    )
+
+    (avisos,) = buzon.llamadas
+    assert {a.user_id for a in avisos} == jugadores | {escenario.creador}
+    assert all(a.kind is PushKind.BADGE and a.actor_id is None for a in avisos)

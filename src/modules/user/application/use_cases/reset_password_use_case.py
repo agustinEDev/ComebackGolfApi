@@ -296,8 +296,9 @@ class ResetPasswordUseCase:
             ValueError: Si el token es inválido, expirado, o la contraseña no cumple la política
 
         Security Flow:
-            1. Busca usuario por token de reseteo
-            2. Valida token (can_reset_password)
+            1. Busca la cuenta por el SHA-256 del token (igualdad exacta: es la
+               comprobación del token)
+            2. Comprueba que el enlace no ha caducado (can_reset_password)
             3. Cambia contraseña (Password VO aplica política)
             4. Invalida token (uso único)
             5. Revoca TODOS los refresh tokens del usuario
@@ -326,7 +327,7 @@ class ResetPasswordUseCase:
             user = await self._uow.users.find_by_password_reset_token(request.token)
             # Las recientes, en la misma lectura: la nueva no puede ser una de ellas
             # (antes la recuperación no lo miraba; ADR-057)
-            # Solo con el enlace vigente: uno que no vale responde sin consultar nada más
+            # Solo con el enlace en plazo: uno caducado responde sin consultar nada más
             historial = (
                 await self._uow.password_history.find_recent_by_user(
                     user.id, limit=CONTRASENAS_QUE_NO_SE_REPITEN
@@ -358,10 +359,11 @@ class ResetPasswordUseCase:
         # cuentan los rechazos y se gasta, sin volver a calcular nada del token
         clave_del_enlace = user.password_reset_token or ""
 
-        # Lo barato antes del bcrypt y sin transacción (BE #283): un enlace que no vale
-        # responde sin calcular nada; luego la política y el hash de la nueva
+        # Lo barato antes del bcrypt y sin transacción (BE #283): el token ya lo comprobó
+        # la búsqueda; aquí, que el enlace no haya caducado (sin calcular nada). Luego
+        # la política y el hash de la nueva
         try:
-            if not user.can_reset_password(request.token):
+            if not user.can_reset_password(clave_del_enlace):
                 raise InvalidResetTokenError()
             # La clave del enlace es el hash que ya guarda la cuenta (el código nuevo no
             # calcula hashes del token: CodeQL lo confundía con la contraseña nueva)
@@ -413,14 +415,14 @@ class ResetPasswordUseCase:
             # es suyo, y se queda la cuenta (#749, pre-captura)
             sin_verificar = not user.email_verified
 
-            # Validar token y expiración usando lógica de dominio
+            # Sobre la fila bloqueada: que siga siendo el mismo enlace (otro pudo
+            # gastarlo o pedir otro entretanto) y en plazo
             try:
-                # reset_password() internamente llama a can_reset_password()
-                # Si el token es inválido/expirado, lanza ValueError
-                # El token, otra vez sobre la fila bloqueada (otro pudo gastarlo
-                # entretanto); la contraseña ya va calculada, sin bcrypt aquí
+                # reset_password() llama a can_reset_password() con el hash con el que
+                # se encontró la cuenta; si ya no es el guardado o ha caducado, lanza
+                # ValueError. La contraseña ya va calculada, sin bcrypt aquí
                 user.reset_password(
-                    token=request.token,
+                    hash_del_enlace_pedido=clave_del_enlace,
                     new_password=nueva,
                 )
             except ValueError as e:

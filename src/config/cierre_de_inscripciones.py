@@ -31,6 +31,7 @@ from src.config.dependencies import (
     get_publish_round_achievements_use_case,
     get_publish_tournament_achievements_use_case,
 )
+from src.config.dependencies.comun import buzon_sobre
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
@@ -132,6 +133,7 @@ class CierreDeInscripciones:
                 get_lanzador_de_actualizaciones(),
                 actividad=actividad,
                 plazo=plazo,
+                buzon=buzon_sobre(sesion),
             )
             return await CloseEnrollmentsPastDeadlineUseCase(
                 uow, cerrar, plazo, actividad=actividad, fallos_conocidos=self._fallos

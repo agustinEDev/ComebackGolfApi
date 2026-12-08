@@ -38,7 +38,7 @@ class TestPartidaRapida:
         # El record se mide al publicar, con las vueltas fechadas: ya no se
         # captura nada antes de cerrar (23 oct 2026)
         assert logros.llamadas == [(("qm-1",), {"published_at": None})]
-        assert resultado.llamadas == [(("qm-1",), {"published_at": None})]
+        assert resultado.llamadas == [(("qm-1",), {"published_at": None, "finished_by": None})]
 
     async def test_l5_la_fecha_de_publicacion_llega_a_los_dos(self):
         """La partida que se cierra sola sale el dia que se jugo (24 oct 2026)."""
@@ -48,7 +48,23 @@ class TestPartidaRapida:
         await QuickMatchAchievementsPublisher(logros, resultado).publish("qm-1", jugada)
 
         assert logros.llamadas == [(("qm-1",), {"published_at": jugada})]
-        assert resultado.llamadas == [(("qm-1",), {"published_at": jugada})]
+        assert resultado.llamadas == [(("qm-1",), {"published_at": jugada, "finished_by": None})]
+
+    async def test_publish_finished_by_reaches_only_the_result(self):
+        """
+        Given: Ana pulsó «Terminar» (ADR-063, decisión del 4 dic 2026)
+        When: Se publica la partida
+        Then: El resultado sabe quién la terminó (para no sonarle); los logros no lo usan
+        """
+        from src.modules.user.domain.value_objects.user_id import UserId
+
+        logros, resultado = _Cuenta(1), _Cuenta(1)
+        ana = UserId.generate()
+
+        await QuickMatchAchievementsPublisher(logros, resultado).publish("qm-1", finished_by=ana)
+
+        assert logros.llamadas == [(("qm-1",), {"published_at": None})]
+        assert resultado.llamadas == [(("qm-1",), {"published_at": None, "finished_by": ana})]
 
     async def test_g27_si_fallan_los_logros_el_resultado_sale_igual(self):
         resultado = _Cuenta(1)

@@ -26,6 +26,8 @@ SUBMODULOS = (
     "identidad_externa",
     "competicion",
     "competicion_juego",
+    # La agenda, los sobres y la generación de partidos: por el tope de líneas (ADR-063)
+    "competicion_agenda",
     "campos",
     "partida_rapida",
     "social",

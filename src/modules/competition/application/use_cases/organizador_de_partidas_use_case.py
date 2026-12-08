@@ -44,6 +44,7 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 )
 from src.modules.competition.application.ports.competition_timezone import ICompetitionTimezone
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.numero_del_icono import jugadores_de, numeros_de
 from src.modules.competition.application.services.partidas_del_jugador import (
     que_no_se_quede_solo,
 )
@@ -80,6 +81,7 @@ from src.modules.competition.domain.value_objects.jugador_de_partida import HOYO
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.tournament_type import TournamentType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -131,8 +133,11 @@ class CorregirHoyoDePartidaUseCase:
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
         # Los avisos de Actividad (BE-2); sin el, no se avisa
@@ -198,6 +203,9 @@ class CorregirHoyoDePartidaUseCase:
                     bloqueada.marcar_que_jugo(quien)
                     await self._uow.partidas.guardar([bloqueada])
             await self._uow.golpes_de_partida.guardar(golpe)
+            # Lo que cada jugador de la partida tiene por anotar o validar ha cambiado; y si
+            # este hoyo la arrancó, lo de toda la competición (ADR-063), una vez
+            await self._buzon.encola(numeros_de({*bloqueada.user_ids, *cerrado.numeros}))
 
         # Si este hoyo la arrancó, ya guardado: «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         await avisar_de_lo_cerrado(self._actividad, competicion, cerrado)
@@ -219,8 +227,11 @@ class BorrarHoyoDePartidaUseCase:
         uow: CompetitionUnitOfWorkInterface,
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
 
@@ -265,6 +276,7 @@ class BorrarHoyoDePartidaUseCase:
             if lado in ("marker", "both"):
                 golpe.borrar_del_marcador(llegada)
             await self._uow.golpes_de_partida.guardar(golpe)
+            await self._buzon.encola(numeros_de(bloqueada.user_ids))
 
 
 class ReabrirTarjetaUseCase:
@@ -275,8 +287,11 @@ class ReabrirTarjetaUseCase:
         uow: CompetitionUnitOfWorkInterface,
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
 
@@ -307,6 +322,7 @@ class ReabrirTarjetaUseCase:
                 hoja.jugadores_por_partida if hoja else MAX_JUGADORES,
             )
             await self._uow.partidas.guardar([bloqueada])
+            await self._buzon.encola(numeros_de(bloqueada.user_ids))
 
 
 class MarcarNoPresentadoUseCase:
@@ -318,6 +334,7 @@ class MarcarNoPresentadoUseCase:
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -325,6 +342,8 @@ class MarcarNoPresentadoUseCase:
                 solo (G3, 22 oct 2026); sin el, no se avisa
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
         self._actividad = AvisosDeActividad(actividad)
@@ -356,10 +375,11 @@ class MarcarNoPresentadoUseCase:
             de_la_franja = await self._uow.partidas.de_la_franja(bloqueada.round_id)
             antes = de_las_partidas(franja, de_la_franja) if franja else {}
             await que_no_se_quede_solo(self._uow, self._zonas, bloqueada.id, llegada)
-            despues = (
-                de_las_partidas(franja, await self._uow.partidas.de_la_franja(franja.id))
-                if franja
-                else {}
+            de_la_franja_despues = await self._uow.partidas.de_la_franja(bloqueada.round_id)
+            despues = de_las_partidas(franja, de_la_franja_despues) if franja else {}
+            # Él y quien se recoloca: el número de los de su partida y de la franja cambia
+            await self._buzon.encola(
+                numeros_de({*bloqueada.user_ids, *jugadores_de(de_la_franja_despues)})
             )
         # Ya guardado: a quien se recoloca se le dice (G3, 22 oct 2026)
         await self._actividad.salidas_cambiadas(competicion, bloqueada.round_id, antes, despues)
@@ -373,8 +393,11 @@ class RetirarJugadorUseCase:
         uow: CompetitionUnitOfWorkInterface,
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
 
@@ -393,6 +416,7 @@ class RetirarJugadorUseCase:
             bloqueada = await _bloqueada(self._uow, partida)
             bloqueada.retirar(_del_jugador(bloqueada, user_id))
             await self._uow.partidas.guardar([bloqueada])
+            await self._buzon.encola(numeros_de(bloqueada.user_ids))
 
 
 class ValidarLoAnotadoUseCase:
@@ -403,8 +427,11 @@ class ValidarLoAnotadoUseCase:
         uow: CompetitionUnitOfWorkInterface,
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
 
@@ -436,6 +463,7 @@ class ValidarLoAnotadoUseCase:
                     continue
                 golpe.anotar_del_marcador(golpe.propio, acepta_raya, quien, llegada)
                 await self._uow.golpes_de_partida.guardar(golpe)
+            await self._buzon.encola(numeros_de(bloqueada.user_ids))
 
 
 class CerrarFranjaUseCase:
@@ -447,8 +475,11 @@ class CerrarFranjaUseCase:
         zonas: ICompetitionTimezone,
         user_repository: UserRepositoryInterface,
         reloj: Callable[[], datetime] = ahora_en_utc,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._usuarios = user_repository
         self._reloj = reloj
@@ -503,6 +534,8 @@ class CerrarFranjaUseCase:
                     sin_golpes={u for u in partida.user_ids if u not in jugaron},
                 )
             await self._uow.partidas.guardar(sin_acabar)
+            # Las partidas que cierra dejan de estar por anotar: sus jugadores, de una vez
+            await self._buzon.encola(numeros_de(jugadores_de(sin_acabar)))
             return await vista_de_la_franja(
                 self._uow, competicion, franja, partidas, self._zonas, self._usuarios, llegada
             )

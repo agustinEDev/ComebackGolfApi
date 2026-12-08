@@ -33,6 +33,26 @@ class ActivitySlice:
         return not self.user_ids or not self.types
 
 
+@dataclass(frozen=True)
+class OwnNotices:
+    """
+    Avisos de un usuario por su tipo y su origen (`source_match_id`): los de lo que el
+    número del icono ya cuenta como pendiente (ADR-063).
+    """
+
+    user_id: UserId
+    notices: frozenset[tuple[ActivityEventType, str]]
+
+
+@dataclass(frozen=True)
+class WithdrawnEvent:
+    """Un evento que se acaba de retirar: de quién, de qué tipo y si lo veían sus amigos."""
+
+    user_id: UserId
+    type: ActivityEventType
+    visible_to_friends: bool
+
+
 class ActivityEventRepositoryInterface(ABC):
     """
     Acceso a los eventos publicados.
@@ -63,10 +83,26 @@ class ActivityEventRepositoryInterface(ABC):
     """
 
     @abstractmethod
-    async def add_many(self, events: list[ActivityEvent]) -> None:
+    async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
         Publica varios eventos de una vez (los de una misma vuelta). Lo que ya
         estaba no se toca, y un logro que se retiro vuelve con lo apuntado.
+        Devuelve los que entraron (no los que ya estaban): los que avisan al
+        móvil (ADR-063).
+        """
+
+    @abstractmethod
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        """
+        Los eventos retirados (con sus apuntes) desde la última vez que se pidieron, y la
+        lista vuelve a quedar vacía. Con ellos se avisa al móvil de que el número del
+        icono de alguien bajó, en la misma transacción que el borrado (ADR-063).
+
+        La lista es **de la transacción abierta**, y una sola para la sesión: la ve
+        cualquier repositorio de Actividad sobre ella (otra unidad de trabajo que comparte
+        la sesión, por ejemplo), y una transacción nueva empieza sin nada (la anterior la
+        confirmara o la deshiciera quien fuera; un SAVEPOINT no cuenta). Lo retirado y no
+        pedido no se cuela nunca en el aviso de otra transacción.
         """
 
     @abstractmethod
@@ -100,6 +136,7 @@ class ActivityEventRepositoryInterface(ABC):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_own_notices: OwnNotices | None = None,
     ) -> int:
         """
         Cuantas tarjetas de esos trozos se publicaron despues de `since` (todas
@@ -121,6 +158,9 @@ class ActivityEventRepositoryInterface(ABC):
         Con `hide_trashed_quick_matches_from` (quien mira) tampoco cuenta lo
         que salio de una partida rapida (`ActivityEvent.comes_from_a_quick_match`)
         que tiene en la papelera su autor o quien mira: lo propio tampoco.
+
+        Con `skip_own_notices` tampoco cuenta esos avisos de ese usuario, por su tipo y su
+        origen: los de una plaza o unos hándicaps que el número ya cuenta (ADR-063).
         """
 
     @abstractmethod
@@ -295,7 +335,7 @@ class ActivityEventRepositoryInterface(ABC):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         """
         Deja de esos tipos, para esa competicion (`payload.competition_id`),
         exactamente `events`: borra lo que ya no esta o ha cambiado (otro

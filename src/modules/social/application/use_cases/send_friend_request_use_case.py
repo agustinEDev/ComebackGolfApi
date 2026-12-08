@@ -22,10 +22,12 @@ from src.modules.social.domain.repositories.social_unit_of_work_interface import
     SocialUnitOfWorkInterface,
 )
 from src.modules.social.domain.value_objects.friendship_id import FriendshipId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush, PushReason, PushSource
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.email_masking import mask_email as _mask_email
 
@@ -40,10 +42,13 @@ class SendFriendRequestUseCase:
         uow: SocialUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         email_service: ISocialEmailService | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
         self._user_uow = user_uow
         self._email_service = email_service
+        # El aviso al móvil, en la misma transacción que la solicitud (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, request: SendFriendRequestRequestDTO) -> FriendshipResponseDTO:
         """Manda la solicitud; si el otro me bloqueó, el 404 de un destinatario que no existe."""
@@ -90,6 +95,18 @@ class SendFriendRequestUseCase:
                 raise InvalidFriendshipStatusViolation(
                     "The relationship changed while sending the request; try again."
                 ) from None
+            # «Ana quiere ser tu amigo», al móvil del destinatario (caso 5 de la tabla)
+            await self._buzon.encola(
+                [
+                    AvisoPush.alerta(
+                        addressee_id,
+                        PushReason.FRIEND_REQUEST,
+                        actor_id=requester_id,
+                        # Si deja de estar pendiente antes de salir, ya no suena
+                        source=(PushSource.FRIEND_REQUEST, str(friendship.id.value)),
+                    )
+                ]
+            )
 
         return await self._build_response(friendship)
 

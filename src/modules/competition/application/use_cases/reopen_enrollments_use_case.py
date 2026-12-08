@@ -32,6 +32,10 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -68,6 +72,9 @@ class ReopenEnrollmentsUseCase:
         correos: IInvitationEmailService | None = None,
         user_uow: UserUnitOfWorkInterface | None = None,
         cupo: ICupoDeCorreosDeInvitacion | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -75,6 +82,13 @@ class ReopenEnrollmentsUseCase:
                 Sin ellas, solo cuenta el estado de la partida
             actividad: Para retirar los avisos de salida de las partidas que se
                 borran (G4); sin el, no se avisa
+            user_uow: Para el nombre de quien invita en el correo que se reenvía (abre su
+                propia unidad de trabajo, ya confirmada la reapertura); sin él, sin nombre
+            usuarios: El repositorio de usuarios de la misma sesión, dentro de la
+                transacción: las cuentas con el correo de una invitación verificado, para
+                el número del icono (ADR-063). Obligatorio: sin él, el invitado solo por
+                correo se quedaría sin aviso
+            buzon: El número del icono, en la misma transacción (ADR-063)
         """
         # Los correos de invitación de hoy de cada organizador: reabrir gasta del mismo (V-01)
         self._cupo = cupo
@@ -85,6 +99,10 @@ class ReopenEnrollmentsUseCase:
         # El correo de invitación otra vez a quien no tiene cuenta (O2, 15 nov 2026)
         self._correos = correos
         self._user_uow = user_uow
+        # El número del icono, en la misma transacción (ADR-063): las invitaciones que
+        # vuelven cuentan también por el correo verificado (F-07)
+        self._usuarios = usuarios
+        self._buzon = buzon
 
     async def execute(
         self, request: ReopenEnrollmentsRequestDTO, user_id: UserId, is_admin: bool = False
@@ -127,6 +145,7 @@ class ReopenEnrollmentsUseCase:
 
             # 4. Persistir cambios
             await self._uow.competitions.update(competition)
+            await self._buzon.encola(await reapertura.numeros(competition))
 
         # Sin partida no hay salida: se retiran sus avisos (G4)
         # y los de hándicaps con la RFEG dejan de ser ciertos (CodeRabbit, #864)
@@ -148,4 +167,5 @@ class ReopenEnrollmentsUseCase:
             correos=self._correos,
             user_uow=self._user_uow,
             cupo=self._cupo,
+            usuarios=self._usuarios,
         )

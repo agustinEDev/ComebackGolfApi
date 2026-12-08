@@ -140,6 +140,8 @@ class RevokeDeviceUseCase:
             # Esto cierra las sesiones activas del dispositivo
             # Sin este paso, el dispositivo permanecería logueado aunque esté revocado
             tokens_revoked = await self._uow.refresh_tokens.revoke_all_for_device(device_id)
+            # Y su token de avisos: un dispositivo revocado no recibe nada (ADR-063)
+            await self._uow.push_tokens.delete_for_device(device_id)
 
             # 6. Si es el dispositivo actual: por el `did` del token (BE #737), no por
             # una huella que cambia con la red o el navegador

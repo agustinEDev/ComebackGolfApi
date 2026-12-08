@@ -15,6 +15,7 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
 from src.modules.competition.application.services.match_opener import MatchOpener
+from src.modules.competition.application.services.numero_del_icono import numeros_del_partido
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.entities.round import Round
@@ -23,6 +24,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -53,8 +55,11 @@ class UpdateMatchStatusUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         # Los avisos de Actividad (BE-2); sin el, no se avisa
         self._actividad = AvisosDeActividad(actividad)
 
@@ -82,6 +87,8 @@ class UpdateMatchStatusUseCase:
             if round_status_changed:
                 await self._uow.rounds.update(round_entity)
             await self._uow.matches.update(match)
+            # Un partido que se abre o se cierra: cambia lo pendiente de sus jugadores
+            await self._buzon.encola(numeros_del_partido(match))
 
         # Cerrado y guardado: a cada jugador, su resultado en Actividad (BE-2)
         if request.action == "COMPLETE":

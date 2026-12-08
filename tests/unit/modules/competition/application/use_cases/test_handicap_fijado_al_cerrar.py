@@ -268,9 +268,9 @@ class TestEditarLaCompeticion:
         campos = MagicMock()
         campos.find_by_ids = AsyncMock(return_value=[])
 
-        await UpdateCompetitionUseCase(e.uow, LocationBuilder(e.uow.countries), campos).execute(
-            torneo, UpdateCompetitionRequestDTO(name="Medal de noviembre"), e.creador
-        )
+        await UpdateCompetitionUseCase(
+            e.uow, LocationBuilder(e.uow.countries), campos, usuarios=USUARIOS_CON_GENERO
+        ).execute(torneo, UpdateCompetitionRequestDTO(name="Medal de noviembre"), e.creador)
 
 
 class TestLaListaDeInscritos:

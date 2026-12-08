@@ -18,6 +18,7 @@ from src.modules.competition.application.services.competicion_en_juego import (
 from src.modules.competition.application.services.decision_del_partido import (
     revisa_la_decision,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_del_partido
 from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.exceptions.competition_violations import WithdrawalViolation
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
@@ -25,6 +26,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.services.scoring_service import ScoringService
 from src.modules.competition.domain.value_objects.match_id import MatchId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -40,9 +42,16 @@ class WithdrawMatchPlayerUseCase:
     tarjetas entregadas...) son del dominio, `Match.withdraw_player`.
     """
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface, scoring_service: ScoringService):
+    def __init__(
+        self,
+        uow: CompetitionUnitOfWorkInterface,
+        scoring_service: ScoringService,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
+    ):
         self._uow = uow
         self._scoring_service = scoring_service
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
 
     async def execute(
         self,
@@ -93,6 +102,8 @@ class WithdrawMatchPlayerUseCase:
                 self._uow, self._scoring_service, match, round_entity.match_format
             )
             await self._uow.matches.update(match)
+            # Quién anota y valida qué en el partido cambia: sus cuatro jugadores
+            await self._buzon.encola(numeros_del_partido(match))
 
         return WithdrawalResponseDTO(
             match_id=str(match.id),

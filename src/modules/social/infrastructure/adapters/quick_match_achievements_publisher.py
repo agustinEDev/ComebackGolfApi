@@ -12,6 +12,7 @@ from src.modules.social.application.use_cases.publish_quick_match_result_use_cas
 from src.modules.social.application.use_cases.publish_round_achievements_use_case import (
     PublishRoundAchievementsUseCase,
 )
+from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,12 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
         self._publish = publish_use_case
         self._result = result_use_case
 
-    async def publish(self, quick_match_id: str, published_at: datetime | None = None) -> int:
+    async def publish(
+        self,
+        quick_match_id: str,
+        published_at: datetime | None = None,
+        finished_by: UserId | None = None,
+    ) -> int:
         publicados = 0
         try:
             publicados += await self._publish.execute(quick_match_id, published_at=published_at)
@@ -47,7 +53,9 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
             )
         if self._result is not None:
             try:
-                publicados += await self._result.execute(quick_match_id, published_at=published_at)
+                publicados += await self._result.execute(
+                    quick_match_id, published_at=published_at, finished_by=finished_by
+                )
             except Exception:
                 logger.warning(
                     "Could not publish the result of quick match %s", quick_match_id, exc_info=True

@@ -8,6 +8,7 @@ from fastapi import Depends
 from src.config.cupo_de_correos_de_invitacion import cupo_de_correos_de_invitacion
 from src.config.dependencies.comun import (
     get_amigos,
+    get_buzon_de_avisos,
     get_competition_activity_publisher,
     get_competition_uow,
     get_golf_course_uow,
@@ -192,6 +193,7 @@ from src.modules.social.application.use_cases.publish_tournament_achievements_us
 from src.modules.social.infrastructure.adapters.tournament_achievements_publisher import (
     TournamentAchievementsPublisher,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -283,6 +285,7 @@ def get_update_competition_use_case(
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
     correos: IInvitationEmailService = Depends(get_invitation_email_service),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateCompetitionUseCase:
     """
     Proveedor del caso de uso UpdateCompetitionUseCase.
@@ -303,6 +306,8 @@ def get_update_competition_use_case(
         correos=correos,
         user_uow=user_uow,
         cupo=cupo_de_correos_de_invitacion,
+        usuarios=user_uow.users,
+        buzon=buzon,
     )
 
 
@@ -374,6 +379,7 @@ def get_close_enrollments_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     lanzador: LanzadorDeActualizaciones | None = Depends(get_lanzador_de_actualizaciones),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CloseEnrollmentsUseCase:
     """
     Proveedor del caso de uso CloseEnrollmentsUseCase.
@@ -385,7 +391,7 @@ def get_close_enrollments_use_case(
     """
     # Los usuarios, para el hándicap de cada inscrito en un stroke play; y el
     # refresco con la RFEG en segundo plano, solo en producción (#251)
-    return CloseEnrollmentsUseCase(uow, user_uow.users, lanzador, actividad=actividad)
+    return CloseEnrollmentsUseCase(uow, user_uow.users, lanzador, actividad=actividad, buzon=buzon)
 
 
 def get_actualizar_handicaps_use_case(
@@ -458,9 +464,12 @@ def get_name_captains_use_case(
     lanzador: LanzadorDeActualizaciones | None = Depends(get_lanzador_de_actualizaciones),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> NameCaptainsUseCase:
     """Proveedor del caso de uso NameCaptainsUseCase (BE #320), con el refresco (#251)."""
-    return NameCaptainsUseCase(uow, lanzador, actividad=actividad, usuarios=user_uow.users)
+    return NameCaptainsUseCase(
+        uow, lanzador, actividad=actividad, usuarios=user_uow.users, buzon=buzon
+    )
 
 
 def get_name_vice_captain_use_case(
@@ -474,15 +483,17 @@ def get_name_vice_captain_use_case(
 def get_fill_captain_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> FillCaptainUseCase:
     """Proveedor del caso de uso FillCaptainUseCase (BE #320)."""
-    return FillCaptainUseCase(uow, user_uow.users)
+    return FillCaptainUseCase(uow, user_uow.users, buzon=buzon)
 
 
 def get_start_competition_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> StartCompetitionUseCase:
     """
     Proveedor del caso de uso StartCompetitionUseCase.
@@ -493,7 +504,7 @@ def get_start_competition_use_case(
     3. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
     # Los usuarios, para nombrar a quien no tenga franja en un stroke play (#251)
-    return StartCompetitionUseCase(uow, user_uow.users, actividad=actividad)
+    return StartCompetitionUseCase(uow, user_uow.users, actividad=actividad, buzon=buzon)
 
 
 def get_complete_competition_use_case(
@@ -502,6 +513,7 @@ def get_complete_competition_use_case(
         get_tournament_achievements_publisher
     ),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CompleteCompetitionUseCase:
     """
     Proveedor del caso de uso CompleteCompetitionUseCase.
@@ -514,12 +526,14 @@ def get_complete_competition_use_case(
     Cerrar el torneo es lo que dispara el feed de logros (BE #175), de ahí el
     publicador.
     """
-    return CompleteCompetitionUseCase(uow, achievements, actividad=actividad)
+    return CompleteCompetitionUseCase(uow, achievements, actividad=actividad, buzon=buzon)
 
 
 def get_cancel_competition_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CancelCompetitionUseCase:
     """
     Proveedor del caso de uso CancelCompetitionUseCase.
@@ -529,11 +543,12 @@ def get_cancel_competition_use_case(
     2. Crea una instancia de `CancelCompetitionUseCase` con esa dependencia.
     3. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
-    return CancelCompetitionUseCase(uow, actividad=actividad)
+    return CancelCompetitionUseCase(uow, actividad=actividad, usuarios=user_uow.users, buzon=buzon)
 
 
 def get_revert_competition_status_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RevertCompetitionStatusUseCase:
     """
     Proveedor del caso de uso RevertCompetitionStatusUseCase.
@@ -543,12 +558,13 @@ def get_revert_competition_status_use_case(
     2. Crea una instancia de `RevertCompetitionStatusUseCase` con esa dependencia.
     3. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
-    return RevertCompetitionStatusUseCase(uow)
+    return RevertCompetitionStatusUseCase(uow, buzon=buzon)
 
 
 def get_revert_competition_to_in_progress_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RevertCompetitionToInProgressUseCase:
     """
     Proveedor del caso de uso RevertCompetitionToInProgressUseCase.
@@ -558,7 +574,7 @@ def get_revert_competition_to_in_progress_use_case(
     2. Crea una instancia de `RevertCompetitionToInProgressUseCase` con esa dependencia.
     3. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
-    return RevertCompetitionToInProgressUseCase(uow, actividad=actividad)
+    return RevertCompetitionToInProgressUseCase(uow, actividad=actividad, buzon=buzon)
 
 
 def get_reopen_enrollments_use_case(
@@ -567,15 +583,9 @@ def get_reopen_enrollments_use_case(
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     correos: IInvitationEmailService = Depends(get_invitation_email_service),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> ReopenEnrollmentsUseCase:
-    """
-    Proveedor del caso de uso ReopenEnrollmentsUseCase.
-
-    Esta función:
-    1. Depende de `get_competition_uow` para obtener una Unit of Work.
-    2. Crea una instancia de `ReopenEnrollmentsUseCase` con esa dependencia.
-    3. Devuelve la instancia lista para ser usada por el endpoint de la API.
-    """
+    """Proveedor del caso de uso ReopenEnrollmentsUseCase (con el número del icono)."""
     return ReopenEnrollmentsUseCase(
         uow,
         zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
@@ -584,6 +594,8 @@ def get_reopen_enrollments_use_case(
         correos=correos,
         user_uow=user_uow,
         cupo=cupo_de_correos_de_invitacion,
+        usuarios=user_uow.users,
+        buzon=buzon,
     )
 
 
@@ -636,6 +648,7 @@ def get_request_enrollment_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RequestEnrollmentUseCase:
     """Apuntarse a una pública (28 oct 2026): abre la programada si toca y avisa."""
     return RequestEnrollmentUseCase(
@@ -644,6 +657,7 @@ def get_request_enrollment_use_case(
         zonas=plazo.zonas,
         actividad=actividad,
         plazo=plazo,
+        buzon=buzon,
     )
 
 
@@ -652,6 +666,7 @@ def get_handle_enrollment_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> HandleEnrollmentUseCase:
     """Proveedor del caso de uso HandleEnrollmentUseCase."""
     return HandleEnrollmentUseCase(
@@ -659,20 +674,23 @@ def get_handle_enrollment_use_case(
         user_uow.users,
         actividad=actividad,
         plazo=plazo,
+        buzon=buzon,
     )
 
 
 def get_cancel_enrollment_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CancelEnrollmentUseCase:
     """Proveedor del caso de uso CancelEnrollmentUseCase."""
-    return CancelEnrollmentUseCase(uow)
+    return CancelEnrollmentUseCase(uow, buzon)
 
 
 def get_withdraw_enrollment_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> WithdrawEnrollmentUseCase:
     """Proveedor del caso de uso WithdrawEnrollmentUseCase."""
     return WithdrawEnrollmentUseCase(
@@ -680,6 +698,7 @@ def get_withdraw_enrollment_use_case(
         zonas=CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions),
         reloj=ahora_en_utc,
         actividad=actividad,
+        buzon=buzon,
     )
 
 
@@ -739,6 +758,7 @@ def get_assign_teams_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> AssignTeamsUseCase:
     """Proveedor del caso de uso AssignTeamsUseCase (cross-module: Competition + User)."""
     return AssignTeamsUseCase(
@@ -746,14 +766,16 @@ def get_assign_teams_use_case(
         user_repository=user_uow.users,
         snake_draft_service=SnakeDraftService(),
         actividad=actividad,
+        buzon=buzon,
     )
 
 
 def get_undo_teams_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UndoTeamsUseCase:
     """Proveedor del caso de uso UndoTeamsUseCase (30 oct 2026)."""
-    return UndoTeamsUseCase(uow=uow)
+    return UndoTeamsUseCase(uow=uow, buzon=buzon)
 
 
 def get_start_draft_use_case(
@@ -832,6 +854,7 @@ def get_respond_to_invitation_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     plazo: PlazoDeInscripcion = Depends(get_plazo_de_inscripcion),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RespondToInvitationUseCase:
     """Proveedor del caso de uso RespondToInvitationUseCase."""
     return RespondToInvitationUseCase(
@@ -839,15 +862,18 @@ def get_respond_to_invitation_use_case(
         user_uow,
         actividad=actividad,
         plazo=plazo,
+        buzon=buzon,
     )
 
 
 def get_cancel_invitation_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CancelInvitationUseCase:
     """Proveedor del caso de uso CancelInvitationUseCase (BE #359)."""
-    return CancelInvitationUseCase(uow, actividad=actividad)
+    return CancelInvitationUseCase(uow, actividad=actividad, usuarios=user_uow.users, buzon=buzon)
 
 
 def get_list_competition_invitations_use_case(

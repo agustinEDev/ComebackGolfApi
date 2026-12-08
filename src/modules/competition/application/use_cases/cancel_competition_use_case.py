@@ -21,10 +21,21 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     al_cancelar,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    invitados_de,
+    las_que_contaban,
+)
+from src.modules.competition.application.services.numero_del_icono import (
+    numeros_de_la_competicion,
+)
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -57,6 +68,9 @@ class CancelCompetitionUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -64,8 +78,12 @@ class CancelCompetitionUseCase:
         Args:
             uow: Unit of Work para gestionar transacciones
             actividad: Los avisos de Actividad (BE-2); sin el, no se avisa
+            usuarios: Las cuentas con el correo de una invitación verificado (F-07)
+            buzon: El número del icono, en la misma transacción (ADR-063)
         """
         self._uow = uow
+        self._usuarios = usuarios
+        self._buzon = buzon
         self._actividad = AvisosDeActividad(actividad)
 
     async def execute(
@@ -114,6 +132,18 @@ class CancelCompetitionUseCase:
 
             # 4. Persistir cambios
             await self._uow.competitions.update(competition)
+
+            # 4b. El número del icono: organizador, capitanes, inscritos y los invitados
+            #     cuyas invitaciones se cierran, una vez (ADR-063)
+            await self._buzon.encola(
+                await numeros_de_la_competicion(
+                    self._uow,
+                    competition,
+                    tambien=await invitados_de(
+                        las_que_contaban(invitaciones.tocadas), self._usuarios
+                    ),
+                )
+            )
 
         # 5. Ya guardada: nadie sigue apuntado a ella en Actividad (BE-2)
         await self._actividad.cancelled(competition.id)

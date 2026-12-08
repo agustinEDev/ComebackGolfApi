@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from .oauth_dto import GoogleLoginResponseDTO
+from .preferences_dto import IdiomaDelAlta
 
 # El nonce en claro: lo genera el front (o la app) y Apple firma su SHA-256 en el id_token
 PATRON_DEL_NONCE = r"^[A-Za-z0-9\-._~]+$"
@@ -82,6 +83,21 @@ class AppleNativeRequestDTO(_ContextoDeLaPeticion):
         max_length=LONGITUD_MAXIMA_DEL_NOMBRE,
         description="Apellidos, solo la primera vez. Solo para el alta",
     )
+
+
+class ConIdiomaDelAlta(BaseModel):
+    """El idioma de la web, solo en los cuerpos de entrar (ADR-064): lo guarda la cuenta que
+    se crea en ese acceso. Vincular no lo lleva."""
+
+    language: IdiomaDelAlta
+
+
+class AppleTicketLoginRequestDTO(AppleTicketRequestDTO, ConIdiomaDelAlta):
+    """Entrar o darse de alta con el ticket, con el idioma de la web."""
+
+
+class AppleNativeLoginRequestDTO(AppleNativeRequestDTO, ConIdiomaDelAlta):
+    """Entrar o darse de alta desde la hoja nativa de iOS, con el idioma de la app."""
 
 
 class AppleLoginResponseDTO(GoogleLoginResponseDTO):

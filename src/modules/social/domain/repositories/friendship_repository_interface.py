@@ -5,6 +5,7 @@ Define el contrato para la persistencia de amistades siguiendo Clean Architectur
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -99,6 +100,17 @@ class FriendshipRepositoryInterface(ABC):
     @abstractmethod
     async def are_friends(self, user_id_a: UserId, user_id_b: UserId) -> bool:
         """Verifica si dos usuarios tienen una amistad en estado ACCEPTED."""
+        pass
+
+    @abstractmethod
+    async def find_friend_ids_of_many(
+        self, user_ids: Collection[UserId]
+    ) -> dict[UserId, list[UserId]]:
+        """
+        Los amigos aceptados de cada uno de esos usuarios, en una sola consulta (los
+        avisos al móvil de una publicación con muchos autores, ADR-063). Quien no tiene
+        amigos no está.
+        """
         pass
 
     @abstractmethod

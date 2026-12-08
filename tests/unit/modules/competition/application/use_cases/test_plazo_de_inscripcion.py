@@ -488,9 +488,9 @@ class TestReabrirTarde:
             cerrada.close_enrollments()
             await uow.competitions.update(cerrada)
 
-        await ReopenEnrollmentsUseCase(uow, reloj=lambda: DESPUES).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=competition.id.value), organizador
-        )
+        await ReopenEnrollmentsUseCase(
+            uow, reloj=lambda: DESPUES, usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=competition.id.value), organizador)
 
         plazo = _plazo(DESPUES + timedelta(hours=1))
         async with uow:

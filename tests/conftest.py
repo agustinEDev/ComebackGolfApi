@@ -31,6 +31,31 @@ os.environ["TESTING"] = "true"
 # un test que apagaba Sentry con init(dsn=None) le mandó los errores de prueba de los demás
 os.environ["SENTRY_DSN"] = ""
 
+# Ni correo de verdad: sin las claves de Mailgun, Resend y Brevo, y por mailgun (no por el
+# Mailpit del Kind), el envío se corta antes de la red. Lo mismo que con Sentry: antes de
+# load_dotenv, que no pisa una variable ya puesta. El 4 dic 2026 los tests de integración
+# mandaron correos reales (el aviso al buzón «[Cuenta] Account deleted by its owner») con
+# las claves del .env local
+for _clave_de_correo in ("MAILGUN_API_KEY", "RESEND_API_KEY", "BREVO_API_KEY"):
+    os.environ[_clave_de_correo] = ""
+os.environ["EMAIL_TRANSPORT"] = "mailgun"
+
+# Ni avisos al móvil de verdad: sin las claves de APNs y FCM, settings.PUSH no tiene
+# proveedor y no se encola ni se envía nada. Un test que los necesita encendidos se pone su
+# propia ConfiguracionDePush (ADR-063)
+for _clave_de_push in ("APNS_KEY_ID", "APNS_PRIVATE_KEY", "FCM_SERVICE_ACCOUNT_JSON"):
+    os.environ[_clave_de_push] = ""
+
+# Ni Apple ni Google de verdad: sin «Iniciar sesión con Apple» (todas sus variables vacías,
+# no a medias, para que configuracion_de_apple lo vea apagado y no lo rechace) no se canjea
+# ni se revoca nada en appleid.apple.com; sin las credenciales de Google, su canje ni lo
+# intenta. Las de Apple, de su propia lista (configuracion_de_apple no importa settings ni
+# lee el .env). Un test que los necesita encendidos se pone su propia configuración falsa
+from src.config.configuracion_de_apple import VARIABLES_DE_APPLE
+
+for _clave_de_identidad in (*VARIABLES_DE_APPLE, "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
+    os.environ[_clave_de_identidad] = ""
+
 # bcrypt con 4 rondas en los tests (~5 ms por hash frente a ~200 ms con las 12 de
 # producción). Lo lee src/config/contrasenas.py al instalar el hasher; antes lo
 # decidía el dominio mirando TESTING (auditoría de arquitectura del 9 nov 2026, B2)
@@ -292,7 +317,8 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
     await engine.dispose()
 
     # Motor conectado a la base de datos de test
-    test_engine = create_async_engine(test_db_url)
+    # Como el de la API: sin los valores enviados en el texto de los errores
+    test_engine = create_async_engine(test_db_url, hide_parameters=True)
     async with test_engine.begin() as conn:
         await conn.run_sync(metadata.create_all)
         await seed_countries_and_adjacencies(conn)
@@ -636,6 +662,41 @@ async def get_user_by_email(client: AsyncClient, email: str):
 # llamadas reales a Mailgun y mantener los tests rápidos y sin límites de API.
 
 
+@pytest.fixture
+def salidas_a_la_red(monkeypatch):
+    """
+    Corta la red y apunta cada intento: la lista debe quedar vacía. Opt-in, no autouse.
+
+    Cubre los transportes de red de httpx, asíncrono y síncrono (correo, avisos al móvil,
+    Apple, Google), y urllib (`OpenerDirector.open`: `urlopen` y el JWKS de PyJWT). Los
+    transportes sin red (ASGITransport, MockTransport) siguen funcionando. Lo que abra
+    sockets por otra vía (requests, sockets a mano) no pasa por aquí.
+    """
+    import urllib.error
+    import urllib.request
+
+    import httpx
+
+    intentos: list[str] = []
+
+    async def _sin_red(self, request):
+        intentos.append(str(request.url))
+        raise httpx.ConnectError("Network blocked in this test", request=request)
+
+    def _sin_red_sincrona(self, request):
+        intentos.append(str(request.url))
+        raise httpx.ConnectError("Network blocked in this test", request=request)
+
+    def _sin_urllib(self, fullurl, *args, **kwargs):
+        intentos.append(fullurl if isinstance(fullurl, str) else fullurl.get_full_url())
+        raise urllib.error.URLError("Network blocked in this test")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _sin_red)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _sin_red_sincrona)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _sin_urllib)
+    return intentos
+
+
 @pytest.fixture(autouse=True)
 def mock_external_services():
     """
@@ -888,7 +949,7 @@ async def sesion_como_en_produccion(client: AsyncClient) -> AsyncGenerator[None,
     sentencias (los choques con un índice único que solo crea la migración) no
     se ve sin esto.
     """
-    motor = create_async_engine(_URL_DE_LA_BD_DE_TEST["url"])
+    motor = create_async_engine(_URL_DE_LA_BD_DE_TEST["url"], hide_parameters=True)
     fabrica = async_sessionmaker(**{**async_session_maker.kw, "bind": motor})
 
     async def sesion() -> AsyncGenerator[AsyncSession, None]:

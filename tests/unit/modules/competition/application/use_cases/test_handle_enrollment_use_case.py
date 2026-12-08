@@ -126,6 +126,48 @@ class TestHandleEnrollmentUseCase:
         assert response.status == "APPROVED"
         assert response.user_id == other_user_id.value
 
+    async def test_requests_handled_or_cancelled_badge_the_organizer(
+        self, uow: InMemoryUnitOfWork, creator_id: UserId, other_user_id: UserId
+    ):
+        """
+        Given: Dos solicitudes y un buzón (ADR-063)
+        When: El organizador aprueba una y el jugador cancela la otra
+        Then: El número del organizador (y del jugador, al cancelar) se encola cada vez
+        """
+        from src.modules.competition.application.dto.enrollment_dto import (
+            CancelEnrollmentRequestDTO,
+        )
+        from src.modules.competition.application.use_cases.cancel_enrollment_use_case import (
+            CancelEnrollmentUseCase,
+        )
+
+        class Buzon:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        created = await self._create_active_competition(uow, creator_id)
+        aprobada = await self._create_requested_enrollment(uow, created.id, other_user_id)
+        otro = UserId(uuid4())
+        cancelada = await self._create_requested_enrollment(uow, created.id, otro)
+        al_aprobar, al_cancelar = Buzon(), Buzon()
+
+        await HandleEnrollmentUseCase(uow, _Usuarios(), buzon=al_aprobar).execute(
+            HandleEnrollmentRequestDTO(enrollment_id=aprobada.id.value, action="APPROVE"),
+            creator_id,
+        )
+        await CancelEnrollmentUseCase(uow, al_cancelar).execute(
+            CancelEnrollmentRequestDTO(enrollment_id=cancelada.id.value), otro
+        )
+
+        assert [x.user_id for x in al_aprobar.avisos] == [creator_id]
+        assert {x.user_id for x in al_cancelar.avisos} == {creator_id, otro}
+
     async def test_h1_sin_genero_no_se_aprueba_y_lo_dice(
         self, uow: InMemoryUnitOfWork, creator_id: UserId, other_user_id: UserId
     ):

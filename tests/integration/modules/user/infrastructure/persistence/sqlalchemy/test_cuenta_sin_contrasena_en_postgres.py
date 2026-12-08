@@ -49,7 +49,7 @@ async def test_c2_a_claimed_account_has_no_password_after_reading(db_session):
         email_str="bea_toma@test.com",
         plain_password="SecureP@ssw0rd123",
     )
-    assert cuenta.claim_with_verified_oauth()
+    assert cuenta.claim_with_verified_oauth(language=None)
 
     leida = await _relee(db_session, cuenta)
 

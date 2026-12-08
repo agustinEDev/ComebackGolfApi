@@ -27,6 +27,7 @@ from pydantic import BaseModel  # noqa: E402
 from slowapi import _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
 
+from src.config.aperturas_de_la_anotacion import AperturasDeLaAnotacion  # noqa: E402
 from src.config.arranque_seguro import (  # noqa: E402
     comprueba_la_configuracion_de_seguridad,
     en_desarrollo_declarado,
@@ -53,6 +54,11 @@ from src.config.credencial_del_dueno import (  # noqa: E402
 )
 from src.config.database import async_session_maker  # noqa: E402
 from src.config.dependencies import get_lanzador_de_actualizaciones  # noqa: E402
+from src.config.envio_de_avisos import (  # noqa: E402
+    EnvioDeAvisos,
+    envio_activado,
+    sender_de,
+)
 from src.config.limpieza_de_sesiones import LimpiezaDeSesiones  # noqa: E402
 from src.config.mappers import start_all_mappers  # noqa: E402
 from src.config.rate_limit import (  # noqa: E402
@@ -123,6 +129,8 @@ from src.modules.user.infrastructure.api.v1 import (  # noqa: E402
     device_routes,
     google_auth_routes,
     handicap_routes,
+    preferences_routes,
+    push_routes,
     user_routes,
 )
 from src.shared.infrastructure.api.v1 import country_routes  # noqa: E402
@@ -245,6 +253,15 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
                 ReintentoDeRevocaciones(async_session_maker, piezas_de_apple).vigilar()
             )
         )
+    # Los avisos al móvil, cada 10 s (ADR-063): con APNs o FCM y fuera de los tests
+    if envio_activado(os.environ, settings.PUSH):
+        tareas.append(
+            asyncio.create_task(
+                EnvioDeAvisos(async_session_maker, sender_de(settings.PUSH)).vigilar()
+            )
+        )
+        # Y el número de los jugadores cuya anotación se abre sola a su hora, cada minuto
+        tareas.append(asyncio.create_task(AperturasDeLaAnotacion(async_session_maker).vigilar()))
     # Las inscripciones cierran solas a las 12:00 del día anterior al torneo; se mira
     # cada hora (15 nov 2026). En PRO y en el Kind; en los tests no
     if cierre_de_inscripciones_activado(os.environ):
@@ -592,6 +609,20 @@ app.include_router(
 
 app.include_router(
     device_routes.router,
+    prefix="/api/v1",
+    tags=["Devices"],
+)
+
+# Las preferencias de la cuenta (ADR-064): idioma y zona horaria
+app.include_router(
+    preferences_routes.router,
+    prefix="/api/v1/users",
+    tags=["Users"],
+)
+
+# Los avisos al móvil (ADR-063): el token del dispositivo de la sesión
+app.include_router(
+    push_routes.router,
     prefix="/api/v1",
     tags=["Devices"],
 )

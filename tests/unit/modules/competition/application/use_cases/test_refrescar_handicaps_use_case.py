@@ -491,7 +491,7 @@ class TestAlCerrar:
         torneo = await e.torneo()
         await e.cerrar(torneo)
 
-        await ReopenEnrollmentsUseCase(e.uow).execute(
+        await ReopenEnrollmentsUseCase(e.uow, usuarios=USUARIOS_CON_GENERO).execute(
             ReopenEnrollmentsRequestDTO(competition_id=torneo.value), e.creadores[torneo]
         )
 
@@ -1992,9 +1992,9 @@ class TestLoQueQuedaApuntado:
         e.actividad.handicap_not_found.assert_awaited_once_with(competicion, [perdido])
 
     async def _reabrir(self, e, torneo):
-        await ReopenEnrollmentsUseCase(e.uow, actividad=e.actividad).execute(
-            ReopenEnrollmentsRequestDTO(competition_id=torneo.value), e.creadores[torneo]
-        )
+        await ReopenEnrollmentsUseCase(
+            e.uow, actividad=e.actividad, usuarios=USUARIOS_CON_GENERO
+        ).execute(ReopenEnrollmentsRequestDTO(competition_id=torneo.value), e.creadores[torneo])
 
     async def test_al_reabrir_se_retiran_los_avisos(self, e):
         """

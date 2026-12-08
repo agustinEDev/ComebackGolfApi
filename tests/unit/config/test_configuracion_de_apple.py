@@ -268,3 +268,46 @@ def test_a8_get_cifrado_with_good_config_returns_cipher(monkeypatch):
         monkeypatch.setattr(comun.settings, nombre, bueno)
 
     assert comun.get_cifrado_de_secretos() is not None
+
+
+def test_a9_production_with_only_the_ids_shared_with_apns_starts():
+    """
+    Given: Producción solo con APPLE_TEAM_ID y APPLE_BUNDLE_ID (los que comparte con APNs,
+           ADR-063), sin ninguna variable propia de «Iniciar sesión con Apple»
+    When: Se comprueba
+    Then: Arranca: Apple no está configurado, no a medias
+    """
+    comprueba_la_configuracion_de_seguridad(
+        {
+            **PRODUCCION,
+            "APPLE_TEAM_ID": APPLE["APPLE_TEAM_ID"],
+            "APPLE_BUNDLE_ID": APPLE["APPLE_BUNDLE_ID"],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "propia",
+    [
+        "APPLE_SERVICES_ID",
+        "APPLE_KEY_ID",
+        "APPLE_PRIVATE_KEY",
+        "APPLE_REDIRECT_URI",
+        "APPLE_TOKEN_KEY",
+    ],
+)
+def test_a9_production_with_one_own_apple_variable_and_the_shared_ids_refuses(propia):
+    """
+    Given: Producción con los ids compartidos con APNs y UNA variable propia de Apple
+    When: Se comprueba
+    Then: No arranca: Apple está a medias
+    """
+    entorno = {
+        **PRODUCCION,
+        "APPLE_TEAM_ID": APPLE["APPLE_TEAM_ID"],
+        "APPLE_BUNDLE_ID": APPLE["APPLE_BUNDLE_ID"],
+        propia: APPLE[propia],
+    }
+
+    with pytest.raises(RuntimeError, match="a medias"):
+        comprueba_la_configuracion_de_seguridad(entorno)

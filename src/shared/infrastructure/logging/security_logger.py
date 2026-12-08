@@ -53,6 +53,7 @@ from ...domain.events.security_events import (
     LogoutEvent,
     PasswordChangedEvent,
     PasswordResetRequestedAuditEvent,
+    PushTokenMovedAuditEvent,
     RateLimitExceededEvent,
     RefreshRejectedAuditEvent,
     RefreshTokenReuseDetectedEvent,
@@ -762,6 +763,23 @@ class SecurityLogger:
                 devices_revoked=devices_revoked,
                 tokens_revoked=tokens_revoked,
                 links_removed=links_removed,
+            )
+        )
+
+    def log_push_token_moved(
+        self,
+        user_id: str,
+        previous_user_id: str,
+        ip_address: str = "unknown",
+        user_agent: str = "unknown",
+    ) -> None:
+        """Helper rápido: un token de avisos pasó del dispositivo de otra cuenta (ADR-063)."""
+        self.log_security_event(
+            PushTokenMovedAuditEvent(
+                user_id=user_id,
+                previous_user_id=previous_user_id,
+                ip_address=ip_address,
+                user_agent=user_agent,
             )
         )
 

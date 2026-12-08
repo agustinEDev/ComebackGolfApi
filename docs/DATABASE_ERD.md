@@ -89,6 +89,8 @@ erDiagram
         char active_avatar_upload_id FK
         timestamp_tz terms_accepted_at
         varchar terms_version
+        varchar language
+        varchar time_zone
     }
     user_devices {
         char id PK

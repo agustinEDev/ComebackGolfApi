@@ -60,13 +60,13 @@ class CompleteQuickMatchUseCase:
             quick_match.complete()
             await self._uow.quick_matches.update(quick_match)
 
-        await self._publicar_logros(quick_match_id_raw)
+        await self._publicar_logros(quick_match_id_raw, requester_id)
 
         return await QuickMatchDTOMapper.to_response_dto(
             quick_match, self._user_uow, requester_id=requester_id
         )
 
-    async def _publicar_logros(self, quick_match_id_raw: str) -> None:
+    async def _publicar_logros(self, quick_match_id_raw: str, terminada_por: UserId) -> None:
         """
         Publica los logros de la vuelta sin dejar que un fallo tumbe el cierre.
 
@@ -78,7 +78,7 @@ class CompleteQuickMatchUseCase:
             return
 
         try:
-            await self._achievements.publish(quick_match_id_raw)
+            await self._achievements.publish(quick_match_id_raw, finished_by=terminada_por)
         except Exception:
             logger.warning(
                 "Could not publish achievements for quick match %s",

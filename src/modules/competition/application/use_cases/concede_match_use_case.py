@@ -17,12 +17,14 @@ from src.modules.competition.application.services.competicion_en_juego import (
     exigir_competicion_en_juego,
     partido_no_anotable,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_del_partido
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.services.scoring_service import ScoringService
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -34,8 +36,11 @@ class ConcedeMatchUseCase:
         uow: CompetitionUnitOfWorkInterface,
         scoring_service: ScoringService,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._scoring_service = scoring_service
         # Los avisos de Actividad (BE-2); sin el, no se avisa
         self._actividad = AvisosDeActividad(actividad)
@@ -89,6 +94,7 @@ class ConcedeMatchUseCase:
 
             match.concede(conceding_team, reason)
             await self._uow.matches.update(match)
+            await self._buzon.encola(numeros_del_partido(match))
 
             # Auto-complete round
             all_matches = await self._uow.matches.find_by_round(match.round_id)

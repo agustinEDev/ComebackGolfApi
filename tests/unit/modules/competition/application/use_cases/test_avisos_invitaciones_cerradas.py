@@ -242,9 +242,9 @@ class TestElOrganizador:
         caducada = await _caducada(comp_uow, comp.id, creador, invitado)
 
         with pytest.raises(InvalidInvitationStatusViolation):
-            await CancelInvitationUseCase(comp_uow, actividad=registro).execute(
-                caducada.id.value, creador.id.value
-            )
+            await CancelInvitationUseCase(
+                comp_uow, actividad=registro, usuarios=USUARIOS_CON_GENERO
+            ).execute(caducada.id.value, creador.id.value)
 
         assert _cerradas(registro) == [("invitations_closed", [(caducada.id, invitado.id)])]
 
@@ -276,9 +276,9 @@ class TestElOrganizador:
             comp_uow, comp.id, (await _usuario(user_uow, "b@t.com")).id
         )
 
-        await CloseEnrollmentsUseCase(comp_uow, actividad=registro).execute(
-            CloseEnrollmentsRequestDTO(competition_id=comp.id), creador.id
-        )
+        await CloseEnrollmentsUseCase(
+            comp_uow, actividad=registro, user_repository=USUARIOS_CON_GENERO
+        ).execute(CloseEnrollmentsRequestDTO(competition_id=comp.id), creador.id)
 
         assert _cerradas(registro) == [("invitations_closed", [(invitacion.id, invitado.id)])]
 

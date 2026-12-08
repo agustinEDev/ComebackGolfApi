@@ -179,7 +179,7 @@ class TestClaimWithVerifiedOAuth:
         """
         user = self._cuenta(verificada=False)
 
-        assert user.claim_with_verified_oauth() is True
+        assert user.claim_with_verified_oauth(language=None) is True
 
         assert not user.has_password
         assert user.email_verified
@@ -194,7 +194,7 @@ class TestClaimWithVerifiedOAuth:
         user = self._cuenta(verificada=False)
         user.generate_password_reset_token()
 
-        user.claim_with_verified_oauth()
+        user.claim_with_verified_oauth(language=None)
 
         assert user.password_reset_token is None
 
@@ -206,7 +206,7 @@ class TestClaimWithVerifiedOAuth:
         """
         user = self._cuenta(verificada=True)
 
-        assert user.claim_with_verified_oauth() is False
+        assert user.claim_with_verified_oauth(language=None) is False
 
         assert user.has_password
         assert user.verify_password("SecureP@ssw0rd123!")
@@ -218,9 +218,9 @@ class TestClaimWithVerifiedOAuth:
         Then: Entra con la nueva
         """
         user = self._cuenta(verificada=False)
-        user.claim_with_verified_oauth()
-        token = user.generate_password_reset_token()
+        user.claim_with_verified_oauth(language=None)
+        user.generate_password_reset_token()
 
-        user.reset_password(token, "OtraClave#2026segura")
+        user.reset_password(user.password_reset_token, "OtraClave#2026segura")
 
         assert user.verify_password("OtraClave#2026segura")

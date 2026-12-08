@@ -222,3 +222,9 @@ class InMemoryGolfCourseRepository(IGolfCourseRepository):
     async def find_by_ids(self, golf_course_ids: list[GolfCourseId]) -> list[GolfCourse]:
         wanted = {str(i.value) for i in golf_course_ids}
         return [c for k, c in self._golf_courses.items() if k in wanted]
+
+    async def find_timezones(
+        self, golf_course_ids: list[GolfCourseId]
+    ) -> dict[GolfCourseId, str | None]:
+        """La zona de cada uno que exista."""
+        return {campo.id: campo.timezone for campo in await self.find_by_ids(golf_course_ids)}

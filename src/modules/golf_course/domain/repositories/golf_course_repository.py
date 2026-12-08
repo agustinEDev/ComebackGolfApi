@@ -183,3 +183,13 @@ class IGolfCourseRepository(ABC):
         partidas jugadas con un amigo): uno por uno seria una consulta por fila.
         """
         pass
+
+    @abstractmethod
+    async def find_timezones(
+        self, golf_course_ids: list[GolfCourseId]
+    ) -> dict[GolfCourseId, str | None]:
+        """
+        La zona IANA de cada uno de esos campos que exista (None si no la tiene), en una
+        sola consulta y sin cargar barras ni hoyos (el número del icono, ADR-063).
+        """
+        pass

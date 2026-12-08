@@ -40,6 +40,7 @@ from src.modules.competition.application.services.competicion_en_juego import (
 from src.modules.competition.application.services.jornadas_de_la_competicion import (
     ZonaDesconocidaError,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.application.services.solicitudes_al_empezar import (
     CerradoAlEmpezar,
     avisar_de_lo_cerrado,
@@ -64,6 +65,7 @@ from src.modules.competition.domain.value_objects.estado_de_tarjeta import Estad
 from src.modules.competition.domain.value_objects.estado_partida import EstadoPartida
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.competition.domain.value_objects.tournament_type import TournamentType
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 
@@ -150,7 +152,7 @@ async def arrancar_la_competicion(
         bloqueada.start()
         await uow.competitions.update(bloqueada)
         # Empezar, como iniciarla a mano, cierra lo pendiente
-        return await cerrar_lo_pendiente(uow, bloqueada.id)
+        return await cerrar_lo_pendiente(uow, bloqueada)
     return CerradoAlEmpezar()
 
 
@@ -163,8 +165,11 @@ class AnotarHoyoDePartidaUseCase:
         zonas: ICompetitionTimezone,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._zonas = zonas
         self._reloj = reloj
         # Los avisos de Actividad (BE-2); sin el, no se avisa
@@ -219,6 +224,9 @@ class AnotarHoyoDePartidaUseCase:
                 await self._uow.partidas.guardar([bloqueada])
 
             await self._apuntar(bloqueada, competicion, hoyo, body, quien, marcado, llegada)
+            # Lo que cada jugador de la partida tiene por anotar o validar ha cambiado; y si
+            # este hoyo la arrancó, lo de toda la competición (ADR-063), una vez
+            await self._buzon.encola(numeros_de({*bloqueada.user_ids, *cerrado.numeros}))
 
         # Si el golpe la arrancó, ya guardado: «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         await avisar_de_lo_cerrado(self._actividad, competicion, cerrado)

@@ -6,6 +6,8 @@ sin consultar servicios externos.
 """
 
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -28,7 +30,7 @@ class UpdateUserHandicapManuallyUseCase:
     3. Persistir los cambios
     """
 
-    def __init__(self, uow: UserUnitOfWorkInterface):
+    def __init__(self, uow: UserUnitOfWorkInterface, buzon: IBuzonDeAvisos = SIN_AVISOS):
         """
         Inicializa el caso de uso con sus dependencias.
 
@@ -36,6 +38,8 @@ class UpdateUserHandicapManuallyUseCase:
             uow: Unit of Work para gestionar transacciones
         """
         self._uow = uow
+        # El hándicap que falta cuenta en el número del icono (ADR-063)
+        self._buzon = buzon
 
     async def execute(self, user_id: UserId, handicap_value: float) -> UserResponseDTO | None:
         """
@@ -58,10 +62,12 @@ class UpdateUserHandicapManuallyUseCase:
                 return None
 
             # 2. Actualizar hándicap (el método update_handicap ya valida el rango)
+            tenia_handicap = user.handicap is not None
             user.update_handicap(handicap_value)
 
             # 3. Persistir cambios
             await self._uow.users.save(user)
+            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
 
             # El context manager (__aexit__) hace commit automático y publica eventos
 

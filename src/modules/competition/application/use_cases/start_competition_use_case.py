@@ -21,6 +21,7 @@ from src.modules.competition.application.services.actualizaciones_de_handicaps i
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
 from src.modules.competition.application.services.franjas_al_cerrar import FranjasAlCerrar
+from src.modules.competition.application.services.numero_del_icono import numeros_de
 from src.modules.competition.application.services.solicitudes_al_empezar import (
     avisar_de_lo_cerrado,
     cerrar_lo_pendiente,
@@ -31,6 +32,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -62,6 +64,7 @@ class StartCompetitionUseCase:
         uow: CompetitionUnitOfWorkInterface,
         user_repository: UserRepositoryInterface | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -74,6 +77,7 @@ class StartCompetitionUseCase:
         self._uow = uow
         self._users = user_repository
         self._actividad = AvisosDeActividad(actividad)
+        self._buzon = buzon
 
     async def execute(
         self, request: StartCompetitionRequestDTO, user_id: UserId, is_admin: bool = False
@@ -138,10 +142,13 @@ class StartCompetitionUseCase:
 
             # 4c. Una solicitud que siga pendiente ya no cabe (21 oct), ni una
             #     invitación que esperaba a que se reabriera (P3, 15 nov 2026)
-            cerrado = await cerrar_lo_pendiente(self._uow, competition.id)
+            cerrado = await cerrar_lo_pendiente(self._uow, competition)
 
             # 5. Persistir cambios
             await self._uow.competitions.update(competition)
+            # 5a. Los hándicaps sin actualizar dejan de contar: el número del organizador y
+            #     de cada inscrito, en esta transacción (ADR-063)
+            await self._buzon.encola(numeros_de(cerrado.numeros))
 
         # 5b. Ya guardado: a cada uno, «tu solicitud se cerró sin plaza» (BE-2), y
         #     a cada invitado que esperaba, «no hubo plaza» (P3)

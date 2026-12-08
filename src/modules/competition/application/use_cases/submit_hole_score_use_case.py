@@ -29,6 +29,10 @@ from src.modules.competition.application.services.decision_del_partido import (
     revisa_la_decision,
 )
 from src.modules.competition.application.services.match_opener import MatchOpener
+from src.modules.competition.application.services.numero_del_icono import (
+    jugadores_de,
+    numeros_de,
+)
 from src.modules.competition.application.services.solicitudes_al_empezar import (
     CerradoAlEmpezar,
     avisar_de_lo_cerrado,
@@ -48,6 +52,7 @@ from src.modules.competition.domain.value_objects.competition_id import Competit
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.golf_course.domain.repositories.golf_course_repository import IGolfCourseRepository
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -67,8 +72,11 @@ class SubmitHoleScoreUseCase:
         golf_course_repo: IGolfCourseRepository | None = None,
         now: Callable[[], datetime] | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._user_repo = user_repo
         self._scoring_service = scoring_service
         self._gc_repo = golf_course_repo
@@ -186,6 +194,10 @@ class SubmitHoleScoreUseCase:
                     match, match_id, hole_number, body, marked_player_uid, match_format
                 )
             await self._check_decided(match, match_id, match_format)
+            # Lo que cada jugador tiene por anotar o validar ha cambiado; y si este golpe
+            # la arrancó, lo de toda la competición (ADR-063), una vez
+            arrancada = {u for _, cerrado in self._por_avisar for u in cerrado.numeros}
+            await self._buzon.encola(numeros_de(jugadores_de([match]) | arrancada))
 
         # Ya guardado: si este golpe la arrancó, «tu solicitud se cerró sin plaza» y «no hubo plaza» (P3)
         for competicion, cerrado in self._por_avisar:
@@ -342,7 +354,7 @@ class SubmitHoleScoreUseCase:
         await self._uow.competitions.update(competition)
         # Empezar, como iniciarla a mano, cierra lo pendiente (solicitudes e
         # invitaciones en espera), y lo devuelve para avisar ya guardado (BE-2, P3)
-        return await cerrar_lo_pendiente(self._uow, competition.id)
+        return await cerrar_lo_pendiente(self._uow, competition)
 
     async def _update_own_scores(
         self,

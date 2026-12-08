@@ -185,7 +185,9 @@ class TestRetirar:
     async def test_x1_el_organizador_la_retira(self, comp_uow, user_uow):
         creador, _, _, invitacion = await self._montaje(comp_uow, user_uow)
 
-        await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, creador.id.value)
+        await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+            invitacion.id.value, creador.id.value
+        )
 
         assert await _estado(comp_uow, invitacion) == InvitationStatus.CANCELLED
 
@@ -198,7 +200,9 @@ class TestRetirar:
         comp = await _competicion(comp_uow, creador, plazas=6)
         invitacion = await _pendiente(comp_uow, comp.id, admin, invitado)
 
-        await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, admin.id.value)
+        await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+            invitacion.id.value, admin.id.value
+        )
 
         assert await _estado(comp_uow, invitacion) == InvitationStatus.CANCELLED
 
@@ -209,14 +213,18 @@ class TestRetirar:
         comp = await _competicion(comp_uow, creador, plazas=6)
         invitacion = await _pendiente(comp_uow, comp.id, admin, invitado)
 
-        await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, creador.id.value)
+        await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+            invitacion.id.value, creador.id.value
+        )
 
         assert await _estado(comp_uow, invitacion) == InvitationStatus.CANCELLED
 
     async def test_x3_el_admin_la_retira(self, comp_uow, user_uow):
         _, _, _, invitacion = await self._montaje(comp_uow, user_uow)
 
-        await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, uuid4(), is_admin=True)
+        await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+            invitacion.id.value, uuid4(), is_admin=True
+        )
 
         assert await _estado(comp_uow, invitacion) == InvitationStatus.CANCELLED
 
@@ -239,14 +247,18 @@ class TestRetirar:
         comp_uow.competitions.find_by_id_for_update = bloquea_y_apunta
 
         with pytest.raises(InvitationNotFoundError):
-            await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, usuario)
+            await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+                invitacion.id.value, usuario
+            )
 
         assert bloqueos == []
         assert await _estado(comp_uow, invitacion) == InvitationStatus.PENDING
 
     async def test_x5_una_que_no_existe(self, comp_uow):
         with pytest.raises(InvitationNotFoundError):
-            await CancelInvitationUseCase(comp_uow).execute(uuid4(), uuid4(), is_admin=True)
+            await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+                uuid4(), uuid4(), is_admin=True
+            )
 
     async def test_x7_una_caducada_sin_marcar_queda_caducada_no_retirada(self, comp_uow, user_uow):
         creador = await _usuario(user_uow, "creador@test.com")
@@ -265,7 +277,9 @@ class TestRetirar:
             await comp_uow.invitations.add(caducada)
 
         with pytest.raises(InvalidInvitationStatusViolation, match="EXPIRED"):
-            await CancelInvitationUseCase(comp_uow).execute(caducada.id.value, creador.id.value)
+            await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+                caducada.id.value, creador.id.value
+            )
 
         assert await _estado(comp_uow, caducada) == InvitationStatus.EXPIRED
 
@@ -278,7 +292,9 @@ class TestRetirar:
         )
 
         with pytest.raises(InvalidInvitationStatusViolation):
-            await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, creador.id.value)
+            await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+                invitacion.id.value, creador.id.value
+            )
 
         assert await _estado(comp_uow, invitacion) == InvitationStatus.DECLINED
 
@@ -497,7 +513,9 @@ class TestCarreras:
             wraps=comp_uow.invitations.find_by_id_for_update
         )
 
-        await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, creador.id.value)
+        await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+            invitacion.id.value, creador.id.value
+        )
 
         comp_uow.competitions.find_by_id_for_update.assert_awaited()
         comp_uow.invitations.find_by_id_for_update.assert_awaited()
@@ -515,7 +533,9 @@ class TestCarreras:
         comp_uow.invitations.find_by_id_for_update = aceptada_entre_medias
 
         with pytest.raises(InvalidInvitationStatusViolation):
-            await CancelInvitationUseCase(comp_uow).execute(invitacion.id.value, creador.id.value)
+            await CancelInvitationUseCase(comp_uow, usuarios=USUARIOS_CON_GENERO).execute(
+                invitacion.id.value, creador.id.value
+            )
 
         assert await _estado(comp_uow, invitacion) == InvitationStatus.ACCEPTED
 

@@ -70,6 +70,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 from src.shared.domain.value_objects.country_code import CountryCode
 from src.shared.domain.value_objects.play_mode import PlayMode
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 
 pytestmark = pytest.mark.asyncio
 
@@ -266,6 +267,42 @@ class TestSeRellenaSola:
 
         assert espera in await e.plazas(e.manana)
 
+    async def test_withdrawing_badges_who_got_the_place_from_the_waiting_list(self, e):
+        """
+        Given: Una franja llena con uno esperando y un buzón (ADR-063)
+        When: Uno de dentro se retira y el que esperaba entra
+        Then: En el mismo encolado, el BADGE del que entra (una plaza de la lista de espera
+              cuenta en su número), además del que se va
+        """
+
+        class Buzon:
+            def __init__(self):
+                self.llamadas = []
+
+            async def encola(self, avisos):
+                self.llamadas.append({a.user_id for a in avisos})
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        await e.torneo()
+        dentro = await e.llena(e.manana)
+        espera = await e.aprobado()
+        await e.esperar(e.manana, espera)
+        (inscripcion,) = [
+            i
+            for i in await e.uow.enrollments.find_by_competition(e.competicion.id)
+            if i.user_id == dentro[0]
+        ]
+        buzon = Buzon()
+
+        await WithdrawEnrollmentUseCase(e.uow, buzon=buzon).execute(
+            WithdrawEnrollmentRequestDTO(enrollment_id=inscripcion.id.value), dentro[0]
+        )
+
+        (avisados,) = buzon.llamadas
+        assert {dentro[0], espera} <= avisados
+
     async def test_al_retirarse_sale_de_las_listas(self, e):
         await e.torneo()
         await e.llena(e.manana)
@@ -299,6 +336,42 @@ class TestSeRellenaSola:
 
         assert set(esperan[:3]) <= set(await e.plazas(e.manana))
         assert await e.espera(e.manana) == [esperan[3]]
+
+    async def test_growing_it_badges_who_got_a_place_from_the_waiting_list(self, e):
+        """
+        Given: Una franja llena con cuatro esperando y un buzón (ADR-063)
+        When: Se amplía y entran tres
+        Then: En el mismo encolado de la ronda, el BADGE de los tres que entran (una plaza
+              de la lista de espera cuenta en su número); el cuarto no
+        """
+
+        class Buzon:
+            def __init__(self):
+                self.llamadas = []
+
+            async def encola(self, avisos):
+                self.llamadas.append({a.user_id for a in avisos})
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        await e.torneo()
+        await e.llena(e.manana)
+        esperan = [await e.aprobado() for _ in range(4)]
+        for j in esperan:
+            await e.esperar(e.manana, j)
+        dos_salidas = TeeSheetDTO(
+            first_tee_time=time(9, 0), last_tee_time=time(9, 10), interval_minutes=10, group_size=3
+        )
+        buzon = Buzon()
+
+        await UpdateRoundUseCase(e.uow, buzon=buzon).execute(
+            UpdateRoundRequestDTO(round_id=e.manana.id.value, tee_sheet=dos_salidas), e.creador
+        )
+
+        (avisados,) = buzon.llamadas
+        assert set(esperan[:3]) <= avisados
+        assert esperan[3] not in avisados
 
     async def test_se_salta_al_que_ya_juega_ese_dia(self, e):
         await e.torneo()
@@ -546,7 +619,7 @@ class TestLoQueEncontroElRevisor:
         await e.llena(e.manana)
         await e.esperar(e.manana, await e.aprobado())
 
-        await CancelCompetitionUseCase(e.uow).execute(
+        await CancelCompetitionUseCase(e.uow, usuarios=USUARIOS_CON_GENERO).execute(
             CancelCompetitionRequestDTO(competition_id=e.competicion.id.value), e.creador
         )
 
@@ -648,7 +721,7 @@ class TestLoQueEncontroCodeReview:
 
         e.uow.competitions.find_by_id_for_update = espia
 
-        await CancelCompetitionUseCase(e.uow).execute(
+        await CancelCompetitionUseCase(e.uow, usuarios=USUARIOS_CON_GENERO).execute(
             CancelCompetitionRequestDTO(competition_id=e.competicion.id.value), e.creador
         )
 

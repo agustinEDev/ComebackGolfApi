@@ -15,11 +15,13 @@ from src.config.dependencies import (
     get_friends_feed_use_case,
     get_games_together_use_case,
     get_mark_feed_as_seen_use_case,
+    get_my_badge_use_case,
     get_player_activity_use_case,
     get_player_profile_use_case,
     get_report_player_use_case,
 )
 from src.config.rate_limit import PLAYER_REPORT_LIMIT, limiter
+from src.modules.social.application.dto.badge_dto import BadgeResponseDTO, GetMyBadgeRequestDTO
 from src.modules.social.application.dto.head_to_head_dto import GamesTogetherPageDTO
 from src.modules.social.application.dto.player_report_dto import (
     ReportPlayerBodyDTO,
@@ -48,6 +50,7 @@ from src.modules.social.application.use_cases.get_friends_feed_use_case import (
 from src.modules.social.application.use_cases.get_games_together_use_case import (
     GetGamesTogetherUseCase,
 )
+from src.modules.social.application.use_cases.get_my_badge_use_case import GetMyBadgeUseCase
 from src.modules.social.application.use_cases.get_player_activity_use_case import (
     GetPlayerActivityUseCase,
 )
@@ -183,6 +186,29 @@ async def get_my_feed_unseen_count(
     use_case: GetFeedUnseenCountUseCase = Depends(get_feed_unseen_count_use_case),
 ) -> FeedUnseenCountResponseDTO:
     return await use_case.execute(str(current_user.id))
+
+
+@router.get(
+    "/users/me/badge",
+    response_model=BadgeResponseDTO,
+    summary="The number on the app icon",
+    description=(
+        "What is new in Activity (the feed's rule, without what is counted below) plus "
+        "one per thing waiting for you, like the dashboard's pending actions: tournament "
+        "invitations to answer, matches open for scoring today or with your rival's holes "
+        "to validate (once per match), quick matches in progress, enrollment requests to "
+        "approve, envelopes, sessions without matches, places from a waiting list, "
+        "handicaps not updated with the RFEG, pending friend requests (one in all) and a "
+        "missing handicap. Capped at 99."
+    ),
+)
+@limiter.limit("60/minute")  # Por usuario: cuesta más que el de Actividad (revisión)
+async def get_my_badge(
+    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: GetMyBadgeUseCase = Depends(get_my_badge_use_case),
+) -> BadgeResponseDTO:
+    return await use_case.execute(GetMyBadgeRequestDTO(user_id=str(current_user.id)))
 
 
 @router.put(

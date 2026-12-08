@@ -31,6 +31,11 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
     AlLlenarse,
     avisar_al_llenarse,
 )
+from src.modules.competition.application.services.numero_de_los_invitados import (
+    las_que_contaban,
+    numeros_de_los_invitados,
+)
+from src.modules.competition.application.services.numero_del_icono import los_que_organizan
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
     exigir_el_plazo,
@@ -44,6 +49,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
@@ -79,6 +85,7 @@ class HandleEnrollmentUseCase:
         user_repository: UserRepositoryInterface,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Constructor.
@@ -90,6 +97,8 @@ class HandleEnrollmentUseCase:
         """
         self._uow = uow
         self._plazo = plazo
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         # Aprobar tambien exige el genero: la solicitud pudo ser de antes de la
         # regla, o quien la hizo pudo borrarlo luego (#710)
         self._user_repo = user_repository
@@ -148,6 +157,7 @@ class HandleEnrollmentUseCase:
             #    rechazada: una invitación tiene su propio camino
             era_solicitud = enrollment.status == EnrollmentStatus.REQUESTED
             sin_plaza = AlLlenarse()
+            deshechos = False
             if request.action == "APPROVE":
                 # Pasado el plazo no entra nadie, tampoco aprobado (C2); rechazar, sí
                 await exigir_el_plazo(self._plazo, competition)
@@ -178,7 +188,7 @@ class HandleEnrollmentUseCase:
                 )
                 # Entra con los equipos formados y sin partidos: se reinician, como
                 # al quitar a alguien (27 oct 2026); con partidos, no entra (30 oct)
-                await reiniciar_para_que_entre(self._uow, competition)
+                deshechos = await reiniciar_para_que_entre(self._uow, competition)
                 enrollment.approve()
                 # Si era la última plaza, las invitaciones pendientes se quedan sin
                 # ella ya (BE #359)
@@ -192,6 +202,18 @@ class HandleEnrollmentUseCase:
 
             # 5. Persistir cambios
             await self._uow.enrollments.update(enrollment)
+            # Una solicitud menos por aprobar: el número del organizador; y si se llenó,
+            # el de los invitados que se quedaron sin plaza (ADR-063), una vez
+            await self._buzon.encola(
+                await numeros_de_los_invitados(
+                    las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+                    self._user_repo,
+                    # Equipos deshechos: los sobres de los capitanes (ADR-063)
+                    tambien=los_que_organizan(competition)
+                    if deshechos
+                    else [competition.creator_id],
+                )
+            )
 
         # 6. Ya guardado, a Actividad: aceptado (y sus amigos, si es público) o
         #    rechazado a mano (BE-2)

@@ -34,6 +34,8 @@ from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.activity_event_repository_interface import (
     ActivityEventRepositoryInterface,
     ActivitySlice,
+    OwnNotices,
+    WithdrawnEvent,
 )
 from src.modules.social.domain.services.withdrawn_achievement import (
     WithdrawnAchievement,
@@ -54,13 +56,40 @@ from src.shared.infrastructure.persistence.filas_afectadas import filas_afectada
 UQ_ACTIVITY_EVENTS_MATCH_TYPE = "uq_activity_events_match_type"
 
 
+# En `session.info`: la transacción y lo retirado en ella sin avisar aún al móvil
+_RETIRADOS_DE_LA_TRANSACCION = "activity_retirados_de_la_transaccion"
+
+
 class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     """Implementacion asincrona del repositorio de eventos de actividad."""
 
     def __init__(self, session: AsyncSession):
         self._session = session
 
-    async def add_many(self, events: list[ActivityEvent]) -> None:
+    def pop_withdrawn(self) -> list[WithdrawnEvent]:
+        retirados = self._retirados_de_la_transaccion()
+        pedidos = list(retirados)
+        retirados.clear()
+        return pedidos
+
+    def _retirados_de_la_transaccion(self) -> list[WithdrawnEvent]:
+        """
+        Lo retirado y aún sin avisar al móvil (ADR-063), en `session.info` con su
+        transacción: lo ve cualquier repositorio de la misma sesión, y una transacción
+        nueva (la confirme o la deshaga quien sea) empieza sin nada. Un SAVEPOINT no
+        cuenta: la transacción es la de fuera.
+        """
+        sesion = self._session.sync_session
+        transaccion = sesion.get_transaction()
+        if transaccion is None:
+            return []
+        guardado = sesion.info.get(_RETIRADOS_DE_LA_TRANSACCION)
+        if guardado is None or guardado[0] is not transaccion:
+            guardado = (transaccion, [])
+            sesion.info[_RETIRADOS_DE_LA_TRANSACCION] = guardado
+        return guardado[1]
+
+    async def add_many(self, events: list[ActivityEvent]) -> list[ActivityEvent]:
         """
         Publica los eventos de una vuelta, ignorando los que ya estuvieran.
 
@@ -79,7 +108,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         oculto (`_aplicar_apuntes`).
         """
         if not events:
-            return
+            return []
         await self._aplicar_apuntes(events)
         cards_keep_their_date(events, await self._fechas_de_tarjeta(events))
 
@@ -102,9 +131,15 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         ]
 
         stmt = pg_insert(activity_events_table).values(filas)
-        await self._session.execute(
-            stmt.on_conflict_do_nothing(constraint=UQ_ACTIVITY_EVENTS_MATCH_TYPE)
+        # Los que entraron de verdad: los que la clave única se saltó ya estaban
+        # (un reintento), y no avisan otra vez al móvil (ADR-063)
+        entraron = await self._session.execute(
+            stmt.on_conflict_do_nothing(constraint=UQ_ACTIVITY_EVENTS_MATCH_TYPE).returning(
+                activity_events_table.c.id
+            )
         )
+        ids = set(entraron.scalars().all())
+        return [event for event in events if event.id in ids]
 
     async def _aplicar_apuntes(self, events: list[ActivityEvent]) -> None:
         """
@@ -197,6 +232,9 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 )
             )
         ).all()
+        self._retirados_de_la_transaccion().extend(
+            WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
+        )
         apuntes = [_a_la_fila(f) for f in filas if f.type.is_achievement]
         if apuntes:
             nuevo = pg_insert(withdrawn_hidden_achievements_table).values(apuntes)
@@ -228,6 +266,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         skip_private_enrollments: bool = False,
         open_invitations_at: datetime | None = None,
         hide_trashed_quick_matches_from: UserId | None = None,
+        skip_own_notices: OwnNotices | None = None,
     ) -> int:
         condicion = self._condicion(slices)
         if condicion is None:
@@ -241,6 +280,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 condicion,
                 not_(self._en_la_papelera(hide_trashed_quick_matches_from)),
             )
+        if skip_own_notices is not None and skip_own_notices.notices:
+            condicion = and_(condicion, not_(self._avisos_propios(skip_own_notices)))
 
         # Una fila por tarjeta: los logros de una vuelta de un jugador comparten
         # tarjeta (`ActivityEvent.card_key`); cada aviso va en la suya
@@ -264,6 +305,20 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         stmt = select(func.count()).select_from(filas.subquery())
         result = await self._session.execute(stmt)
         return int(result.scalar_one())
+
+    @staticmethod
+    def _avisos_propios(avisos: OwnNotices) -> ColumnElement[bool]:
+        """Los de ese usuario con alguno de esos tipos y orígenes (ADR-063)."""
+        tabla = activity_events_table.c
+        return and_(
+            tabla.user_id == avisos.user_id,
+            or_(
+                *(
+                    and_(tabla.type == tipo, tabla.source_match_id == origen)
+                    for tipo, origen in sorted(avisos.notices)
+                )
+            ),
+        )
 
     @staticmethod
     def _en_la_papelera(viewer_id: UserId) -> ColumnElement[bool]:
@@ -576,7 +631,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         competition_id: str,
         types: Collection[ActivityEventType],
         events: list[ActivityEvent],
-    ) -> None:
+    ) -> list[ActivityEvent]:
         tabla = activity_events_table.c
         if types:
             filas = (
@@ -606,7 +661,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             ]
             if sobran:
                 await self._borrar(delete(activity_events_table).where(tabla.id.in_(sobran)))
-        await self.add_many(events)
+        # Lo que entró de verdad (lo igual no se tocó): lo que avisa al móvil
+        return await self.add_many(events)
 
     async def hide_from_friends(self, user_id: UserId, types: Collection[ActivityEventType]) -> int:
         if not types:

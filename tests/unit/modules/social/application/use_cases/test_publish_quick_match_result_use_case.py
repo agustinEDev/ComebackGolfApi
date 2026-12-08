@@ -1640,3 +1640,47 @@ class TestLaFechaDeLaPartida:
         await publicar(match)
 
         assert (await _uno_de(social_uow, ana)).published_at >= antes
+
+
+class TestQuienTerminaLaPartida:
+    async def test_the_finisher_gets_only_the_badge_and_the_others_the_alert(
+        self, social_uow, qm_uow, golf_course_uow, user_uow
+    ):
+        """
+        Given: Una partida de Ana y Eva que Ana termina («Terminar», ADR-063)
+        When: Se publica su resultado diciendo quién la terminó
+        Then: Ana recibe solo el número; Eva, la alerta de cómo acabó
+        """
+        from src.modules.user.domain.value_objects.aviso_push import PushKind
+
+        class Buzon:
+            def __init__(self):
+                self.avisos = []
+
+            async def encola(self, avisos):
+                self.avisos.extend(avisos)
+
+            async def traslada_origenes(self, de_a):
+                return None
+
+        ana = await _user(user_uow, "Ana")
+        eva = await _user(user_uow, "Eva")
+        course = await _campo(golf_course_uow, ana.id)
+        match = await _partida(
+            qm_uow,
+            course,
+            ana,
+            [_tarjeta(4), _tarjeta(5)],
+            otros=[QuickMatchParticipant.for_user(eva.id)],
+        )
+        buzon = Buzon()
+        caso = PublishQuickMatchResultUseCase(
+            social_uow, qm_uow, golf_course_uow, user_uow, buzon=buzon
+        )
+
+        await caso.execute(str(match.id.value), finished_by=ana.id)
+
+        assert {(a.user_id, a.kind) for a in buzon.avisos} == {
+            (ana.id, PushKind.BADGE),
+            (eva.id, PushKind.ALERT),
+        }

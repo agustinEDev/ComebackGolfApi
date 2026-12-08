@@ -17,12 +17,14 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.mappers.competition_mapper import (
     CompetitionDTOMapper,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.application.services.team_roster import TeamRoster
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.ryder_cup_setup import CaptainOnWrongTeamError
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
@@ -38,7 +40,12 @@ class FillCaptainUseCase:
     su equipo— son de la entidad.
     """
 
-    def __init__(self, uow: CompetitionUnitOfWorkInterface, usuarios: UserRepositoryInterface):
+    def __init__(
+        self,
+        uow: CompetitionUnitOfWorkInterface,
+        usuarios: UserRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
+    ):
         """
         Constructor.
 
@@ -48,6 +55,8 @@ class FillCaptainUseCase:
         self._uow = uow
         # Para bloquear la cuenta del elegido (activa) hasta guardar (ADR-059)
         self._usuarios = usuarios
+        # El nuevo capitán tiene sobres por entregar (ADR-063)
+        self._buzon = buzon
 
     async def execute(
         self, request: FillCaptainRequestDTO, user_id: UserId, is_admin: bool = False
@@ -95,5 +104,6 @@ class FillCaptainUseCase:
                 mensaje=f"Tiene que ser un jugador del equipo {request.team}",
             )
             await self._uow.competitions.update(competition)
+            await self._buzon.encola(numeros_de_la_ronda(competition))
 
         return CompetitionDTOMapper.to_captaincy_dto(competition)

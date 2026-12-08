@@ -10,10 +10,12 @@ from src.modules.user.application.dto.user_dto import (
     RefreshOwnHandicapRequestDTO,
     RefreshOwnHandicapResponseDTO,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.services.handicap_de_la_rfeg import avisar_de_la_rfeg
+from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -44,6 +46,7 @@ class RefreshOwnHandicapUseCase:
         uow: UserUnitOfWorkInterface,
         handicap_service: HandicapService,
         al_encontrarlo: IHandicapEncontradoEnLaRfeg | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -51,6 +54,8 @@ class RefreshOwnHandicapUseCase:
             handicap_service: Servicio de hándicap de la RFEG
         """
         self._uow = uow
+        # El hándicap que falta cuenta en el número del icono (ADR-063)
+        self._buzon = buzon
         self._handicap_service = handicap_service
         # Si la RFEG lo da, sus competiciones cerradas se enteran (D4, 16 nov 2026)
         self._al_encontrarlo = al_encontrarlo
@@ -92,9 +97,7 @@ class RefreshOwnHandicapUseCase:
         # Lo que hay guardado ahora: si el guardado falla, es lo que sigue siendo cierto
         handicap_guardado = user.handicap.value if user.handicap else None
         try:
-            user.update_handicap(handicap_value)
-            async with self._uow:
-                await self._uow.users.save(user)
+            guardado = await self._guarda(user.id, handicap_value)
         except Exception:
             logger.error(
                 "Failed to persist RFEG handicap for user %s",
@@ -105,8 +108,26 @@ class RefreshOwnHandicapUseCase:
             # sería afirmar algo que la BD no tiene, y null diría que no hay ninguno
             return RefreshOwnHandicapResponseDTO(needs_handicap=True, handicap=handicap_guardado)
 
-        await avisar_de_la_rfeg(self._al_encontrarlo, user.id, handicap_value)
-        return self._resultado(user, needs_handicap=False)
+        if guardado is not None:
+            await avisar_de_la_rfeg(self._al_encontrarlo, guardado.id, handicap_value)
+        return self._resultado(guardado, needs_handicap=False) if guardado else None
+
+    async def _guarda(self, user_id: UserId, handicap_value: float) -> User | None:
+        """
+        Guarda el hándicap de la RFEG sobre la fila releída con bloqueo: mientras se
+        preguntaba pudo cambiar (un hándicap a mano), y lo leído antes no vale para decidir
+        si el hueco del hándicap cambia (ADR-063) ni para guardar encima. None si la cuenta
+        ya no existe.
+        """
+        async with self._uow:
+            user = await self._uow.users.find_by_id_for_update(user_id)
+            if user is None:
+                return None
+            tenia_handicap = user.handicap is not None
+            user.update_handicap(handicap_value)
+            await self._uow.users.save(user)
+            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+        return user
 
     async def _consultar_rfeg(self, user: User) -> float | None:
         """

@@ -89,6 +89,9 @@ DOCS_LIMIT = "20/minute"
 
 VERIFY_EMAIL_LIMIT = "60/hour"  # el doble que el registro: cuenta los enlaces reintentados
 REFRESH_TOKEN_LIMIT = "30/minute"  # nosec B105 - a rate limit, not a token
+# Las preferencias de la cuenta (ADR-064): la web las manda al entrar y al cambiarlas;
+# 20 por minuto, como el token de avisos, sobra
+PREFERENCES_LIMIT = "20/minute"
 
 # El de toda ruta sin límite propio (BE #467): por usuario y por ruta. Sin usuario
 # verificado no cuenta: esas rutas exigen sesión y dan su 401

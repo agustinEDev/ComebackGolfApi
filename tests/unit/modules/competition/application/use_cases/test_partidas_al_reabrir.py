@@ -13,6 +13,7 @@ from src.modules.competition.application.dto.competition_dto import (
 from src.modules.competition.application.use_cases.reopen_enrollments_use_case import (
     ReopenEnrollmentsUseCase,
 )
+from tests.unit.modules.competition.application.use_cases.helpers import USUARIOS_CON_GENERO
 from tests.unit.modules.competition.application.use_cases.test_generar_partidas_use_case import (
     _Escenario,
 )
@@ -30,7 +31,7 @@ async def test_reopening_deletes_the_groups_of_every_window():
     await escenario.generar()
     await escenario.generar(franja=escenario.tarde)
 
-    await ReopenEnrollmentsUseCase(escenario.uow).execute(
+    await ReopenEnrollmentsUseCase(escenario.uow, usuarios=USUARIOS_CON_GENERO).execute(
         ReopenEnrollmentsRequestDTO(competition_id=escenario.competicion.id.value),
         escenario.creador,
     )
@@ -52,7 +53,10 @@ async def test_reopening_keeps_the_groups_whose_tee_time_came():
     escenario.ahora = datetime(2030, 10, 11, 7, 5, tzinfo=UTC)
 
     await ReopenEnrollmentsUseCase(
-        escenario.uow, zonas=escenario.zonas, reloj=lambda: escenario.ahora
+        escenario.uow,
+        zonas=escenario.zonas,
+        reloj=lambda: escenario.ahora,
+        usuarios=USUARIOS_CON_GENERO,
     ).execute(
         ReopenEnrollmentsRequestDTO(competition_id=escenario.competicion.id.value),
         escenario.creador,

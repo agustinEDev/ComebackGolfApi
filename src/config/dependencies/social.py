@@ -3,10 +3,13 @@ Proveedores del módulo social: amistades, actividad, logros, fotos.
 """
 
 from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.dependencies.comun import (
+    get_buzon_de_avisos,
     get_buzon_de_la_app,
     get_competition_uow,
+    get_db_session,
     get_get_player_stats_use_case,
     get_golf_course_uow,
     get_image_processor,
@@ -15,8 +18,26 @@ from src.config.dependencies.comun import (
     get_social_uow,
     get_uow,
 )
+from src.modules.competition.application.use_cases.count_my_pending_actions_use_case import (
+    CountMyPendingActionsUseCase,
+)
+from src.modules.competition.application.use_cases.list_my_handicaps_not_updated_use_case import (
+    ListMyHandicapsNotUpdatedUseCase,
+)
+from src.modules.competition.application.use_cases.list_my_pending_envelopes_use_case import (
+    ListMyPendingEnvelopesUseCase,
+)
+from src.modules.competition.application.use_cases.listas_de_espera_use_case import (
+    MisPlazasAsignadasUseCase,
+)
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
+)
+from src.modules.competition.infrastructure.persistence.sqlalchemy.lo_que_espera_al_jugador import (
+    SQLAlchemyLoQueEsperaAlJugador,
+)
+from src.modules.competition.infrastructure.services.competition_timezone_from_course import (
+    CompetitionTimezoneFromCourse,
 )
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
@@ -53,6 +74,7 @@ from src.modules.social.application.use_cases.get_friends_feed_use_case import (
 from src.modules.social.application.use_cases.get_games_together_use_case import (
     GetGamesTogetherUseCase,
 )
+from src.modules.social.application.use_cases.get_my_badge_use_case import GetMyBadgeUseCase
 from src.modules.social.application.use_cases.get_player_activity_use_case import (
     GetPlayerActivityUseCase,
 )
@@ -91,11 +113,17 @@ from src.modules.social.application.use_cases.upload_profile_photo_use_case impo
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.social.infrastructure.adapters.competition_pending_actions_adapter import (
+    CompetitionPendingActionsAdapter,
+)
 from src.modules.social.infrastructure.adapters.invitation_availability_adapter import (
     InvitationAvailabilityAdapter,
 )
 from src.modules.social.infrastructure.adapters.quick_match_trash_adapter import (
     QuickMatchTrashAdapter,
+)
+from src.modules.social.infrastructure.adapters.quick_matches_in_play_adapter import (
+    QuickMatchesInPlayAdapter,
 )
 from src.modules.social.infrastructure.adapters.shared_games_adapter import (
     SharedGamesAdapter,
@@ -103,6 +131,7 @@ from src.modules.social.infrastructure.adapters.shared_games_adapter import (
 from src.modules.social.infrastructure.adapters.tournament_visibility_adapter import (
     TournamentVisibilityAdapter,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.application.ports.image_processor_interface import IImageProcessor
 from src.modules.user.application.use_cases.get_player_stats_use_case import (
     GetPlayerStatsUseCase,
@@ -116,32 +145,36 @@ def get_send_friend_request_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     email_service: ISocialEmailService = Depends(get_social_email_service),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> SendFriendRequestUseCase:
     """Proveedor del caso de uso SendFriendRequestUseCase."""
-    return SendFriendRequestUseCase(uow, user_uow, email_service)
+    return SendFriendRequestUseCase(uow, user_uow, email_service, buzon)
 
 
 def get_respond_friend_request_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RespondFriendRequestUseCase:
     """Proveedor del caso de uso RespondFriendRequestUseCase."""
-    return RespondFriendRequestUseCase(uow, user_uow)
+    return RespondFriendRequestUseCase(uow, user_uow, buzon)
 
 
 def get_remove_friend_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RemoveFriendUseCase:
     """Proveedor del caso de uso RemoveFriendUseCase."""
-    return RemoveFriendUseCase(uow)
+    return RemoveFriendUseCase(uow, buzon)
 
 
 def get_block_user_use_case(
     uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> BlockUserUseCase:
     """Proveedor del caso de uso BlockUserUseCase."""
-    return BlockUserUseCase(uow, user_uow)
+    return BlockUserUseCase(uow, user_uow, buzon)
 
 
 def get_report_player_use_case(
@@ -296,16 +329,48 @@ def get_feed_unseen_count_use_case(
     return GetFeedUnseenCountUseCase(social_uow, user_uow)
 
 
+def get_my_badge_use_case(
+    social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    competition_uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+    quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    session: AsyncSession = Depends(get_db_session),
+) -> GetMyBadgeUseCase:
+    """
+    El número del icono de la app (ADR-063): Actividad más lo que espera al jugador en
+    las competiciones (con los mismos casos de uso que «Requiere tu atención» para lo poco
+    frecuente) y en las partidas rápidas.
+    """
+    zonas = CompetitionTimezoneFromCourse(gc_uow.golf_courses, competition_uow.competitions)
+    competiciones = CountMyPendingActionsUseCase(
+        competition_uow,
+        SQLAlchemyLoQueEsperaAlJugador(session),
+        zonas,
+        ListMyPendingEnvelopesUseCase(competition_uow, timezone_service=zonas),
+        ListMyHandicapsNotUpdatedUseCase(competition_uow, user_uow.users),
+        MisPlazasAsignadasUseCase(competition_uow),
+    )
+    return GetMyBadgeUseCase(
+        social_uow,
+        user_uow,
+        CompetitionPendingActionsAdapter(competiciones),
+        QuickMatchesInPlayAdapter(quick_match_uow),
+    )
+
+
 def get_mark_feed_as_seen_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> MarkFeedAsSeenUseCase:
     """Proveedor del caso de uso MarkFeedAsSeenUseCase."""
-    return MarkFeedAsSeenUseCase(user_uow)
+    return MarkFeedAsSeenUseCase(user_uow, buzon=buzon)
 
 
 def get_set_activity_sharing_use_case(
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
     social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> SetActivitySharingUseCase:
     """Proveedor del caso de uso SetActivitySharingUseCase."""
-    return SetActivitySharingUseCase(user_uow, social_uow)
+    return SetActivitySharingUseCase(user_uow, social_uow, buzon)

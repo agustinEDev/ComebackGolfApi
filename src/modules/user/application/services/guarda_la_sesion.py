@@ -44,6 +44,8 @@ async def guarda_la_sesion(
             if dispositivo is not None and dispositivo.is_active:
                 dispositivo.revoke()
                 await uow.user_devices.save(dispositivo)
+                # Con su token de avisos, si lo llegó a poner (ADR-063)
+                await uow.push_tokens.delete_for_device(dispositivo_nuevo)
     return motivo
 
 

@@ -51,4 +51,9 @@ class ForgetQuickMatchActivityUseCase:
             key=lambda user_id: str(user_id.value),
         )
         tipos = [t for t in ActivityEventType if t.may_come_from_a_quick_match]
-        return await repo.forget_source(quick_match_id, tipos), con_campo_nuevo
+        borrados = await repo.forget_source(quick_match_id, tipos)
+        # Borrar de verdad una partida no avisa al móvil (decisión del dueño, 5 dic 2026):
+        # lo que el repositorio apuntó como retirado se descarta aquí, para que nada lo
+        # recoja después en esta misma transacción
+        repo.pop_withdrawn()
+        return borrados, con_campo_nuevo

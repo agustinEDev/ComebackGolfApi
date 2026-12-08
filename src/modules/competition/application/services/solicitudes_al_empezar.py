@@ -20,6 +20,9 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     sin_plaza_para_las_que_esperan,
 )
+from src.modules.competition.application.services.numero_del_icono import (
+    quienes_de_la_competicion,
+)
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -28,6 +31,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.user.domain.value_objects.user_id import UserId
 
 
 async def rechazar_las_solicitudes_pendientes(
@@ -51,21 +55,29 @@ async def rechazar_las_solicitudes_pendientes(
 
 @dataclass(frozen=True)
 class CerradoAlEmpezar:
-    """Lo que se cerró al empezar: solicitudes rechazadas e invitaciones sin plaza (P3)."""
+    """Lo que se cerró al empezar: solicitudes rechazadas e invitaciones sin plaza (P3), y
+    a quién le cambia el número del icono (ADR-063): el organizador, los capitanes (estén
+    o no inscritos) y cada inscrito aprobado, porque los hándicaps sin actualizar solo
+    cuentan con ella cerrada."""
 
     solicitudes: tuple[Enrollment, ...] = ()
     invitaciones: tuple[Invitation, ...] = ()
+    numeros: frozenset[UserId] = frozenset()
 
 
 async def cerrar_lo_pendiente(
-    uow: CompetitionUnitOfWorkInterface, competition_id: CompetitionId
+    uow: CompetitionUnitOfWorkInterface, competition: Competition
 ) -> CerradoAlEmpezar:
     """Rechaza las solicitudes pendientes y deja sin plaza las invitaciones en espera
     (las ya caducadas, caducadas). Dentro de la transacción de quien llama, que avisa
-    con `avisar_de_lo_cerrado` ya guardado."""
+    con `avisar_de_lo_cerrado` ya guardado y encola `numeros` con lo suyo, una vez."""
+    competition_id = competition.id
+    # Los de la competición antes de cerrar nada: las solicitudes rechazadas no cuentan
+    quienes = await quienes_de_la_competicion(uow, competition)
     return CerradoAlEmpezar(
         solicitudes=tuple(await rechazar_las_solicitudes_pendientes(uow, competition_id)),
         invitaciones=tuple(await sin_plaza_para_las_que_esperan(uow, competition_id)),
+        numeros=frozenset(quienes),
     )
 
 

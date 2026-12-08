@@ -43,6 +43,19 @@ from src.shared.domain.value_objects.play_mode import PlayMode
 pytestmark = pytest.mark.asyncio
 
 
+class _BuzonQueApunta:
+    """Apunta lo que se encola (ADR-063)."""
+
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
 class TestDeleteRoundUseCase:
     """Suite de tests para el caso de uso DeleteRoundUseCase."""
 
@@ -232,7 +245,8 @@ class TestDeleteRoundUseCase:
             await uow.matches.add(match_1)
             await uow.matches.add(match_2)
 
-        use_case = DeleteRoundUseCase(uow=uow)
+        buzon = _BuzonQueApunta()
+        use_case = DeleteRoundUseCase(uow=uow, buzon=buzon)
         request = DeleteRoundRequestDTO(round_id=round_entity.id.value)
 
         # Act
@@ -241,6 +255,8 @@ class TestDeleteRoundUseCase:
         # Assert
         assert response.deleted is True
         assert response.matches_deleted == 2
+        # ADR-063: el cambio encola el número de quien lo ve
+        assert buzon.avisos
 
     async def test_should_fail_when_round_not_found(
         self,

@@ -17,10 +17,12 @@ from src.modules.competition.application.services.envelope_desk import (
     EnvelopeDesk,
     GeneradorDePartidos,
 )
+from src.modules.competition.application.services.numero_del_icono import numeros_de_la_ronda
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.round_id import RoundId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import UserRepositoryInterface
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -42,6 +44,7 @@ class SubmitEnvelopeUseCase:
         clock: Callable[[], datetime] | None = None,
         timezone_service: ICompetitionTimezone | None = None,
         generador: GeneradorDePartidos | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -54,6 +57,8 @@ class SubmitEnvelopeUseCase:
                 —los dos pidieron no esperar— (BE #361)
         """
         self._uow = uow
+        # El número del icono, en la misma transacción que el cambio (ADR-063)
+        self._buzon = buzon
         self._desk = EnvelopeDesk(uow, user_repository, clock, timezone_service, generador)
 
     async def execute(
@@ -120,6 +125,11 @@ class SubmitEnvelopeUseCase:
             # dispara la apertura
             sobres_de_la_sesion[team] = sobre
             await self._desk.revelar_si_toca(ronda, competition, sobres_de_la_sesion)
+            # Un sobre entregado (y quizá los partidos ya fuera): organizador, capitanes
+            # y jugadores
+            await self._buzon.encola(
+                numeros_de_la_ronda(competition, await self._uow.matches.find_by_round(ronda.id))
+            )
             entregado = envelope_to_dto(sobre)
         # Ya guardado: los avisos de los partidos que haya creado abrirlos (G2)
         await self._desk.avisar_salidas()

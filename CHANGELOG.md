@@ -7,6 +7,179 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.87.0] - 2026-12-08
+
+**Los avisos al móvil quedan APAGADOS en PRO hasta poner en Render sus variables** (`APNS_KEY_ID`,
+`APNS_PRIVATE_KEY`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID` para APNs; `FCM_SERVICE_ACCOUNT_JSON` para
+FCM): sin ellas las rutas del token responden 404, no se encola nada y la tarea de envío no
+arranca. `GET /users/me/badge` y las preferencias funcionan desde el despliegue.
+
+Avisos al móvil (ADR-063): los tokens de cada dispositivo, el número del icono, y la cola y
+el envío por APNs y FCM. Seis migraciones, aditivas: `c4f8a2d6e1b9` (la tabla `push_tokens`,
+que la release anterior no conoce), `d5a9b3e7f2c4` (índices GIN de los jugadores de un
+partido, creados CONCURRENTLY: no bloquean escrituras), `e7b1c3d5f9a2` (la tabla
+`push_outbox`), `f8c2d4e6a1b3` (la tabla `round_opening_notices`, tras `a9c3e5f7b2d4`),
+`b6d8f0a2c4e7` (la tabla `invitation_expiry_notices`) y `d7f9b1c3e5a8` (quita la clave ajena
+de `push_outbox` a `users`: encolar y borrar una cuenta se esperaban en cruz; la
+anonimización borra su cola). Dependencia nueva: `httpx[http2]` (h2, hpack y hyperframe,
+MIT), porque APNs solo habla HTTP/2.
+
+Idioma y zona horaria de la cuenta (ADR-064): migración aditiva `a9c3e5f7b2d4` (dos columnas
+de `users` que admiten NULL, sin valor por defecto: solo cambia el catálogo).
+
+### Added
+
+- **Idioma y zona horaria de la cuenta (ADR-064)**: `users.language` («es» o «en») y
+  `users.time_zone` (un nombre IANA que conoce `zoneinfo`, de 64 como mucho). El registro,
+  Google y Apple aceptan un `language` opcional, el de la web, que guarda solo la cuenta que
+  se crea en esa petición (uno que no se entiende se ignora: el alta nunca falla por él), o la
+  cuenta sin verificar que Google o Apple toman (con el idioma de ese acceso, o ninguno, y sin
+  la zona que le puso quien la creó).
+  `PATCH /api/v1/users/me/preferences` cambia uno o los dos (sesión, CSRF, 20 por minuto;
+  422 sin repetir lo recibido; una zona desconocida se ignora si llega con un idioma válido, y
+  sola es un 422; `localtime` y otras entradas de tzdata que no son zonas, también) y devuelve
+  los dos. El usuario (current-user, login, alta...)
+  los trae, null sin ellos. Los avisos al móvil usan ese idioma (sin él, el del país) y las
+  horas de silencio en esa zona (sin ella, Madrid); la hora de salida sigue en la del campo.
+  Borrar la cuenta los quita. La zona no va a ningún log.
+
+- **La cola de avisos al móvil (ADR-063; el detalle, en `docs/PUSH_NOTIFICATIONS.md`)**: tabla
+  `push_outbox`, escrita en la misma transacción que lo que causa el aviso (si se deshace, no
+  se manda nada; un proveedor caído nunca lo frena). Suenan (con texto en el idioma de la
+  cuenta, o según su país, y la ruta interna donde se actúa: las invitaciones, el horario del
+  torneo, la partida, la competición): la invitación y «ya puedes aceptarla», lo de la
+  inscripción, la salida («Tu salida en X: sábado 9:10»), el resultado de un partido, el puesto
+  final y la partida rápida propios, la solicitud de amistad y los avisos al organizador («3
+  jugadores se han apuntado a X», agrupados 10 minutos). Quien pulsa «Terminar» en una partida
+  rápida no recibe la alerta de cómo acabó (solo el número); al cerrarse sola, la reciben
+  todos. En silencio, solo el número: lo de los amigos, los logros propios, Actividad vista,
+  amistades y bloqueos (los dos lados), lo que Actividad retira (también al cancelar o reabrir
+  un torneo y al volver a publicar su cierre), invitaciones, solicitudes e inscripciones
+  (cancelar, retirarse), cada cambio de la anotación (hoyos y tarjetas de partido y de franja,
+  retirarse de una franja, lo que el organizador corrige, borra, reabre, valida, marca o cierra
+  en las franjas, retirar a un jugador de un fourball, conceder, walkover, reasignar), sobres
+  (también los que se abren solos al mirarlos, en esa misma transacción), rondas y partidos
+  generados, el hándicap que falta (ponerlo o quitarlo) y las partidas rápidas que empiezan o
+  se cancelan. Una invitación que se responde, se retira o se cierra (al cerrar la inscripción,
+  nombrar capitanes, llenarse o cancelarse) avisa en su misma transacción a su cuenta y a la
+  que tiene verificado el correo al que se mandó, también sin aviso en Actividad. Formar o
+  deshacer los equipos, nombrar o cubrir capitanes y la agenda automática avisan al organizador
+  y a los capitanes (los de antes y los de ahora); cancelar, terminar o devolver el torneo a
+  cerrada o a en juego, además, a cada inscrito. Reabrir la inscripción (a mano o al mover las
+  fechas) avisa al organizador, a los capitanes, a cada inscrito y a los invitados cuyas
+  invitaciones vuelven; empezar la competición (a mano o por su primer hoyo), al organizador y
+  a cada inscrito. Los casos de uso que resuelven invitados por correo exigen el repositorio de
+  usuarios: no se puede montar uno sin él. Nada para quien no tiene token ni causado por
+  alguien con quien hay un bloqueo; nunca un hándicap, un correo ni una denuncia en el texto.
+  Al enviarla, una alerta ya no suena si su origen se fue (el aviso retirado, la solicitud
+  contestada) o hay un bloqueo nuevo; un aviso que sustituye a otro igual (otra pasada de la
+  RFEG, la misma clasificación) solo cambia el número. Cerrar un torneo y apagar la publicación
+  en Actividad también cambian el número de quien lo ve. Una solicitud de amistad repetida por
+  la misma persona en 24 h solo cambia el número. Cada transacción encola una vez, al final y
+  con todos (las filas se bloquean siempre en el mismo orden). Solo espera un número por
+  usuario (los nuevos se juntan en él), y encolar a miles de destinatarios va por lotes.
+- **Lo que cambia el número solo con la hora**: una tarea cada minuto (con avisos
+  configurados y fuera de los tests, su propio candado) avisa en silencio a los jugadores de
+  una ronda cuando su anotación se abre sola (6:00, 12:00 o 18:00 en la zona del campo, o la
+  primera salida de una franja, esté la ronda en el estado que esté), y al invitado de una invitación sin responder que caduca
+  (su cuenta, o la que tiene verificado el correo al que se mandó; mira el último día, 500
+  por vuelta; una caída de más de un día deja las anteriores al siguiente cambio). Una vez por apertura y por caducidad: lo apunta en `round_opening_notices` o
+  `invitation_expiry_notices` en la misma transacción; las marcas se purgan a los 7 días.
+- **El envío, cada 10 s**: una tarea del `lifespan` (con APNs o FCM y fuera de los tests)
+  reclama usuarios enteros con candado de Postgres, `SKIP LOCKED` y un plazo de 3 minutos
+  (con un minuto de margen antes de cada usuario y de cada envío; lo que ya llegó nunca se
+  reenvía), y envía sin nada bloqueado, con el número calculado al enviar, a todos los
+  dispositivos del usuario; si lo de un usuario falla, suma un fallo y la vuelta sigue.
+  Varias alertas a la vez, una («Tienes N novedades», un grupo cuenta una); de 23:00 a 08:00
+  (en la zona de la cuenta, o la de Madrid) esperan a las 08:00, y el número sale igual (se mira otra vez justo antes
+  de cada envío con sonido). Una alerta de más de 12 h
+  ya no sale (salvo la que aplazó el silencio). El número en silencio solo sale si cambió
+  para ese dispositivo (`push_tokens.last_badge`; uno nuevo lo recibe siempre). Con los
+  avisos apagados no se encola nada. Reintentos a los 30 s, 2 min y 10 min; al quinto fallo
+  se descarta. Un dispositivo que Apple o Google dan por perdido pierde su token (tras un
+  410, solo si se guardó antes de él). Lo enviado y lo descartado se purga a los 7 días.
+  APNs directo por HTTP/2 (JWT ES256 cada 50 min, nunca más de uno cada 20 tras un rechazo);
+  FCM HTTP v1 (token de acceso de la cuenta de servicio). Una alerta caduca a las 12 h
+  también en el proveedor (la que aplazó el silencio, 10 minutos desde que sale); el número,
+  al momento. Un aviso igual vuelto a publicar se queda las alertas aún por salir del que
+  sustituye. Quitar una amistad cambia el número de los dos. Una vuelta que perdió su plazo
+  no cambia nada al devolver, y solo vuelve a esperar un número por usuario. El nombre de un
+  torneo sale sin nada con forma de correo. Un token de iOS es hexadecimal. Hosts fijos; en el log, solo cuentas; la ruta del dispositivo, tapada en
+  Sentry y fuera de los logs de h2.
+
+- **El token de avisos de cada dispositivo (ADR-063)**: `PUT /api/v1/users/me/push-token`
+  (sesión y CSRF) guarda el token de APNs (iOS, con su entorno `production` o `sandbox`) o de
+  FCM (Android), de hasta 1024 caracteres, para el dispositivo de la sesión, el `did` del
+  token de acceso (con su fila bloqueada, como al cerrar sesión), nunca uno del cuerpo ni la
+  cookie del dispositivo; uno por dispositivo, y el mismo token en un solo dispositivo (si el
+  teléfono cambia de cuenta, deja la anterior; dos guardados del mismo token a la vez se
+  ponen en fila). `DELETE` lo quita (204 también sin token). Tabla `push_tokens`, colgada de
+  `user_devices` en cascada. Un acceso emitido antes de cerrar las sesiones del dispositivo
+  no lo vuelve a poner. APNs necesita `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (una .p8 EC P-256),
+  `APPLE_TEAM_ID` y `APPLE_BUNDLE_ID`; FCM, `FCM_SERVICE_ACCOUNT_JSON` (una cuenta de
+  servicio). Sin ninguno las dos rutas responden 404; con uno solo, un token de la otra
+  plataforma es un 422; fuera de desarrollo, uno a medias o mal escrito no arranca. El token nunca se escribe en un log ni vuelve en una respuesta
+  (tampoco en un 422).
+- **El token se va con la sesión**: cerrar sesión, revocar un dispositivo (también por el
+  robo de su refresco), borrar la cuenta y la purga de dispositivos sin usar (30 días) quitan
+  el suyo; cambiar la contraseña o cerrar todas las sesiones de la cuenta (desactivarla, la
+  toma de una cuenta sin verificar, Apple) quitan todos los de la cuenta, en la misma
+  transacción. La limpieza de cada hora quita los que quedaran en dispositivos revocados. La
+  inactividad no lo quita: la sesión caduca a las 24 h, pero el teléfono sigue recibiendo
+  avisos. Si un token pasa de otra cuenta a esta, queda en el log de seguridad (sin el
+  token).
+- **El número del icono (ADR-063)**: `GET /api/v1/users/me/badge` (sesión, 60/min) da
+  `{"count": n}`, de 0 a 99: lo nuevo de Actividad (la regla del feed) más una por cada cosa
+  que espera, como «Requiere tu atención»: invitaciones por contestar (pendientes y sin
+  caducar, las en espera no), partidos y partidas de hoy ya abiertos en la hora del campo o
+  en juego sin su tarjeta entregada, o con hoyos del jugador al que marca por validar (uno
+  por partido), partidas
+  rápidas en juego, cada competición suya con solicitudes de inscripción por aprobar,
+  sobres, sesiones sin partidos, plazas de la lista de espera, hándicaps sin actualizar con
+  la RFEG, las solicitudes de amistad (una en total) y la falta de hándicap. Lo pendiente
+  cuenta una vez: su aviso en Actividad (una invitación, una plaza de la lista de espera,
+  unos hándicaps sin actualizar o sin encontrar en la RFEG, casados por su tipo y su origen;
+  una solicitud de amistad) no suma otra mientras ese pendiente se cuente; si ya no se
+  cuenta, el aviso cuenta como cualquier otro. Cuesta las mismas consultas tenga el jugador
+  una competición o varias.
+
+### Changed
+
+- «Iniciar sesión con Apple» se da por configurado solo con sus variables propias:
+  `APPLE_TEAM_ID` y `APPLE_BUNDLE_ID` solas (las que comparte con APNs) ya no son una
+  configuración a medias. Con alguna propia, se siguen exigiendo todas. El motor de la base
+  de datos esconde los valores enviados en el texto de sus errores (`hide_parameters`).
+- La regla de cuándo abre una ronda (la hora de su sesión, o la primera salida de una
+  franja con hoja de salidas) pasa al dominio (`ScoringOpeningService`); la agenda la usa
+  igual. «Las plazas asignadas» lee sus competiciones y franjas de una vez, no una por
+  competición.
+- Los proveedores de la agenda, los sobres y la generación de partidos pasan a
+  `src/config/dependencies/competicion_agenda.py`.
+
+### Fixed
+
+- **CodeQL `py/weak-sensitive-data-hashing` (#6) cerrada sin descartarla** (#143): el dominio
+  recibe el hash guardado del enlace de recuperación y nunca el token en claro; la búsqueda
+  exacta por el SHA-256 en el repositorio es la comprobación del token (documentada y fijada
+  con tests de contrato en memoria y en Postgres). Sin cambios para el usuario.
+- **Los tests ya no pueden mandar correos de verdad**: el 4 dic 2026 los de integración
+  mandaron avisos reales (el del buzón «[Cuenta] Account deleted by its owner») con las
+  claves del `.env` local. Como con `SENTRY_DSN`, `tests/conftest.py` vacía
+  `MAILGUN_API_KEY`, `RESEND_API_KEY` y `BREVO_API_KEY` y fija `EMAIL_TRANSPORT=mailgun` (nunca
+  el Mailpit del Kind) antes de cargar el `.env`. Un guardián lo comprueba con la red
+  cortada: el envío de la app, el buzón y los avisos del borrado no salen.
+- **Ni avisos al móvil de verdad**: el mismo `conftest.py` vacía `APNS_KEY_ID`,
+  `APNS_PRIVATE_KEY` y `FCM_SERVICE_ACCOUNT_JSON`, así que `settings.PUSH` no tiene
+  proveedor y no se encola ni se envía nada. Su guardián, también con la red cortada,
+  comprueba que el envío que monta la app no llama a Apple ni a Google. Los tests que
+  necesitan los avisos encendidos ya se ponen su propia `ConfiguracionDePush`.
+- **Ni Apple ni Google de verdad**: el mismo `conftest.py` vacía todas las variables de
+  «Iniciar sesión con Apple» (todas a la vez: así está apagado y no a medias) y
+  `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`. Sin esas dos, el canje del código de Google
+  ya no llama a Google, en ningún entorno: lo rechazaría igual. Un guardián comprueba, con
+  la red cortada, que ni la revocación de los tokens de Apple al borrar la propia cuenta ni
+  el canje de Google salen.
+
 ## [2.86.0] - 2026-12-03
 
 «Iniciar sesión con Apple» completo (ADR-060, ADR-061, ADR-062). **Sale junto con la web 2.100.0, la API primero**: desde esta versión vincular o desvincular Google o Apple pide confirmar también a las cuentas sin contraseña (el código por correo de la web). Las rutas de Apple responden 404 mientras falte su configuración en Render.
