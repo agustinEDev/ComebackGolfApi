@@ -1265,7 +1265,7 @@ class User:
 
         return token
 
-    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str) -> bool:
+    def gasta_el_enlace_de_recuperacion(self, hash_del_enlace_pedido: str | None) -> bool:
         """
         Deja sin valor el enlace de restablecer si sigue siendo ese (ADR-057: al tercer
         rechazo por «contraseña ya usada», o si la contraseña cambió entretanto).
@@ -1285,28 +1285,37 @@ class User:
         return True
 
     def tiene_vigente_el_enlace(
-        self, hash_del_enlace_pedido: str, ahora: datetime | None = None
+        self, hash_del_enlace_pedido: str | None, ahora: datetime | None = None
     ) -> bool:
-        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo."""
+        """Si ese enlace (por el hash guardado) sigue siendo el suyo y está en plazo.
+        Nunca lanza: sin solicitud activa, False (`can_reset_password` lanza)."""
         return bool(
             self._es_el_enlace_guardado(hash_del_enlace_pedido)
             and self.reset_token_expires_at
             and (ahora or ahora_utc_sin_zona()) <= self.reset_token_expires_at
         )
 
-    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str) -> bool:
+    def _es_el_enlace_guardado(self, hash_del_enlace_pedido: str | None) -> bool:
         """Si ese hash es el del enlace guardado (compare_digest: sin atajos por el
-        tiempo). Sin enlace guardado, ninguno lo es."""
+        tiempo). Sin enlace guardado, o sin hash pedido, ninguno lo es."""
         return bool(self.password_reset_token) and secrets.compare_digest(
-            (self.password_reset_token or "").encode(), hash_del_enlace_pedido.encode()
+            (self.password_reset_token or "").encode(), (hash_del_enlace_pedido or "").encode()
         )
 
-    def can_reset_password(self, token: str, ahora: datetime | None = None) -> bool:
+    def can_reset_password(
+        self, hash_del_enlace_pedido: str | None, ahora: datetime | None = None
+    ) -> bool:
         """
-        Si el token es el del enlace de restablecer vigente y no ha caducado (1 hora).
+        Si el enlace de restablecer vigente es ese y no ha caducado (1 hora).
+
+        Como `tiene_vigente_el_enlace` (que nunca lanza), pero sin solicitud activa lanza.
+
+        Recibe el hash del enlace, no el token en claro: el dominio no calcula hashes
+        del token del enlace fuera de generarlo (CodeQL confundía ese hash con el de una
+        contraseña). Quien lo llama pasa el que guarda la cuenta, que la encontró por él.
 
         Args:
-            token: Token de reseteo a validar (en claro, el del enlace)
+            hash_del_enlace_pedido: El SHA-256 del token del enlace (`hash_del_enlace`)
             ahora: La hora de referencia (por defecto, la de ahora)
 
         Returns:
@@ -1318,59 +1327,52 @@ class User:
         if not self.password_reset_token:
             raise InvalidResetTokenError("No hay ninguna solicitud de reseteo de contraseña activa")
 
-        # Se compara el hash (compare_digest, sin atajos por el tiempo): un token
-        # guardado en claro antes del cambio no es el hash de nada que llegue
-        if not secrets.compare_digest(
-            self.password_reset_token.encode(), hash_del_enlace(token or "").encode()
-        ):
-            return False
-
-        if not self.reset_token_expires_at:
-            return False
-
-        return (ahora or ahora_utc_sin_zona()) <= self.reset_token_expires_at
+        # compare_digest (sin atajos por el tiempo) y la caducidad: un token guardado
+        # en claro antes del cambio no es el hash de nada que llegue
+        return self.tiene_vigente_el_enlace(hash_del_enlace_pedido, ahora)
 
     def reset_password(
         self,
-        token: str,
+        hash_del_enlace_pedido: str | None,
         new_password: str | Password,
     ) -> None:
         """
-        Resetea la contraseña del usuario usando un token válido.
+        Resetea la contraseña del usuario con el enlace vigente.
 
         Este método:
-        1. Valida el token y su expiración
+        1. Valida el enlace (por su hash) y su caducidad
         2. Cambia la contraseña por la nueva (hasheada con bcrypt)
-        3. Invalida el token de reseteo (uso único)
+        3. Invalida el enlace (uso único)
 
         Args:
-            token: Token de reseteo generado previamente
+            hash_del_enlace_pedido: El SHA-256 del token del enlace, no el token en claro
+                (ver `can_reset_password`)
             new_password: Nueva contraseña en texto plano (será hasheada), o ya
                 calculada con `Password.from_plain_text` (BE #283). Otra, ValueError
 
         Raises:
-            ValueError: Si el token es inválido, expirado, o la contraseña no cumple la política
+            ValueError: Si el enlace no vale, ha caducado, o la contraseña no cumple la política
 
         Security:
-            - Validación de token con can_reset_password()
+            - Validación del enlace con can_reset_password()
             - Password hasheado con bcrypt 12 rounds (OWASP ASVS V2.4.1)
-            - Token invalidado después del primer uso (uso único)
+            - Enlace invalidado después del primer uso (uso único)
             - Política de contraseñas aplicada por el Value Object Password
 
         Post-Condiciones:
-            - password_reset_token = None (token invalidado)
+            - password_reset_token = None (enlace invalidado)
             - reset_token_expires_at = None (expiración limpiada)
             - Las sesiones activas las cierra el caso de uso
 
         Ejemplo:
             >>> user.reset_password(
-            ...     token="abc123...",
+            ...     hash_del_enlace_pedido=user.password_reset_token,
             ...     new_password="NewSecure123!",
             ... )
-            >>> # Password cambiado, sesiones invalidadas, token eliminado
+            >>> # Password cambiado, enlace eliminado
         """
-        # Validar el token antes de proceder
-        if not self.can_reset_password(token):
+        # Validar el enlace antes de proceder
+        if not self.can_reset_password(hash_del_enlace_pedido):
             raise InvalidResetTokenError()
 
         # Cambiar la contraseña (Password VO valida la política de seguridad); ya

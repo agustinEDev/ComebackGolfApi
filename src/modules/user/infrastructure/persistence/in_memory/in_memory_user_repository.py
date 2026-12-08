@@ -237,7 +237,11 @@ class InMemoryUserRepository(UserRepositoryInterface):
         return None
 
     async def find_by_password_reset_token(self, token: str) -> User | None:
-        """Busca un usuario por su token de reseteo, por su SHA-256 (fase 3, C3)."""
+        """Busca un usuario por su token de reseteo, por su SHA-256 (fase 3, C3).
+
+        Como el de Postgres, es la ÚNICA comprobación del token: igualdad EXACTA del
+        SHA-256, nunca prefijos ni sin distinguir mayúsculas; la caducidad es del dominio.
+        """
         token_hash = hash_del_enlace(token) if token else None
         for user in self._users.values():
             if token_hash is not None and user.password_reset_token == token_hash:

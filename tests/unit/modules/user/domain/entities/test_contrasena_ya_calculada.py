@@ -46,15 +46,16 @@ def test_reset_password_with_a_ready_password_checks_the_token_first():
     Then: Con el malo, error y la contraseña de antes; con el bueno, la nueva sin bcrypt
     """
     user = _usuario()
-    token = user.generate_password_reset_token()
+    user.generate_password_reset_token()
+    enlace = user.password_reset_token  # el hash guardado del enlace
     nueva = Password.from_plain_text(NUEVA)
 
     with pytest.raises(Exception):
-        user.reset_password("otro-token", nueva)
+        user.reset_password("otro-enlace", nueva)
     assert user.verify_password(CLAVE)
 
     with patch.object(Password, "_hash_password", side_effect=AssertionError("bcrypt")):
-        user.reset_password(token, nueva)
+        user.reset_password(enlace, nueva)
 
     assert user.password is nueva
     assert user.password_reset_token is None
