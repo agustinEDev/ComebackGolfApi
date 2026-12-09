@@ -16,7 +16,7 @@
 # imagen, y Dependabot (ecosistema docker) abre una PR semanal cuando cambia el
 # digest de la imagen, con su CI y su Trivy. Digest del índice multiplataforma:
 # vale para Render (amd64) y para el Kind en un Mac (arm64).
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 
 # 2. Paquetes del sistema (BE #308)
 # - netcat-openbsd: el `nc` con el que entrypoint.sh espera a PostgreSQL
