@@ -105,7 +105,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         tocar, asi que no se pierde nada por no tenerlo en el identity map.
 
         Un logro que se retiro vuelve con su fecha y, si estaba oculto,
-        oculto (`_aplicar_apuntes`).
+        oculto (`_aplicar_apuntes`); cómo acabó una partida rápida, igual.
         """
         if not events:
             return []
@@ -143,33 +143,35 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
 
     async def _aplicar_apuntes(self, events: list[ActivityEvent]) -> None:
         """
-        Aplica a los logros que llegan lo apuntado al retirar otros (decisiones
-        del 23 oct 2026). Los apuntes no se gastan: lo que estuvo oculto se
-        queda oculto aunque se publique muchas veces.
+        Aplica a lo que llega y vuelve a su sitio (`keeps_its_place`: los logros y
+        cómo acabó una partida rápida) lo apuntado al retirarlo (decisiones del
+        23 oct y del 9 dic 2026). Los apuntes no se gastan: lo que estuvo oculto
+        se queda oculto aunque se publique muchas veces.
 
-        - El mismo logro (jugador, tipo y origen) conserva su fecha.
+        - El mismo evento (jugador, tipo y origen) conserva su fecha.
         - Y si se retiro oculto, vuelve oculto; en birdie, eagle y hoyo en uno
           solo si vuelve alguno de sus hoyos ocultos (un apunte sin hoyos los
           oculta todos).
         - «Campo nuevo» y «primer torneo» nacen ocultos si se retiro oculto
           otro del mismo jugador (y campo), venga de la vuelta que venga.
 
-        Si el alta se salta por la clave unica, el logro que ya estaba se queda
-        como estaba.
+        Si el alta se salta por la clave unica, el que ya estaba se queda como
+        estaba.
         """
-        logros = [e for e in events if e.type.is_achievement]
-        if not logros:
+        # Los que vuelven a su sitio: los logros y cómo acabó una partida rápida
+        con_sitio = [e for e in events if e.type.keeps_its_place]
+        if not con_sitio:
             return
         apuntes = withdrawn_hidden_achievements_table.c
         filas = (
             await self._session.execute(
                 select(withdrawn_hidden_achievements_table).where(
-                    apuntes.user_id.in_(list({e.user_id for e in logros})),
-                    apuntes.type.in_(sorted({e.type for e in logros})),
+                    apuntes.user_id.in_(list({e.user_id for e in con_sitio})),
+                    apuntes.type.in_(sorted({e.type for e in con_sitio})),
                     # Los apuntes no se borran nunca: solo los de estas vueltas,
                     # salvo los exclusivos, que se heredan de cualquier vuelta
                     or_(
-                        apuntes.source_match_id.in_(sorted({e.source_match_id for e in logros})),
+                        apuntes.source_match_id.in_(sorted({e.source_match_id for e in con_sitio})),
                         apuntes.type.in_(
                             sorted(t for t in ActivityEventType if t.is_exclusive_by_date)
                         ),
@@ -184,7 +186,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             if f.hidden and f.type.is_exclusive_by_date
         }
 
-        for event in logros:
+        for event in con_sitio:
             apunte = por_clave.get((event.user_id, event.type, event.source_match_id))
             if apunte is not None:
                 apunte.apply_to(event)
@@ -213,7 +215,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     async def _borrar(self, stmt: Delete) -> int:
         """
         Borra y apunta los logros que se van: su fecha, si estaban ocultos (y
-        en que hoyos) y el campo de un «campo nuevo». Los avisos no se apuntan:
+        en que hoyos) y el campo de un «campo nuevo». De los avisos, solo cómo acabó
+        una partida rápida (`keeps_its_place`, ADR-065); los demás no se apuntan:
         apuntarse otra vez a un torneo es un aviso nuevo.
 
         Si ya habia apunte de ese logro, se conserva la primera fecha y lo
@@ -235,7 +238,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         self._retirados_de_la_transaccion().extend(
             WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
         )
-        apuntes = [_a_la_fila(f) for f in filas if f.type.is_achievement]
+        apuntes = [_a_la_fila(f) for f in filas if f.type.keeps_its_place]
         if apuntes:
             nuevo = pg_insert(withdrawn_hidden_achievements_table).values(apuntes)
             await self._session.execute(
@@ -738,7 +741,10 @@ def _de_la_fila(fila) -> WithdrawnAchievement:
 
 
 def _a_la_fila(fila) -> dict:
-    """El apunte de un logro que se retira, a partir de lo que devolvio el borrado."""
+    """
+    El apunte de lo que se retira y vuelve a su sitio (un logro o cómo acabó una partida
+    rápida), a partir de lo que devolvio el borrado.
+    """
     apunte = WithdrawnAchievement.of(
         fila.type, fila.published_at, fila.visible_to_friends, fila.payload
     )

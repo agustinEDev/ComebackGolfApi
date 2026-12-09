@@ -24,13 +24,28 @@ Reabrir una partida rápida terminada, de punta a punta sobre PostgreSQL (API #1
 | N2     | Las partidas en juego de Ana, en SQL                   | Su id, sin cargar entidades         |
 | R13    | Cuarta reapertura                                      | 409 REOPEN_LIMIT_REACHED            |
 | T1     | Reabierta: tirarla o dejarla fuera de estadísticas     | 409                                |
+| S1/S2  | Terminada otra vez, a mano (S1) o sola (S2)            | Su resultado y sus logros vuelven  |
+|        |                                                        | a su sitio: la fecha de la primera |
+|        |                                                        | publicación (9 dic 2026)           |
+| S3     | Terminada otra vez pasadas 24 h de la última alerta,   | Bea recibe la ALERT de terminada:  |
+|        | a mano o sola                                          | el aviso suena aunque vuelva a su  |
+|        |                                                        | sitio (dentro de 24 h, solo BADGE: |
+|        |                                                        | A3/A8)                             |
+| S4     | Terminar, reabrir, terminar, reabrir y terminar        | La fecha y lo oculto de la PRIMERA |
+|        |                                                        | publicación                        |
 """
+
+from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
 
+from main import app as fastapi_app
+from src.config.cierre_de_partidas_rapidas import CierreDePartidasRapidas
 from src.config.configuracion_de_push import ConfiguracionDePush
+from src.config.dependencies import get_fabrica_de_sesiones
 from src.config.settings import Settings
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from tests.ayudas_de_la_cola import hexadecimal
 from tests.conftest import (
     create_admin_user,
@@ -343,3 +358,95 @@ async def test_r13_the_fourth_reopening_is_refused(client: AsyncClient):
         0,
         "COMPLETED",
     )
+
+
+@pytest.mark.parametrize("camino", ["a_mano", "sola"])
+async def test_s1_s2_finished_again_it_goes_back_to_its_place(client: AsyncClient, camino: str):
+    """
+    Given una partida terminada cuyo resultado y logros se publicaron dos horas antes
+    (así su fecha no coincide ni con ahora, el fin a mano, ni con cuándo se jugó, la
+    del cierre automático) / When se reabre y se termina otra vez, a mano o sola /
+    Then lo de Bea vuelve con la fecha de su primera publicación.
+    """
+    ana, bea, partida = await _escena(client, "rq9" + camino[0])
+    await sql_en_la_bd_de_test(
+        "update activity_events set published_at = published_at - interval '2 hours' "
+        "where source_match_id = :p",
+        p=partida,
+    )
+    antes = {(e["type"], e["published_at"]) for e in await _de_la_partida(client, bea, partida)}
+    assert {t for t, _ in antes} >= {"QUICK_MATCH_FINISHED", "BIRDIE"}
+    assert (await _reabre(client, ana, partida)).status_code == 200
+
+    await _termina_otra_vez(client, ana, partida, camino)
+
+    despues = {
+        (e["type"], e["published_at"])
+        for e in await _de_la_partida(client, bea, partida)
+        if e["type"] != "QUICK_MATCH_REOPENED"
+    }
+    assert despues == antes
+
+
+async def _termina_otra_vez(client: AsyncClient, ana: dict, partida: str, camino: str) -> None:
+    """La reabierta, terminada a mano por su creadora o cerrada sola por el proceso."""
+    if camino == "a_mano":
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"/api/v1/quick-matches/{partida}/complete")).status_code == 200
+        return
+    fabrica = fastapi_app.dependency_overrides[get_fabrica_de_sesiones]()
+    reloj = ahora_utc_sin_zona() + timedelta(days=3)
+    resumen = await CierreDePartidasRapidas(fabrica, reloj=lambda: reloj).vuelta()
+    assert resumen is not None
+    assert (resumen.completed, resumen.published) == (1, 1)
+
+
+@pytest.mark.parametrize("camino", ["a_mano", "sola"])
+async def test_s3_finished_again_the_alert_still_sounds(client: AsyncClient, camino: str):
+    """
+    Decisión del dueño (9 dic 2026). Given una partida terminada cuya alerta de
+    «terminada» sonó hace más de 24 h / When se reabre y se termina otra vez, a mano o
+    sola / Then Bea recibe otra ALERT: aunque el resultado vuelva a su sitio y no cuente
+    como novedad, suena, con el límite de 24 h de siempre.
+    """
+    ana, bea, partida = await _escena(client, "rqa" + camino[0])
+    # La alerta de la primera vez, de hace más de 24 h: ya no limita
+    await sql_en_la_bd_de_test(
+        "update push_outbox set created_at = created_at - interval '25 hours', "
+        "finished_at = finished_at - interval '25 hours'"
+    )
+    assert (await _reabre(client, ana, partida)).status_code == 200
+
+    await _termina_otra_vez(client, ana, partida, camino)
+
+    terminadas = [f for f in await _cola() if f[2] == "QUICK_MATCH_FINISHED"]
+    de_bea = [f[1] for f in terminadas if f[0] == bea["user"]["id"]]
+    assert de_bea == ["ALERT", "ALERT"]
+
+
+async def test_s4_two_cycles_keep_the_first_date_and_hidden_state(client: AsyncClient):
+    """
+    Given una partida cuya primera publicación fue dos horas antes y oculta / When se
+    reabre y se termina dos veces (a mano y sola) / Then el resultado y los logros de
+    Bea conservan la fecha y lo oculto de la PRIMERA publicación.
+    """
+    ana, bea, partida = await _escena(client, "rqc")
+    # La primera publicación, dos horas antes y oculta a los amigos
+    await sql_en_la_bd_de_test(
+        "update activity_events set published_at = published_at - interval '2 hours', "
+        "visible_to_friends = false where source_match_id = :p",
+        p=partida,
+    )
+    leer = (
+        "select type, published_at, visible_to_friends from activity_events "
+        "where source_match_id = :p and user_id = :u and type <> 'QUICK_MATCH_REOPENED'"
+    )
+    antes = set(map(tuple, (await sql_en_la_bd_de_test(leer, p=partida, u=bea["user"]["id"]))))
+    assert {t for t, _, _ in antes} >= {"QUICK_MATCH_FINISHED", "BIRDIE"}
+
+    for camino in ("a_mano", "sola"):
+        assert (await _reabre(client, ana, partida)).status_code == 200
+        await _termina_otra_vez(client, ana, partida, camino)
+
+    despues = set(map(tuple, (await sql_en_la_bd_de_test(leer, p=partida, u=bea["user"]["id"]))))
+    assert despues == antes
