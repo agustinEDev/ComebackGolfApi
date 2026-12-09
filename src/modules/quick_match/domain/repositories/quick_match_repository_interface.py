@@ -71,6 +71,16 @@ class QuickMatchRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def list_ids_for_user(
+        self, user_id: UserId, status: QuickMatchStatus, limit: int
+    ) -> list[QuickMatchId]:
+        """
+        Los ids de `list_for_user` con ese estado (participa y no las ocultó), sin cargar
+        las partidas: el número del icono los pide en cada cambio (ADR-065).
+        """
+        pass
+
+    @abstractmethod
     async def list_for_stats(
         self,
         user_id: UserId,

@@ -52,11 +52,13 @@ def _ejecuta(monkeypatch, paso: str):
 
 
 def test_hangs_from_the_previous_head_and_is_the_only_head():
-    """Given las migraciones / Then va tras b6d8f0a2c4e7 y es el único head."""
+    """Given las migraciones / Then va tras b6d8f0a2c4e7 y el único head pasa por ella."""
     scripts = ScriptDirectory.from_config(Config(str(RAIZ / "alembic.ini")))
 
     assert scripts.get_revision(REVISION).down_revision == "b6d8f0a2c4e7"
-    assert scripts.get_heads() == [REVISION]
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    assert REVISION in {r.revision for r in scripts.iterate_revisions(heads[0], "base")}
 
 
 def test_upgrade_only_drops_the_foreign_key_with_a_lock_timeout(monkeypatch):

@@ -112,7 +112,10 @@ def _ruta(reason: PushReason, datos: Mapping[str, str]) -> str:  # noqa: PLR0911
         return "/profile/edit"
     if reason is PushReason.TOURNAMENT_MATCH_RESULT and datos.get("match_id"):
         return f"/player/matches/{datos['match_id']}/scoring"
-    if reason is PushReason.QUICK_MATCH_FINISHED and datos.get("quick_match_id"):
+    if reason in (
+        PushReason.QUICK_MATCH_FINISHED,
+        PushReason.QUICK_MATCH_REOPENED,
+    ) and datos.get("quick_match_id"):
         return f"/quick-matches/{datos['quick_match_id']}/scoring"
     if not competicion:
         return RUTA_DE_ACTIVIDAD
@@ -158,6 +161,19 @@ def _partida_rapida(datos: Mapping[str, str], idioma: str) -> str:
         if puesto and total
         else "Your quick match has finished"
     )
+
+
+def _reabierta(datos: Mapping[str, str], idioma: str, actor: str) -> str:
+    """«Ana ha reabierto la partida en X» (API #146); sin campo, «vuestra partida rápida»."""
+    # El nombre de un campo lo puede escribir quien lo pide: sin un correo
+    campo = _sin_correos(datos.get("course_name"))
+    if idioma == "es":
+        if campo:
+            return f"{actor} ha reabierto la partida en {campo}"
+        return f"{actor} ha reabierto vuestra partida rápida"
+    if campo:
+        return f"{actor} has reopened the match at {campo}"
+    return f"{actor} has reopened your quick match"
 
 
 def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
@@ -262,6 +278,8 @@ def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
         )
     if reason is PushReason.TOURNAMENT_FINAL_STANDING:
         return _puesto(datos, t, idioma)
+    if reason is PushReason.QUICK_MATCH_REOPENED:
+        return _reabierta(datos, idioma, actor)
     return _partida_rapida(datos, idioma)
 
 

@@ -38,9 +38,25 @@ class CompetitionPendingActionsInterface(ABC):
         """
 
 
+@dataclass(frozen=True)
+class QuickMatchesInPlay:
+    """
+    Cuántas partidas rápidas tiene en juego y cuáles: el aviso «reabierta» de una que
+    sigue en juego no cuenta otra vez (decisión 6 del dueño, API #146).
+    """
+
+    total: int
+    ids: frozenset[str] = field(default_factory=frozenset)
+
+    @property
+    def notices(self) -> frozenset[tuple[ActivityEventType, str]]:
+        """Los avisos que ya cuentan como su partida en juego, por tipo y origen."""
+        return frozenset((ActivityEventType.QUICK_MATCH_REOPENED, i) for i in self.ids)
+
+
 class QuickMatchesInPlayInterface(ABC):
     """Las partidas rápidas en juego en las que participa y que no ha escondido."""
 
     @abstractmethod
-    async def count_in_play(self, user_id: UserId) -> int:
-        """Cuántas, como la lista de la web con su filtro de IN_PROGRESS."""
+    async def in_play(self, user_id: UserId) -> QuickMatchesInPlay:
+        """Cuántas y cuáles, como la lista de la web con su filtro de IN_PROGRESS."""

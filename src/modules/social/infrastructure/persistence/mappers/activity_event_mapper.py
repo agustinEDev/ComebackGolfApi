@@ -130,9 +130,10 @@ withdrawn_tee_time_notices_table = Table(
     Index("ix_withdrawn_tee_time_notices_competition", "competition_id"),
 )
 
-# Los logros que se retiraron: al reabrir el torneo, al corregir una tarjeta, o
-# al llevarse otro mas antiguo «campo nuevo» o «primer torneo». Una fila por
-# logro (jugador, origen y tipo), que no se gasta nunca:
+# Lo que se retiró y vuelve a su sitio (logros y cómo acabó una partida rápida):
+# al reabrir el torneo o la partida, al corregir una tarjeta, o al llevarse otro
+# mas antiguo «campo nuevo» o «primer torneo». Una fila por evento (jugador,
+# origen y tipo), que no se gasta nunca:
 # - `published_at`: si el mismo logro se vuelve a publicar, conserva esa fecha
 #   y no sube ni cuenta como nuevo (23 oct 2026).
 # - `hidden`: se publico con la publicacion apagada; vuelve oculto aunque
@@ -141,7 +142,9 @@ withdrawn_tee_time_notices_table = Table(
 # - `golf_course_id`: el campo de un «campo nuevo» oculto, para que lo herede
 #   oculto otra vuelta en ese campo.
 # Se llama asi porque nacio solo para lo oculto (2.38.0); renombrarla romperia
-# al codigo viejo durante el despliegue.
+# al codigo viejo durante el despliegue. Ya no es solo de logros ni solo de lo
+# oculto: guarda tambien como acabo una partida rapida reabierta, para que vuelva
+# a su sitio (`ActivityEventType.keeps_its_place`, ADR-065).
 withdrawn_hidden_achievements_table = Table(
     "withdrawn_hidden_achievements",
     metadata,

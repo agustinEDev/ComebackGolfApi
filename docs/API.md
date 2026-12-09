@@ -714,7 +714,8 @@ every path (manual, automatic, envelopes, after the draft).
 | `GET` | `/api/v1/quick-matches/{quick_match_id}/shared` | A friend's finished quick match (read-only) | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/start` | Start a quick match | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/complete` | Complete a quick match | ✅ |
-| `POST` | `/api/v1/quick-matches/{quick_match_id}/cancel` | Cancel a quick match | ✅ |
+| `POST` | `/api/v1/quick-matches/{quick_match_id}/reopen` | Reopen a finished quick match, creator only, up to 7 days and 3 times (ADR-065) | ✅ |
+| `POST` | `/api/v1/quick-matches/{quick_match_id}/cancel` | Cancel a quick match (not a reopened one: 409, ADR-065) | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/hide` | Hide it from my history | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants` | Add a friend | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants/guest` | Add a guest | ✅ |
@@ -724,6 +725,12 @@ every path (manual, automatic, envelopes, after the draft).
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants/{target_participant_id}/holes/{hole_number}/score` | Score a hole for another participant | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/stats-exclusion` | Leave this match out of my statistics | ✅ |
 | `DELETE` | `/api/v1/quick-matches/{quick_match_id}/stats-exclusion` | Count this match in my statistics again | ✅ |
+
+**Reopening (ADR-065).** A quick match also returns `finished_at`, `reopen_until`,
+`reopens_left` (of 3), `reopened_at` (an `IN_PROGRESS` match with it is a reopened one),
+`can_reopen` and `can_cancel`, both for the caller. Reopen errors are 409 with `error_code` at
+the root: `QUICK_MATCH_NOT_COMPLETED`, `REOPEN_WINDOW_CLOSED`, `REOPEN_LIMIT_REACHED`; cancelling
+a reopened match, `REOPENED_QUICK_MATCH_CANNOT_BE_CANCELLED`.
 
 ### Friends
 

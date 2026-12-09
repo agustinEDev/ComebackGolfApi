@@ -14,8 +14,9 @@ progress, each own competition with requests to approve, envelopes to deliver, s
 without matches, places assigned from the waiting list, handicaps not updated with the RFEG,
 pending friend requests (one in all, like the card) and a missing handicap. An unseen
 Activity entry matched by type and source (the invitation, the round of a waiting-list
-place, the competition of handicaps not updated or not found; a friend request) does not
-add another while that item is counted; once it is not, it counts like any other.
+place, the competition of handicaps not updated or not found; a friend request; a quick
+match reopened and still in play, ADR-065) does not add another while that item is counted;
+once it is not, it counts like any other.
 
 ## What queues a silent BADGE
 
@@ -40,9 +41,15 @@ the same order (several calls could deadlock with another transaction).
 | Envelopes | delivered, revealed, reset, opening by themselves when read | organizer, captains, match players |
 | Rounds | created, updated (players before and after, and waiting-list places), deleted, matches generated | organizer, captains, match and tee group players |
 | Handicap | a missing one set or cleared (manually, RFEG, admin, bulk) | the account |
-| Quick matches | started, cancelled, finished (the finisher gets only the number) | players with an account |
+| Quick matches | started, cancelled, finished (the finisher gets only the number), also by the automatic close, published or not | players with an account |
+| Quick matches | reopened (ADR-065): an ALERT for the others told, a BADGE for everyone | players with an account |
 
 Not notified (owner's decision): hard deletion of a quick match.
+
+**Anti-harassment.** A friend request sounds at most once a day per (recipient, actor); a
+quick match reopened or finished, at most once a day per (recipient, match, reason), counted
+from when the last one was enqueued or sent. The
+rest only move the number.
 
 ## What changes with nothing written
 

@@ -128,3 +128,40 @@ async def test_sin_trozos_no_cuenta_nada(db_session):
     repository = SQLAlchemyActivityEventRepository(db_session)
 
     assert await repository.count_in([], since=VISITA, cap=10) == 0
+
+
+async def test_un_resultado_que_vuelve_a_su_sitio_no_es_novedad_otra_vez(db_session):
+    """
+    ADR-065 (9 dic 2026). Given el resultado de una partida rápida, visto, retirado al
+    reabrirla y publicado otra vez después de la visita / When se cuenta / Then 0: vuelve
+    con su fecha. Uno publicado por primera vez a esa hora sí cuenta.
+    """
+    user = await _user(db_session)
+    repository = SQLAlchemyActivityEventRepository(db_session)
+    partida, otra = str(uuid4()), str(uuid4())
+    resultado = ActivityEventType.QUICK_MATCH_FINISHED
+
+    def _resultado(origen, publicado):
+        return ActivityEvent.create(
+            user_id=user.id,
+            type=resultado,
+            occurred_at=VISITA - timedelta(hours=3),
+            source_match_id=origen,
+            published_at=publicado,
+        )
+
+    await repository.add_many([_resultado(partida, VISITA - timedelta(hours=1))])
+    await repository.delete_from_source(partida, [resultado], only_from_quick_matches=True)
+    await repository.add_many(
+        [
+            _resultado(partida, VISITA + timedelta(hours=1)),
+            _resultado(otra, VISITA + timedelta(hours=1)),
+        ]
+    )
+    await db_session.commit()
+
+    cuenta = await repository.count_in(
+        [ActivitySlice(user_ids=(user.id,), types=frozenset({resultado}))], since=VISITA, cap=10
+    )
+
+    assert cuenta == 1

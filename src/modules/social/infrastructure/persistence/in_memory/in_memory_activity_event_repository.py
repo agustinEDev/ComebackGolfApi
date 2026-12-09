@@ -66,7 +66,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 publicadas[clave] = min(publicadas.get(clave, e.published_at), e.published_at)
         for event in events:
             # Lo apuntado al retirarlo, como en SQL: los apuntes no se gastan
-            if event.type.is_achievement:
+            if event.type.keeps_its_place:
                 apunte = self._apuntes.get((event.user_id, event.type, event.source_match_id))
                 if apunte is not None:
                     apunte.apply_to(event)
@@ -90,14 +90,17 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         self._retirados = []
 
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
-        """Borra y apunta los logros que se van, como en SQL."""
+        """
+        Borra y apunta lo que se va y vuelve a su sitio (`keeps_its_place`: los logros
+        y cómo acabó una partida rápida), como en SQL.
+        """
         # Una sola pasada decide qué se va: el filtro puede no ser idempotente
         borrados = [e for e in self._events if se_borra(e)]
         self._retirados.extend(
             WithdrawnEvent(e.user_id, e.type, e.visible_to_friends) for e in borrados
         )
         for e in borrados:
-            if e.type.is_achievement:
+            if e.type.keeps_its_place:
                 clave = (e.user_id, e.type, e.source_match_id)
                 nuevo = WithdrawnAchievement.of(
                     e.type, e.published_at, e.visible_to_friends, e.payload
@@ -243,12 +246,14 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         source_id: str,
         types: Collection[ActivityEventType],
         user_id: UserId | None = None,
+        only_from_quick_matches: bool = False,
     ) -> int:
         return self._borrar(
             lambda e: (
                 e.source_match_id == source_id
                 and e.type in types
                 and (user_id is None or e.user_id == user_id)
+                and not (only_from_quick_matches and e.payload.get("from_tournament"))
             )
         )
 

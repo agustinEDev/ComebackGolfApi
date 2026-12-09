@@ -58,6 +58,11 @@ class SubmitProxyHoleScoreUseCase:
             if not quick_match:
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
 
+            # Para el anotador que la tiró a su papelera ya no existe (una reabierta vuelve
+            # a estar en juego; revisión de seguridad, API #146)
+            if quick_match.is_hidden_for(scorer_participant_id):
+                raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
+
             if quick_match.status != QuickMatchStatus.IN_PROGRESS:
                 raise InvalidQuickMatchStatusViolation(
                     "Scores can only be submitted while the quick match is IN_PROGRESS."
@@ -73,7 +78,8 @@ class SubmitProxyHoleScoreUseCase:
 
             assignments = self._coverage_service.compute_assignments(
                 participants=quick_match.participants,
-                scorer_ids=quick_match.scorer_ids,
+                # Sin quien la tiró: lo suyo pasa a los que la ven, igual que en el detalle
+                scorer_ids=quick_match.active_scorer_ids(),
                 creator_participant_id=quick_match.creator_participant_id,
                 match_format=quick_match.match_format,
             )

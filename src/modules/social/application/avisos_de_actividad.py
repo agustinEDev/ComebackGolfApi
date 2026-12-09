@@ -68,6 +68,7 @@ SUENAN = frozenset(
         ActivityEventType.HANDICAPS_NOT_UPDATED,
         ActivityEventType.RFEG_HANDICAP_NOT_FOUND,
         ActivityEventType.TEAMS_UNDONE_BY_ENTRY,
+        ActivityEventType.QUICK_MATCH_REOPENED,
     }
 )
 
@@ -83,6 +84,8 @@ _DEL_PAYLOAD = (
     "position",
     "total_players",
     "count",
+    # El campo de una partida rápida reabierta (API #146): público
+    "course_name",
 )
 
 
@@ -98,13 +101,16 @@ def _datos(evento: ActivityEvent) -> dict[str, Any]:
             datos[clave] = str(valor)[:MAX_LONGITUD_DE_UN_DATO]
     if evento.type is ActivityEventType.TOURNAMENT_MATCH_RESULT:
         datos["match_id"] = evento.source_match_id
-    if evento.type is ActivityEventType.QUICK_MATCH_FINISHED:
+    if evento.type in (
+        ActivityEventType.QUICK_MATCH_FINISHED,
+        ActivityEventType.QUICK_MATCH_REOPENED,
+    ):
         datos["quick_match_id"] = evento.source_match_id
     return datos
 
 
 def _actor(evento: ActivityEvent) -> UserId | None:
-    """Quien causó el aviso, si lo dice: el jugador que se apuntó."""
+    """Quien causó el aviso, si lo dice: el jugador que se apuntó, el creador que reabrió."""
     jugador = evento.payload.get("player_id")
     try:
         return UserId(str(jugador)) if jugador else None

@@ -108,6 +108,19 @@ class SQLAlchemyQuickMatchRepository(QuickMatchRepositoryInterface):
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_ids_for_user(
+        self, user_id: UserId, status: QuickMatchStatus, limit: int
+    ) -> list[QuickMatchId]:
+        """Solo la columna `id`, con las condiciones de la lista."""
+        stmt = (
+            select(quick_matches_table.c.id)
+            .where(and_(*self._user_list_conditions(user_id, status, None)))
+            .order_by(quick_matches_table.c.id)
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     def _user_list_conditions(
         self,
         user_id: UserId,

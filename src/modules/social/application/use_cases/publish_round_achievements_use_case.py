@@ -8,9 +8,11 @@ from typing import Any
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
+from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.social.application.avisos_de_actividad import publica_y_avisa
@@ -51,6 +53,18 @@ from src.shared.domain.services.countable_round import countable_holes
 # Cuántas partidas del jugador se miran para saber si estrena campo. Un jugador
 # con más historia que esto ya no estrena nada que importe recordar.
 MAX_HISTORY_LOOKUP = 200
+
+
+def _fuera_de_la_tarjeta(partida: QuickMatch, evento: ActivityEvent) -> bool:
+    """
+    Si ese logro no se le publica: uno de su tarjeta, en una reabierta que tiene en su
+    papelera. Su «campo nuevo» sí (la partida lo retiene); la primera publicación, igual.
+    """
+    return (
+        evento.type is not ActivityEventType.NEW_COURSE
+        and partida.reopened_at is not None
+        and partida.is_hidden_for(ParticipantId(evento.user_id.value))
+    )
 
 
 @dataclass(frozen=True)
@@ -137,7 +151,7 @@ class PublishRoundAchievementsUseCase:
         """
         # Fase 1: leer. Todo lo que hace falta de la partida, en un solo paso y
         # con las unidades de trabajo abiertas lo justo
-        vueltas, visibles = await self._leer_vueltas(quick_match_id_raw)
+        vueltas, visibles, version = await self._leer_vueltas(quick_match_id_raw)
         if only_for is not None:
             # Solo para esos jugadores: quien hereda un «campo nuevo». Los demas
             # de la partida no lo tenian por la que se borro
@@ -179,7 +193,13 @@ class PublishRoundAchievementsUseCase:
         # Una fecha para toda la publicacion y el interruptor de ahora mismo
         eventos = await stamp_for_publication(self._user_uow, eventos, published_at)
         async with self._social_uow:
-            if not await self._sigue_existiendo(quick_match_id_raw):
+            partida = await self._sigue_igual(quick_match_id_raw, version)
+            if partida is None:
+                return 0
+            # La papelera, en la partida bloqueada (CodeRabbit): en una reabierta, quien la
+            # tiró entre leer y escribir tampoco recibe los logros de su tarjeta
+            eventos = [e for e in eventos if not _fuera_de_la_tarjeta(partida, e)]
+            if not eventos:
                 return 0
             repo = self._social_uow.activity_events
             await lock_players(repo, [e.user_id for e in eventos if e.type in EXCLUSIVE_TYPES])
@@ -190,12 +210,17 @@ class PublishRoundAchievementsUseCase:
 
         return len(eventos)
 
-    async def _sigue_existiendo(self, quick_match_id_raw: str) -> bool:
+    async def _sigue_igual(
+        self, quick_match_id_raw: str, version: datetime | None
+    ) -> "QuickMatch | None":
         """
-        Si la partida sigue ahi, mirado con bloqueo DENTRO de la transaccion que
-        escribe (26 nov 2026). Entre leerla y publicar puede haberse borrado de
-        verdad —su jugador la termina y la tira acto seguido—, y sus logros
-        quedarian en Actividad apuntando a una partida que no existe.
+        Si la partida sigue ahi, terminada con el mismo fin que se leyo, mirado con
+        bloqueo DENTRO de la transaccion que escribe (26 nov 2026). Entre leerla y
+        publicar puede haberse borrado de verdad —su jugador la termina y la tira
+        acto seguido—, y sus logros quedarian en Actividad apuntando a una partida
+        que no existe. O puede haberla reabierto su creador (API #146): sus logros
+        saldrian de una partida en juego; y si la termino otra vez, publica quien la
+        termino (`finished_at` hace de version). Devuelve la partida bloqueada, o None.
 
         Sin abrir la unidad de trabajo de partidas: comparte sesion con la de
         Actividad, y cerrarla confirmaria antes de tiempo. El bloqueo pone en
@@ -205,7 +230,9 @@ class PublishRoundAchievementsUseCase:
         partida = await self._quick_match_uow.quick_matches.find_by_id_for_update(
             QuickMatchId(quick_match_id_raw)
         )
-        return partida is not None
+        if partida is None or not partida.is_still_finished_as(version):
+            return None
+        return partida
 
     async def republish_new_course(
         self, quick_match_id_raw: str, only_for: Collection[UserId] | None = None
@@ -248,24 +275,25 @@ class PublishRoundAchievementsUseCase:
 
     async def _leer_vueltas(
         self, quick_match_id_raw: str
-    ) -> tuple[list["_RoundToJudge"], dict[UserId, bool]]:
+    ) -> tuple[list["_RoundToJudge"], dict[UserId, bool], datetime | None]:
         """
         Las vueltas computables de la partida, ya reducidas a lo que hay que
         juzgar, y si cada participante con cuenta publica para sus amigos.
 
         Deja resuelto aquí todo lo que necesita base de datos —quién publica, qué
-        hoyos cuentan, quién estrena campo— para que juzgar no tenga que volver.
+        hoyos cuentan, quién estrena campo— para que juzgar no tenga que volver. Y el
+        fin leído, la versión con la que se escribe (API #146).
         """
         async with self._quick_match_uow, self._golf_course_uow, self._user_uow:
             match = await self._quick_match_uow.quick_matches.find_by_id(
                 QuickMatchId(quick_match_id_raw)
             )
             if match is None or match.status != QuickMatchStatus.COMPLETED:
-                return [], {}
+                return [], {}, None
 
             course = await self._golf_course_uow.golf_courses.find_by_id(match.golf_course_id)
             if course is None:
-                return [], {}
+                return [], {}, None
 
             scores = await self._quick_match_uow.quick_match_hole_scores.find_by_match(match.id)
 
@@ -282,6 +310,15 @@ class PublishRoundAchievementsUseCase:
                 if user is None:
                     continue
                 visibles[participant.user_id] = user.share_activity
+                # En una reabierta y terminada otra vez, quien la tiró a su papelera no
+                # recibe los logros de su tarjeta (revisión API #146): para él ya no
+                # existe. Su «campo nuevo» sí, oculto como todo lo de esa partida: la
+                # partida sigue reteniéndolo frente a otra vuelta posterior (26 nov). La
+                # primera publicación, como siempre: la papelera lo esconde al leer
+                if match.reopened_at is not None and match.is_hidden_for(
+                    participant.participant_id
+                ):
+                    continue
 
                 scores_by_hole = {
                     score.hole_number: score.score
@@ -318,7 +355,7 @@ class PublishRoundAchievementsUseCase:
                     )
                 )
 
-        return vueltas, visibles
+        return vueltas, visibles, match.finished_at
 
     def _a_eventos(
         self,

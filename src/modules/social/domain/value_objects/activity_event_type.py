@@ -68,11 +68,25 @@ class ActivityEventType(StrEnum):
     # que alguien entró y los equipos se deshicieron, hay que volver a formarlos (B3)
     INVITATION_ACCEPTABLE_AGAIN = "INVITATION_ACCEPTABLE_AGAIN"
     TEAMS_UNDONE_BY_ENTRY = "TEAMS_UNDONE_BY_ENTRY"
+    # «Ana ha reabierto la partida en X» (API #146): para los demás jugadores con
+    # cuenta. Se queda al volver a terminarla; otra reapertura lo sustituye
+    QUICK_MATCH_REOPENED = "QUICK_MATCH_REOPENED"
 
     @property
     def is_achievement(self) -> bool:
         """Si es un logro de una vuelta: los de una misma vuelta van en una tarjeta."""
         return self in _ACHIEVEMENTS
+
+    @property
+    def keeps_its_place(self) -> bool:
+        """
+        Si al retirarlo y volver a publicarlo (el mismo jugador, tipo y origen) vuelve
+        a su sitio en Actividad, con la fecha de su primera publicación (y oculto si
+        lo estaba): los logros (23 oct 2026) y cómo acabó una partida rápida reabierta,
+        la termine su creador o se cierre sola (ADR-065, 9 dic 2026). Los demás avisos
+        salen como nuevos.
+        """
+        return self.is_achievement or self is ActivityEventType.QUICK_MATCH_FINISHED
 
     @property
     def is_per_hole(self) -> bool:
@@ -92,10 +106,14 @@ class ActivityEventType(StrEnum):
     def may_come_from_a_quick_match(self) -> bool:
         """
         Si un evento de este tipo puede salir de una partida rapida: su «como
-        acabo» y los logros (que tambien publica un torneo, con
-        `from_tournament` en su `payload`).
+        acabo», su «reabierta» (API #146) y los logros (que tambien publica un
+        torneo, con `from_tournament` en su `payload`). Lo de una partida lo
+        esconde su papelera y se lo lleva su borrado.
         """
-        return self is ActivityEventType.QUICK_MATCH_FINISHED or self.is_achievement
+        return (
+            self in (ActivityEventType.QUICK_MATCH_FINISHED, ActivityEventType.QUICK_MATCH_REOPENED)
+            or self.is_achievement
+        )
 
     @classmethod
     def from_string(cls, value: str) -> "ActivityEventType":

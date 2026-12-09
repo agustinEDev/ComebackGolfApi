@@ -11,10 +11,12 @@ from src.modules.quick_match.application.mappers.quick_match_mapper import Quick
 from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
     RoundAchievementsPublisherInterface,
 )
+from src.modules.quick_match.application.services.numero_del_icono import numeros_de_la_partida
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -36,10 +38,14 @@ class CompleteQuickMatchUseCase:
         uow: QuickMatchUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         achievements: RoundAchievementsPublisherInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._uow = uow
         self._user_uow = user_uow
         self._achievements = achievements
+        # El número, en la transacción del fin: una partida menos en juego para cada
+        # jugador con cuenta, publique o no (ADR-063, gemelo de la decisión 9)
+        self._buzon = buzon
 
     async def execute(
         self, quick_match_id_raw: str, requester_id_raw: str
@@ -59,6 +65,7 @@ class CompleteQuickMatchUseCase:
 
             quick_match.complete()
             await self._uow.quick_matches.update(quick_match)
+            await self._buzon.encola(numeros_de_la_partida(quick_match))
 
         await self._publicar_logros(quick_match_id_raw, requester_id)
 

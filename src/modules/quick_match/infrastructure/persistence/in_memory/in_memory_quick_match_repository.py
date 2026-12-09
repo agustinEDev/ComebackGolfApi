@@ -106,6 +106,15 @@ class InMemoryQuickMatchRepository(QuickMatchRepositoryInterface):
         results.sort(key=lambda x: (x.played_at, str(x.id.value)), reverse=True)
         return results[offset : offset + limit]
 
+    async def list_ids_for_user(
+        self, user_id: UserId, status: QuickMatchStatus, limit: int
+    ) -> list[QuickMatchId]:
+        """Como la de SQLAlchemy: los ids de la lista, en orden de id."""
+        ids = [
+            qm.id for qm in self._quick_matches.values() if self._matches_user(qm, user_id, status)
+        ]
+        return sorted(ids, key=lambda i: str(i.value))[:limit]
+
     async def count_for_user(
         self,
         user_id: UserId,
