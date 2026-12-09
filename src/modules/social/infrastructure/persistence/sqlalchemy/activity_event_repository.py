@@ -157,19 +157,20 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         Si el alta se salta por la clave unica, el logro que ya estaba se queda
         como estaba.
         """
-        logros = [e for e in events if e.type.keeps_its_place]
-        if not logros:
+        # Los que vuelven a su sitio: los logros y cómo acabó una partida rápida
+        con_sitio = [e for e in events if e.type.keeps_its_place]
+        if not con_sitio:
             return
         apuntes = withdrawn_hidden_achievements_table.c
         filas = (
             await self._session.execute(
                 select(withdrawn_hidden_achievements_table).where(
-                    apuntes.user_id.in_(list({e.user_id for e in logros})),
-                    apuntes.type.in_(sorted({e.type for e in logros})),
+                    apuntes.user_id.in_(list({e.user_id for e in con_sitio})),
+                    apuntes.type.in_(sorted({e.type for e in con_sitio})),
                     # Los apuntes no se borran nunca: solo los de estas vueltas,
                     # salvo los exclusivos, que se heredan de cualquier vuelta
                     or_(
-                        apuntes.source_match_id.in_(sorted({e.source_match_id for e in logros})),
+                        apuntes.source_match_id.in_(sorted({e.source_match_id for e in con_sitio})),
                         apuntes.type.in_(
                             sorted(t for t in ActivityEventType if t.is_exclusive_by_date)
                         ),
@@ -184,7 +185,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             if f.hidden and f.type.is_exclusive_by_date
         }
 
-        for event in logros:
+        for event in con_sitio:
             apunte = por_clave.get((event.user_id, event.type, event.source_match_id))
             if apunte is not None:
                 apunte.apply_to(event)
@@ -214,7 +215,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         """
         Borra y apunta los logros que se van: su fecha, si estaban ocultos (y
         en que hoyos) y el campo de un «campo nuevo». De los avisos, solo cómo acabó
-        una partida rápida (`keeps_its_place`, ADR-065); los demás no se apuntan: apuntarse otra vez a un torneo es un aviso nuevo.
+        una partida rápida (`keeps_its_place`, ADR-065); los demás no se apuntan:
+        apuntarse otra vez a un torneo es un aviso nuevo.
 
         Si ya habia apunte de ese logro, se conserva la primera fecha y lo
         oculto se suma: nada que estuvo oculto deja de estarlo.

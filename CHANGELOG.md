@@ -20,7 +20,8 @@ papelera o dejada fuera de las estadísticas) también entra. Las demás no se p
   durante 7 días desde que la terminó y como mucho 3 veces (409 `QUICK_MATCH_NOT_COMPLETED`,
   `REOPEN_WINDOW_CLOSED` o `REOPEN_LIMIT_REACHED` en la raíz). Se retiran de Actividad su
   resultado y sus logros. Al terminarla otra vez, a mano o sola, vuelven a su sitio (la
-  fecha de su primera publicación, no arriba como nuevos) y, si estaban ocultos, ocultos. Reciben el aviso
+  fecha de su primera publicación, no arriba como nuevos) y, si estaban ocultos, ocultos;
+  la alerta de «terminada» suena como siempre, con su límite diario. Reciben el aviso
   `QUICK_MATCH_REOPENED` en Actividad los demás jugadores con cuenta activa, sin quien la tiene
   en su papelera ni las cuentas desactivadas o borradas; en el móvil, solo con token, sin
   bloqueo con el creador y con el límite diario.

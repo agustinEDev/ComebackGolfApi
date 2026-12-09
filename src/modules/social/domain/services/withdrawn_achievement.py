@@ -25,9 +25,10 @@ from src.modules.user.domain.value_objects.user_id import UserId
 @dataclass(frozen=True)
 class WithdrawnAchievement:
     """
-    El apunte de un logro retirado. `published_at` es None en los de la
-    2.38.0, que solo apuntaban lo oculto; `hidden_holes` None con `hidden`
-    oculta todos los hoyos.
+    El apunte de un logro retirado, o de cómo acabó una partida rápida reabierta:
+    el nombre es de cuando solo había logros (`keeps_its_place`, ADR-065).
+    `published_at` es None en los de la 2.38.0, que solo apuntaban lo oculto;
+    `hidden_holes` None con `hidden` oculta todos los hoyos.
     """
 
     published_at: datetime | None

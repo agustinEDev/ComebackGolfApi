@@ -141,7 +141,9 @@ withdrawn_tee_time_notices_table = Table(
 # - `golf_course_id`: el campo de un «campo nuevo» oculto, para que lo herede
 #   oculto otra vuelta en ese campo.
 # Se llama asi porque nacio solo para lo oculto (2.38.0); renombrarla romperia
-# al codigo viejo durante el despliegue.
+# al codigo viejo durante el despliegue. Ya no es solo de logros ni solo de lo
+# oculto: guarda tambien como acabo una partida rapida reabierta, para que vuelva
+# a su sitio (`ActivityEventType.keeps_its_place`, ADR-065).
 withdrawn_hidden_achievements_table = Table(
     "withdrawn_hidden_achievements",
     metadata,

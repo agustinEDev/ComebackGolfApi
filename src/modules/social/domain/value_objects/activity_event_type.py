@@ -82,9 +82,9 @@ class ActivityEventType(StrEnum):
         """
         Si al retirarlo y volver a publicarlo (el mismo jugador, tipo y origen) vuelve
         a su sitio en Actividad, con la fecha de su primera publicación (y oculto si
-        lo estaba): los logros
-        (23 oct 2026) y cómo acabó una partida rápida reabierta, la termine su creador
-        o se cierre sola (ADR-065, 9 dic 2026). Los demás avisos salen como nuevos.
+        lo estaba): los logros (23 oct 2026) y cómo acabó una partida rápida reabierta,
+        la termine su creador o se cierre sola (ADR-065, 9 dic 2026). Los demás avisos
+        salen como nuevos.
         """
         return self.is_achievement or self is ActivityEventType.QUICK_MATCH_FINISHED
 
