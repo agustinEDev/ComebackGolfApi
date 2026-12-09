@@ -105,7 +105,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         tocar, asi que no se pierde nada por no tenerlo en el identity map.
 
         Un logro que se retiro vuelve con su fecha y, si estaba oculto,
-        oculto (`_aplicar_apuntes`); cómo acabó una partida rápida, con su fecha.
+        oculto (`_aplicar_apuntes`); cómo acabó una partida rápida, igual.
         """
         if not events:
             return []
@@ -213,9 +213,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     async def _borrar(self, stmt: Delete) -> int:
         """
         Borra y apunta los logros que se van: su fecha, si estaban ocultos (y
-        en que hoyos) y el campo de un «campo nuevo». De los avisos, solo la fecha
-        de cómo acabó una partida rápida (`keeps_its_place`, ADR-065); los demás no
-        se apuntan: apuntarse otra vez a un torneo es un aviso nuevo.
+        en que hoyos) y el campo de un «campo nuevo». De los avisos, solo cómo acabó
+        una partida rápida (`keeps_its_place`, ADR-065); los demás no se apuntan: apuntarse otra vez a un torneo es un aviso nuevo.
 
         Si ya habia apunte de ese logro, se conserva la primera fecha y lo
         oculto se suma: nada que estuvo oculto deja de estarlo.

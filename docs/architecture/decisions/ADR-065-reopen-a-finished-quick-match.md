@@ -37,12 +37,10 @@ creator, completed, inside the window, with reopenings left and not in their tra
 
 **One transaction** with the match row locked: reopen and save; then, through the port
 `QuickMatchReopeningInterface` on the same session, Activity locks the players, withdraws
-`QUICK_MATCH_FINISHED` and the round achievements of **every** player (not the ones flagged
-`from_tournament`): hole in one, eagle, birdie, personal best («best card») and new course,
-whatever the round publisher emits, keeping the withdrawal notes so they come back with their
-date and hidden state when it is finished again (the result's note keeps only its date, see
-**Back to its place**); replaces any earlier `QUICK_MATCH_REOPENED` and publishes the new one; and enqueues the
-push once. If anything fails, nothing is reopened. «New course» is withdrawn, not handed over:
+`QUICK_MATCH_FINISHED` and the round achievements of **every** player (not `from_tournament`),
+keeping the withdrawal notes (see **Back to its place**); replaces any earlier
+`QUICK_MATCH_REOPENED` and publishes the new one; and enqueues the push once. If anything
+fails, nothing is reopened. «New course» is withdrawn, not handed over:
 `keep_only_the_oldest` gives it back on the next finish.
 
 **Who is told.** Participants with an active, non-anonymised account, except the creator,
@@ -68,16 +66,10 @@ course» would be lost). Finishing or cancelling (by hand or by the job)
 enqueues a BADGE for every player with an account in its own transaction.
 
 **Back to its place** (owner, 9 Dec 2026). Finished again, by hand or by the job, the
-republished `QUICK_MATCH_FINISHED` and achievements keep the `published_at` of their **first**
-publication (and their `occurred_at`): they return to their place in Activity, not on top as
-new. One rule, `ActivityEventType.keeps_its_place` (achievements and `QUICK_MATCH_FINISHED`),
-read by the repository when it withdraws (it notes the date) and when it publishes (it applies
-it); `WithdrawnAchievement.of` notes the hidden state only for achievements, so the result
-takes the visibility of the moment. Before, the job only seemed to keep it: it publishes with
-`played_at`, which matched the first publication only when that one also came from the job.
-A first publication keeps today's date (now, or `played_at` from the job). Hard deletion
-purges the note. Alert and badge rules are untouched; the unread count compares
-`published_at` with the last visit, so an entry already seen does not count again.
+republished result and achievements keep their first `published_at` and their hidden state:
+one rule, `ActivityEventType.keeps_its_place`, noted on withdrawal and applied on publishing.
+The job only seemed to keep it (it publishes with `played_at`). A first publication is as
+before; seen entries do not count again as unread.
 
 **Race.** Both publishers re-read the match locked in their write transaction and publish
 only if it is still `COMPLETED` with the `finished_at` they read (a version): a reopening in

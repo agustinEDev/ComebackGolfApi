@@ -7,7 +7,7 @@ Lo que hace Actividad cuando el creador reabre una partida rápida (API #146, AD
 | A2   | Lo de otra partida, y lo de un torneo con ese id  | Intacto                                    |
 | A3   | Un logro retirado que vuelve al terminarla        | Con su fecha de antes (el apunte se queda) |
 | A3b  | Cómo acabó, retirado y vuelto a publicar          | A su sitio: su fecha de antes (9 dic)      |
-| A3c  | Cómo acabó, retirado oculto y vuelto visible      | Visible: solo vuelve su fecha              |
+| A3c  | Cómo acabó, retirado oculto y vuelto visible      | Oculto y con su fecha, como los logros     |
 | A3d  | Cómo acabó, publicado por primera vez             | Con la fecha que trae, como siempre        |
 | A5   | El aviso «reabierta»                              | Solo para los avisados, SELF, con su campo |
 | A6   | Los avisos al móvil                               | ALERT con actor el creador y la partida    |
@@ -167,8 +167,8 @@ class TestWithdrawing:
         assert resultado.published_at == DIA + timedelta(minutes=1)
         assert resultado.occurred_at == DIA
 
-    async def test_a3c_only_its_date_comes_back_not_its_hiding(self):
-        """Lo que se conserva del resultado es su sitio; su visibilidad, la de ahora."""
+    async def test_a3c_a_hidden_result_comes_back_hidden(self):
+        """Como los logros: lo que estuvo oculto no se destapa (Agustín, 9 dic 2026)."""
         uow = InMemorySocialUnitOfWork()
         oculto = _evento(T.QUICK_MATCH_FINISHED)
         oculto.hide_from_friends()
@@ -180,7 +180,7 @@ class TestWithdrawing:
         )
 
         (resultado,) = await _todos(uow, ANA)
-        assert resultado.visible_to_friends is True
+        assert resultado.visible_to_friends is False
         assert resultado.published_at == DIA + timedelta(minutes=1)
 
     async def test_a3d_a_first_publication_keeps_the_date_it_brings(self):

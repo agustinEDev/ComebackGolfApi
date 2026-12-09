@@ -42,11 +42,11 @@ def _apunte(evento: ActivityEvent) -> WithdrawnAchievement:
 
 
 class TestWhatIsNoted:
-    def test_how_a_quick_match_ended_notes_only_its_date_even_hidden(self):
-        """El resultado vuelve a su sitio (9 dic 2026); su visibilidad no se recuerda."""
+    def test_how_a_quick_match_ended_notes_its_date_and_that_it_was_hidden(self):
+        """El resultado vuelve a su sitio y, si estaba oculto, oculto (9 dic 2026)."""
         resultado = _logro(T.QUICK_MATCH_FINISHED, visible=False, publicado=PRIMERA)
 
-        assert _apunte(resultado) == WithdrawnAchievement(published_at=PRIMERA, hidden=False)
+        assert _apunte(resultado) == WithdrawnAchievement(published_at=PRIMERA, hidden=True)
 
     def test_what_keeps_its_place_when_published_again(self):
         """Los logros y el resultado de una partida rápida; ningún otro aviso."""

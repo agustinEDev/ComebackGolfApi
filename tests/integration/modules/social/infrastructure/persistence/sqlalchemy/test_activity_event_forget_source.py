@@ -140,15 +140,15 @@ async def test_a2_a3_withdrawing_a_reopened_match_keeps_tournaments_and_notes(db
     """
     API #146: `delete_from_source(..., only_from_quick_matches=True)` retira lo de la
     partida, no toca un logro de torneo con ese mismo origen y apunta el logro oculto
-    (vuelve oculto al terminarla otra vez) y la fecha de cómo acabó, sin ocultarlo
-    (vuelve a su sitio, 9 dic 2026).
+    (vuelve oculto al terminarla otra vez), y lo mismo de cómo acabó: su fecha y que
+    estaba oculto (vuelve a su sitio, 9 dic 2026).
     """
     ana = await _user(db_session)
     partida = str(uuid4())
     repository = SQLAlchemyActivityEventRepository(db_session)
     await repository.add_many(
         [
-            _evento(ana, T.QUICK_MATCH_FINISHED, partida),
+            _evento(ana, T.QUICK_MATCH_FINISHED, partida, visible=False),
             _evento(ana, T.BIRDIE, partida, visible=False),
             _evento(ana, T.EAGLE_OR_BETTER, partida, from_tournament=True),
         ]
@@ -166,5 +166,24 @@ async def test_a2_a3_withdrawing_a_reopened_match_keeps_tournaments_and_notes(db
     )
     assert set(map(tuple, apuntes.all())) == {
         ("BIRDIE", True, True),
-        ("QUICK_MATCH_FINISHED", False, True),
+        ("QUICK_MATCH_FINISHED", True, True),
     }
+
+    # Terminada otra vez, publicado visible y más tarde: vuelve oculto y a su sitio
+    otra_vez = ActivityEvent.create(
+        user_id=ana.id,
+        type=T.QUICK_MATCH_FINISHED,
+        occurred_at=CUANDO,
+        source_match_id=partida,
+        published_at=CUANDO + timedelta(days=2),
+    )
+    await repository.add_many([otra_vez])
+    (resultado,) = [
+        e
+        for e in await repository.find_in([ActivitySlice(user_ids=(ana.id,), types=TODOS)], 50)
+        if e.type is T.QUICK_MATCH_FINISHED
+    ]
+    assert (resultado.visible_to_friends, resultado.published_at) == (
+        False,
+        CUANDO + timedelta(minutes=1),
+    )
