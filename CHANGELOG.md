@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.88.0] - 2026-12-09
+
+**La web 2.103.0 tiene que salir justo detrás**: trae la tarjeta del tipo nuevo de Actividad
+`QUICK_MATCH_REOPENED` y el botón «Reabrir partida». La API es aditiva y la web desplegada
+ignora el tipo nuevo, pero hasta entonces nadie puede reabrir desde la web.
+
 Reabrir una partida rápida terminada (API #146, ADR-065). Migración aditiva `a9c1e3f5b7d2`
 (tres columnas de `quick_matches`: `finished_at` y `reopened_at`, que admiten NULL, y
 `reopen_count`, no nula con 0 por defecto; sin índice): las terminadas cuyo `updated_at` es de
 la última semana reciben como fin la hora del despliegue (7 días desde entonces). Se mira
 `updated_at`, no cuándo terminaron: una terminada antes pero tocada esta semana (tirada a la
 papelera o dejada fuera de las estadísticas) también entra. Las demás no se pueden reabrir.
+En PRO, el 9 dic, cumplen la condición 12 partidas.
 
 ### Added
 
@@ -50,6 +57,12 @@ papelera o dejada fuera de las estadísticas) también entra. Las demás no se p
   eventos se crean como siempre y la papelera los esconde al leer.
 - El límite diario de alertas de una partida cuenta también desde que la anterior se envió.
 - Lo que cubría un anotador que tiene la partida en su papelera pasa a los demás anotadores.
+
+### Security
+
+- Quien tiene una partida en su papelera no puede anotar en ella, ni para sí ni por otro (404,
+  A01): una reabierta vuelve a estar en juego, pero para él no existe, como su detalle. Ese
+  jugador recibe también 404, y no 403, al pedir reabrirla.
 
 ## [2.87.0] - 2026-12-08
 
