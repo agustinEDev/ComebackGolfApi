@@ -16,7 +16,7 @@ starlette==1.10.0
 
 # Uvicorn - Servidor ASGI de alto rendimiento para ejecutar aplicaciones FastAPI
 # [standard] incluye extras: watchfiles (auto-reload), websockets, colorama (logs coloridos)
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 
 
 # ================================
@@ -59,7 +59,7 @@ greenlet==3.5.6
 
 # bcrypt - Librería para hashing de contraseñas
 # Implementa el algoritmo bcrypt, un estándar para el almacenamiento seguro de claves
-bcrypt==5.0.0
+bcrypt==5.1.0
 
 # PyJWT - Librería para crear y verificar tokens JWT (JSON Web Tokens)
 # Alternativa activamente mantenida a python-jose, elimina dependencias vulnerables
@@ -83,7 +83,7 @@ secure==2.0.2
 # Captura automáticamente excepciones, errores y métricas de rendimiento
 # Integraciones: FastAPI, SQLAlchemy, Redis
 # Cumple con OWASP Top 10: A09 (Logging & Monitoring)
-sentry-sdk[fastapi]==2.76.0
+sentry-sdk[fastapi]==2.77.0
 
 # jinja2 - Motor de plantillas (dependencia de RUNTIME, no opcional)
 # NO se usa directamente en el código, y por eso parece prescindible: no lo es.
@@ -108,7 +108,7 @@ urllib3==2.8.0
 # - CVE-2026-69247 (fixed in 50.0.0)
 # - CVE-2026-69248 (fixed in 49.0.0)
 # - CVE-2026-69249 (fixed in 49.0.0)
-cryptography==50.0.2
+cryptography==51.0.0
 
 # setuptools - Build system y package installer
 # Nadie lo declara como dependencia en producción: los paquetes que lo piden lo hacen desde
@@ -152,7 +152,7 @@ Pillow==13.0.0
 # el que un iPhone guarda TODAS las fotos de su fototeca, así que sin esto la
 # única forma de poner un avatar desde un iPhone era hacer una foto nueva: la
 # cámara del navegador entrega JPEG y la fototeca entrega HEIC (BE #232)
-pillow-heif==1.8.1
+pillow-heif==1.9.0
 
 
 # ================================
@@ -166,7 +166,7 @@ email-validator==2.4.0
 # httpx - Cliente HTTP asíncrono para testear endpoints de FastAPI
 # Alternativa moderna a `requests` con soporte para async/await
 # [http2] trae h2 (MIT): APNs solo habla HTTP/2 (avisos al móvil, ADR-063)
-httpx[http2]==0.28.1
+httpx[http2]==0.29.0
 
 # tzdata - Base de datos de zonas horarias para `zoneinfo`
 # La anotación de un partido abre a una hora LOCAL del campo (BE #305), y
