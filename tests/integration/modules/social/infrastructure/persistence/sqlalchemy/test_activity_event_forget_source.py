@@ -187,3 +187,20 @@ async def test_a2_a3_withdrawing_a_reopened_match_keeps_tournaments_and_notes(db
         False,
         CUANDO + timedelta(minutes=1),
     )
+
+
+async def test_a4_forgetting_a_reopened_match_purges_the_note_of_its_result(db_session):
+    """
+    Given una partida reabierta, con el apunte de su resultado / When se borra de verdad
+    (`forget_source`) / Then no queda ningún apunte suyo, tampoco el del resultado.
+    """
+    ana = await _user(db_session)
+    partida = str(uuid4())
+    repository = SQLAlchemyActivityEventRepository(db_session)
+    await repository.add_many([_evento(ana, T.QUICK_MATCH_FINISHED, partida)])
+    await repository.delete_from_source(partida, DE_PARTIDA, only_from_quick_matches=True)
+    assert await _apuntes(db_session, partida) == 1
+
+    await repository.forget_source(partida, DE_PARTIDA)
+
+    assert await _apuntes(db_session, partida) == 0

@@ -62,12 +62,10 @@ publishes again, however late (it was public before; otherwise its results and �
 be lost). Finishing or cancelling (by hand or by the job) enqueues a BADGE for every player with an
 account in its own transaction.
 
-**Back to its place** (owner, 9 Dec 2026). Finished again, by hand or by the job, the republished
-result and achievements keep their first `published_at` and their hidden state: one rule,
-`ActivityEventType.keeps_its_place`, noted on withdrawal and applied on publishing. The job only
-seemed to keep it (it publishes with `played_at`). A first publication is as before. A seen entry
-does not count again as unread, but the «finished» ALERT still sounds (owner, 9 Dec 2026), limited
-by the 24 h anti-harassment rule.
+**Back to its place** (owner, 9 Dec 2026). Finished again (by hand or by the job), the result and
+achievements keep their first `published_at` and hidden state (`ActivityEventType.keeps_its_place`:
+noted on withdrawal, applied on publishing); a first publication is as before. Seen entries do not
+count again as unread, but the «finished» ALERT still sounds (24 h anti-harassment).
 
 **Race.** Both publishers re-read the match locked in their write transaction and publish only if
 it is still `COMPLETED` with the `finished_at` they read (a version): a reopening in between

@@ -184,6 +184,10 @@ class TestWithdrawing:
         assert resultado.published_at == DIA + timedelta(minutes=1)
 
     async def test_a3d_a_first_publication_keeps_the_date_it_brings(self):
+        """
+        Given una partida sin nada retirado de ella / When se publica su resultado por
+        primera vez / Then sale con la fecha que trae, como siempre.
+        """
         uow = InMemorySocialUnitOfWork()
         await _reabre(uow, _Buzon(), avisados=())
 

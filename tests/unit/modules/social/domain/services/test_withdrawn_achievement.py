@@ -49,7 +49,10 @@ class TestWhatIsNoted:
         assert _apunte(resultado) == WithdrawnAchievement(published_at=PRIMERA, hidden=True)
 
     def test_what_keeps_its_place_when_published_again(self):
-        """Los logros y el resultado de una partida rápida; ningún otro aviso."""
+        """
+        Given todos los tipos de evento / When se pregunta cuáles vuelven a su sitio /
+        Then los logros y el resultado de una partida rápida; ningún otro aviso.
+        """
         assert {t for t in T if t.keeps_its_place} == {t for t in T if t.is_achievement} | {
             T.QUICK_MATCH_FINISHED
         }

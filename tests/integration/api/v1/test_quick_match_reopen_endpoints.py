@@ -363,8 +363,10 @@ async def test_r13_the_fourth_reopening_is_refused(client: AsyncClient):
 @pytest.mark.parametrize("camino", ["a_mano", "sola"])
 async def test_s1_s2_finished_again_it_goes_back_to_its_place(client: AsyncClient, camino: str):
     """
-    Lo publicado la primera vez, dos horas antes: así su fecha no coincide ni con
-    ahora (el fin a mano) ni con cuándo se jugó (el cierre solo publica con esa).
+    Given una partida terminada cuyo resultado y logros se publicaron dos horas antes
+    (así su fecha no coincide ni con ahora, el fin a mano, ni con cuándo se jugó, la
+    del cierre automático) / When se reabre y se termina otra vez, a mano o sola /
+    Then lo de Bea vuelve con la fecha de su primera publicación.
     """
     ana, bea, partida = await _escena(client, "rq9" + camino[0])
     await sql_en_la_bd_de_test(
@@ -402,8 +404,10 @@ async def _termina_otra_vez(client: AsyncClient, ana: dict, partida: str, camino
 @pytest.mark.parametrize("camino", ["a_mano", "sola"])
 async def test_s3_finished_again_the_alert_still_sounds(client: AsyncClient, camino: str):
     """
-    Decisión del dueño (9 dic 2026): aunque el resultado vuelva a su sitio y no cuente
-    como novedad, terminarla otra vez avisa con sonido, con el límite de 24 h de siempre.
+    Decisión del dueño (9 dic 2026). Given una partida terminada cuya alerta de
+    «terminada» sonó hace más de 24 h / When se reabre y se termina otra vez, a mano o
+    sola / Then Bea recibe otra ALERT: aunque el resultado vuelva a su sitio y no cuente
+    como novedad, suena, con el límite de 24 h de siempre.
     """
     ana, bea, partida = await _escena(client, "rqa" + camino[0])
     # La alerta de la primera vez, de hace más de 24 h: ya no limita
@@ -421,6 +425,11 @@ async def test_s3_finished_again_the_alert_still_sounds(client: AsyncClient, cam
 
 
 async def test_s4_two_cycles_keep_the_first_date_and_hidden_state(client: AsyncClient):
+    """
+    Given una partida cuya primera publicación fue dos horas antes y oculta / When se
+    reabre y se termina dos veces (a mano y sola) / Then el resultado y los logros de
+    Bea conservan la fecha y lo oculto de la PRIMERA publicación.
+    """
     ana, bea, partida = await _escena(client, "rqc")
     # La primera publicación, dos horas antes y oculta a los amigos
     await sql_en_la_bd_de_test(

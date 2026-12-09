@@ -90,7 +90,10 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         self._retirados = []
 
     def _borrar(self, se_borra: Callable[[ActivityEvent], bool]) -> int:
-        """Borra y apunta los logros que se van, como en SQL."""
+        """
+        Borra y apunta lo que se va y vuelve a su sitio (`keeps_its_place`: los logros
+        y cómo acabó una partida rápida), como en SQL.
+        """
         # Una sola pasada decide qué se va: el filtro puede no ser idempotente
         borrados = [e for e in self._events if se_borra(e)]
         self._retirados.extend(
