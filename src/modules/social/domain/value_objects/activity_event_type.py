@@ -78,6 +78,16 @@ class ActivityEventType(StrEnum):
         return self in _ACHIEVEMENTS
 
     @property
+    def keeps_its_place(self) -> bool:
+        """
+        Si al retirarlo y volver a publicarlo (el mismo jugador, tipo y origen) vuelve
+        a su sitio en Actividad, con la fecha de su primera publicación: los logros
+        (23 oct 2026) y cómo acabó una partida rápida reabierta, la termine su creador
+        o se cierre sola (ADR-065, 9 dic 2026). Los demás avisos salen como nuevos.
+        """
+        return self.is_achievement or self is ActivityEventType.QUICK_MATCH_FINISHED
+
+    @property
     def is_per_hole(self) -> bool:
         """Si el logro dice en que hoyos fue (`holes`): lo oculto se recuerda por hoyo."""
         return self in _PER_HOLE

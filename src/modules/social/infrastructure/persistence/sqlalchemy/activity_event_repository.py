@@ -105,7 +105,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         tocar, asi que no se pierde nada por no tenerlo en el identity map.
 
         Un logro que se retiro vuelve con su fecha y, si estaba oculto,
-        oculto (`_aplicar_apuntes`).
+        oculto (`_aplicar_apuntes`); cómo acabó una partida rápida, con su fecha.
         """
         if not events:
             return []
@@ -157,7 +157,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         Si el alta se salta por la clave unica, el logro que ya estaba se queda
         como estaba.
         """
-        logros = [e for e in events if e.type.is_achievement]
+        logros = [e for e in events if e.type.keeps_its_place]
         if not logros:
             return
         apuntes = withdrawn_hidden_achievements_table.c
@@ -213,8 +213,9 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
     async def _borrar(self, stmt: Delete) -> int:
         """
         Borra y apunta los logros que se van: su fecha, si estaban ocultos (y
-        en que hoyos) y el campo de un «campo nuevo». Los avisos no se apuntan:
-        apuntarse otra vez a un torneo es un aviso nuevo.
+        en que hoyos) y el campo de un «campo nuevo». De los avisos, solo la fecha
+        de cómo acabó una partida rápida (`keeps_its_place`, ADR-065); los demás no
+        se apuntan: apuntarse otra vez a un torneo es un aviso nuevo.
 
         Si ya habia apunte de ese logro, se conserva la primera fecha y lo
         oculto se suma: nada que estuvo oculto deja de estarlo.
@@ -235,7 +236,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         self._retirados_de_la_transaccion().extend(
             WithdrawnEvent(f.user_id, f.type, f.visible_to_friends) for f in filas
         )
-        apuntes = [_a_la_fila(f) for f in filas if f.type.is_achievement]
+        apuntes = [_a_la_fila(f) for f in filas if f.type.keeps_its_place]
         if apuntes:
             nuevo = pg_insert(withdrawn_hidden_achievements_table).values(apuntes)
             await self._session.execute(

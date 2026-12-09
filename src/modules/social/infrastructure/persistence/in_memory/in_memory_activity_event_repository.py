@@ -66,7 +66,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 publicadas[clave] = min(publicadas.get(clave, e.published_at), e.published_at)
         for event in events:
             # Lo apuntado al retirarlo, como en SQL: los apuntes no se gastan
-            if event.type.is_achievement:
+            if event.type.keeps_its_place:
                 apunte = self._apuntes.get((event.user_id, event.type, event.source_match_id))
                 if apunte is not None:
                     apunte.apply_to(event)
@@ -97,7 +97,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
             WithdrawnEvent(e.user_id, e.type, e.visible_to_friends) for e in borrados
         )
         for e in borrados:
-            if e.type.is_achievement:
+            if e.type.keeps_its_place:
                 clave = (e.user_id, e.type, e.source_match_id)
                 nuevo = WithdrawnAchievement.of(
                     e.type, e.published_at, e.visible_to_friends, e.payload

@@ -140,7 +140,8 @@ async def test_a2_a3_withdrawing_a_reopened_match_keeps_tournaments_and_notes(db
     """
     API #146: `delete_from_source(..., only_from_quick_matches=True)` retira lo de la
     partida, no toca un logro de torneo con ese mismo origen y apunta el logro oculto
-    (vuelve oculto al terminarla otra vez).
+    (vuelve oculto al terminarla otra vez) y la fecha de cómo acabó, sin ocultarlo
+    (vuelve a su sitio, 9 dic 2026).
     """
     ana = await _user(db_session)
     partida = str(uuid4())
@@ -156,4 +157,14 @@ async def test_a2_a3_withdrawing_a_reopened_match_keeps_tournaments_and_notes(db
     await repository.delete_from_source(partida, DE_PARTIDA, only_from_quick_matches=True)
 
     assert await _de(repository, ana) == {(T.EAGLE_OR_BETTER, partida): True}
-    assert await _apuntes(db_session, partida) == 1
+    apuntes = await db_session.execute(
+        text(
+            "SELECT type, hidden, published_at IS NOT NULL FROM withdrawn_hidden_achievements "
+            "WHERE source_match_id = :o"
+        ),
+        {"o": partida},
+    )
+    assert set(map(tuple, apuntes.all())) == {
+        ("BIRDIE", True, True),
+        ("QUICK_MATCH_FINISHED", False, True),
+    }

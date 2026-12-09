@@ -24,6 +24,9 @@ Reabrir una partida rápida terminada, de punta a punta sobre PostgreSQL (API #1
 | N2     | Las partidas en juego de Ana, en SQL                   | Su id, sin cargar entidades         |
 | R13    | Cuarta reapertura                                      | 409 REOPEN_LIMIT_REACHED            |
 | T1     | Reabierta: tirarla o dejarla fuera de estadísticas     | 409                                |
+| S1/S2  | Terminada otra vez, a mano (S1) o sola (S2)            | Su resultado y sus logros vuelven  |
+|        |                                                        | a su sitio: la fecha de la primera |
+|        |                                                        | publicación (9 dic 2026)           |
 """
 
 import pytest
@@ -343,3 +346,44 @@ async def test_r13_the_fourth_reopening_is_refused(client: AsyncClient):
         0,
         "COMPLETED",
     )
+
+
+@pytest.mark.parametrize("camino", ["a_mano", "sola"])
+async def test_s1_s2_finished_again_it_goes_back_to_its_place(client: AsyncClient, camino: str):
+    """
+    Lo publicado la primera vez, dos horas antes: así su fecha no coincide ni con
+    ahora (el fin a mano) ni con cuándo se jugó (el cierre solo publica con esa).
+    """
+    from datetime import timedelta
+
+    from main import app as fastapi_app
+    from src.config.cierre_de_partidas_rapidas import CierreDePartidasRapidas
+    from src.config.dependencies import get_fabrica_de_sesiones
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana, bea, partida = await _escena(client, "rq9" + camino[0])
+    await sql_en_la_bd_de_test(
+        "update activity_events set published_at = published_at - interval '2 hours' "
+        "where source_match_id = :p",
+        p=partida,
+    )
+    antes = {(e["type"], e["published_at"]) for e in await _de_la_partida(client, bea, partida)}
+    assert {t for t, _ in antes} >= {"QUICK_MATCH_FINISHED", "BIRDIE"}
+    assert (await _reabre(client, ana, partida)).status_code == 200
+
+    if camino == "a_mano":
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"/api/v1/quick-matches/{partida}/complete")).status_code == 200
+    else:
+        fabrica = fastapi_app.dependency_overrides[get_fabrica_de_sesiones]()
+        reloj = ahora_utc_sin_zona() + timedelta(days=3)
+        resumen = await CierreDePartidasRapidas(fabrica, reloj=lambda: reloj).vuelta()
+        assert resumen is not None
+        assert (resumen.completed, resumen.published) == (1, 1)
+
+    despues = {
+        (e["type"], e["published_at"])
+        for e in await _de_la_partida(client, bea, partida)
+        if e["type"] != "QUICK_MATCH_REOPENED"
+    }
+    assert despues == antes

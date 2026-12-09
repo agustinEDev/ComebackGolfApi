@@ -3,7 +3,8 @@ Domain Service: lo que se apunta de un logro al retirarlo, y como se aplica
 cuando se vuelve a publicar (decisiones de Agustin del 23 oct 2026). Puro.
 
 - El mismo logro (jugador, tipo y vuelta) conserva su fecha: no sube ni
-  cuenta como nuevo.
+  cuenta como nuevo. Cómo acabó una partida rápida, también (ADR-065), y
+  solo eso: lo oculto se recuerda en los logros.
 - Lo que se retiro oculto vuelve oculto; en birdie, eagle y hoyo en uno solo
   si vuelve alguno de sus hoyos ocultos (sin hoyos apuntados, todos).
 - «Campo nuevo» y «primer torneo» nacen ocultos si se retiro oculto otro del
@@ -42,8 +43,11 @@ class WithdrawnAchievement:
         visible_to_friends: bool,
         payload: dict[str, Any],
     ) -> "WithdrawnAchievement":
-        """El apunte del logro que se retira."""
-        oculto = not visible_to_friends
+        """
+        El apunte del logro que se retira. De cómo acabó una partida rápida, solo su
+        fecha (`keeps_its_place`): su visibilidad es la de cuando se vuelve a publicar.
+        """
+        oculto = not visible_to_friends and type.is_achievement
         campo = payload.get("golf_course_id") if type == ActivityEventType.NEW_COURSE else None
         return cls(
             published_at=published_at,
