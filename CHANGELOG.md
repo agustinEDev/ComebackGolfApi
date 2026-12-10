@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.88.1] - 2026-12-10
+
+**Tras la release, comprobar en PRO los avisos al iPhone (APNs) e Iniciar sesión con Apple**:
+cryptography sube de versión mayor (51) y viene compilada con OpenSSL 4.1.1. Lo que usamos
+(cargar las claves .p8 y RSA, AES-GCM, firmas ES256/RS256 con PyJWT) no cambia y los tests
+pasan, pero solo PRO usa las claves de verdad.
+
+### Changed
+
+- **Dependencias** (Dependabot de diciembre, sustituye a #104, #105 y #135–#141): cryptography
+  51.0.0, httpx 0.29.0, uvicorn 0.55.0 (el log de accesos muestra la ruta tal como llega, sin
+  descodificar), bcrypt 5.1.0, sentry-sdk 2.77.0 y pillow-heif 1.9.0; en desarrollo,
+  cyclonedx-bom 9.0.2. Imagen base `python:3.14-slim` con el digest nuevo (Python 3.14.10 y
+  Debian 13.8) y `codeql-action/upload-sarif` 4.39.5 en el CI. El `requirements.lock` se ha
+  regenerado.
+
 ## [2.88.0] - 2026-12-09
 
 **La web 2.103.0 tiene que salir justo detrás**: trae la tarjeta del tipo nuevo de Actividad
