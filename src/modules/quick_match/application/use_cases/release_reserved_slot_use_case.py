@@ -101,7 +101,9 @@ class ReleaseReservedSlotUseCase:
             await self._uow.quick_matches.update(partida)
             campo_nuevo = False
             terminada = partida.status == QuickMatchStatus.COMPLETED
-            if terminada:
+            # Terminada, o en juego tras reabrirla (tiene su «reabierta»): se retira todo lo
+            # que esa partida le publicó
+            if terminada or partida.reopened_at is not None:
                 campo_nuevo = await self._activity.withdraw_player(str(partida.id.value), jugador)
             elif partida.status.is_in_progress():
                 await self._buzon.encola([AvisoPush.numero(jugador)])

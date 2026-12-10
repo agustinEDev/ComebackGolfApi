@@ -497,3 +497,37 @@ def test_short_name_shows_only_the_initial_of_the_surname():
     luis = QuickMatchParticipant.for_guest("Luis", None, reserved_for_link=True)
 
     assert (juan.short_guest_name, luis.short_guest_name) == ("Juan P.", "Luis")
+
+
+def test_reopening_makes_who_claimed_a_finished_slot_a_scorer():
+    """
+    Given: Juan ocupó el hueco de una terminada (no anota)
+    When: el creador la reabre
+    Then: Juan pasa a anotar, como quien ocupa en juego (H13)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    partida.complete()
+    juan = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    partida.reopen(ahora_utc_sin_zona())
+
+    assert partida.scorer_ids == [partida.creator_participant_id, ParticipantId(juan.value)]
+
+
+def test_reopening_does_not_repeat_who_already_scored():
+    """
+    Given: Juan ocupó el hueco en juego (anota) y la partida se terminó
+    When: se reabre
+    Then: sigue una sola vez entre los anotadores (H13)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+    partida.complete()
+
+    partida.reopen(ahora_utc_sin_zona())
+
+    assert partida.scorer_ids == [partida.creator_participant_id, ParticipantId(juan.value)]

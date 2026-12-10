@@ -26,13 +26,17 @@ Huecos reservados de una partida rápida, de punta a punta sobre PostgreSQL (ADR
 |      |                                                        | al invitado; lo que él apuntó se lee   |
 | N5   | Crear y empezar con un hueco                           | En juego, con el hueco libre           |
 | N6   | Terminada hace más de 7x24 h, por la ruta del enlace   | 409 CLOSED                             |
+| C1   | Liberar mientras se publica lo de quien ocupó          | No se le escribe nada                  |
+| C2   | Ocupar sin hándicap un Stableford sin empezar          | 400 HANDICAP_REQUIRED                  |
+| C3   | Liberar en una reabierta                               | Se va su «reabierta»                   |
 """
 
 import uuid
 
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
+from main import app as fastapi_app
 from src.config.configuracion_de_push import ConfiguracionDePush
 from src.config.settings import Settings
 from tests.ayudas_de_la_cola import hexadecimal
@@ -649,3 +653,113 @@ async def _resultado_de(persona, partida):
             m=partida,
         )
     ).one()
+
+
+class TestCodeReview:
+    async def test_release_while_publishing_the_claimer_writes_nothing_for_him(
+        self, client: AsyncClient, monkeypatch
+    ):
+        """
+        Given: la partida de Ana terminada, con el hueco de Juan
+        When: Juan lo ocupa y, mientras se publica lo suyo (ya calculado, sin escribir),
+              Ana lo libera
+        Then: Juan no tiene nada de esa partida en Actividad y no está en ella (C1)
+        """
+        from src.modules.social.application.use_cases import (
+            publish_quick_match_result_use_case as modulo,
+        )
+
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _empieza(client, ana, partida)
+        await _anota_al_hueco(client, ana, partida, hueco, range(1, 19), 4)
+        set_auth_cookies(client, ana["cookies"])
+        for hoyo in range(1, 19):
+            await client.post(f"{PARTIDAS}/{partida}/holes/{hoyo}/score", json={"score": 5})
+        assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
+        original = modulo.stamp_for_publication
+        liberados: list = []
+
+        async def _y_ana_le_libera(user_uow, eventos, published_at=None):
+            if not liberados and any(str(e.user_id.value) == juan["user"]["id"] for e in eventos):
+                async with AsyncClient(
+                    transport=ASGITransport(app=fastapi_app),
+                    base_url="http://test",
+                    headers={"X-Test-Client-ID": f"hue-{uuid.uuid4()}"},
+                    cookies=ana["cookies"],
+                ) as de_ana:
+                    liberados.append(
+                        await de_ana.post(
+                            f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release"
+                        )
+                    )
+            return await original(user_uow, eventos, published_at)
+
+        monkeypatch.setattr(modulo, "stamp_for_publication", _y_ana_le_libera)
+
+        r = await _ocupa(client, juan, token, hueco)
+
+        assert r.status_code == 200, r.text
+        assert liberados and liberados[0].status_code == 200, liberados
+        suyos = await sql_en_la_bd_de_test(
+            "select count(*) from activity_events where source_match_id = :m and user_id = :u",
+            m=partida,
+            u=juan["user"]["id"],
+        )
+        assert suyos.scalar() == 0
+        assert (await _detalle(client, juan, partida)).status_code in (403, 404)
+
+    async def test_claim_pending_stableford_without_any_handicap(self, client: AsyncClient):
+        """
+        Given: un Stableford sin empezar con el hueco «Luis», sin hándicap
+        When: lo ocupa Juan, sin hándicap en su cuenta
+        Then: 400 HANDICAP_REQUIRED, con el texto de siempre (C2)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, _, token = await _partida_con_hueco(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/{partida}/participants/guest",
+            json={"first_name": "Luis", "reserved_for_link": True},
+        )
+        luis = next(p for p in r.json()["participants"] if p["name"] == "Luis")
+
+        r = await _ocupa(client, juan, token, luis["participant_id"])
+
+        assert r.status_code == 400, r.text
+        assert r.json()["error_code"] == "HANDICAP_REQUIRED"
+
+    async def test_release_in_a_reopened_match_withdraws_his_reopened_notice(
+        self, client: AsyncClient
+    ):
+        """
+        Given: Juan ocupó el hueco de una terminada y Ana la reabrió (Juan tiene su aviso)
+        When: Ana lo libera
+        Then: no le queda nada de esa partida, tampoco la «reabierta» (C3)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _empieza(client, ana, partida)
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
+        assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"{PARTIDAS}/{partida}/reopen")).status_code == 200
+        reabierta = await sql_en_la_bd_de_test(
+            "select count(*) from activity_events where source_match_id = :m and user_id = :u "
+            "and type = 'QUICK_MATCH_REOPENED'",
+            m=partida,
+            u=juan["user"]["id"],
+        )
+        assert reabierta.scalar() == 1
+
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
+
+        assert r.status_code == 200, r.text
+        suyos = await sql_en_la_bd_de_test(
+            "select count(*) from activity_events where source_match_id = :m and user_id = :u",
+            m=partida,
+            u=juan["user"]["id"],
+        )
+        assert suyos.scalar() == 0

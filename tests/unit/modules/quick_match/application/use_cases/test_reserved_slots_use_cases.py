@@ -86,8 +86,16 @@ AHORA = ahora_utc_sin_zona()
 
 
 class _Cuentas:
+    """Activas; su perfil, con hándicap y género salvo que se diga otra cosa."""
+
+    def __init__(self, handicap=10.0, gender="MALE"):
+        self._perfil = SimpleNamespace(handicap=handicap, gender=gender)
+
     async def lock_active(self, user_id):
         return True
+
+    async def find_by_id(self, user_id):
+        return self._perfil
 
 
 class _Publicador(RoundAchievementsPublisherInterface):
@@ -189,7 +197,7 @@ async def _leer(qm_uow, partida) -> QuickMatch:
         return await qm_uow.quick_matches.find_by_id(partida.id)
 
 
-def _ocupar(qm_uow, buzon=None, bloqueos=None, ahora=AHORA, lecturas=None):
+def _ocupar(qm_uow, buzon=None, bloqueos=None, ahora=AHORA, lecturas=None, cuentas=None):
     def reloj():
         if lecturas is not None:
             lecturas.append(1)
@@ -197,7 +205,7 @@ def _ocupar(qm_uow, buzon=None, bloqueos=None, ahora=AHORA, lecturas=None):
 
     return ClaimReservedSlotUseCase(
         qm_uow,
-        SimpleNamespace(users=_Cuentas()),
+        SimpleNamespace(users=cuentas or _Cuentas()),
         bloqueos=bloqueos,
         buzon=buzon or _Buzon(),
         reloj=reloj,
@@ -732,6 +740,9 @@ async def test_publish_claimed_slot_only_for_a_finished_claimed_one(
     When: se publica después de guardar lo de quien ocupó cada una
     Then: solo lo de Juan, con el fin de su partida; un fallo no sale (P1)
     """
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        PublishClaimedSlotRequestDTO,
+    )
     from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
         PublishClaimedSlotUseCase,
     )
@@ -758,13 +769,21 @@ async def test_publish_claimed_slot_only_for_a_finished_claimed_one(
         (terminada, eva),
         (terminada, creador.id),
     ):
-        await caso.execute(partida.id.value, quien.value)
-    await PublishClaimedSlotUseCase(qm_uow, _Publicador(falla=True)).execute(
-        terminada.id.value, juan.value
+        await caso.execute(
+            PublishClaimedSlotRequestDTO(quick_match_id=partida.id.value, user_id=quien.value)
+        )
+    fallo = await PublishClaimedSlotUseCase(qm_uow, _Publicador(falla=True)).execute(
+        PublishClaimedSlotRequestDTO(quick_match_id=terminada.id.value, user_id=juan.value)
     )
-    await caso.execute(uuid4(), juan.value)
+    nada = await caso.execute(
+        PublishClaimedSlotRequestDTO(quick_match_id=uuid4(), user_id=juan.value)
+    )
+    otra_vez = await caso.execute(
+        PublishClaimedSlotRequestDTO(quick_match_id=terminada.id.value, user_id=juan.value)
+    )
+    assert (fallo.published, nada.published, otra_vez.published) == (False, False, True)
 
-    assert publicador.reclamadas == [(str(terminada.id.value), juan, fin)]
+    assert publicador.reclamadas == [(str(terminada.id.value), juan, fin)] * 2
 
 
 async def test_create_and_start_with_a_reserved_slot(qm_uow, golf_course_uow, user_uow):
@@ -820,3 +839,140 @@ def test_quick_start_plain_guest_still_needs_a_surname():
     with pytest.raises(ValidationError):
         QuickStartGuestDTO(first_name="Ana")
     assert QuickStartGuestDTO(first_name="Juan", reserved_for_link=True).last_name is None
+
+
+async def _con_hueco(qm_uow, golf_course_uow, creador, hueco, **formato):
+    campo = await create_golf_course(golf_course_uow, creador)
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=creador,
+        golf_course_id=campo.id,
+        **(formato or {"scoring_format": ScoringFormat.STABLEFORD}),
+    )
+    partida.add_participant(hueco)
+    async with qm_uow:
+        await qm_uow.quick_matches.add(partida)
+    return partida
+
+
+async def test_claim_pending_stroke_play_needs_some_handicap(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: un Stableford sin empezar con el hueco «Juan» sin hándicap
+    When: lo ocupa una cuenta sin hándicap; luego, una con él; y en otro, el hueco con 18
+    Then: la primera, PerfilIncompletoParaOcuparError(HANDICAP_REQUIRED); las otras, dentro
+          (PF1)
+    """
+    from src.modules.quick_match.application.exceptions import PerfilIncompletoParaOcuparError
+
+    creador = await create_user(user_uow, "pf1@test.com")
+    hueco = QuickMatchParticipant.for_guest("Juan", None, reserved_for_link=True)
+    partida = await _con_hueco(qm_uow, golf_course_uow, creador.id, hueco)
+    con_18 = QuickMatchParticipant.for_guest("Luis", None, handicap=18.0, reserved_for_link=True)
+    otra = await _con_hueco(qm_uow, golf_course_uow, creador.id, con_18)
+
+    with pytest.raises(PerfilIncompletoParaOcuparError) as error:
+        await _ocupar(qm_uow, cuentas=_Cuentas(handicap=None)).execute(
+            _pide(partida, UserId(uuid4()), hueco)
+        )
+    dentro = await _ocupar(qm_uow, cuentas=_Cuentas(handicap=None)).execute(
+        _pide(otra, UserId(uuid4()), con_18)
+    )
+    con_el_suyo = await _ocupar(qm_uow).execute(_pide(partida, UserId(uuid4()), hueco))
+
+    assert error.value.error_code == "HANDICAP_REQUIRED"
+    assert dentro.already_in is False and con_el_suyo.already_in is False
+
+
+async def test_claim_without_handicap_is_fine_in_match_play_scratch_or_started(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: el hueco sin hándicap en un individual; en un Stableford a scratch; y en un
+           Stableford ya empezado
+    When: lo ocupa una cuenta sin hándicap
+    Then: dentro en los tres: ahí no hace falta, o ya está fijado (PF2)
+    """
+    from src.shared.domain.value_objects.match_format import MatchFormat
+    from src.shared.domain.value_objects.play_mode import PlayMode
+
+    creador = await create_user(user_uow, "pf2@test.com")
+    casos = []
+    for formato in (
+        {"match_format": MatchFormat.SINGLES},
+        {"scoring_format": ScoringFormat.STABLEFORD, "play_mode": PlayMode.SCRATCH},
+        {"scoring_format": ScoringFormat.STABLEFORD},
+    ):
+        hueco = QuickMatchParticipant.for_guest("Juan", None, reserved_for_link=True)
+        casos.append(
+            (await _con_hueco(qm_uow, golf_course_uow, creador.id, hueco, **formato), hueco)
+        )
+    empezada = casos[2][0]
+    empezada.start([empezada.creator_participant_id])
+    await _guarda(qm_uow, empezada)
+
+    for partida, hueco in casos:
+        respuesta = await _ocupar(qm_uow, cuentas=_Cuentas(handicap=None)).execute(
+            _pide(partida, UserId(uuid4()), hueco)
+        )
+        assert respuesta.already_in is False
+
+
+async def test_claim_pending_without_tees_needs_gender(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: el hueco sin barras, y otro con barras de caballeros
+    When: los ocupan cuentas sin género
+    Then: el primero, GENDER_REQUIRED (sin género no hay barras); el segundo, dentro (PF3)
+    """
+    from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+    from src.modules.quick_match.application.exceptions import PerfilIncompletoParaOcuparError
+    from src.shared.domain.value_objects.gender import Gender
+
+    creador = await create_user(user_uow, "pf3@test.com")
+    sin_barras = QuickMatchParticipant.for_guest(
+        "Juan", None, handicap=10.0, reserved_for_link=True
+    )
+    con_barras = QuickMatchParticipant.for_guest(
+        "Luis",
+        None,
+        handicap=10.0,
+        tee_color=TeeColor.YELLOW,
+        tee_gender=Gender.MALE,
+        reserved_for_link=True,
+    )
+    una = await _con_hueco(qm_uow, golf_course_uow, creador.id, sin_barras)
+    otra = await _con_hueco(qm_uow, golf_course_uow, creador.id, con_barras)
+
+    with pytest.raises(PerfilIncompletoParaOcuparError) as error:
+        await _ocupar(qm_uow, cuentas=_Cuentas(gender=None)).execute(
+            _pide(una, UserId(uuid4()), sin_barras)
+        )
+    dentro = await _ocupar(qm_uow, cuentas=_Cuentas(gender=None)).execute(
+        _pide(otra, UserId(uuid4()), con_barras)
+    )
+
+    assert error.value.error_code == "GENDER_REQUIRED"
+    assert dentro.already_in is False
+
+
+async def test_release_in_a_reopened_match_withdraws_his_activity(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: Juan ocupó el hueco de una terminada que luego se reabrió (tiene su «reabierta»)
+    When: el creador lo libera
+    Then: se retira lo suyo de esa partida también en juego (L5)
+    """
+    creador = await create_user(user_uow, "l5@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    partida.complete(AHORA - timedelta(days=1))
+    await _guarda(qm_uow, partida)
+    juan, actividad = UserId(uuid4()), _Actividad()
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+    leida = await _leer(qm_uow, partida)
+    leida.reopen(AHORA)
+    await _guarda(qm_uow, leida)
+
+    await _liberar(qm_uow, user_uow, actividad).execute(_suelta(partida, creador.id, juan))
+
+    assert actividad.retiradas == [(str(partida.id.value), juan)]

@@ -543,7 +543,12 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
     ).json()["id"]
     r = await client.post(
         f"/api/v1/quick-matches/{partida}/participants/guest",
-        json={"first_name": "Juan", "last_name": "Pérez", "reserved_for_link": True},
+        json={
+            "first_name": "Juan",
+            "last_name": "Pérez",
+            "handicap": 18.0,
+            "reserved_for_link": True,
+        },
     )
     hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]
     enlace = await _mio(ana, QM, partida)

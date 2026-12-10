@@ -1036,6 +1036,14 @@ class QuickMatch:
         self._finished_at = None
         self._reopened_at = now
         self._reopen_count += 1
+        # Quien ocupó un hueco con la partida terminada no anotaba; en juego otra vez,
+        # anota él, como quien lo ocupa en juego (ADR-066). Nunca más de MAX_SCORERS
+        ocuparon = [
+            p.participant_id
+            for p in self._participants
+            if p.claimed_slot is not None and p.participant_id not in self._scorer_ids
+        ]
+        self._scorer_ids = [*self._scorer_ids, *ocuparon][:MAX_SCORERS]
         self._updated_at = now
 
     def cancel(self) -> None:

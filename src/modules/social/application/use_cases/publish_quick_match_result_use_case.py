@@ -194,7 +194,14 @@ class PublishQuickMatchResultUseCase:
                 return 0
             # La papelera, en la partida bloqueada: quien la tiró entre leer y escribir
             # tampoco recibe (CodeRabbit). El total de la clasificación no cambia
-            eventos = [e for e in eventos if not _fuera(sigue, ParticipantId(e.user_id.value))]
+            # Y solo a quien sigue en ella: el creador pudo liberar entretanto el hueco que
+            # ocupó (ADR-066)
+            eventos = [
+                e
+                for e in eventos
+                if sigue.is_participant(ParticipantId(e.user_id.value))
+                and not _fuera(sigue, ParticipantId(e.user_id.value))
+            ]
             if not eventos:
                 return 0
             # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)

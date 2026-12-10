@@ -18,6 +18,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
 from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError,
     HuecoReservadoNoDisponibleError,
+    PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.ports.bloqueos_con_los_jugadores_interface import (
@@ -29,6 +30,9 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
 )
 from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    QuickMatchParticipant,
+)
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
@@ -103,6 +107,8 @@ class ClaimReservedSlotUseCase:
                 raise HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN)
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
+            if partida.status.is_pending():
+                await self._exige_el_perfil(partida, hueco, user_id)
             partida.claim_slot(hueco_id, user_id, request.invite_link_id, ahora)
             # Lo anotado del invitado pasa a ser suyo
             await self._uow.quick_match_hole_scores.reassign_participant(partida.id, hueco_id, yo)
@@ -116,6 +122,23 @@ class ClaimReservedSlotUseCase:
         return ClaimReservedSlotResponseDTO(
             already_in=False, slot_name=hueco.guest_name, quiet=terminada
         )
+
+    async def _exige_el_perfil(
+        self, partida: QuickMatch, hueco: QuickMatchParticipant, user_id: UserId
+    ) -> None:
+        """
+        Sin empezar, lo que hace falta para jugar, como al entrar en un torneo: hándicap en
+        un Stableford o un Medal con hándicap (vale el del hueco), y género si el hueco no
+        tiene barras. Empezada, lo fijado manda (R6).
+        """
+        cuenta = await self._user_uow.users.find_by_id(user_id)
+        if cuenta is None:
+            return
+        juega_por_puntos = partida.scoring_format is not None and partida.uses_handicap()
+        if juega_por_puntos and hueco.handicap is None and cuenta.handicap is None:
+            raise PerfilIncompletoParaOcuparError("HANDICAP_REQUIRED")
+        if hueco.tee_gender is None and cuenta.gender is None:
+            raise PerfilIncompletoParaOcuparError("GENDER_REQUIRED")
 
     async def _puede_entrar(self, partida: QuickMatch, user_id: UserId, ahora: datetime) -> None:
         """Las puertas que cierran sin decir por qué (CLOSED), mirado con la fila bloqueada."""

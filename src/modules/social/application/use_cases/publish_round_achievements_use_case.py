@@ -200,7 +200,14 @@ class PublishRoundAchievementsUseCase:
                 return 0
             # La papelera, en la partida bloqueada (CodeRabbit): en una reabierta, quien la
             # tiró entre leer y escribir tampoco recibe los logros de su tarjeta
-            eventos = [e for e in eventos if not _fuera_de_la_tarjeta(partida, e)]
+            # Y solo a quien sigue en ella: el creador pudo liberar entretanto el hueco que
+            # ocupó (ADR-066)
+            eventos = [
+                e
+                for e in eventos
+                if partida.is_participant(ParticipantId(e.user_id.value))
+                and not _fuera_de_la_tarjeta(partida, e)
+            ]
             if not eventos:
                 return 0
             repo = self._social_uow.activity_events

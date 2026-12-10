@@ -24,9 +24,8 @@ still theirs) or revokes it (`POST /invite-links/{id}/revoke`, 204); others get 
 `INVITE_LINK_NOT_FOUND`. Create and rotate lock the creator's account (ADR-059), then the target
 (advisory lock). Create, rotate, revoke and join log an audit line (ids only).
 
-**Token without a stored secret.** `<first FRONTEND_URL>/i/{token}` (ADR-055), `token = b64url(id) +
-"." + b64url(HMAC-SHA256(HKDF(SECRET_KEY, "invite-links/v1"), id)[:16])`, constant-time, canonical
-only. A DB leak gives no tokens; **changing `SECRET_KEY` invalidates every link**.
+**Token without a stored secret.** `<first FRONTEND_URL>/i/{token}`, `b64url(id).b64url(HMAC-SHA256(
+HKDF(SECRET_KEY), id)[:16])`; a DB leak gives no tokens; **changing `SECRET_KEY` voids every link**.
 
 **Valid while the target is open**, one rule (`abierta_al_enlace`) for preview and join: a
 competition `ACTIVE`, within its deadline, without teams formed nor the draft room open (the link
@@ -70,25 +69,27 @@ kept (enrolments and participants say which link brought them in), so **create a
 100 new rows per user in 24 h**, counted under the account lock (429 `INVITE_LINK_LIMIT_REACHED`).
 **The token never reaches logs**: `uvicorn.access` and Sentry (URL, Referer, message) see `[token]`.
 
-**Notice to the creator.** Activity `INVITE_LINK_JOINED` and an ALERT with the player as actor,
-grouped per target: «Juan y 3 más». Coming back replaces it without a new alert (a pending one moves,
-`traslada_origenes`); the creator's lock makes two at once ring once.
+**Notice to the creator.** `INVITE_LINK_JOINED` + ALERT (player as actor), grouped: «Juan y 3 más».
+Coming back replaces it without a new alert; the creator's lock makes two at once ring once.
 
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked
 `reserved_for_link` (first name enough; also when creating and starting at once). The preview lists
 unclaimed ones as `reserved_slots` («Juan P.»: first name and initial) while claimable: pending, in
 progress or up to 7x24 h after finishing (ADR-065), one clock read per request. `POST
-/invite-links/{token}/claim {participant_id}` (join's gates; a tournament link is `CLOSED`) turns the
-guest into the account under the match's row lock: same place, team and tees, its scores move in one
-UPDATE, a started match keeps its frozen index (pending: his own, else the slot's) and in play he
-scores himself (not in a finished one); the guest stays in `claimed_slot`. 409 `SLOT_TAKEN` /
-`ALREADY_PLAYING`. After finishing, once committed: his result and achievements only for him, dated
-as the match's publication, no ALERT; the others' results are rewritten in place (same event, no
-notice). The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped, same anti-harassment rules, silent
-after finishing). The creator **releases** it (`.../participants/{id}/release`, same window): the
-guest returns with the scores (who typed them is kept), the claimer is `removed_by_creator`, his
-publications are withdrawn and the others' rewritten. Leaving or a removal brings the slot back;
-only a removal marks him.
+/invite-links/{token}/claim {participant_id}` (join's gates; a tournament link is `CLOSED`; pending,
+400 `HANDICAP_REQUIRED` in a handicap stroke play if neither slot nor account has one, and
+`GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under the match's row
+lock: same place, team and tees, its scores move in one UPDATE, a started match keeps its frozen
+index (pending: his own, else the slot's) and he scores himself (in a finished one, from its
+reopening). 409 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and
+achievements only for him, dated as the match's publication, no ALERT, written only if he still
+holds the slot under the lock; the others' results are rewritten in place (same event, no notice).
+The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped, silent after finishing; it and
+`INVITE_LINK_JOINED` replace each other for the same player and target). The creator **releases**
+it (`.../participants/{id}/release`, same window): the guest returns with the scores (who typed them
+is kept), the claimer is `removed_by_creator`, everything the match published for him is withdrawn
+(also in a reopened one) and the others' results rewritten. Leaving or a removal brings the slot
+back; only a removal marks him.
 
 **Account deletion** revokes all the creator's links in the same transaction (ADR-059).
 

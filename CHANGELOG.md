@@ -100,15 +100,21 @@ creador saca el suyo otra vez).
     fecha con la que salió la partida) y sin alerta al móvil; cuenta en sus estadísticas. Los
     resultados ya publicados de los demás se reescriben en su sitio (su rival o compañero
     pasa a ser su cuenta), sin avisos; al liberarlo, vuelven a nombrar al invitado. En una
-    terminada, quien ocupa el hueco no pasa a anotar.
+    terminada, quien ocupa el hueco no pasa a anotar hasta que se reabra.
+  - Ocupar un hueco sin empezar pide el perfil como entrar en un torneo: 400
+    `HANDICAP_REQUIRED` en un Stableford o un Medal con hándicap si ni el hueco ni la cuenta
+    lo tienen, y 400 `GENDER_REQUIRED` si el hueco no tiene barras y la cuenta no tiene
+    género. Empezada, manda lo fijado.
   - El creador recibe un aviso propio, `INVITE_LINK_SLOT_CLAIMED` (Actividad y móvil), con
     `slot_name` en el payload: «Juan ha ocupado su hueco en tu partida en X» (en inglés,
     «Juan took their spot in your match at X»); agrupados, «Juan y 2 más han ocupado sus
     huecos en …». Con las reglas de siempre (un bloqueo lo calla; volver a ocuparlo no vuelve
-    a sonar) y sin alerta si ya estaba terminada.
+    a sonar, tampoco si antes entró en una plaza libre: los dos avisos se sustituyen) y sin
+    alerta si ya estaba terminada.
   - `POST /api/v1/quick-matches/{id}/participants/{participant_id}/release`, solo el
     creador: vuelve «Juan» con lo anotado y quien lo ocupó sale, marcado como quitado (el
-    enlace ya no le deja volver); lo que la partida le publicó se retira. 409
+    enlace ya no le deja volver); lo que la partida le publicó se retira, también en una
+    reabierta (su «reabierta»). 409
     `SLOT_NOT_CLAIMED` o `SLOT_CLAIM_WINDOW_CLOSED`.
   - Si quien ocupó un hueco sale él solo de la partida (sin empezar), o el creador le quita
     con el botón de siempre (`DELETE .../participants/{id}`), vuelve el hueco libre para él

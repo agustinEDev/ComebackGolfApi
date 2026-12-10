@@ -134,7 +134,12 @@ async def _partida_con_hueco(client: AsyncClient, ana) -> tuple[str, str]:
     set_auth_cookies(client, ana["cookies"])
     r = await client.post(
         f"/api/v1/quick-matches/{partida}/participants/guest",
-        json={"first_name": "Juan", "last_name": "Pérez", "reserved_for_link": True},
+        json={
+            "first_name": "Juan",
+            "last_name": "Pérez",
+            "handicap": 18.0,
+            "reserved_for_link": True,
+        },
         headers=cabecera,
     )
     hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]

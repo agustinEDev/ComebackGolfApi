@@ -29,6 +29,9 @@ from src.modules.quick_match.infrastructure.persistence.in_memory.in_memory_quic
 from src.modules.social.application.dto.invite_link_joined_dto import (
     PublishInviteLinkJoinedRequestDTO,
 )
+from src.modules.social.application.dto.withdraw_player_activity_dto import (
+    WithdrawPlayerActivityRequestDTO,
+)
 from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
     PublishInviteLinkJoinedUseCase,
 )
@@ -276,7 +279,11 @@ async def test_withdraw_player_removes_only_his_and_reports_new_course(
     caso = WithdrawPlayerQuickMatchActivityUseCase(social_uow, buzon)
 
     async with social_uow:
-        campo_nuevo = await caso.execute(origen, juan.id)
+        campo_nuevo = (
+            await caso.execute(
+                WithdrawPlayerActivityRequestDTO(quick_match_id=origen, player_id=juan.id.value)
+            )
+        ).had_new_course
 
     assert campo_nuevo is True
     assert [e.user_id for e in await _todos(social_uow, ana, juan)] == [ana.id]
@@ -297,9 +304,13 @@ async def test_withdraw_player_without_new_course_says_so(
     )
 
     async with social_uow:
-        campo_nuevo = await WithdrawPlayerQuickMatchActivityUseCase(social_uow, _Buzon()).execute(
-            str(partida.id.value), juan.id
-        )
+        campo_nuevo = (
+            await WithdrawPlayerQuickMatchActivityUseCase(social_uow, _Buzon()).execute(
+                WithdrawPlayerActivityRequestDTO(
+                    quick_match_id=str(partida.id.value), player_id=juan.id.value
+                )
+            )
+        ).had_new_course
 
     assert campo_nuevo is False
 
@@ -420,9 +431,11 @@ async def test_withdraw_player_ignores_others_new_course(
         )
 
     async with social_uow:
-        campo_nuevo = await WithdrawPlayerQuickMatchActivityUseCase(social_uow, _Buzon()).execute(
-            origen, juan.id
-        )
+        campo_nuevo = (
+            await WithdrawPlayerQuickMatchActivityUseCase(social_uow, _Buzon()).execute(
+                WithdrawPlayerActivityRequestDTO(quick_match_id=origen, player_id=juan.id.value)
+            )
+        ).had_new_course
 
     assert campo_nuevo is False
     assert [e.user_id for e in await _todos(social_uow, ana)] == [ana.id]
@@ -679,3 +692,105 @@ async def test_rewrite_checks_again_under_lock_that_it_is_still_finished(
     assert await caso.rewrite(str(partida.id.value)) == 0
     (despues,) = await _todos(social_uow, ana)
     assert despues.payload == antes.payload
+
+
+@pytest.mark.parametrize("primero_con_hueco", [False, True])
+async def test_join_then_claim_or_back_is_one_notice_ringing_once(
+    social_uow, user_uow, primero_con_hueco
+):
+    """
+    Given: Juan entró en la partida de Ana (en una plaza libre o en un hueco) y salió
+    When: vuelve a entrar de la otra forma
+    Then: un solo aviso, el último, y el segundo no suena (anti acoso)
+    """
+    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
+    con_hueco = _aviso(ana, juan)
+    sin_hueco = con_hueco.model_copy(update={"slot_name": None})
+    primero, segundo = (con_hueco, sin_hueco) if primero_con_hueco else (sin_hueco, con_hueco)
+    caso = PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon)
+    await caso.execute(primero)
+    buzon.avisos.clear()
+
+    await caso.execute(segundo)
+
+    (evento,) = await _todos(social_uow, ana)
+    esperado = (
+        ActivityEventType.INVITE_LINK_SLOT_CLAIMED
+        if segundo.slot_name
+        else ActivityEventType.INVITE_LINK_JOINED
+    )
+    assert evento.type is esperado
+    assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+
+async def _libera(qm_uow, partida, hueco, juan):
+    from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    async with qm_uow:
+        leida = await qm_uow.quick_matches.find_by_id(partida.id)
+        leida.release_slot(ParticipantId(juan.id.value), ahora_utc_sin_zona())
+        await qm_uow.quick_match_hole_scores.reassign_participant(
+            partida.id, ParticipantId(juan.id.value), hueco.participant_id
+        )
+        await qm_uow.quick_matches.update(leida)
+
+
+def _libera_al_sellar(monkeypatch, modulo, qm_uow, partida, hueco, juan):
+    """Libera el hueco justo antes de escribir: ya calculado lo que se publica."""
+    original = modulo.stamp_for_publication
+
+    async def _y_le_liberan(user_uow, eventos, published_at=None):
+        await _libera(qm_uow, partida, hueco, juan)
+        return await original(user_uow, eventos, published_at)
+
+    monkeypatch.setattr(modulo, "stamp_for_publication", _y_le_liberan)
+
+
+async def test_result_of_who_was_released_meanwhile_is_not_written(
+    social_uow, qm_uow, golf_course_uow, user_uow, monkeypatch
+):
+    """
+    Given: Juan ocupó el hueco de una terminada y se publica lo suyo
+    When: el creador lo libera entre calcularlo y escribirlo
+    Then: no se le escribe nada: con la partida bloqueada ya no está en ella (R3)
+    """
+    from src.modules.social.application.use_cases import (
+        publish_quick_match_result_use_case as modulo,
+    )
+
+    _, partida, hueco, caso, _ = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    _libera_al_sellar(monkeypatch, modulo, qm_uow, partida, hueco, juan)
+
+    assert await caso.execute(str(partida.id.value), published_at=FECHA, only_for=[juan.id]) == 0
+    assert await _todos(social_uow, juan) == []
+
+
+async def test_achievements_of_who_was_released_meanwhile_are_not_written(
+    social_uow, qm_uow, golf_course_uow, user_uow, monkeypatch
+):
+    """
+    Given: Juan ocupó el hueco de una terminada (su primera vez en el campo)
+    When: el creador lo libera entre calcular sus logros y escribirlos
+    Then: ni su «campo nuevo»: con la partida bloqueada ya no está en ella (R3)
+    """
+    from src.modules.social.application.use_cases import (
+        publish_round_achievements_use_case as modulo,
+    )
+
+    _, partida, hueco, _, _ = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    _libera_al_sellar(monkeypatch, modulo, qm_uow, partida, hueco, juan)
+
+    publicados = await _use_case(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        str(partida.id.value), published_at=FECHA, only_for=[juan.id]
+    )
+
+    assert publicados == 0 and await _todos(social_uow, juan) == []

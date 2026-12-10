@@ -7,6 +7,9 @@ from src.modules.quick_match.application.ports.quick_match_activity_interface im
     ForgottenActivity,
     QuickMatchActivityInterface,
 )
+from src.modules.social.application.dto.withdraw_player_activity_dto import (
+    WithdrawPlayerActivityRequestDTO,
+)
 from src.modules.social.application.use_cases.forget_quick_match_activity_use_case import (
     ForgetQuickMatchActivityUseCase,
 )
@@ -50,7 +53,10 @@ class QuickMatchActivityAdapter(QuickMatchActivityInterface):
     async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
         if self._withdraw is None:
             raise RuntimeError("Withdrawing a player's activity is not wired")
-        return await self._withdraw.execute(quick_match_id, player)
+        retirado = await self._withdraw.execute(
+            WithdrawPlayerActivityRequestDTO(quick_match_id=quick_match_id, player_id=player.value)
+        )
+        return retirado.had_new_course
 
     async def hand_over_new_course(self, golf_course_id: str, player_ids: Sequence[UserId]) -> None:
         try:

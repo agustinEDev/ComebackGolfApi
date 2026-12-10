@@ -614,6 +614,19 @@ class ClaimReservedSlotResponseDTO(BaseModel):
     quiet: bool = False
 
 
+class PublishClaimedSlotRequestDTO(BaseModel):
+    """La partida terminada y quien acaba de ocupar su hueco, ya confirmado (ADR-066)."""
+
+    quick_match_id: UUID
+    user_id: UUID
+
+
+class PublishClaimedSlotResponseDTO(BaseModel):
+    """Si se publicó (sigue terminada y él sigue en el hueco)."""
+
+    published: bool
+
+
 class ReleaseReservedSlotRequestDTO(BaseModel):
     """El creador libera el hueco que ocupó un jugador (ADR-066)."""
 

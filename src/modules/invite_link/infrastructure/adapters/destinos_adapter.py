@@ -44,10 +44,12 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     ClaimReservedSlotRequestDTO,
     GetQuickMatchInviteCardRequestDTO,
     JoinQuickMatchByLinkRequestDTO,
+    PublishClaimedSlotRequestDTO,
 )
 from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
     HuecoReservadoNoDisponibleError,
+    PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
@@ -186,6 +188,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             raise DestinoNoDisponibleError(e.motivo) from e
         except HuecoReservadoNoDisponibleError as e:
             raise HuecoNoDisponibleError(e.motivo) from e
+        except PerfilIncompletoParaOcuparError as e:
+            raise PerfilIncompletoParaEntrarError(e.error_code) from e
         except QuickMatchNotFoundError as e:
             raise DestinoDesaparecidoError() from e
         return EntradaEnElDestino(
@@ -197,4 +201,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
     ) -> None:
         # Solo llega con una partida: un torneo no tiene huecos (CLOSED antes de entrar)
         if self._publicar_lo_ocupado is not None:
-            await self._publicar_lo_ocupado.execute(target_id, user_id.value)
+            await self._publicar_lo_ocupado.execute(
+                PublishClaimedSlotRequestDTO(quick_match_id=target_id, user_id=user_id.value)
+            )

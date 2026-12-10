@@ -1,6 +1,10 @@
 """Caso de Uso: retirar lo que una partida rápida publicó para un jugador (ADR-066)."""
 
 from src.modules.social.application.avisos_de_actividad import avisa_lo_retirado
+from src.modules.social.application.dto.withdraw_player_activity_dto import (
+    WithdrawPlayerActivityRequestDTO,
+    WithdrawPlayerActivityResponseDTO,
+)
 from src.modules.social.application.exclusive_achievements import lock_players
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
@@ -26,8 +30,12 @@ class WithdrawPlayerQuickMatchActivityUseCase:
         self._social_uow = social_uow
         self._buzon = buzon
 
-    async def execute(self, quick_match_id: str, player: UserId) -> bool:
-        """Devuelve si tenía por ella su «campo nuevo»: hay que cedérselo después."""
+    async def execute(
+        self, request: WithdrawPlayerActivityRequestDTO
+    ) -> WithdrawPlayerActivityResponseDTO:
+        """Dice si tenía por ella su «campo nuevo»: hay que cedérselo después."""
+        quick_match_id = request.quick_match_id
+        player = UserId(request.player_id)
         repo = self._social_uow.activity_events
         await lock_players(repo, [player])
         campo_nuevo = any(
@@ -37,4 +45,4 @@ class WithdrawPlayerQuickMatchActivityUseCase:
         tipos = [t for t in ActivityEventType if t.may_come_from_a_quick_match]
         await repo.delete_from_source(quick_match_id, tipos, player, only_from_quick_matches=True)
         await avisa_lo_retirado(self._social_uow, self._buzon, tambien=[player])
-        return campo_nuevo
+        return WithdrawPlayerActivityResponseDTO(had_new_course=campo_nuevo)
