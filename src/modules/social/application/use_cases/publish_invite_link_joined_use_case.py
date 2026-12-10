@@ -6,6 +6,7 @@ from src.modules.social.application.avisos_de_actividad import publica_y_avisa
 from src.modules.social.application.dto.invite_link_joined_dto import (
     PublishInviteLinkJoinedRequestDTO,
 )
+from src.modules.social.application.exclusive_achievements import lock_players
 from src.modules.social.application.publication import stamp_for_publication
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
@@ -79,11 +80,20 @@ class PublishInviteLinkJoinedUseCase:
         )
         async with self._social_uow:
             repo = self._social_uow.activity_events
+            # El candado del creador antes de mirar si ya tenía aviso: dos publicaciones a
+            # la vez no leen las dos «no lo tenía» y suenan dos veces
+            await lock_players(repo, [creador])
             # Si ya entró antes (salió y vuelve), su aviso se sustituye pero no vuelve a
             # sonar: solo el número (anti acoso, como lo repetido en los torneos)
-            ya_avisado = any(
-                e.user_id == creador for e in await repo.find_from_source(origen, [_TIPO])
-            )
+            previos = [
+                e for e in await repo.find_from_source(origen, [_TIPO]) if e.user_id == creador
+            ]
             await repo.delete_from_source(origen, [_TIPO], creador)
-            repetidos = [e.id for e in eventos] if ya_avisado else []
-            await publica_y_avisa(self._social_uow, self._buzon, eventos, repetidos=repetidos)
+            repetidos = [e.id for e in eventos] if previos else []
+            nuevos = await publica_y_avisa(
+                self._social_uow, self._buzon, eventos, repetidos=repetidos
+            )
+            # La alerta del sustituido que aún no ha salido pasa al nuevo: sin esto se
+            # perdería al borrarlo (como en los avisos de los torneos)
+            if previos and nuevos:
+                await self._buzon.traslada_origenes({str(previos[0].id): str(nuevos[0].id)})

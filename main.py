@@ -163,6 +163,9 @@ from src.shared.infrastructure.http.paginas_de_la_documentacion import (  # noqa
 from src.shared.infrastructure.http.ruta_sin_barras_codificadas import (  # noqa: E402
     RutaSinBarrasCodificadas,
 )
+from src.shared.infrastructure.http.rutas_con_token_tapado import (  # noqa: E402
+    instala_en_el_log_de_acceso,
+)
 from src.shared.infrastructure.http.security_headers import apply_security_headers  # noqa: E402
 from src.shared.infrastructure.http.sentry_middleware import (  # noqa: E402
     SentryUserContextMiddleware,
@@ -174,6 +177,10 @@ from src.shared.infrastructure.logging.security_logger import get_security_logge
 from src.shared.infrastructure.middleware.csrf_middleware import (  # noqa: E402
     CSRFMiddleware,
 )
+
+# El log de acceso de Uvicorn, sin el token de los enlaces de invitación (ADR-066): Uvicorn
+# configura sus loggers antes de importar la app, así que el filtro se queda
+instala_en_el_log_de_acceso()
 
 
 def _vacia_el_log_de_seguridad() -> None:

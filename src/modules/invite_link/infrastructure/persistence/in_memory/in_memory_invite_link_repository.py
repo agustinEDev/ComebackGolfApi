@@ -1,5 +1,6 @@
 """Repositorio de enlaces en memoria, para los tests."""
 
+from datetime import datetime
 from uuid import UUID
 
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
@@ -8,6 +9,7 @@ from src.modules.invite_link.domain.repositories.invite_link_repository_interfac
 )
 from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.user.domain.value_objects.user_id import UserId
 
 
 class InMemoryInviteLinkRepository(InviteLinkRepositoryInterface):
@@ -39,6 +41,13 @@ class InMemoryInviteLinkRepository(InviteLinkRepositoryInterface):
 
     async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
         return None
+
+    async def count_created_by_since(self, user_id: UserId, since: datetime) -> int:
+        return sum(
+            1
+            for link in self._links.values()
+            if link.created_by == user_id and link.created_at >= since
+        )
 
     async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
         vivo = await self.find_live_for_target(link.target_kind, link.target_id)

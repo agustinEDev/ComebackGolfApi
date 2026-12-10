@@ -6,9 +6,11 @@ El repositorio de enlaces sobre PostgreSQL (ADR-066): nunca dos vivos por destin
 | R1   | Alta con otro vivo del mismo destino (dos a la vez)  | No falla: devuelve el vivo      |
 | R2   | Anular y dar de alta otro en la misma transacción    | El nuevo queda vivo, el viejo no|
 | R3   | Dos vivos a mano para el mismo destino               | El índice único lo impide       |
+| R4   | Contar los creados por uno desde un instante         | Vivos y anulados; ni de otro ni |
+|      |                                                      | de antes                        |
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -138,3 +140,25 @@ async def test_deleting_account_revokes_only_its_live_links(db_session):
     assert all(fechas[v.id.value] is not None for v in vivos)
     assert fechas[anulado.id.value] == datetime(2026, 1, 1)
     assert fechas[de_bea.id.value] is None
+
+
+async def test_count_created_by_since_counts_only_his_recent_links(db_session):
+    """
+    Given: Ana con uno vivo y uno anulado de ahora, uno de hace dos días, y Bea con uno
+    When: se cuentan los de Ana desde hace un día
+    Then: 2: vivos y anulados cuentan; los de antes y los de Bea, no (R4)
+    """
+    ana, bea = await _creador(db_session), await _creador(db_session)
+    repo = SQLAlchemyInviteLinkRepository(db_session)
+    anulado = InviteLink.create(COMP, uuid4(), ana.id, AHORA)
+    anulado.revoke(AHORA)
+    for link in (
+        InviteLink.create(COMP, uuid4(), ana.id, AHORA),
+        anulado,
+        InviteLink.create(COMP, uuid4(), ana.id, AHORA - timedelta(days=2)),
+        InviteLink.create(COMP, uuid4(), bea.id, AHORA),
+    ):
+        await repo.add_unless_one_is_live(link)
+    await db_session.commit()
+
+    assert await repo.count_created_by_since(ana.id, AHORA - timedelta(days=1)) == 2

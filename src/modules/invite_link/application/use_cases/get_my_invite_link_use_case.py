@@ -9,6 +9,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
 from src.modules.invite_link.application.exceptions import InviteLinkNotFoundError
 from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
+from src.modules.invite_link.application.presupuesto_de_enlaces import comprueba_el_presupuesto
 from src.modules.invite_link.application.use_cases.enlace_del_creador import como_dto
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
@@ -51,6 +52,7 @@ class GetMyInviteLinkUseCase:
         """
         Raises:
             InviteLinkNotFoundError: Si el destino no existe o no es suyo
+            InviteLinkLimitReachedError: Si no tiene uno vivo y ya creó los del día
         """
         user_id = UserId(request.user_id)
         ficha = await self._destinos.ficha(request.target_kind, request.target_id)
@@ -64,11 +66,12 @@ class GetMyInviteLinkUseCase:
             await repo.lock_target(request.target_kind, request.target_id)
             link = await repo.find_live_for_target(request.target_kind, request.target_id)
             if link is None:
+                ahora = ahora_utc_sin_zona()
+                # Solo uno nuevo gasta del presupuesto: pedir el vivo, no
+                await comprueba_el_presupuesto(repo, user_id, ahora)
                 # Dos peticiones a la vez: el repositorio deja uno solo y devuelve ese
                 link = await repo.add_unless_one_is_live(
-                    InviteLink.create(
-                        request.target_kind, request.target_id, user_id, ahora_utc_sin_zona()
-                    )
+                    InviteLink.create(request.target_kind, request.target_id, user_id, ahora)
                 )
                 logger.info(
                     "Invite link %s created: %s %s by user %s",

@@ -31,9 +31,13 @@ creador saca el suyo otra vez).
   antes deja de valer; desde uno anulado también da uno nuevo; solo si el destino sigue
   siendo suyo; con su propio límite: 10 por minuto y 100 al día por usuario) y
   `POST /api/v1/invite-links/{id}/revoke` lo anula (204). A quien no es el creador, 404
-  `INVITE_LINK_NOT_FOUND`. La dirección, `<sitio principal>/i/<token>`; solo vale el token
-  canónico. Crear, sacar otro, anular y entrar dejan una línea de auditoría en el log (ids
-  del enlace, del destino y del usuario, sin datos personales).
+  `INVITE_LINK_NOT_FOUND`. Crear y sacar otro comparten 100 enlaces nuevos por usuario en
+  24 h: pasado eso, 429 `INVITE_LINK_LIMIT_REACHED` (el de antes sigue valiendo); pedir el
+  que ya tiene y anular no gastan. La dirección, `<sitio principal>/i/<token>`; solo vale
+  el token canónico. Crear, sacar otro, anular y entrar dejan una línea de auditoría en el
+  log (ids del enlace, del destino y del usuario, sin datos personales ni el token).
+- El token de un enlace no queda en el log de accesos de Uvicorn ni sale a Sentry (URL,
+  Referer, mensaje): se ve `/invite-links/[token]`.
 - `GET /api/v1/invite-links/{token}`, sin sesión: `inviter_name` (el nombre con el que se ve
   a quien invita, su alias si lo tiene; null si su cuenta ya no está activa) y del destino
   solo nombre, fecha (la de una partida, en la zona de quien invita; Madrid si no tiene),
@@ -62,7 +66,8 @@ creador saca el suyo otra vez).
   Comeback Golf.
 - Actividad `INVITE_LINK_JOINED` para el creador, con su aviso al móvil agrupado por el
   destino («Juan se ha unido a X con tu enlace»; varios seguidos, «Juan y 3 más»). Si el
-  mismo jugador sale y vuelve, el aviso se sustituye sin volver a sonar.
+  mismo jugador sale y vuelve, el aviso se sustituye sin volver a sonar (si su alerta aún
+  no había salido, pasa al aviso nuevo); dos a la vez suenan una sola vez.
 - `joined_via_link` en las inscripciones (solo para el organizador y los admin) y en los
   participantes de una partida rápida (solo para su creador).
 - `PUT /api/v1/quick-matches/{id}/participants/{participant_id}/team` (`{"team": "A"|"B"}`):

@@ -667,6 +667,7 @@ async def test_join_rotate_and_revoke_leave_audit_trace(escena, caplog):
     Given: un enlace
     When: se crea, se entra con él, se saca otro y se anula
     Then: cada paso deja su traza (id del enlace, destino y usuario), sin datos personales
+          ni el token
     """
     import logging
 
@@ -686,6 +687,8 @@ async def test_join_rotate_and_revoke_leave_audit_trace(escena, caplog):
     unida = next(t for t in trazas if "joined" in t)
     assert str(enlace.id) in unida and str(torneo) in unida and str(juan.value) in unida
     assert all("Agus" not in t for t in trazas)
+    # Ni el token: quien lo tiene entra (solo ids, CodeRabbit en #157)
+    assert all(enlace.token not in t and nuevo.token not in t for t in trazas)
 
 
 async def test_create_and_rotate_lock_creator_account_and_refuse_inactive(escena):

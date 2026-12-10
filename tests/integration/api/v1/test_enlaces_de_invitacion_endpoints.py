@@ -1186,3 +1186,51 @@ class TestRevisionDeSeguridad:
 
         assert cerrado.status_code == 409 and cerrado.json()["reason"] == "CLOSED", cerrado.text
         assert dentro.status_code == 200, dentro.text
+
+
+class TestPresupuestoDeEnlacesNuevos:
+    async def test_create_and_rotate_share_daily_budget_and_revoke_still_works(
+        self, client: AsyncClient
+    ):
+        """
+        Given: Ana con su enlace vivo y 99 enlaces más creados hoy (100 en 24 h)
+        When: pide el que tiene, crea el de otro torneo, saca otro y anula
+        Then: el vivo, el mismo (200); crear y sacar otro, 429 INVITE_LINK_LIMIT_REACHED
+              (y el de antes sigue vivo); anular, 204
+        """
+        ana = await _persona(client, "Ana")
+        torneo = await _torneo(client, ana)
+        inicio = ahora_utc_sin_zona().date() + timedelta(days=40)
+        otro = await create_competition(
+            client,
+            ana["cookies"],
+            {
+                "name": "Copa de Primavera",
+                "start_date": inicio.isoformat(),
+                "end_date": inicio.isoformat(),
+                "main_country": "ES",
+                "play_mode": "HANDICAP",
+            },
+        )
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        for _ in range(99):
+            await sql_en_la_bd_de_test(
+                "insert into invite_links (id, target_kind, target_id, created_by, created_at, "
+                "revoked_at) values (:id, 'COMPETITION', :t, :u, now() - interval '1 hour', "
+                "now())",
+                id=str(uuid.uuid4()),
+                t=str(uuid.uuid4()),
+                u=ana["user"]["id"],
+            )
+
+        assert (await _enlace(client, ana, "COMPETITION", torneo["id"]))["id"] == enlace["id"]
+        creado = await client.post(
+            ENLACES, json={"target_kind": "COMPETITION", "target_id": otro["id"]}
+        )
+        rotado = await client.post(f"{ENLACES}/{enlace['id']}/rotate")
+
+        for r in (creado, rotado):
+            assert r.status_code == 429, r.text
+            assert r.json()["error_code"] == "INVITE_LINK_LIMIT_REACHED"
+        assert (await client.get(f"{ENLACES}/{enlace['token']}")).json()["state"] == "OPEN"
+        assert (await client.post(f"{ENLACES}/{enlace['id']}/revoke")).status_code == 204

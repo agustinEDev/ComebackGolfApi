@@ -9,6 +9,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
 from src.modules.invite_link.application.exceptions import InviteLinkNotFoundError
 from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
+from src.modules.invite_link.application.presupuesto_de_enlaces import comprueba_el_presupuesto
 from src.modules.invite_link.application.use_cases.enlace_del_creador import como_dto, el_suyo
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
@@ -53,6 +54,7 @@ class RotateInviteLinkUseCase:
         """
         Raises:
             InviteLinkNotFoundError: Si no existe, no es suyo o su destino ya no lo es
+            InviteLinkLimitReachedError: Si ya creó los enlaces nuevos del día
         """
         user_id = UserId(request.user_id)
         async with self._uow:
@@ -71,6 +73,8 @@ class RotateInviteLinkUseCase:
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
             await repo.lock_target(kind, target_id)
             viejo = await el_suyo(repo, request.link_id, user_id)
+            # Antes de anular nada: sin presupuesto, el de antes sigue valiendo
+            await comprueba_el_presupuesto(repo, user_id, ahora)
             vivo = await repo.find_live_for_target(kind, target_id)
             if vivo is not None:
                 vivo = await repo.find_by_id_for_update(vivo.id)

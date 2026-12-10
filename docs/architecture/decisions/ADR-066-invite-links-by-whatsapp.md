@@ -71,13 +71,17 @@ te invita a Copa de Invierno», «Sáb 20 dic · La Reserva», the main site's b
 `og:url`), escaped, no script, strict CSP, no cache. Bad or revoked token: the generic card.
 
 **Limits.** Preview and card: the public limiter, per network for visitors; **pending BE #466** (real
-client IP) to count per visitor. Join: per user. Rotate: its own, 10/minute and 100/day per user;
-revoked rows are kept (enrolments and participants say which link brought them in), so this bounds
-their growth instead of a clean-up.
+client IP) to count per visitor. Join: per user. Rotate: its own, 10/minute and 100/day per user.
+Revoked rows are kept (enrolments and participants say which link brought them in), so **create and
+rotate share one budget of new rows**: 100 per user in 24 h, counted under the account lock (429
+`INVITE_LINK_LIMIT_REACHED`, the old link stays live). Getting the live link and revoking spend none.
+**The token never reaches logs**: a filter on `uvicorn.access` and the Sentry hooks (URL, Referer,
+message) replace it with `[token]`; audit lines carry ids only.
 
 **Notice to the creator.** Activity `INVITE_LINK_JOINED` and an ALERT with the player as actor (a
 block silences it), grouped per target: «Juan y 3 más». Leaving and coming back replaces the notice
-without a new alert. The quick match one opens the match page (`/quick-matches/{id}/scoring`).
+without a new alert; a still pending alert moves to the new notice (`traslada_origenes`). The
+creator's scope lock is taken before reading the old notice: two at once ring once. The quick match one opens the match page (`/quick-matches/{id}/scoring`).
 
 **Account deletion.** Anonymising the creator's account revokes all their links in the same
 transaction (ADR-059 order: the account first).

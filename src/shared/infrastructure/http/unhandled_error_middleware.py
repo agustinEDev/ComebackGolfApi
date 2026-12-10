@@ -21,6 +21,8 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from src.shared.infrastructure.http.rutas_con_token_tapado import tapa_los_tokens
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,7 +33,10 @@ class UnhandledErrorMiddleware(BaseHTTPMiddleware):
         try:
             return await call_next(request)
         except Exception:
-            logger.exception("Error no controlado en %s %s", request.method, request.url.path)
+            # La ruta, sin el token de un enlace de invitación (ADR-066)
+            logger.exception(
+                "Error no controlado en %s %s", request.method, tapa_los_tokens(request.url.path)
+            )
             return JSONResponse(
                 status_code=500,
                 content={"detail": "Error interno del servidor", "error_code": "INTERNAL_ERROR"},

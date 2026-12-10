@@ -9,7 +9,8 @@ Rutas de los enlaces de invitación por WhatsApp (ADR-066).
 
 Los errores llevan su `error_code` en la raíz y un texto fijo: 404 `INVITE_LINK_NOT_FOUND`
 (el mismo para un token malo, uno de un enlace que no existe y uno ajeno) y 409
-`INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK).
+`INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK). Crear y sacar
+otro comparten 100 enlaces nuevos al día por usuario: 429 `INVITE_LINK_LIMIT_REACHED`.
 """
 
 from typing import Annotated
@@ -45,6 +46,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     PreviewInviteLinkRequestDTO,
 )
 from src.modules.invite_link.application.exceptions import (
+    InviteLinkLimitReachedError,
     InviteLinkNotAvailableError,
     InviteLinkNotFoundError,
 )
@@ -77,6 +79,9 @@ NOT_FOUND = "INVITE_LINK_NOT_FOUND"
 TEXTOS = {
     NOT_FOUND: "Este enlace de invitación no existe.",
     InviteLinkNotAvailableError.error_code: "Ya no se puede entrar con este enlace.",
+    InviteLinkLimitReachedError.error_code: (
+        "Has creado muchos enlaces hoy. Usa el que tienes o vuelve a probar mañana."
+    ),
     # Los mismos textos que al apuntarse o aceptar una invitación
     "GENDER_REQUIRED": SIN_GENERO_PARA_APUNTARSE,
     "HANDICAP_REQUIRED": SIN_HANDICAP_PARA_APUNTARSE,
@@ -95,6 +100,12 @@ class GetMyInviteLinkBody(BaseModel):
 
 def _no_existe():
     return respuesta_con_codigo(status.HTTP_404_NOT_FOUND, TEXTOS, NOT_FOUND)
+
+
+def _sin_presupuesto():
+    return respuesta_con_codigo(
+        status.HTTP_429_TOO_MANY_REQUESTS, TEXTOS, InviteLinkLimitReachedError.error_code
+    )
 
 
 @router.post(
@@ -116,6 +127,8 @@ async def get_my_invite_link(
         )
     except InviteLinkNotFoundError:
         return _no_existe()
+    except InviteLinkLimitReachedError:
+        return _sin_presupuesto()
 
 
 @router.post(
@@ -125,7 +138,8 @@ async def get_my_invite_link(
     description="El de antes deja de valer. Solo su creador.",
 )
 # Cada vez crea una fila (las anuladas se quedan: las inscripciones y los participantes
-# dicen por qué enlace entró cada uno), así que con un límite propio por usuario
+# dicen por qué enlace entró cada uno): un límite propio por usuario, y además el
+# presupuesto de enlaces nuevos del día, compartido con crear (429 INVITE_LINK_LIMIT_REACHED)
 @limiter.limit("10/minute;100/day")
 async def rotate_invite_link(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
@@ -139,6 +153,8 @@ async def rotate_invite_link(
         )
     except InviteLinkNotFoundError:
         return _no_existe()
+    except InviteLinkLimitReachedError:
+        return _sin_presupuesto()
 
 
 @router.post(

@@ -38,10 +38,14 @@ TORNEO = uuid4()
 class _Buzon:
     def __init__(self):
         self.avisos: list = []
+        self.traslados: dict[str, str] = {}
 
     async def encola(self, avisos):
         self.avisos.extend(avisos)
         return len(avisos)
+
+    async def traslada_origenes(self, de_a):
+        self.traslados.update(de_a)
 
 
 class _Usuarios:
@@ -166,3 +170,30 @@ async def test_publish_two_players_gives_one_notice_each():
 
     jugadores = {e.payload["player_id"] for e in await _del_creador(social)}
     assert jugadores == {str(JUAN.value), str(BEA.value)}
+
+
+async def test_replacing_notice_moves_its_pending_alert_to_the_new_one():
+    """
+    Given: Juan entró (su aviso y su alerta, aún por salir) y vuelve a entrar
+    When: se publica la segunda entrada
+    Then: la alerta pendiente del aviso sustituido pasa al nuevo (no se pierde), y la
+          segunda no suena por su cuenta
+    """
+    social, buzon = InMemorySocialUnitOfWork(), _Buzon()
+    await _caso(social, buzon).execute(_torneo())
+    (primero,) = await _del_creador(social)
+
+    await _caso(social, buzon).execute(_torneo())
+
+    (segundo,) = await _del_creador(social)
+    assert buzon.traslados == {str(primero.id): str(segundo.id)}
+    assert len([a for a in buzon.avisos if a.kind is PushKind.ALERT]) == 1
+
+
+async def test_first_notice_moves_nothing():
+    """Given: Juan entra por primera vez When: se publica Then: no hay nada que trasladar"""
+    social, buzon = InMemorySocialUnitOfWork(), _Buzon()
+
+    await _caso(social, buzon).execute(_torneo())
+
+    assert buzon.traslados == {}
