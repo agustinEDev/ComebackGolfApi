@@ -1,0 +1,61 @@
+"""Caso de Uso: lo que enseña de un torneo su enlace de invitación (ADR-066)."""
+
+from src.modules.competition.application.dto.invite_link_entry_dto import (
+    CompetitionInviteCardDTO,
+    GetCompetitionInviteCardRequestDTO,
+)
+from src.modules.competition.application.exceptions import CompetitionNotFoundError
+from src.modules.competition.application.services.cupo_de_la_competicion import manda_el_maximo
+from src.modules.competition.application.services.plazo_de_inscripcion import PlazoDeInscripcion
+from src.modules.competition.application.services.puerta_del_enlace import abierta_al_enlace
+from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
+    CompetitionUnitOfWorkInterface,
+)
+from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.shared.domain.value_objects.estado_de_la_entrada import estado_de_la_entrada
+
+
+class GetCompetitionInviteCardUseCase:
+    """
+    Nombre, primer día, primer campo, tipo, plazas libres y estado: solo eso, también de
+    una privada, para quien tiene el enlace. Abierta, con la regla de la entrada
+    (`abierta_al_enlace`). Sin franjas, las plazas son las del máximo de jugadores; con
+    ellas, el cupo es de las franjas y no se dice (como al entrar).
+    """
+
+    def __init__(
+        self, uow: CompetitionUnitOfWorkInterface, plazo: PlazoDeInscripcion | None = None
+    ):
+        self._uow = uow
+        # Pasado el plazo de inscripción, aunque siga abierta, está cerrada (C2)
+        self._plazo = plazo
+
+    async def execute(
+        self, request: GetCompetitionInviteCardRequestDTO
+    ) -> CompetitionInviteCardDTO:
+        """
+        Raises:
+            CompetitionNotFoundError: Si no existe
+        """
+        competition_id = request.competition_id
+        async with self._uow:
+            competicion = await self._uow.competitions.find_by_id(CompetitionId(competition_id))
+            if competicion is None:
+                raise CompetitionNotFoundError(f"No existe la competición {competition_id}")
+            aprobadas = await self._uow.enrollments.count_approved_by_competition(competicion.id)
+            libres = (
+                max(competicion.max_players - aprobadas, 0)
+                if await manda_el_maximo(self._uow, competicion)
+                else None
+            )
+            abierta = await abierta_al_enlace(self._uow, self._plazo, competicion)
+        campos = competicion.golf_courses
+        return CompetitionInviteCardDTO(
+            creator_id=competicion.creator_id.value,
+            name=str(competicion.name),
+            start_date=competicion.dates.start_date,
+            golf_course_id=campos[0].golf_course_id.value if campos else None,
+            tournament_type=competicion.tournament_type.value,
+            free_places=libres,
+            state=estado_de_la_entrada(abierta=abierta, libres=libres),
+        )

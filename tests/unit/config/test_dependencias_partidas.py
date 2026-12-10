@@ -32,6 +32,8 @@ SUBMODULOS = (
     "partida_rapida",
     "social",
     "soporte",
+    # Los enlaces de invitación por WhatsApp (ADR-066)
+    "enlaces",
 )
 TOPE_DE_LINEAS = 900
 

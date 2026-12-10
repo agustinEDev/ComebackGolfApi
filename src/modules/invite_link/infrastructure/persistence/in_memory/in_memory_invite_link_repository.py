@@ -1,0 +1,51 @@
+"""Repositorio de enlaces en memoria, para los tests."""
+
+from uuid import UUID
+
+from src.modules.invite_link.domain.entities.invite_link import InviteLink
+from src.modules.invite_link.domain.repositories.invite_link_repository_interface import (
+    InviteLinkRepositoryInterface,
+)
+from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+
+
+class InMemoryInviteLinkRepository(InviteLinkRepositoryInterface):
+    """Como la tabla: uno vivo por destino como mucho."""
+
+    def __init__(self) -> None:
+        self._links: dict[InviteLinkId, InviteLink] = {}
+
+    async def find_by_id(self, link_id: InviteLinkId) -> InviteLink | None:
+        return self._links.get(link_id)
+
+    async def find_by_id_for_update(self, link_id: InviteLinkId) -> InviteLink | None:
+        return self._links.get(link_id)
+
+    async def find_by_id_for_share(self, link_id: InviteLinkId) -> InviteLink | None:
+        return self._links.get(link_id)
+
+    async def find_live_for_target(
+        self, target_kind: InviteTargetKind, target_id: UUID
+    ) -> InviteLink | None:
+        return next(
+            (
+                link
+                for link in self._links.values()
+                if link.is_live and link.target_kind is target_kind and link.target_id == target_id
+            ),
+            None,
+        )
+
+    async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
+        return None
+
+    async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
+        vivo = await self.find_live_for_target(link.target_kind, link.target_id)
+        if vivo is not None:
+            return vivo
+        self._links[link.id] = link
+        return link
+
+    async def update(self, link: InviteLink) -> None:
+        self._links[link.id] = link

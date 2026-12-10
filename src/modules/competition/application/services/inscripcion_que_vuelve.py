@@ -9,6 +9,7 @@ viva (aprobada o pendiente) sigue impidiéndolo; una cerrada se reutiliza.
 """
 
 from decimal import Decimal
+from uuid import UUID
 
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
@@ -44,6 +45,7 @@ async def guardar_la_inscripcion(
     user_id: UserId,
     tee_color: TeeColor | None = None,
     custom_handicap: Decimal | None = None,
+    joined_via_link_id: UUID | None = None,
 ) -> Enrollment:
     """
     Le inscribe: con su fila cerrada si la tiene, o con una nueva.
@@ -58,13 +60,17 @@ async def guardar_la_inscripcion(
         user_id: Quién entra
         tee_color: Su barra, si la elige
         custom_handicap: El hándicap que le pone el organizador, si lo hay
+        joined_via_link_id: El enlace de invitación por el que entra (ADR-066), si es así
 
     Returns:
         La inscripción guardada
     """
     if vieja is not None:
         vieja.volver_a_entrar(
-            aprobada=aprobada, tee_color=tee_color, custom_handicap=custom_handicap
+            aprobada=aprobada,
+            tee_color=tee_color,
+            custom_handicap=custom_handicap,
+            joined_via_link_id=joined_via_link_id,
         )
         await uow.enrollments.update(vieja)
         # Sin sus cambios propios de barras por campo (20 nov 2026, conservador): que
@@ -79,6 +85,7 @@ async def guardar_la_inscripcion(
             user_id=user_id,
             custom_handicap=custom_handicap,
             tee_color=tee_color,
+            joined_via_link_id=joined_via_link_id,
         )
     else:
         nueva = Enrollment.request(

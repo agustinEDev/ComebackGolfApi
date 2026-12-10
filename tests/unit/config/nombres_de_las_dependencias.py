@@ -325,8 +325,19 @@ NOMBRES_DE_ANTES = (
     "get_vista_de_competicion_use_case",
     "get_withdraw_enrollment_use_case",
     "get_withdraw_match_player_use_case",
-    # El creador pone el equipo de quien entró sin él (ADR-066, 10 dic 2026)
+    # Los enlaces de invitación por WhatsApp (ADR-066, 10 dic 2026)
     "get_set_quick_match_participant_team_use_case",
+    "get_invite_link_uow",
+    "get_invite_link_signer",
+    "get_sitio_de_los_enlaces",
+    "get_destinos_de_los_enlaces",
+    "get_bloqueos_de_los_enlaces",
+    "get_aviso_de_entrada_por_enlace",
+    "get_get_my_invite_link_use_case",
+    "get_rotate_invite_link_use_case",
+    "get_revoke_invite_link_use_case",
+    "get_preview_invite_link_use_case",
+    "get_join_by_invite_link_use_case",
     "security",
     "settings",
 )

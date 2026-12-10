@@ -1,0 +1,709 @@
+"""
+Los enlaces de invitación por WhatsApp, en la aplicación (ADR-066, tabla del 10 dic 2026).
+
+| Caso | Situación                                          | Resultado                                |
+|------|----------------------------------------------------|------------------------------------------|
+| E1   | El creador pide su enlace                          | Se crea; pedirlo otra vez da el mismo    |
+| E2   | Otro lo pide (o el destino no existe)              | InviteLinkNotFoundError                  |
+| E3   | El creador saca otro                               | El viejo deja de valer, el nuevo vale    |
+| E4   | El creador lo anula                                | Deja de valer                            |
+| E5   | Otro intenta sacar otro o anularlo                 | InviteLinkNotFoundError                  |
+| P1   | Vista previa de uno válido                         | Nombre de pila, destino, fecha, campo,   |
+|      |                                                    | formato, plazas, estado                  |
+| P2   | Token manipulado o de un enlace que no existe      | El mismo InviteLinkNotFoundError         |
+| P3   | Destino cerrado / lleno / enlace anulado           | Lo dice el estado                        |
+| U1   | Entrar en un destino abierto                       | Entra, con el enlace; se avisa al creador|
+| U2   | Ya estaba dentro                                   | `already_in`, sin aviso                  |
+| U4   | Lleno o cerrado                                    | No disponible con su motivo              |
+| U9   | El creador con su propio enlace                    | No disponible: OWN_LINK                  |
+| U10  | Bloqueado por el creador                           | No disponible: CLOSED (sin delatarlo)    |
+| U12  | Enlace anulado                                     | No disponible: REVOKED                   |
+| U14  | Falla el aviso al creador                          | Ha entrado igual                         |
+| P4   | Creador desactivado o borrado                      | CLOSED, sin su nombre                    |
+| P5   | Fecha de una partida                               | En la zona del creador (Madrid si no)    |
+| E6   | Sacar otro desde uno anulado                       | Uno nuevo, vivo                          |
+| E7   | Sacar otro con el destino borrado                  | InviteLinkNotFoundError                  |
+| U15  | Anulado entre la lectura y la entrada              | REVOKED: se decide con la fila bloqueada |
+"""
+
+from datetime import date, datetime
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+
+from src.modules.invite_link.application.dto.invite_link_dto import (
+    GetMyInviteLinkRequestDTO,
+    InviteLinkActionRequestDTO,
+    JoinByInviteLinkRequestDTO,
+    PreviewInviteLinkRequestDTO,
+)
+from src.modules.invite_link.application.exceptions import (
+    InviteLinkNotAvailableError,
+    InviteLinkNotFoundError,
+    MotivoNoDisponible,
+)
+from src.modules.invite_link.application.ports.bloqueos_port import IBloqueosDeLosEnlaces
+from src.modules.invite_link.application.ports.destinos_port import (
+    DestinoNoDisponibleError,
+    EntradaEnElDestino,
+    FichaDelDestino,
+    IDestinosDeLosEnlaces,
+)
+from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
+from src.modules.invite_link.application.use_cases.get_my_invite_link_use_case import (
+    GetMyInviteLinkUseCase,
+)
+from src.modules.invite_link.application.use_cases.join_by_invite_link_use_case import (
+    JoinByInviteLinkUseCase,
+)
+from src.modules.invite_link.application.use_cases.preview_invite_link_use_case import (
+    PreviewInviteLinkUseCase,
+)
+from src.modules.invite_link.application.use_cases.revoke_invite_link_use_case import (
+    RevokeInviteLinkUseCase,
+)
+from src.modules.invite_link.application.use_cases.rotate_invite_link_use_case import (
+    RotateInviteLinkUseCase,
+)
+from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.invite_link.infrastructure.persistence.in_memory.in_memory_invite_link_unit_of_work import (
+    InMemoryInviteLinkUnitOfWork,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+
+pytestmark = pytest.mark.asyncio
+
+SITIO = "https://www.comebackgolf.com"
+COMP = InviteTargetKind.COMPETITION
+
+
+class _Firma(IInviteLinkSigner):
+    """Un token de mentira: «t-<id>»."""
+
+    def sign(self, link_id: InviteLinkId) -> str:
+        return f"t-{link_id.value}"
+
+    def verify(self, token: str) -> InviteLinkId | None:
+        if not token.startswith("t-"):
+            return None
+        try:
+            return InviteLinkId(token[2:])
+        except ValueError:
+            return None
+
+
+class _Destinos(IDestinosDeLosEnlaces):
+    def __init__(self, creador: UserId):
+        self.creador = creador
+        self.fichas: dict[UUID, FichaDelDestino] = {}
+        self.dentro: set[UserId] = set()
+        self.entradas: list[tuple] = []
+        self.no_disponible: EstadoDeLaEntrada | None = None
+
+    def alta(
+        self, estado=EstadoDeLaEntrada.OPEN, dia=date(2026, 12, 20), instante=None, jugadores=()
+    ) -> UUID:
+        target = uuid4()
+        self.fichas[target] = FichaDelDestino(
+            players=frozenset(jugadores),
+            creator_id=self.creador,
+            name="Copa de Invierno",
+            date=dia,
+            played_at=instante,
+            course_name="La Reserva",
+            format="STABLEFORD",
+            free_places=10,
+            state=estado,
+        )
+        return target
+
+    async def ficha(self, kind, target_id):
+        return self.fichas.get(target_id)
+
+    async def entrar(self, kind, target_id, user_id, link_id):
+        if self.no_disponible is not None:
+            raise DestinoNoDisponibleError(self.no_disponible)
+        ya = user_id in self.dentro
+        self.dentro.add(user_id)
+        self.entradas.append((kind, target_id, user_id, link_id))
+        return EntradaEnElDestino(already_in=ya)
+
+
+class _Bloqueos(IBloqueosDeLosEnlaces):
+    def __init__(self):
+        self.parejas: set[frozenset] = set()
+
+    async def hay_bloqueo(self, uno, otros):
+        return any(frozenset({uno, otro}) in self.parejas for otro in otros)
+
+
+class _Aviso:
+    def __init__(self, falla=False):
+        self.avisados: list = []
+        self.falla = falla
+
+    async def entro(self, link, ficha, jugador):
+        if self.falla:
+            raise RuntimeError("Actividad caída")
+        self.avisados.append((link.id, jugador))
+
+
+class _Usuarios(SimpleNamespace):
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return None
+
+
+class _Escena:
+    def __init__(self):
+        self.creador = UserId.generate()
+        self.uow = InMemoryInviteLinkUnitOfWork()
+        self.firma = _Firma()
+        self.destinos = _Destinos(self.creador)
+        self.bloqueos = _Bloqueos()
+        self.aviso = _Aviso()
+        creador = self.creador
+
+        # El creador, con su alias (la regla única del nombre: `display_name`)
+        self.cuenta = SimpleNamespace(
+            first_name="Agustín", display_name="Agus", is_active=True, time_zone=None
+        )
+        escena = self
+
+        class _Repo:
+            async def find_by_id(self, user_id):
+                return escena.cuenta if user_id == creador else None
+
+            async def lock_active(self, user_id):
+                """Crear y sacar otro bloquean la cuenta de su creador (ADR-059)."""
+                escena.bloqueadas.append(user_id)
+                return user_id != creador or escena.cuenta.is_active
+
+        self.bloqueadas: list[UserId] = []
+        self.usuarios = _Usuarios(users=_Repo())
+
+    async def mio(self, target, quien=None, kind=COMP):
+        return await GetMyInviteLinkUseCase(
+            self.uow, self.destinos, self.firma, SITIO, self.usuarios
+        ).execute(
+            GetMyInviteLinkRequestDTO(
+                user_id=(quien or self.creador).value, target_kind=kind, target_id=target
+            )
+        )
+
+    async def ver(self, token):
+        return await PreviewInviteLinkUseCase(
+            self.uow, self.destinos, self.firma, self.usuarios
+        ).execute(PreviewInviteLinkRequestDTO(token=token))
+
+    async def entrar(self, token, quien):
+        return await JoinByInviteLinkUseCase(
+            self.uow, self.destinos, self.firma, self.bloqueos, self.aviso, self.usuarios
+        ).execute(JoinByInviteLinkRequestDTO(token=token, user_id=quien.value))
+
+    async def otro(self, link_id, quien=None):
+        return await RotateInviteLinkUseCase(
+            self.uow, self.destinos, self.firma, SITIO, self.usuarios
+        ).execute(
+            InviteLinkActionRequestDTO(user_id=(quien or self.creador).value, link_id=link_id)
+        )
+
+    async def anular(self, link_id, quien=None):
+        return await RevokeInviteLinkUseCase(self.uow).execute(
+            InviteLinkActionRequestDTO(user_id=(quien or self.creador).value, link_id=link_id)
+        )
+
+
+@pytest.fixture
+def escena():
+    return _Escena()
+
+
+async def test_get_my_link_creates_once_and_returns_same_after(escena):
+    """
+    Given: un torneo del creador sin enlace
+    When: lo pide dos veces
+    Then: la primera se crea y la segunda devuelve el mismo, con su dirección del sitio
+    """
+    torneo = escena.destinos.alta()
+
+    primero = await escena.mio(torneo)
+    segundo = await escena.mio(torneo)
+
+    assert primero.id == segundo.id
+    assert primero.token == f"t-{primero.id}"
+    assert primero.url == f"{SITIO}/i/{primero.token}"
+    assert primero.target_id == torneo
+
+
+async def test_get_my_link_by_other_user_raises_not_found(escena):
+    """
+    Given: un torneo del creador, y otro que no existe
+    When: otro usuario pide su enlace, o el creador el del que no existe
+    Then: InviteLinkNotFoundError en los dos
+    """
+    torneo = escena.destinos.alta()
+
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.mio(torneo, quien=UserId.generate())
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.mio(uuid4())
+
+
+async def test_rotate_link_invalidates_old_and_new_one_works(escena):
+    """
+    Given: un enlace vivo
+    When: el creador saca otro
+    Then: el viejo dice REVOKED, el nuevo es distinto y es el que da «mi enlace»
+    """
+    torneo = escena.destinos.alta()
+    viejo = await escena.mio(torneo)
+
+    nuevo = await escena.otro(viejo.id)
+
+    assert nuevo.id != viejo.id
+    assert (await escena.ver(viejo.token)).state == "REVOKED"
+    assert (await escena.ver(nuevo.token)).state == "OPEN"
+    assert (await escena.mio(torneo)).id == nuevo.id
+
+
+async def test_revoke_link_stops_it_working(escena):
+    """
+    Given: un enlace vivo
+    When: el creador lo anula
+    Then: entrar con él no es posible (REVOKED) y pedir «mi enlace» da uno nuevo
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+
+    await escena.anular(enlace.id)
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+    assert error.value.reason is MotivoNoDisponible.REVOKED
+    assert (await escena.mio(torneo)).id != enlace.id
+
+
+async def test_rotate_or_revoke_by_other_user_raises_not_found(escena):
+    """
+    Given: el enlace del creador
+    When: otro usuario intenta sacar otro o anularlo
+    Then: InviteLinkNotFoundError, y el enlace sigue valiendo
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    intruso = UserId.generate()
+
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.otro(enlace.id, quien=intruso)
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.anular(enlace.id, quien=intruso)
+    assert (await escena.ver(enlace.token)).state == "OPEN"
+
+
+async def test_preview_valid_link_shows_inviter_display_name_and_target(escena):
+    """
+    Given: un enlace vivo a un torneo abierto
+    When: se ve sin sesión
+    Then: el nombre de pila de quien invita y lo justo del torneo
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.inviter_name == "Agus"
+    assert vista.target_kind is COMP
+    assert vista.target_name == "Copa de Invierno"
+    assert vista.date == date(2026, 12, 20)
+    assert vista.course_name == "La Reserva"
+    assert vista.format == "STABLEFORD"
+    assert vista.free_places == 10
+    assert vista.state == "OPEN"
+
+
+@pytest.mark.parametrize(
+    "token", ["t-manipulado", "basura", "t-6f1c2b9e-1d2c-4b8a-9f3e-2a1b3c4d5e6f"]
+)
+async def test_preview_bad_or_unknown_token_raises_same_not_found(escena, token):
+    """
+    Given: un token manipulado, sin forma o de un enlace que no existe
+    When: se ve
+    Then: el mismo InviteLinkNotFoundError
+    """
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.ver(token)
+
+
+@pytest.mark.parametrize("estado", [EstadoDeLaEntrada.CLOSED, EstadoDeLaEntrada.FULL])
+async def test_preview_closed_or_full_target_says_so(escena, estado):
+    """
+    Given: un enlace a un destino cerrado o lleno
+    When: se ve
+    Then: lo dice el estado
+    """
+    enlace = await escena.mio(escena.destinos.alta(estado))
+
+    assert (await escena.ver(enlace.token)).state == estado.value
+
+
+async def test_join_open_target_enters_with_link_and_notifies_creator(escena):
+    """
+    Given: un enlace vivo a un destino abierto
+    When: alguien con sesión entra
+    Then: entra con ese enlace apuntado y se avisa al creador
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    juan = UserId.generate()
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is False
+    assert respuesta.target_id == torneo
+    assert escena.destinos.entradas == [(COMP, torneo, juan, enlace.id)]
+    assert escena.aviso.avisados == [(InviteLinkId(enlace.id), juan)]
+
+
+async def test_join_twice_is_idempotent_without_second_notice(escena):
+    """
+    Given: alguien que ya entró con el enlace
+    When: vuelve a entrar
+    Then: `already_in` y el creador no recibe otro aviso
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    juan = UserId.generate()
+    await escena.entrar(enlace.token, juan)
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is True
+    assert len(escena.aviso.avisados) == 1
+
+
+@pytest.mark.parametrize("motivo", [EstadoDeLaEntrada.FULL, EstadoDeLaEntrada.CLOSED])
+async def test_join_full_or_closed_target_is_not_available(escena, motivo):
+    """
+    Given: un destino que no deja entrar (lleno o cerrado)
+    When: alguien entra con el enlace
+    Then: no disponible con ese motivo, sin aviso
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    escena.destinos.no_disponible = motivo
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert error.value.reason.value == motivo.value
+    assert escena.aviso.avisados == []
+
+
+async def test_join_own_link_is_not_available_own_link(escena):
+    """
+    Given: el enlace del creador
+    When: el propio creador entra con él
+    Then: no disponible (OWN_LINK) y no entra
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, escena.creador)
+
+    assert error.value.reason is MotivoNoDisponible.OWN_LINK
+    assert escena.destinos.entradas == []
+
+
+async def test_join_blocked_by_creator_answers_closed(escena):
+    """
+    Given: alguien con un bloqueo con el creador
+    When: entra con el enlace
+    Then: no disponible como CLOSED (no se delata el bloqueo) y no entra
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    juan = UserId.generate()
+    escena.bloqueos.parejas.add(frozenset({escena.creador, juan}))
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, juan)
+
+    assert error.value.reason is MotivoNoDisponible.CLOSED
+    assert escena.destinos.entradas == []
+
+
+async def test_join_with_bad_token_raises_not_found(escena):
+    """
+    Given: un token manipulado
+    When: alguien entra con él
+    Then: InviteLinkNotFoundError
+    """
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.entrar("t-manipulado", UserId.generate())
+
+
+async def test_join_when_notice_fails_still_enters(escena):
+    """
+    Given: Actividad caída
+    When: alguien entra con el enlace
+    Then: ha entrado igual: el aviso es accesorio
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    escena.aviso.falla = True
+    juan = UserId.generate()
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is False
+    assert juan in escena.destinos.dentro
+
+
+async def test_preview_and_join_with_inactive_creator_say_closed_without_name(escena):
+    """
+    Given: el enlace de un creador con la cuenta desactivada (o borrada: inactiva)
+    When: se ve y se intenta entrar
+    Then: CLOSED y sin su nombre; entrar, no disponible CLOSED (se puede reactivar: no es
+          REVOKED)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    escena.cuenta.is_active = False
+
+    vista = await escena.ver(enlace.token)
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert (vista.state, vista.inviter_name) == ("CLOSED", None)
+    assert error.value.reason is MotivoNoDisponible.CLOSED
+    assert escena.destinos.entradas == []
+
+
+async def test_preview_of_quick_match_dates_it_in_creator_zone(escena):
+    """
+    Given: una partida que se juega el 19 dic a las 23:30 UTC, y su creador sin zona
+    When: se ve
+    Then: la fecha es el 20 dic: en Madrid ya es ese día (la zona por defecto)
+    """
+    from datetime import datetime
+
+    enlace = await escena.mio(
+        escena.destinos.alta(dia=None, instante=datetime(2026, 12, 19, 23, 30))
+    )
+
+    assert (await escena.ver(enlace.token)).date == date(2026, 12, 20)
+
+
+async def test_preview_of_quick_match_uses_creator_time_zone(escena):
+    """
+    Given: la misma partida y el creador en Nueva York
+    When: se ve
+    Then: la fecha es el 19 dic, la de su zona
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    escena.cuenta.time_zone = SimpleNamespace(zona=ZoneInfo("America/New_York"))
+    enlace = await escena.mio(
+        escena.destinos.alta(dia=None, instante=datetime(2026, 12, 19, 23, 30))
+    )
+
+    assert (await escena.ver(enlace.token)).date == date(2026, 12, 19)
+
+
+async def test_rotate_revoked_link_gives_new_live_one(escena):
+    """
+    Given: un enlace anulado (sin ninguno vivo)
+    When: el creador saca otro desde él
+    Then: hay uno nuevo y vivo: «sacar otro» siempre deja un enlace que vale
+    """
+    torneo = escena.destinos.alta()
+    viejo = await escena.mio(torneo)
+    await escena.anular(viejo.id)
+
+    nuevo = await escena.otro(viejo.id)
+
+    assert (await escena.ver(nuevo.token)).state == "OPEN"
+    assert (await escena.mio(torneo)).id == nuevo.id
+
+
+async def test_rotate_when_target_gone_or_not_his_anymore_raises_not_found(escena):
+    """
+    Given: un enlace cuyo destino se borró
+    When: el creador intenta sacar otro
+    Then: InviteLinkNotFoundError
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    del escena.destinos.fichas[torneo]
+
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.otro(enlace.id)
+
+
+async def test_join_with_link_revoked_meanwhile_is_revoked(escena):
+    """
+    Given: un enlace vivo que se anula justo antes de entrar (entre la primera lectura y
+           la que bloquea su fila)
+    When: alguien entra
+    Then: REVOKED y no entra: se decide con la fila bloqueada
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    repo = escena.uow.invite_links
+    original = repo.find_by_id_for_share
+
+    async def anulado_entre_medias(link_id):
+        link = await original(link_id)
+        link.revoke(datetime(2026, 12, 10, 9, 0))
+        return link
+
+    repo.find_by_id_for_share = anulado_entre_medias
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert error.value.reason is MotivoNoDisponible.REVOKED
+    assert escena.destinos.entradas == []
+
+
+async def test_rotate_from_old_link_revokes_current_live_and_creates_new(escena):
+    """
+    Given: un enlace viejo (ya sustituido) y el vivo que lo sustituyó
+    When: el creador saca otro desde el viejo
+    Then: el que estaba vivo queda anulado y hay uno nuevo distinto: nunca dos vivos
+    """
+    torneo = escena.destinos.alta()
+    viejo = await escena.mio(torneo)
+    vivo = await escena.otro(viejo.id)
+
+    nuevo = await escena.otro(viejo.id)
+
+    assert nuevo.id not in (viejo.id, vivo.id)
+    assert (await escena.ver(vivo.token)).state == "REVOKED"
+    assert (await escena.ver(nuevo.token)).state == "OPEN"
+
+
+async def test_revoke_twice_is_harmless(escena):
+    """
+    Given: un enlace vivo
+    When: se anula dos veces
+    Then: no falla y sigue anulado (como retirar una invitación, sin respuesta)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+
+    await escena.anular(enlace.id)
+    await escena.anular(enlace.id)
+
+    assert (await escena.ver(enlace.token)).state == "REVOKED"
+
+
+async def test_preview_of_revoked_link_says_only_kind_and_state(escena):
+    """
+    Given: un enlace anulado
+    When: se ve
+    Then: solo su tipo y REVOKED: ni quién invita ni nada del destino (M1)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    await escena.anular(enlace.id)
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.model_dump(exclude={"target_kind", "state", "token"}) == {
+        "inviter_name": None,
+        "target_name": None,
+        "date": None,
+        "course_name": None,
+        "format": None,
+        "free_places": None,
+    }
+    assert vista.state == "REVOKED"
+
+
+async def test_preview_returns_canonical_token(escena):
+    """
+    Given: un enlace vivo
+    When: se ve con su token
+    Then: la vista devuelve el token que firma el servidor (la tarjeta no lo recalcula)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+
+    assert (await escena.ver(enlace.token)).token == enlace.token
+
+
+async def test_join_quick_match_blocked_with_any_player_is_closed(escena):
+    """
+    Given: una partida con el creador y Bea dentro; Juan tiene un bloqueo con Bea
+    When: Juan entra con el enlace
+    Then: CLOSED (B1): en una partida se juega con todos, no solo con el creador
+    """
+    bea, juan = UserId.generate(), UserId.generate()
+    partida = escena.destinos.alta(jugadores=(escena.creador, bea))
+    enlace = await escena.mio(partida, kind=InviteTargetKind.QUICK_MATCH)
+    escena.bloqueos.parejas.add(frozenset({bea, juan}))
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, juan)
+
+    assert error.value.reason is MotivoNoDisponible.CLOSED
+
+
+async def test_join_tournament_blocked_with_other_player_enters(escena):
+    """
+    Given: un torneo con Bea inscrita; Juan tiene un bloqueo con Bea (no con el creador)
+    When: Juan entra con el enlace
+    Then: entra: en un torneo solo cuenta el bloqueo con el creador
+    """
+    bea, juan = UserId.generate(), UserId.generate()
+    torneo = escena.destinos.alta(jugadores=(escena.creador, bea))
+    enlace = await escena.mio(torneo)
+    escena.bloqueos.parejas.add(frozenset({bea, juan}))
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is False
+
+
+async def test_join_rotate_and_revoke_leave_audit_trace(escena, caplog):
+    """
+    Given: un enlace
+    When: se crea, se entra con él, se saca otro y se anula
+    Then: cada paso deja su traza (id del enlace, destino y usuario), sin datos personales
+    """
+    import logging
+
+    caplog.set_level(logging.INFO, logger="src.modules.invite_link")
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    juan = UserId.generate()
+    await escena.entrar(enlace.token, juan)
+    nuevo = await escena.otro(enlace.id)
+    await escena.anular(nuevo.id)
+
+    trazas = [
+        r.getMessage() for r in caplog.records if r.name.startswith("src.modules.invite_link")
+    ]
+    for accion in ("created", "joined", "rotated", "revoked"):
+        assert any(accion in t for t in trazas), (accion, trazas)
+    unida = next(t for t in trazas if "joined" in t)
+    assert str(enlace.id) in unida and str(torneo) in unida and str(juan.value) in unida
+    assert all("Agus" not in t for t in trazas)
+
+
+async def test_create_and_rotate_lock_creator_account_and_refuse_inactive(escena):
+    """
+    Given: un creador con su enlace
+    When: lo pide y saca otro; luego su cuenta se desactiva (o se borra) y lo intenta otra vez
+    Then: las dos primeras bloquean su cuenta (como el borrado, ADR-059); con la cuenta ya
+          no activa, ni lo crea ni saca otro
+    """
+    from src.modules.user.domain.errors.user_errors import AccountNoLongerActiveError
+
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    await escena.otro(enlace.id)
+    assert escena.bloqueadas.count(escena.creador) == 2
+
+    escena.cuenta.is_active = False
+    with pytest.raises(AccountNoLongerActiveError):
+        await escena.mio(escena.destinos.alta())
+    with pytest.raises(AccountNoLongerActiveError):
+        await escena.otro(enlace.id)

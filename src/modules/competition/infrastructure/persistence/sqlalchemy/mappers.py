@@ -24,6 +24,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    Uuid,
     inspect,
     text,
 )
@@ -751,8 +752,22 @@ enrollments_table = Table(
     Column("entered_waiting", Boolean, nullable=False, server_default="false"),
     Column("created_at", DateTime, nullable=False),
     Column("updated_at", DateTime, nullable=False),
+    # El enlace de invitación por el que entró (ADR-066). Por su nombre: la tabla es
+    # del módulo de enlaces, que arranca con los demás en `start_all_mappers()`
+    Column(
+        "joined_via_link_id",
+        Uuid(as_uuid=True),
+        ForeignKey("invite_links.id", ondelete="SET NULL"),
+        nullable=True,
+    ),
     # La cerró el organizador: con el enlace de invitación no vuelve (ADR-066)
     Column("removed_by_organizer", Boolean, nullable=False, server_default="false"),
+    # Para la clave ajena con ON DELETE SET NULL (migración e6b8d0f2a4c6)
+    Index(
+        "ix_enrollments_joined_via_link_id",
+        "joined_via_link_id",
+        postgresql_where=text("joined_via_link_id IS NOT NULL"),
+    ),
 )
 
 
@@ -1471,6 +1486,7 @@ def start_competition_mappers():
                 "_fixed_handicap": enrollments_table.c.fixed_handicap,
                 "_fixed_category": enrollments_table.c.fixed_category,
                 "_entered_waiting": enrollments_table.c.entered_waiting,
+                "_joined_via_link_id": enrollments_table.c.joined_via_link_id,
                 "_removed_by_organizer": enrollments_table.c.removed_by_organizer,
                 "_created_at": enrollments_table.c.created_at,
                 "_updated_at": enrollments_table.c.updated_at,

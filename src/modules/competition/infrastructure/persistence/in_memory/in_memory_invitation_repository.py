@@ -129,6 +129,19 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
         inv = max(suyas, key=lambda inv: inv.created_at, default=None)
         return InvitacionPendiente(inv.id, inv.expires_at) if inv else None
 
+    async def la_ultima_esta_retirada(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> bool:
+        correo = email.strip().lower() if email and email.strip() else None
+        suyas = [
+            inv
+            for inv in self._invitations.values()
+            if inv.competition_id == competition_id
+            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+        ]
+        ultima = max(suyas, key=lambda inv: inv.created_at, default=None)
+        return ultima is not None and ultima.status == InvitationStatus.CANCELLED
+
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
         return [
             inv

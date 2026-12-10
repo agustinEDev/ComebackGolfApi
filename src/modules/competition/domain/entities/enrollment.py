@@ -6,6 +6,7 @@ Esta entidad gestiona el estado de participación de un jugador en un torneo.
 
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -54,6 +55,7 @@ class Enrollment:
         entered_waiting: bool = False,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
+        joined_via_link_id: UUID | None = None,
         removed_by_organizer: bool = False,
     ):
         # Validaciones
@@ -81,6 +83,9 @@ class Enrollment:
         # Entró en la competición apuntándose a una lista de espera: si se queda
         # sin plaza y sin espera, sale (W2 y A4, 28 oct 2026)
         self._entered_waiting = entered_waiting
+        # Entró con el enlace de invitación de WhatsApp (ADR-066): su id, para que el
+        # organizador sepa quién llegó por él. Sin él, entró por otra vía
+        self._joined_via_link_id = joined_via_link_id
         # La cerró el organizador (le quitó o rechazó su solicitud): con el enlace de
         # invitación no vuelve; por otra vía, sí (Agustín, 10 dic 2026)
         self._removed_by_organizer = removed_by_organizer
@@ -126,8 +131,9 @@ class Enrollment:
         user_id: UserId,
         custom_handicap: Decimal | None = None,
         tee_color: TeeColor | None = None,
+        joined_via_link_id: UUID | None = None,
     ) -> "Enrollment":
-        """Factory method para inscripción directa por el creador."""
+        """Inscripción ya aprobada: a mano, aceptando una invitación o por el enlace."""
         enrollment = cls(
             id=id,
             competition_id=competition_id,
@@ -135,6 +141,7 @@ class Enrollment:
             status=EnrollmentStatus.APPROVED,
             custom_handicap=custom_handicap,
             tee_color=tee_color,
+            joined_via_link_id=joined_via_link_id,
         )
 
         return enrollment
@@ -200,6 +207,11 @@ class Enrollment:
         return self._removed_by_organizer
 
     @property
+    def joined_via_link_id(self) -> UUID | None:
+        """El enlace de invitación por el que entró (ADR-066), o None."""
+        return self._joined_via_link_id
+
+    @property
     def created_at(self) -> datetime:
         return self._created_at
 
@@ -262,14 +274,19 @@ class Enrollment:
     # MÉTODOS DE COMANDO (CAMBIOS DE ESTADO)
     # ===========================================
 
-    def approve(self) -> None:
-        """Aprueba la inscripción (REQUESTED/INVITED → APPROVED)."""
+    def approve(self, *, via_link: UUID | None = None) -> None:
+        """
+        Aprueba la inscripción (REQUESTED/INVITED → APPROVED). Con `via_link`, la aprueba
+        quien entra con ese enlace de invitación (ADR-066) y lo recuerda.
+        """
         if not self._status.can_transition_to(EnrollmentStatus.APPROVED):
             raise EnrollmentStateError(
                 f"No se puede aprobar un enrollment en estado {self._status.value}"
             )
 
         self._status = EnrollmentStatus.APPROVED
+        if via_link is not None:
+            self._joined_via_link_id = via_link
         self._updated_at = ahora_utc_sin_zona()
 
     def reject(self) -> None:
@@ -353,6 +370,7 @@ class Enrollment:
         aprobada: bool,
         tee_color: TeeColor | None = None,
         custom_handicap: Decimal | None = None,
+        joined_via_link_id: UUID | None = None,
     ) -> None:
         """
         Una inscripción cerrada vuelve a abrirse (release social 2, 27 oct 2026).
@@ -368,6 +386,8 @@ class Enrollment:
             aprobada: Entra ya (invitación aceptada, inscripción a mano) o pide plaza
             tee_color: Su barra, si la elige
             custom_handicap: El hándicap que le pone el organizador, si lo hay
+            joined_via_link_id: El enlace de invitación por el que vuelve, si es así
+                (ADR-066); el de la vez anterior no se queda
 
         Raises:
             EnrollmentStateError: Si no está cerrada (aprobada o pendiente)
@@ -388,6 +408,7 @@ class Enrollment:
         self._tee_color = tee_color
         self._fixed_handicap = None
         self._fixed_category = None
+        self._joined_via_link_id = joined_via_link_id
         # La marca de «le quitó el organizador» se queda: volver por su cuenta no la
         # borra; solo `readmitida_por_el_organizador` (ADR-066)
         self._created_at = ahora_utc_sin_zona()

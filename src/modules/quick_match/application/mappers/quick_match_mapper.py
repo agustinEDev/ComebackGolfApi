@@ -85,6 +85,10 @@ class QuickMatchDTOMapper:
                     is_guest=p.is_guest,
                     tee_color=p.tee_color.value if p.tee_color else None,
                     tee_gender=p.tee_gender.value if p.tee_gender else None,
+                    # Quién llegó por el enlace, solo para el creador (ADR-066)
+                    joined_via_link=(
+                        quick_match.creator_id == requester_id and p.joined_via_link_id is not None
+                    ),
                     # Pendiente de que el creador le ponga equipo (ADR-066)
                     team_pending=quick_match.uses_teams() and p.team is None,
                 )

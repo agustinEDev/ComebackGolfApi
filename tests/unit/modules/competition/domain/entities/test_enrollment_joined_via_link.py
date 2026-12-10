@@ -1,13 +1,17 @@
 """
-Quien quitó o rechazó el organizador lo recuerda su inscripción (ADR-066).
+Quién entró por el enlace de invitación (ADR-066): la inscripción lo recuerda.
 
 | Caso | Situación                                           | Resultado                         |
 |------|-----------------------------------------------------|-----------------------------------|
-| Q1   | El organizador le quita o rechaza su solicitud       | Marcada                           |
-| Q2   | Se retira él solo, o la solicitud se cierra sola     | Sin marca                         |
-| Q3   | Vuelve él solo                                      | Sigue marcada                     |
-| Q4   | El organizador le readmite                          | Sin marca                         |
+| L1   | Inscripción directa por el enlace                   | Lleva el id del enlace            |
+| L2   | Inscripción directa sin enlace                      | Sin enlace                        |
+| L3   | Una solicitud se aprueba por el enlace              | Aprobada y con el enlace          |
+| L4   | Una solicitud se aprueba sin enlace                 | Aprobada y sin enlace             |
+| L5   | Una cerrada vuelve a entrar por otra vía            | Pierde el enlace de la vez pasada |
+| L6   | Una cerrada vuelve a entrar por el enlace           | Lleva el enlace nuevo             |
 """
+
+from uuid import uuid4
 
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
@@ -16,11 +20,12 @@ from src.modules.competition.domain.value_objects.enrollment_status import Enrol
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
-def _directa() -> Enrollment:
+def _directa(enlace=None) -> Enrollment:
     return Enrollment.direct_enroll(
         id=EnrollmentId.generate(),
         competition_id=CompetitionId.generate(),
         user_id=UserId.generate(),
+        joined_via_link_id=enlace,
     )
 
 
@@ -30,6 +35,83 @@ def _solicitud() -> Enrollment:
         competition_id=CompetitionId.generate(),
         user_id=UserId.generate(),
     )
+
+
+def test_direct_enroll_through_link_keeps_link_id():
+    """
+    Given: un enlace
+    When: alguien entra por él
+    Then: su inscripción lleva el id del enlace
+    """
+    enlace = uuid4()
+
+    assert _directa(enlace).joined_via_link_id == enlace
+
+
+def test_direct_enroll_without_link_has_no_link():
+    """
+    Given: una inscripción directa normal
+    When: se crea
+    Then: no lleva enlace
+    """
+    assert _directa().joined_via_link_id is None
+
+
+def test_approve_request_through_link_keeps_link_id():
+    """
+    Given: una solicitud pendiente
+    When: se aprueba al entrar por el enlace
+    Then: queda aprobada y con el enlace
+    """
+    solicitud = _solicitud()
+    enlace = uuid4()
+
+    solicitud.approve(via_link=enlace)
+
+    assert solicitud.status is EnrollmentStatus.APPROVED
+    assert solicitud.joined_via_link_id == enlace
+
+
+def test_approve_request_without_link_has_no_link():
+    """
+    Given: una solicitud pendiente
+    When: el organizador la aprueba
+    Then: queda aprobada y sin enlace
+    """
+    solicitud = _solicitud()
+
+    solicitud.approve()
+
+    assert solicitud.joined_via_link_id is None
+
+
+def test_closed_enrollment_back_another_way_loses_old_link():
+    """
+    Given: alguien que entró por un enlace y se retiró
+    When: vuelve a entrar por otra vía
+    Then: ya no figura como entrado por el enlace
+    """
+    inscripcion = _directa(uuid4())
+    inscripcion.withdraw()
+
+    inscripcion.volver_a_entrar(aprobada=True)
+
+    assert inscripcion.joined_via_link_id is None
+
+
+def test_closed_enrollment_back_through_link_keeps_new_link():
+    """
+    Given: una inscripción retirada
+    When: vuelve a entrar por un enlace
+    Then: lleva ese enlace
+    """
+    inscripcion = _directa()
+    inscripcion.withdraw()
+    enlace = uuid4()
+
+    inscripcion.volver_a_entrar(aprobada=True, joined_via_link_id=enlace)
+
+    assert inscripcion.joined_via_link_id == enlace
 
 
 class TestQuitadoPorElOrganizador:

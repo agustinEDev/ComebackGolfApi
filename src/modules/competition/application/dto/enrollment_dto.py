@@ -460,6 +460,13 @@ class EnrollmentResponseDTO(BaseModel):
         True,
         description="Si esta competición muestra el nombre legal del jugador en vez de su alias.",
     )
+    joined_via_link: bool = Field(
+        False,
+        description=(
+            "Si entró con el enlace de invitación de WhatsApp (ADR-066). Solo lo ven el "
+            "organizador y los admin; para los demás, siempre false."
+        ),
+    )
     created_at: datetime = Field(..., description="Fecha y hora de creación.")
     updated_at: datetime = Field(..., description="Fecha y hora de última actualización.")
 
