@@ -36,5 +36,14 @@ class RoundAchievementsPublisherInterface(ABC):
         Publica para `player`, y solo para él, cómo acabó y sus logros de una partida ya
         terminada cuyo hueco reservado acaba de ocupar (ADR-066): en su sitio (la fecha con
         la que se publicó la partida; `finished_at` si no hay nada publicado) y sin alerta
-        al móvil. No falla: devuelve cuántos publicó.
+        al móvil; y reescribe los resultados de los demás, que ya le nombran con su cuenta.
+        No falla: devuelve cuántos publicó.
+        """
+
+    @abstractmethod
+    async def rewrite_results(self, quick_match_id: str) -> int:
+        """
+        Reescribe en su sitio los resultados ya publicados de una partida terminada (su
+        rival o compañero, con cuenta o como invitado): alguien ocupó o liberó un hueco
+        reservado (ADR-066). Sin avisos ni fecha nueva. Devuelve cuántos cambió.
         """

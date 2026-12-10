@@ -13,6 +13,7 @@ from uuid import UUID
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class DestinoNoDisponibleError(Exception):
 class HuecoNoDisponibleError(Exception):
     """No se ocupa ese hueco: `SLOT_TAKEN` (ocupado, o no es un hueco) o `ALREADY_PLAYING`."""
 
-    def __init__(self, motivo: str):
+    def __init__(self, motivo: MotivoDelHueco):
         self.motivo = motivo
         super().__init__(f"Reserved slot not available: {motivo}")
 
@@ -120,6 +121,16 @@ class IDestinosDeLosEnlaces(ABC):
             DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
             HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
             DestinoDesaparecidoError: Si el destino ya no existe
+        """
+
+    @abstractmethod
+    async def publica_lo_ocupado(
+        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId
+    ) -> None:
+        """
+        Publica lo de quien acaba de ocupar el hueco de una partida terminada (su resultado
+        y sus logros, en su sitio) y reescribe los de los demás. Se llama con la entrada ya
+        confirmada, nunca dentro de su transacción.
         """
 
 

@@ -93,6 +93,9 @@ from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_u
 from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
     JoinQuickMatchByInviteLinkUseCase,
 )
+from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
+    PublishClaimedSlotUseCase,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -168,12 +171,9 @@ def get_destinos_de_los_enlaces(
         ),
         golf_course_uow,
         ClaimReservedSlotUseCase(
-            quick_match_uow,
-            user_uow,
-            bloqueos=BloqueosEnLaPartidaAdapter(social_uow),
-            achievements=publicador,
-            buzon=buzon,
+            quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow), buzon=buzon
         ),
+        PublishClaimedSlotUseCase(quick_match_uow, publicador),
     )
 
 

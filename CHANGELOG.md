@@ -81,11 +81,13 @@ creador saca el suyo otra vez).
   - `POST /api/v1/quick-matches/{id}/participants/guest` acepta `reserved_for_link: true`:
     el creador guarda el sitio de «Juan» como un invitado (hándicap, barras y equipo con las
     mismas reglas; basta el nombre: `last_name` es opcional solo en un hueco), y cuenta como
-    plaza.
-  - La vista previa de una partida lista `reserved_slots` (`participant_id` y `name`) de
-    los huecos sin ocupar mientras se pueden ocupar: sin empezar, en juego y hasta 7x24 h
-    después de terminar. Con alguno, `state: OPEN` aunque esté llena o en juego (también
-    en la tarjeta de WhatsApp). Anulado o con el creador desactivado, ninguno.
+    plaza. También al crear y empezar de una vez (`POST /api/v1/quick-matches/start`: un
+    `GUEST` con `reserved_for_link: true`), para empezar sin Juan.
+  - La vista previa de una partida lista `reserved_slots` (`participant_id` y `name`, con el
+    nombre y la inicial del apellido: «Juan P.») de los huecos sin ocupar mientras se pueden
+    ocupar: sin empezar, en juego y hasta 7x24 h después de terminar. `state` sigue diciendo
+    solo si hay plaza libre (`OPEN`); los huecos van aparte. La tarjeta de WhatsApp no nombra
+    huecos. Anulado o con el creador desactivado, ninguno.
   - `POST /api/v1/invite-links/{token}/claim` (`{"participant_id"}`), con sesión, CSRF y sin
     correo verificado: el invitado pasa a ser su cuenta, en su sitio y con lo anotado (los
     golpes pasan a él); empezada, juega con el índice fijado al empezar y anota él; sin
@@ -95,7 +97,10 @@ creador saca el suyo otra vez).
     ella), o `CLOSED`, `REVOKED`, `OWN_LINK` como al entrar (también con el enlace de un
     torneo). Dos a la vez por el mismo hueco: lo ocupa uno.
   - Ocupado tras terminar: su resultado y sus logros salen en Actividad en su sitio (la
-    fecha con la que salió la partida) y sin alerta al móvil; cuenta en sus estadísticas.
+    fecha con la que salió la partida) y sin alerta al móvil; cuenta en sus estadísticas. Los
+    resultados ya publicados de los demás se reescriben en su sitio (su rival o compañero
+    pasa a ser su cuenta), sin avisos; al liberarlo, vuelven a nombrar al invitado. En una
+    terminada, quien ocupa el hueco no pasa a anotar.
   - El creador recibe un aviso propio, `INVITE_LINK_SLOT_CLAIMED` (Actividad y móvil), con
     `slot_name` en el payload: «Juan ha ocupado su hueco en tu partida en X» (en inglés,
     «Juan took their spot in your match at X»); agrupados, «Juan y 2 más han ocupado sus

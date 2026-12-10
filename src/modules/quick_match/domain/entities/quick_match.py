@@ -696,9 +696,9 @@ class QuickMatch:
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants
         ]
-        # Empezada (ya hay anotadores): anota él. Cabe siempre: con el hueco, los que
-        # tienen cuenta no llegan a los MAX_SCORERS
-        if self._scorer_ids:
+        # En juego: anota él. Cabe siempre: con el hueco, los que tienen cuenta no llegan
+        # a los MAX_SCORERS. Terminada, no: el reparto de una cerrada no cambia
+        if self._status.is_in_progress():
             self._scorer_ids = [*self._scorer_ids, nuevo]
         self._updated_at = ahora_utc_sin_zona()
 
@@ -715,21 +715,27 @@ class QuickMatch:
             raise SlotClaimWindowClosedViolation(
                 f"Reserved slots cannot be released in this quick match ({self._status.value})."
             )
-        libre = ocupado.released()
-        self._participants = [
-            libre if p.participant_id == participant_id else p for p in self._participants
-        ]
-        self._scorer_ids = [s for s in self._scorer_ids if s != participant_id]
-        self._hidden_by_participant_ids = [
-            i for i in self._hidden_by_participant_ids if i != participant_id
-        ]
-        self._stats_excluded_by_participant_ids = [
-            i for i in self._stats_excluded_by_participant_ids if i != participant_id
-        ]
-        if participant_id not in self._removed_by_creator_ids:
-            self._removed_by_creator_ids = [*self._removed_by_creator_ids, participant_id]
+        self._vuelve_el_hueco(ocupado, by_creator=True)
         self._updated_at = ahora_utc_sin_zona()
         return ocupado.user_id
+
+    def _vuelve_el_hueco(self, ocupado: QuickMatchParticipant, by_creator: bool) -> None:
+        """
+        Quien ocupaba el hueco sale y vuelve el invitado, con su id (lo anotado lo pasa
+        quien llama). Fuera de los anotadores y de sus marcas; si le quitó el creador, se
+        recuerda (el enlace no le deja volver).
+        """
+        quien = ocupado.participant_id
+        self._participants = [
+            ocupado.released() if p.participant_id == quien else p for p in self._participants
+        ]
+        self._scorer_ids = [s for s in self._scorer_ids if s != quien]
+        self._hidden_by_participant_ids = [i for i in self._hidden_by_participant_ids if i != quien]
+        self._stats_excluded_by_participant_ids = [
+            i for i in self._stats_excluded_by_participant_ids if i != quien
+        ]
+        if by_creator and quien not in self._removed_by_creator_ids:
+            self._removed_by_creator_ids = [*self._removed_by_creator_ids, quien]
 
     def remove_participant(
         self, participant_id: ParticipantId, *, by_creator: bool = False
@@ -759,16 +765,13 @@ class QuickMatch:
         if quitado is not None and quitado.claimed_slot is not None:
             # Ocupaba un hueco reservado: vuelve el hueco, para él o para otro (decisión
             # del dueño, 10 dic 2026). Sin empezar no hay golpes que devolver
-            self._participants = [
-                quitado.released() if p.participant_id == participant_id else p
-                for p in self._participants
-            ]
+            self._vuelve_el_hueco(quitado, by_creator)
         else:
             self._participants = [
                 p for p in self._participants if p.participant_id != participant_id
             ]
-        if by_creator and participant_id not in self._removed_by_creator_ids:
-            self._removed_by_creator_ids = [*self._removed_by_creator_ids, participant_id]
+            if by_creator and participant_id not in self._removed_by_creator_ids:
+                self._removed_by_creator_ids = [*self._removed_by_creator_ids, participant_id]
         self._updated_at = now
 
     def set_participant_handicap(

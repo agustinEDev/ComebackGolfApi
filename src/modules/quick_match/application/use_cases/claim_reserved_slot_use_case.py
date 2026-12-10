@@ -8,7 +8,6 @@ ya empezó y anota él. Se puede sin empezar, en juego y hasta 7x24 h después d
 (el plazo de la reapertura, ADR-065). Quien llama ya ha comprobado el enlace.
 """
 
-import logging
 from collections.abc import Callable
 from datetime import datetime
 
@@ -23,9 +22,6 @@ from src.modules.quick_match.application.exceptions import (
 )
 from src.modules.quick_match.application.ports.bloqueos_con_los_jugadores_interface import (
     IBloqueosConLosJugadores,
-)
-from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
-    RoundAchievementsPublisherInterface,
 )
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
@@ -43,11 +39,7 @@ from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
-
-logger = logging.getLogger(__name__)
-
-SLOT_TAKEN = "SLOT_TAKEN"
-ALREADY_PLAYING = "ALREADY_PLAYING"
+from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 
 class ClaimReservedSlotUseCase:
@@ -59,8 +51,9 @@ class ClaimReservedSlotUseCase:
       bloqueo con cualquier jugador con cuenta: CLOSED, sin decir por qué.
     - Ocupado por otro, o no es un hueco: SLOT_TAKEN.
 
-    En juego, el número del icono de quien entra (una partida más en juego). Terminada, se
-    publica lo suyo en su sitio y sin alerta, después de guardar: si falla, ha entrado igual.
+    En juego, el número del icono de quien entra (una partida más en juego). Terminada,
+    `quiet`: el aviso al creador sin alerta, y lo suyo lo publica quien llama después de
+    guardar (PublishClaimedSlotUseCase).
     """
 
     def __init__(
@@ -68,14 +61,12 @@ class ClaimReservedSlotUseCase:
         uow: QuickMatchUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         bloqueos: IBloqueosConLosJugadores | None = None,
-        achievements: RoundAchievementsPublisherInterface | None = None,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
         self._uow = uow
         self._user_uow = user_uow
         self._bloqueos = bloqueos
-        self._achievements = achievements
         self._buzon = buzon
         self._reloj = reloj
 
@@ -102,47 +93,36 @@ class ClaimReservedSlotUseCase:
                         already_in=True,
                         slot_name=actual.claimed_slot.name,
                     )
-                raise HuecoReservadoNoDisponibleError(ALREADY_PLAYING)
-            await self._puede_entrar(partida, user_id)
+                raise HuecoReservadoNoDisponibleError(MotivoDelHueco.ALREADY_PLAYING)
+            # Una sola hora para todo (con la fila ya bloqueada): las dos comprobaciones
+            # del plazo no pueden discrepar en el límite
+            ahora = self._reloj()
+            await self._puede_entrar(partida, user_id, ahora)
             hueco = partida.find_participant(hueco_id)
             if hueco is None or not hueco.is_open_slot:
-                raise HuecoReservadoNoDisponibleError(SLOT_TAKEN)
+                raise HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN)
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
-            partida.claim_slot(hueco_id, user_id, request.invite_link_id, self._reloj())
+            partida.claim_slot(hueco_id, user_id, request.invite_link_id, ahora)
             # Lo anotado del invitado pasa a ser suyo
-            for golpe in await self._uow.quick_match_hole_scores.find_by_match(partida.id):
-                if golpe.participant_id == hueco_id:
-                    golpe.reassign_to(yo)
-                    await self._uow.quick_match_hole_scores.update(golpe)
+            await self._uow.quick_match_hole_scores.reassign_participant(partida.id, hueco_id, yo)
             await self._uow.quick_matches.update(partida)
             if partida.status.is_in_progress():
                 await self._buzon.encola([AvisoPush.numero(user_id)])
             terminada = partida.status == QuickMatchStatus.COMPLETED
-            fin = partida.finished_at
 
-        nombre = hueco.guest_name
-        if terminada:
-            await self._publica(str(partida.id.value), user_id, fin)
-        return ClaimReservedSlotResponseDTO(already_in=False, slot_name=nombre, quiet=terminada)
+        # Lo suyo de una terminada lo publica quien llama, después de guardar
+        # (PublishClaimedSlotUseCase): aquí no se toca Actividad
+        return ClaimReservedSlotResponseDTO(
+            already_in=False, slot_name=hueco.guest_name, quiet=terminada
+        )
 
-    async def _puede_entrar(self, partida: QuickMatch, user_id: UserId) -> None:
+    async def _puede_entrar(self, partida: QuickMatch, user_id: UserId, ahora: datetime) -> None:
         """Las puertas que cierran sin decir por qué (CLOSED), mirado con la fila bloqueada."""
         jugadores = [p.user_id for p in partida.registered_participants() if p.user_id]
         if (
             partida.was_removed_by_creator(ParticipantId(user_id.value))
-            or not partida.slots_claimable_at(self._reloj())
+            or not partida.slots_claimable_at(ahora)
             or (self._bloqueos is not None and await self._bloqueos.hay_bloqueo(user_id, jugadores))
         ):
             raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)
-
-    async def _publica(self, quick_match_id: str, user_id: UserId, fin: datetime | None) -> None:
-        """Lo suyo de una terminada, sin que un fallo deshaga que ya está dentro."""
-        if self._achievements is None:
-            return
-        try:
-            await self._achievements.publish_claimed(quick_match_id, user_id, fin)
-        except Exception:
-            logger.warning(
-                "Could not publish a claimed slot of quick match %s", quick_match_id, exc_info=True
-            )

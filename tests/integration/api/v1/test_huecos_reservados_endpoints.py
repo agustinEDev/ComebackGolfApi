@@ -18,6 +18,14 @@ Huecos reservados de una partida rápida, de punta a punta sobre PostgreSQL (ADR
 | D3   | Quien ocupó el hueco se va él solo / le quita el       | Vuelve el hueco; él puede volver /     |
 |      | creador, sin empezar                                   | 409 CLOSED                             |
 | D5   | Hueco solo con el nombre                               | «Juan»; un invitado normal, 422        |
+| N1   | Tarjeta de WhatsApp de una partida con huecos          | Sin nombres de huecos                  |
+| N2   | En juego con huecos                                    | `state` CLOSED, `reserved_slots` sí    |
+| N3   | Individual terminado: ocupar y liberar                 | El resultado de Ana nombra su cuenta y |
+|      |                                                        | luego al invitado, en su sitio         |
+| N4   | Liberar en juego a quien anotaba                       | Reparto recalculado; se sigue anotando |
+|      |                                                        | al invitado; lo que él apuntó se lee   |
+| N5   | Crear y empezar con un hueco                           | En juego, con el hueco libre           |
+| N6   | Terminada hace más de 7x24 h, por la ruta del enlace   | 409 CLOSED                             |
 """
 
 import uuid
@@ -152,7 +160,10 @@ class TestOcuparUnHueco:
         client.cookies.clear()
         despues = (await client.get(f"{ENLACES}/{token}")).json()
 
-        assert vista["reserved_slots"] == [{"participant_id": hueco, "name": "Juan Pérez"}]
+        # Sin sesión, el nombre y la inicial del apellido; y `state` sigue siendo solo «hay
+        # plaza libre» (decisiones del dueño)
+        assert vista["reserved_slots"] == [{"participant_id": hueco, "name": "Juan P."}]
+        assert vista["state"] == "OPEN"
         assert r.status_code == 200, r.text
         assert r.json() == {
             "target_kind": "QUICK_MATCH",
@@ -447,3 +458,194 @@ class TestLasDecisionesDeLaTarde:
         assert "Luis" in [p["name"] for p in hueco.json()["participants"]]
         assert normal.status_code == 422, normal.text
         assert "Luis" in [h["name"] for h in vista["reserved_slots"]]
+
+
+class TestRevisionDeLaRama:
+    async def test_card_never_paints_slot_names(self, client: AsyncClient):
+        """
+        Given: la partida de Ana con el hueco «Juan Pérez»
+        When: un rastreador pide la tarjeta de WhatsApp
+        Then: ni «Juan» ni «Pérez» en el HTML (N1)
+        """
+        ana = await _persona(client, "Ana")
+        _, _, token = await _partida_con_hueco(client, ana)
+        client.cookies.clear()
+
+        html = (await client.get(f"{ENLACES}/{token}/card")).text
+
+        assert "Juan" not in html and "Pérez" not in html and "P&#233;rez" not in html
+
+    async def test_in_play_preview_is_closed_but_lists_slots(self, client: AsyncClient):
+        """
+        Given: la partida de Ana empezada, con el hueco de Juan libre
+        When: se ve el enlace
+        Then: `state` CLOSED (no hay plaza libre) y el hueco, para ocuparlo (N2)
+        """
+        ana = await _persona(client, "Ana")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _empieza(client, ana, partida)
+        client.cookies.clear()
+
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+
+        assert vista["state"] == "CLOSED"
+        assert [h["participant_id"] for h in vista["reserved_slots"]] == [hueco]
+
+    async def test_singles_result_follows_who_holds_the_slot(self, client: AsyncClient):
+        """
+        Given: un individual de Ana contra el hueco «Juan Pérez», terminado y publicado
+        When: Juan lo ocupa, y después Ana lo libera
+        Then: el resultado de Ana nombra su cuenta y luego otra vez al invitado, con el
+              mismo evento y la misma fecha; a Ana no le suena nada (N3)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        admin = await create_admin_user(
+            client, f"hue_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Hueco"
+        )
+        campo = await _create_approved_golf_course(client, admin, ana)
+        set_auth_cookies(client, ana["cookies"])
+        partida = (
+            await client.post(PARTIDAS, json={"golf_course_id": campo, "match_format": "SINGLES"})
+        ).json()["id"]
+        r = await client.post(
+            f"{PARTIDAS}/{partida}/participants/guest",
+            json={"first_name": "Juan", "last_name": "Pérez", "reserved_for_link": True},
+        )
+        hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]
+        token = (
+            await client.post(ENLACES, json={"target_kind": "QUICK_MATCH", "target_id": partida})
+        ).json()["token"]
+        await _con_token(client, ana)
+        await _empieza(client, ana, partida)
+        await _anota_al_hueco(client, ana, partida, hueco, range(1, 19), 5)
+        set_auth_cookies(client, ana["cookies"])
+        for hoyo in range(1, 19):
+            await client.post(f"{PARTIDAS}/{partida}/holes/{hoyo}/score", json={"score": 4})
+        assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
+        antes = await _resultado_de(ana, partida)
+        alertas = await _alertas(ana)
+
+        assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+        ocupado = await _resultado_de(ana, partida)
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
+        assert r.status_code == 200, r.text
+        liberado = await _resultado_de(ana, partida)
+
+        assert antes.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
+        assert ocupado.payload["opponents"] == [{"user_id": juan["user"]["id"], "name": None}]
+        assert liberado.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
+        assert {(e.id, e.published_at) for e in (antes, ocupado, liberado)} == {
+            (antes.id, antes.published_at)
+        }
+        assert await _alertas(ana) == alertas
+
+    async def test_release_in_play_of_a_scorer_keeps_scoring_going(self, client: AsyncClient):
+        """
+        Given: Juan en su hueco en juego (anota él) y con su hoyo 1 apuntado por él
+        When: Ana lo libera
+        Then: Ana vuelve a cubrir al invitado y le anota el 2; el detalle se lee, y el
+              hoyo 1 sigue diciendo que lo apuntó Juan (N4)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _empieza(client, ana, partida)
+        assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+        set_auth_cookies(client, juan["cookies"])
+        assert (
+            await client.post(f"{PARTIDAS}/{partida}/holes/1/score", json={"score": 4})
+        ).status_code == 200
+
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
+        assert r.status_code == 200, r.text
+        await _anota_al_hueco(client, ana, partida, hueco, range(2, 3), 6)
+        detalle = (await _detalle(client, ana, partida)).json()
+
+        reparto = {
+            a["scorer_participant_id"]: a["covered_participant_ids"]
+            for a in detalle["scoring_assignments"]
+        }
+        assert reparto == {ana["user"]["id"]: [ana["user"]["id"], hueco]}
+        golpes = {s["hole_number"]: s for s in detalle["hole_scores"]}
+        assert golpes[1]["participant_id"] == hueco
+        assert golpes[1]["recorded_by_participant_id"] == juan["user"]["id"]
+        assert golpes[2]["recorded_by_participant_id"] == ana["user"]["id"]
+
+    async def test_create_and_start_with_a_slot(self, client: AsyncClient):
+        """
+        Given: Ana crea y empieza de una vez con el hueco «Juan», solo con el nombre
+        When: se crea
+        Then: en juego, con el hueco libre, y el enlace lo lista para ocuparlo (N5)
+        """
+        ana = await _persona(client, "Ana")
+        admin = await create_admin_user(
+            client, f"hue_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Hueco"
+        )
+        campo = await _create_approved_golf_course(client, admin, ana)
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/start",
+            json={
+                "quick_match_id": str(uuid.uuid4()),
+                "golf_course_id": campo,
+                "scoring_format": "STABLEFORD",
+                "participants": [
+                    {"kind": "GUEST", "first_name": "Juan", "reserved_for_link": True}
+                ],
+                "scorer_user_ids": [ana["user"]["id"]],
+            },
+        )
+        assert r.status_code in (200, 201), r.text
+        cuerpo = r.json()
+        partida = cuerpo.get("quick_match", cuerpo)
+        token = (
+            await client.post(
+                ENLACES, json={"target_kind": "QUICK_MATCH", "target_id": partida["id"]}
+            )
+        ).json()["token"]
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+
+        assert partida["status"] == "IN_PROGRESS"
+        assert [p["name"] for p in partida["participants"] if p["reserved_for_link"]] == ["Juan"]
+        assert [h["name"] for h in vista["reserved_slots"]] == ["Juan"]
+
+    async def test_claim_after_seven_days_through_the_link_is_closed(self, client: AsyncClient):
+        """
+        Given: la partida de Ana terminada hace 7 días y 1 minuto, con el hueco libre
+        When: Juan intenta ocuparlo con el enlace
+        Then: 409 INVITE_LINK_NOT_AVAILABLE con CLOSED, y el enlace ya no lo lista (N6)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _empieza(client, ana, partida)
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
+        await sql_en_la_bd_de_test(
+            "update quick_matches set finished_at = timezone('utc', now()) "
+            "- interval '7 days 1 minute' where id = :id",
+            id=partida,
+        )
+
+        r = await _ocupa(client, juan, token, hueco)
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+
+        assert r.status_code == 409, r.text
+        assert (r.json()["error_code"], r.json()["reason"]) == (
+            "INVITE_LINK_NOT_AVAILABLE",
+            "CLOSED",
+        )
+        assert vista["reserved_slots"] == []
+
+
+async def _resultado_de(persona, partida):
+    return (
+        await sql_en_la_bd_de_test(
+            "select id, payload, published_at from activity_events where user_id = :u "
+            "and source_match_id = :m and type = 'QUICK_MATCH_FINISHED'",
+            u=persona["user"]["id"],
+            m=partida,
+        )
+    ).one()

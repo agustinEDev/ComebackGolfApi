@@ -191,15 +191,20 @@ class QuickStartGuestDTO(BaseModel):
 
     kind: Literal["GUEST"] = "GUEST"
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    # Obligatorio salvo en un hueco reservado, que basta con el nombre (ADR-066)
+    last_name: str | None = Field(None, min_length=1, max_length=100)
     handicap: float | None = Field(None, ge=MIN_HANDICAP, le=MAX_HANDICAP)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    # Un hueco que esa persona ocupará con su cuenta y el enlace (ADR-066): se puede
+    # empezar sin ella
+    reserved_for_link: bool = False
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "QuickStartGuestDTO":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
 
 

@@ -14,17 +14,14 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-from src.shared.domain.value_objects.estado_de_la_entrada import (
-    EstadoDeLaEntrada,
-    estado_de_la_entrada,
-)
+from src.shared.domain.value_objects.estado_de_la_entrada import estado_de_la_entrada
 
 
 class GetQuickMatchInviteCardUseCase:
     """
-    Su creador, nombre, día, campo, formato, plazas y estado; de sus jugadores, solo los
-    huecos reservados sin ocupar (el nombre que les puso el creador), mientras se pueden
-    ocupar. Con alguno, OPEN aunque esté llena o en juego (ADR-066).
+    Su creador, nombre, día, campo, formato, plazas y estado (OPEN solo si hay plaza libre
+    sin empezar); de sus jugadores, solo los huecos reservados sin ocupar, mientras se
+    pueden ocupar, con el nombre y la inicial del apellido («Juan P.», ADR-066).
     """
 
     def __init__(
@@ -49,14 +46,12 @@ class GetQuickMatchInviteCardUseCase:
         estado = estado_de_la_entrada(abierta=partida.status.is_pending(), libres=libres)
         huecos = (
             [
-                ReservedSlotDTO(participant_id=h.participant_id.value, name=h.guest_name)
+                ReservedSlotDTO(participant_id=h.participant_id.value, name=h.short_guest_name)
                 for h in partida.open_slots()
             ]
             if partida.slots_claimable_at(self._reloj())
             else []
         )
-        if huecos:
-            estado = EstadoDeLaEntrada.OPEN
         formato = partida.match_format or partida.scoring_format
         return QuickMatchInviteCardDTO(
             creator_id=partida.creator_id.value,

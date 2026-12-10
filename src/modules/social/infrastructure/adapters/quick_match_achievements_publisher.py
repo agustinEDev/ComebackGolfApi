@@ -103,4 +103,21 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
                     quick_match_id,
                     exc_info=True,
                 )
+        # Los demás ya le tienen de rival o compañero con su cuenta, no como invitado
+        await self._reescribe(quick_match_id)
         return publicados
+
+    async def rewrite_results(self, quick_match_id: str) -> int:
+        return await self._reescribe(quick_match_id)
+
+    async def _reescribe(self, quick_match_id: str) -> int:
+        """Los resultados ya publicados, en su sitio; si falla, no sale de aquí."""
+        if self._result is None:
+            return 0
+        try:
+            return await self._result.rewrite(quick_match_id)
+        except Exception:
+            logger.warning(
+                "Could not rewrite the results of quick match %s", quick_match_id, exc_info=True
+            )
+            return 0

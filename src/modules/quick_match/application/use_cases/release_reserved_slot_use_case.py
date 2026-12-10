@@ -1,5 +1,6 @@
 """Caso de Uso: el creador libera el hueco reservado que ocupó un jugador (ADR-066)."""
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 
@@ -14,6 +15,9 @@ from src.modules.quick_match.application.exceptions import (
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     QuickMatchActivityInterface,
+)
+from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
+    RoundAchievementsPublisherInterface,
 )
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     SlotNotClaimedViolation,
@@ -31,6 +35,8 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+logger = logging.getLogger(__name__)
 
 
 class ReleaseReservedSlotUseCase:
@@ -52,12 +58,15 @@ class ReleaseReservedSlotUseCase:
         activity: QuickMatchActivityInterface,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
+        achievements: RoundAchievementsPublisherInterface | None = None,
     ):
         self._uow = uow
         self._user_uow = user_uow
         self._activity = activity
         self._buzon = buzon
         self._reloj = reloj
+        # Para que los resultados ya publicados de los demás vuelvan a decir «Juan»
+        self._achievements = achievements
 
     async def execute(self, request: ReleaseReservedSlotRequestDTO) -> QuickMatchResponseDTO:
         """
@@ -84,19 +93,39 @@ class ReleaseReservedSlotUseCase:
             hueco_id = ocupado.claimed_slot.slot_id
 
             jugador = partida.release_slot(objetivo, self._reloj())
-            for golpe in await self._uow.quick_match_hole_scores.find_by_match(partida.id):
-                if golpe.participant_id == objetivo:
-                    golpe.reassign_to(hueco_id)
-                    await self._uow.quick_match_hole_scores.update(golpe)
+            # Lo anotado vuelve al invitado. Quién apuntó cada golpe no cambia: si lo
+            # apuntó él, se queda su id, aunque ya no esté en la partida (es historia)
+            await self._uow.quick_match_hole_scores.reassign_participant(
+                partida.id, objetivo, hueco_id
+            )
             await self._uow.quick_matches.update(partida)
             campo_nuevo = False
-            if partida.status == QuickMatchStatus.COMPLETED:
+            terminada = partida.status == QuickMatchStatus.COMPLETED
+            if terminada:
                 campo_nuevo = await self._activity.withdraw_player(str(partida.id.value), jugador)
             elif partida.status.is_in_progress():
                 await self._buzon.encola([AvisoPush.numero(jugador)])
 
+        # Ya guardado: lo que sigue no puede deshacerlo
         if campo_nuevo:
             await self._activity.hand_over_new_course(str(partida.golf_course_id.value), [jugador])
+        if terminada:
+            await self._reescribe(str(partida.id.value))
         return await QuickMatchDTOMapper.to_response_dto(
             partida, self._user_uow, requester_id=requester_id
         )
+
+    async def _reescribe(self, quick_match_id: str) -> None:
+        """
+        Los resultados ya publicados de los demás, en su sitio, con el invitado otra vez de
+        rival o compañero (decisión del dueño, 10 dic 2026). Sin avisos; si falla, liberado
+        igual.
+        """
+        if self._achievements is None:
+            return
+        try:
+            await self._achievements.rewrite_results(quick_match_id)
+        except Exception:
+            logger.warning(
+                "Could not rewrite the results of quick match %s", quick_match_id, exc_info=True
+            )

@@ -1,6 +1,7 @@
 """Excepciones compartidas de la capa de aplicacion del modulo QuickMatch."""
 
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 
 class QuickMatchNotFoundError(Exception):
@@ -107,6 +108,6 @@ class HuecoReservadoNoDisponibleError(Exception):
     hueco) o `ALREADY_PLAYING` (quien lo pide ya juega en la partida).
     """
 
-    def __init__(self, motivo: str):
+    def __init__(self, motivo: MotivoDelHueco):
         self.motivo = motivo
         super().__init__(f"Cannot claim the reserved slot: {motivo}")

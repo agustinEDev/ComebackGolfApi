@@ -146,6 +146,15 @@ class QuickMatchParticipant:
         return _nombre(self.first_name, self.last_name)
 
     @property
+    def short_guest_name(self) -> str:
+        """
+        El nombre con la inicial del apellido («Juan P.»): el que ve quien abre el enlace,
+        sin sesión (decisión del dueño, 10 dic 2026).
+        """
+        inicial = f"{self.last_name[0]}." if self.last_name else None
+        return _nombre(self.first_name, inicial)
+
+    @property
     def is_open_slot(self) -> bool:
         """Un hueco reservado que nadie ha ocupado todavía (ADR-066)."""
         return self.is_guest and self.reserved_for_link

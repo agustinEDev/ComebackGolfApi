@@ -59,6 +59,9 @@ from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_u
 from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
     JoinQuickMatchByInviteLinkUseCase,
 )
+from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
+    PublishClaimedSlotUseCase,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
@@ -74,6 +77,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         entrar_en_la_partida: JoinQuickMatchByInviteLinkUseCase,
         golf_course_uow: GolfCourseUnitOfWorkInterface,
         ocupar_hueco: ClaimReservedSlotUseCase | None = None,
+        publicar_lo_ocupado: PublishClaimedSlotUseCase | None = None,
     ):
         self._ficha_del_torneo = ficha_del_torneo
         self._entrar_en_el_torneo = entrar_en_el_torneo
@@ -82,6 +86,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         self._golf_course_uow = golf_course_uow
         # Ocupar un hueco reservado de una partida (ADR-066)
         self._ocupar_hueco = ocupar_hueco
+        self._publicar_lo_ocupado = publicar_lo_ocupado
 
     async def _campo(self, golf_course_id: UUID | None) -> str | None:
         if golf_course_id is None:
@@ -186,3 +191,10 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         return EntradaEnElDestino(
             already_in=hueco.already_in, slot_name=hueco.slot_name, quiet=hueco.quiet
         )
+
+    async def publica_lo_ocupado(
+        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId
+    ) -> None:
+        # Solo llega con una partida: un torneo no tiene huecos (CLOSED antes de entrar)
+        if self._publicar_lo_ocupado is not None:
+            await self._publicar_lo_ocupado.execute(target_id, user_id.value)

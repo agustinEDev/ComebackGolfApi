@@ -17,7 +17,9 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H10  | Liberar: vuelve el invitado, él queda quitado        | Sin anotar, sin papelera ni marca      |
 | H11  | Liberar a quien no ocupó un hueco                    | SlotNotClaimedViolation                |
 | H12  | Liberar fuera de plazo                               | SlotClaimWindowClosedViolation         |
-| H13  | Golpe de un hoyo pasa al nuevo participante          | `reassign_to`                          |
+| H13  | Ocuparla terminada                                   | No anota: el reparto de una cerrada no |
+|      |                                                      | cambia                                 |
+| H14  | Nombre corto del hueco (vista pública)               | «Juan P.», o «Juan» sin apellido       |
 """
 
 from datetime import timedelta
@@ -28,7 +30,6 @@ import pytest
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
-from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     DuplicateParticipantViolation,
     SlotClaimWindowClosedViolation,
@@ -36,9 +37,6 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     SlotNotClaimedViolation,
 )
 from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
-from src.modules.quick_match.domain.value_objects.quick_match_hole_score_id import (
-    QuickMatchHoleScoreId,
-)
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     QuickMatchParticipant,
@@ -323,48 +321,6 @@ def test_release_after_window_is_rejected():
         partida.release_slot(ParticipantId(juan.value), fin + timedelta(days=8))
 
 
-def test_hole_score_reassigned_to_new_participant():
-    """
-    Given: el golpe de un hoyo del invitado, apuntado por el creador
-    When: pasa a la cuenta de quien ocupa el hueco
-    Then: es suyo; quién lo apuntó no cambia (H13)
-    """
-    antes, despues, creador = (
-        ParticipantId.generate(),
-        ParticipantId.generate(),
-        ParticipantId.generate(),
-    )
-    golpe = QuickMatchHoleScore.create(
-        id=QuickMatchHoleScoreId.generate(),
-        quick_match_id=QuickMatchId.generate(),
-        hole_number=1,
-        participant_id=antes,
-        score=5,
-        recorded_by_participant_id=creador,
-    )
-
-    golpe.reassign_to(despues)
-
-    assert golpe.participant_id == despues
-    assert golpe.recorded_by_participant_id == creador
-    assert golpe.score == 5
-
-
-def test_hole_score_ids_are_ordered_by_their_uuid():
-    """
-    Given: dos ids de golpe
-    When: se comparan (SQLAlchemy ordena así las filas que guarda a la vez)
-    Then: por su UUID; con otra cosa, no se comparan (H13)
-    """
-    menor = QuickMatchHoleScoreId("00000000-0000-4000-8000-000000000001")
-    mayor = QuickMatchHoleScoreId("00000000-0000-4000-8000-000000000002")
-
-    assert menor < mayor
-    assert not mayor < menor
-    assert not menor < QuickMatchHoleScoreId(menor.value)
-    assert menor.__lt__("otra cosa") is NotImplemented
-
-
 def test_claimed_slot_on_guest_is_rejected():
     """
     Given: un invitado
@@ -513,3 +469,31 @@ def test_slot_with_first_name_only_round_trips_through_claim_and_release():
     assert ocupado.claimed_slot.name == "Juan"
     de_nuevo = partida.find_participant(hueco.participant_id)
     assert (de_nuevo.first_name, de_nuevo.last_name, de_nuevo.guest_name) == ("Juan", None, "Juan")
+
+
+def test_claim_completed_match_does_not_make_him_a_scorer():
+    """
+    Given: la partida terminada, con el creador de anotador
+    When: Juan ocupa su hueco
+    Then: no pasa a anotar: el reparto de una cerrada no cambia (H13)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    partida.complete()
+    juan = UserId(uuid4())
+
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    assert partida.scorer_ids == [partida.creator_participant_id]
+
+
+def test_short_name_shows_only_the_initial_of_the_surname():
+    """
+    Given: el hueco «Juan Pérez» y el hueco «Luis», sin apellido
+    When: se pide su nombre corto (el de la vista pública)
+    Then: «Juan P.» y «Luis» (H14)
+    """
+    juan = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
+    luis = QuickMatchParticipant.for_guest("Luis", None, reserved_for_link=True)
+
+    assert (juan.short_guest_name, luis.short_guest_name) == ("Juan P.", "Luis")

@@ -491,3 +491,191 @@ async def test_result_names_a_first_name_only_slot_by_its_name(
 
     (evento,) = await _todos(social_uow, ana)
     assert evento.payload["opponents"] == [{"user_id": None, "name": "Juan"}]
+
+
+async def _individual_contra_el_hueco(social_uow, qm_uow, golf_course_uow, user_uow, buzon):
+    """Ana contra el hueco «Juan Pérez», terminada y publicada con FECHA."""
+    from src.shared.domain.value_objects.match_format import MatchFormat
+
+    ana = await _user(user_uow, "Ana")
+    campo = await _campo(golf_course_uow, ana.id)
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
+    partida = await _partida(
+        qm_uow,
+        campo,
+        ana,
+        [_tarjeta(4), _tarjeta(5)],
+        otros=[hueco],
+        scoring_format=None,
+        match_format=MatchFormat.SINGLES,
+    )
+    caso = PublishQuickMatchResultUseCase(
+        social_uow, qm_uow, golf_course_uow, user_uow, buzon=buzon
+    )
+    await caso.execute(str(partida.id.value), published_at=FECHA)
+    (antes,) = await _todos(social_uow, ana)
+    return ana, partida, hueco, caso, antes
+
+
+async def _ocupa(qm_uow, partida, hueco, juan):
+    from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    async with qm_uow:
+        leida = await qm_uow.quick_matches.find_by_id(partida.id)
+        leida.claim_slot(hueco.participant_id, juan.id, uuid4(), ahora_utc_sin_zona())
+        await qm_uow.quick_match_hole_scores.reassign_participant(
+            partida.id, hueco.participant_id, ParticipantId(juan.id.value)
+        )
+        await qm_uow.quick_matches.update(leida)
+    return leida
+
+
+async def test_rewrite_after_claim_names_his_account_in_place_without_notices(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: el resultado de Ana publicado con su rival «Juan Pérez», el invitado
+    When: Juan ocupa el hueco y se reescriben los resultados de los demás
+    Then: el de Ana nombra su cuenta, con el mismo id y la misma fecha; ni un aviso, y
+          a Juan no se le crea nada (R2)
+    """
+    buzon = _Buzon()
+    ana, partida, hueco, caso, antes = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, buzon
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    buzon.avisos.clear()
+
+    cambiados = await caso.rewrite(str(partida.id.value))
+
+    (despues,) = await _todos(social_uow, ana)
+    assert cambiados == 1
+    assert (despues.id, despues.published_at) == (antes.id, antes.published_at)
+    assert antes.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
+    assert despues.payload["opponents"] == [{"user_id": str(juan.id.value), "name": None}]
+    assert await _todos(social_uow, juan) == []
+    assert buzon.avisos == []
+
+
+async def test_rewrite_after_release_names_the_guest_again(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: Juan ocupó el hueco y el resultado de Ana ya le nombra por su cuenta
+    When: Ana lo libera y se reescriben los resultados
+    Then: el de Ana vuelve a decir «Juan Pérez», el invitado; nada sin cambios se toca (R2)
+    """
+    from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana, partida, hueco, caso, _ = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    await caso.rewrite(str(partida.id.value))
+    async with qm_uow:
+        leida = await qm_uow.quick_matches.find_by_id(partida.id)
+        leida.release_slot(ParticipantId(juan.id.value), ahora_utc_sin_zona())
+        await qm_uow.quick_match_hole_scores.reassign_participant(
+            partida.id, ParticipantId(juan.id.value), hueco.participant_id
+        )
+        await qm_uow.quick_matches.update(leida)
+
+    cambiados = await caso.rewrite(str(partida.id.value))
+    otra_vez = await caso.rewrite(str(partida.id.value))
+
+    (despues,) = await _todos(social_uow, ana)
+    assert (cambiados, otra_vez) == (1, 0)
+    assert despues.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
+
+
+async def test_publish_claimed_also_rewrites_the_others(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: el resultado de Ana con el invitado de rival, y Juan que ocupa el hueco
+    When: se publica lo de Juan
+    Then: Juan tiene el suyo y el de Ana ya le nombra por su cuenta (R2)
+    """
+    ana, partida, hueco, caso, _ = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    publicador = QuickMatchAchievementsPublisher(
+        _use_case(social_uow, qm_uow, golf_course_uow, user_uow), caso
+    )
+
+    await publicador.publish_claimed(str(partida.id.value), juan.id, FECHA)
+    reescritos = await publicador.rewrite_results(str(partida.id.value))
+
+    (de_ana,) = await _todos(social_uow, ana)
+    assert de_ana.payload["opponents"] == [{"user_id": str(juan.id.value), "name": None}]
+    assert (
+        len(
+            [
+                e
+                for e in await _todos(social_uow, juan)
+                if e.type is ActivityEventType.QUICK_MATCH_FINISHED
+            ]
+        )
+        == 1
+    )
+    assert reescritos == 0
+
+
+async def test_rewrite_of_a_reopened_match_changes_nothing(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: el resultado de Ana publicado, Juan en el hueco y la partida reabierta
+    When: se reescriben los resultados
+    Then: nada: ya no está terminada con el mismo fin (R2)
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana, partida, hueco, caso, antes = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    leida = await _ocupa(qm_uow, partida, hueco, juan)
+    async with qm_uow:
+        leida.reopen(ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(leida)
+
+    assert await caso.rewrite(str(partida.id.value)) == 0
+    (despues,) = await _todos(social_uow, ana)
+    assert despues.payload == antes.payload
+
+
+async def test_rewrite_checks_again_under_lock_that_it_is_still_finished(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: el resultado de Ana publicado y Juan en el hueco; la partida leída terminada
+    When: se reabre entre leerla y escribir
+    Then: no se reescribe nada: se mira otra vez con la partida bloqueada (R2)
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana, partida, hueco, caso, antes = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    leida = await _ocupa(qm_uow, partida, hueco, juan)
+    lectura = await caso._leer(str(partida.id.value))
+    async with qm_uow:
+        leida.reopen(ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(leida)
+
+    async def _leida_antes(_):
+        return lectura
+
+    caso._leer = _leida_antes  # type: ignore[method-assign]
+
+    assert await caso.rewrite(str(partida.id.value)) == 0
+    (despues,) = await _todos(social_uow, ana)
+    assert despues.payload == antes.payload

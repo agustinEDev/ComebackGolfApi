@@ -1,7 +1,8 @@
 """In-Memory Activity Event Repository para testing."""
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from src.modules.social.domain.entities.activity_event import ActivityEvent
@@ -284,6 +285,23 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
     async def lock_scope(self, scope_id: str) -> None:
         """En memoria no hay nada a la vez: no hay nada que bloquear."""
         return
+
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> int:
+        cambiados = 0
+        for i, e in enumerate(self._events):
+            if e.id in payloads:
+                self._events[i] = ActivityEvent.reconstruct(
+                    id=e.id,
+                    user_id=e.user_id,
+                    type=e.type,
+                    occurred_at=e.occurred_at,
+                    source_match_id=e.source_match_id,
+                    payload=dict(payloads[e.id]),
+                    published_at=e.published_at,
+                    visible_to_friends=e.visible_to_friends,
+                )
+                cambiados += 1
+        return cambiados
 
     async def find_from_source(
         self, source_id: str, types: Collection[ActivityEventType]

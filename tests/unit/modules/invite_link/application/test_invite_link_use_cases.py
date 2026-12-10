@@ -82,6 +82,7 @@ from src.modules.invite_link.infrastructure.persistence.in_memory.in_memory_invi
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 pytestmark = pytest.mark.asyncio
 
@@ -115,6 +116,8 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.hueco_no_disponible: str | None = None
         self.reclamados: list[tuple] = []
         self.terminada = False
+        self.publicadas: list[tuple] = []
+        self.falla_al_publicar = False
 
     def alta(
         self,
@@ -159,6 +162,11 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.dentro.add(user_id)
         self.reclamados.append((kind, target_id, user_id, link_id, participant_id))
         return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", quiet=self.terminada)
+
+    async def publica_lo_ocupado(self, kind, target_id, user_id):
+        if self.falla_al_publicar:
+            raise RuntimeError("Actividad caída")
+        self.publicadas.append((kind, target_id, user_id))
 
 
 class _Bloqueos(IBloqueosDeLosEnlaces):
@@ -780,15 +788,19 @@ async def test_claim_slot_of_finished_match_notifies_without_alert(escena):
     When: Juan lo ocupa
     Then: el aviso al creador va sin alerta (H2)
     """
-    _, enlace, hueco = await _partida_con_hueco(escena, estado=EstadoDeLaEntrada.OPEN)
+    partida, enlace, hueco = await _partida_con_hueco(escena, estado=EstadoDeLaEntrada.OPEN)
     escena.destinos.terminada = True
 
-    await escena.entrar(enlace.token, UserId.generate(), hueco)
+    juan = UserId.generate()
+
+    await escena.entrar(enlace.token, juan, hueco)
 
     assert escena.aviso.huecos == [("Juan Pérez", True)]
+    # Lo suyo se publica después de guardar, aparte
+    assert escena.destinos.publicadas == [(QM, partida, juan)]
 
 
-@pytest.mark.parametrize("motivo", ["SLOT_TAKEN", "ALREADY_PLAYING"])
+@pytest.mark.parametrize("motivo", list(MotivoDelHueco))
 async def test_claim_taken_slot_or_player_inside_is_not_available(escena, motivo):
     """
     Given: el hueco ya ocupado, o quien lo pide ya juega
@@ -801,7 +813,7 @@ async def test_claim_taken_slot_or_player_inside_is_not_available(escena, motivo
     with pytest.raises(InviteLinkNotAvailableError) as error:
         await escena.entrar(enlace.token, UserId.generate(), hueco)
 
-    assert error.value.reason is MotivoNoDisponible(motivo)
+    assert error.value.reason.value == motivo.value
     assert escena.aviso.avisados == []
 
 
@@ -872,3 +884,45 @@ async def test_preview_lists_reserved_slots_only_when_it_lets_in(escena):
 
     assert [(h.participant_id, h.name) for h in vista.reserved_slots] == [(hueco, "Juan Pérez")]
     assert cerrada.state == "CLOSED" and cerrada.reserved_slots == []
+
+
+async def test_claim_in_play_does_not_publish_and_publication_failure_is_swallowed(escena):
+    """
+    Given: Juan ocupa su hueco en juego; y Bea el suyo en una terminada, con Actividad caída
+    When: entran
+    Then: lo de Juan no se publica (no ha terminado); Bea entra igual (H2)
+    """
+    _, enlace, hueco = await _partida_con_hueco(escena)
+    await escena.entrar(enlace.token, UserId.generate(), hueco)
+    sin_publicar = list(escena.destinos.publicadas)
+    escena.destinos.terminada = True
+    escena.destinos.falla_al_publicar = True
+
+    respuesta = await escena.entrar(enlace.token, UserId.generate(), hueco)
+
+    assert sin_publicar == [] and respuesta.already_in is False
+
+
+@pytest.mark.parametrize(
+    ("estado", "motivo"),
+    [
+        (EstadoDeLaEntrada.CLOSED, MotivoNoDisponible.CLOSED),
+        (EstadoDeLaEntrada.FULL, MotivoNoDisponible.FULL),
+        # No debería llegar nunca; si llega, cerrado (nunca un 500)
+        (EstadoDeLaEntrada.OPEN, MotivoNoDisponible.CLOSED),
+    ],
+)
+async def test_target_reasons_are_mapped_explicitly(escena, estado, motivo):
+    """
+    Given: el destino dice que no con cada estado
+    When: alguien entra
+    Then: su motivo, con un mapeo explícito; lo que no se espera, CLOSED (no un 500)
+    """
+    partida = escena.destinos.alta()
+    enlace = await escena.mio(partida)
+    escena.destinos.no_disponible = estado
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert error.value.reason is motivo

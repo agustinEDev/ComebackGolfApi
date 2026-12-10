@@ -1,6 +1,6 @@
 """QuickMatchHoleScore Repository - SQLAlchemy Implementation."""
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
@@ -66,6 +66,19 @@ class SQLAlchemyQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInter
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def reassign_participant(
+        self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
+    ) -> int:
+        tabla = quick_match_hole_scores_table.c
+        resultado = await self._session.execute(
+            update(quick_match_hole_scores_table)
+            .where(tabla.quick_match_id == quick_match_id, tabla.participant_id == from_id)
+            .values(participant_id=to_id)
+            # Sin sincronizar la sesión: quien llama no tiene cargados esos golpes
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(resultado, "rowcount", 0) or 0)
 
     async def played_holes(
         self, quick_match_ids: list[QuickMatchId]

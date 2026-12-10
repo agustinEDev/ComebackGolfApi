@@ -165,19 +165,6 @@ def get_remove_quick_match_participant_use_case(
     return RemoveParticipantUseCase(uow, user_uow)
 
 
-def get_release_reserved_slot_use_case(
-    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    activity: QuickMatchActivityInterface = Depends(get_quick_match_activity),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> ReleaseReservedSlotUseCase:
-    """
-    El creador libera el hueco reservado que ocupó un jugador (ADR-066). Retirar lo suyo
-    de Actividad va con la sesión de la petición: si falla, no se libera.
-    """
-    return ReleaseReservedSlotUseCase(uow, user_uow, activity, buzon)
-
-
 def get_hide_quick_match_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
@@ -238,6 +225,20 @@ def get_round_achievements_publisher(
 ) -> RoundAchievementsPublisherInterface:
     """Proveedor del adaptador que conecta quick_match con el feed social."""
     return QuickMatchAchievementsPublisher(publish_use_case, result_use_case)
+
+
+def get_release_reserved_slot_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    activity: QuickMatchActivityInterface = Depends(get_quick_match_activity),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+    achievements: RoundAchievementsPublisherInterface = Depends(get_round_achievements_publisher),
+) -> ReleaseReservedSlotUseCase:
+    """
+    El creador libera el hueco reservado que ocupó un jugador (ADR-066). Retirar lo suyo
+    de Actividad va con la sesión de la petición: si falla, no se libera.
+    """
+    return ReleaseReservedSlotUseCase(uow, user_uow, activity, buzon, achievements=achievements)
 
 
 def get_complete_quick_match_use_case(

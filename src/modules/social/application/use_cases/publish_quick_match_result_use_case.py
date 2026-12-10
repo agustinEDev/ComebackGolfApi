@@ -202,6 +202,40 @@ class PublishQuickMatchResultUseCase:
             await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)
         return len(eventos)
 
+    async def rewrite(self, quick_match_id_raw: str) -> int:
+        """
+        Reescribe en su sitio los resultados ya publicados de la partida: alguien ocupó o
+        liberó un hueco reservado y su rival o compañero ya no es el mismo (ADR-066). Solo
+        el payload de los que ya estaban y cambian (ni fecha, ni quién lo ve, ni avisos);
+        nada nuevo para nadie. Con la partida bloqueada y terminada con el mismo fin que se
+        leyó. Devuelve cuántos cambió.
+        """
+        lectura = await self._leer(quick_match_id_raw)
+        if lectura is None:
+            return 0
+        if lectura.match.match_format is None:
+            calculados = self._clasificacion(lectura)
+        else:
+            calculados = self._match_play_de(lectura)
+        nuevos = {e.user_id: e.payload for e in calculados}
+        async with self._social_uow:
+            sigue = await self._quick_match_uow.quick_matches.find_by_id_for_update(
+                QuickMatchId(quick_match_id_raw)
+            )
+            if sigue is None or not sigue.is_still_finished_as(lectura.finished_at):
+                return 0
+            repo = self._social_uow.activity_events
+            cambios = {
+                e.id: nuevos[e.user_id]
+                for e in await repo.find_from_source(
+                    quick_match_id_raw, [ActivityEventType.QUICK_MATCH_FINISHED]
+                )
+                if e.user_id in nuevos and e.payload != nuevos[e.user_id]
+            }
+            if not cambios:
+                return 0
+            return await repo.update_payloads(cambios)
+
     async def published_at_of(self, quick_match_id_raw: str) -> datetime | None:
         """
         Con qué fecha salió en Actividad cómo acabó la partida (la más antigua), o None si
