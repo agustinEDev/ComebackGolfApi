@@ -91,6 +91,14 @@ class QuickMatchDTOMapper:
                     ),
                     # Pendiente de que el creador le ponga equipo (ADR-066)
                     team_pending=quick_match.uses_teams() and p.team is None,
+                    # Los huecos reservados para el enlace, libres u ocupados (ADR-066)
+                    reserved_for_link=p.is_open_slot,
+                    claimed=p.claimed_slot is not None,
+                    slot_name=(
+                        f"{p.claimed_slot.first_name} {p.claimed_slot.last_name}"
+                        if p.claimed_slot is not None
+                        else None
+                    ),
                 )
             )
 

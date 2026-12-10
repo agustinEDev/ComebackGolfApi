@@ -81,6 +81,7 @@ class AddGuestToQuickMatchUseCase:
                     team=request.team,
                     tee_color=tee_color,
                     tee_gender=tee_gender,
+                    reserved_for_link=request.reserved_for_link,
                 )
             except ValueError as e:
                 # Un nombre que solo era espacios: 422, no un 500 (FE #848)

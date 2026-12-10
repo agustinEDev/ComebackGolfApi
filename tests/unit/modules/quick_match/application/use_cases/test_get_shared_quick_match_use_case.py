@@ -269,6 +269,9 @@ class TestNamesFollowTheActivityRule:
             "joined_via_link",
             # Sin equipo todavía en una por parejas (ADR-066): un sí o un no
             "team_pending",
+            # Hueco reservado para el enlace, libre u ocupado (ADR-066): un sí o un no
+            "reserved_for_link",
+            "claimed",
         }
 
         detalle = await escena.ver()
@@ -606,3 +609,32 @@ class TestBlockedPlayerHasNoUserIdNorHandicap:
         carlos = self._fila(detalle, escena.carlos)
         assert carlos.user_id == escena.carlos.id.value
         assert carlos.handicap == 14.2
+
+
+async def test_claimed_slot_name_never_reaches_an_outside_viewer(escena):
+    """
+    Given: Bea ocupó el hueco reservado «Juan Pérez» (un nombre de invitado), y quien mira
+           es amigo de Bea; Bea también mira
+    When: ven la partida compartida
+    Then: al de fuera, Bea con su nombre pero sin el del hueco; a Bea, con él (ADR-066)
+    """
+    from dataclasses import replace
+
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import ClaimedSlot
+
+    await create_accepted_friendship(escena.social_uow, escena.viewer.id, escena.bea.id)
+    hueco = ClaimedSlot(ParticipantId.generate(), "Juan", "Pérez")
+    escena.qm._participants = [
+        replace(p, claimed_slot=hueco) if p.user_id == escena.bea.id else p
+        for p in escena.qm.participants
+    ]
+    async with escena.qm_uow:
+        await escena.qm_uow.quick_matches.update(escena.qm)
+
+    de_fuera = await escena.ver()
+    de_bea = await escena.ver(escena.bea)
+
+    suya = next(p for p in de_fuera.participants if p.participant_id == escena.bea.id.value)
+    propia = next(p for p in de_bea.participants if p.participant_id == escena.bea.id.value)
+    assert suya.name is not None and suya.claimed is True and suya.slot_name is None
+    assert propia.slot_name == "Juan Pérez"

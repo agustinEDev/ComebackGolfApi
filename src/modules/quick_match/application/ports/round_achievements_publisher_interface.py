@@ -27,3 +27,14 @@ class RoundAchievementsPublisherInterface(ABC):
         `finished_by`: quien pulsó «Terminar», que no recibe la alerta de cómo acabó
         (solo el número del icono, ADR-063); el cierre automático no lo tiene.
         """
+
+    @abstractmethod
+    async def publish_claimed(
+        self, quick_match_id: str, player: UserId, finished_at: datetime | None
+    ) -> int:
+        """
+        Publica para `player`, y solo para él, cómo acabó y sus logros de una partida ya
+        terminada cuyo hueco reservado acaba de ocupar (ADR-066): en su sitio (la fecha con
+        la que se publicó la partida; `finished_at` si no hay nada publicado) y sin alerta
+        al móvil. No falla: devuelve cuántos publicó.
+        """

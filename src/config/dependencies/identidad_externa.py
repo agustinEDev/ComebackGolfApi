@@ -15,6 +15,7 @@ from src.config.dependencies.comun import (
     get_activity_units_of_work,
     get_anonimiza_la_cuenta,
     get_apple_sign_in_service,
+    get_buzon_de_avisos,
     get_buzon_de_la_app,
     get_cifrado_de_secretos,
     get_claves_de_apple,
@@ -294,6 +295,7 @@ def borrado_por_apple_en_sesiones_propias(
                 uows,
                 get_publish_round_achievements_use_case(uows),
                 get_publish_tournament_achievements_use_case(uows),
+                get_buzon_de_avisos(sesion),
             ),
         ),
         revocaciones=get_intenta_las_revocaciones(

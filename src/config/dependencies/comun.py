@@ -102,6 +102,9 @@ from src.modules.social.application.use_cases.publish_round_achievements_use_cas
 from src.modules.social.application.use_cases.publish_tournament_achievements_use_case import (
     PublishTournamentAchievementsUseCase,
 )
+from src.modules.social.application.use_cases.withdraw_player_quick_match_activity_use_case import (
+    WithdrawPlayerQuickMatchActivityUseCase,
+)
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
@@ -805,6 +808,7 @@ def get_quick_match_activity(
     tournament_achievements: PublishTournamentAchievementsUseCase = Depends(
         get_publish_tournament_achievements_use_case
     ),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> QuickMatchActivityInterface:
     """
     Proveedor del adaptador con el que una partida rapida borrada sale de Actividad.
@@ -819,6 +823,7 @@ def get_quick_match_activity(
     return QuickMatchActivityAdapter(
         ForgetQuickMatchActivityUseCase(social_uow),
         HandOverNewCourseUseCase(uows.history, round_achievements, tournament_achievements),
+        WithdrawPlayerQuickMatchActivityUseCase(social_uow, buzon),
     )
 
 

@@ -157,6 +157,8 @@ class PublishRoundAchievementsUseCase:
             # de la partida no lo tenian por la que se borro
             para = set(only_for)
             visibles = {user_id: v for user_id, v in visibles.items() if user_id in para}
+            # Y solo sus vueltas: quien ocupa el hueco de una terminada (ADR-066)
+            vueltas = [v for v in vueltas if v.user_id in para]
         if only_new_course:
             # Solo lo exclusivo: no se juzgan las tarjetas
             vueltas = []

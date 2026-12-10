@@ -1,6 +1,7 @@
 """Caso de Uso: entrar con sesión en un torneo o una partida rápida con su enlace (ADR-066)."""
 
 import logging
+from uuid import UUID
 
 from src.modules.invite_link.application.dto.invite_link_dto import (
     JoinByInviteLinkRequestDTO,
@@ -18,6 +19,8 @@ from src.modules.invite_link.application.ports.bloqueos_port import IBloqueosDeL
 from src.modules.invite_link.application.ports.destinos_port import (
     DestinoDesaparecidoError,
     DestinoNoDisponibleError,
+    EntradaEnElDestino,
+    HuecoNoDisponibleError,
     IDestinosDeLosEnlaces,
 )
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
@@ -52,6 +55,10 @@ class JoinByInviteLinkUseCase:
       (PerfilIncompletoParaEntrarError, que pasa tal cual). La entrada se confirma en
       esa misma transacción (la sesión de la petición), y con ella se suelta la fila.
     - Si ha entrado ahora, se avisa al creador; si el aviso falla, ha entrado igual.
+
+    Con `participant_id` ocupa ese hueco reservado de la partida (ADR-066), con las mismas
+    puertas: en un torneo, CLOSED; ocupado, SLOT_TAKEN; si ya juega en ella,
+    ALREADY_PLAYING. El aviso dice el hueco, y sin alerta si ya estaba terminada.
     """
 
     def __init__(
@@ -74,7 +81,8 @@ class JoinByInviteLinkUseCase:
         """
         Raises:
             InviteLinkNotFoundError: Token malo, enlace inexistente o destino desaparecido
-            InviteLinkNotAvailableError: REVOKED, OWN_LINK, CLOSED o FULL
+            InviteLinkNotAvailableError: REVOKED, OWN_LINK, CLOSED, FULL, SLOT_TAKEN o
+                ALREADY_PLAYING
             PerfilIncompletoParaEntrarError: Si le falta el género o el hándicap
         """
         user_id = UserId(request.user_id)
@@ -93,34 +101,56 @@ class JoinByInviteLinkUseCase:
         con_quien = {link.created_by, *jugadores}
         if not invita_activo(cuenta) or await self._bloqueos.hay_bloqueo(user_id, con_quien):
             raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
+        hueco = request.participant_id
+        if hueco is not None and link.target_kind is not InviteTargetKind.QUICK_MATCH:
+            # Un torneo no tiene huecos reservados
+            raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
 
         async with self._uow:
             bloqueado = await self._uow.invite_links.find_by_id_for_share(link.id)
             if bloqueado is None or not bloqueado.is_live:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible.REVOKED)
             try:
-                entrada = await self._destinos.entrar(
-                    link.target_kind, link.target_id, user_id, link.id.value
+                entrada = await self._entra(
+                    link.target_kind, link.target_id, user_id, link.id.value, hueco
                 )
             except DestinoNoDisponibleError as e:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible(e.motivo.value)) from e
+            except HuecoNoDisponibleError as e:
+                raise InviteLinkNotAvailableError(MotivoNoDisponible(e.motivo)) from e
             except DestinoDesaparecidoError as e:
                 raise InviteLinkNotFoundError("Invite link not found") from e
 
         logger.info(
-            "Invite link %s joined: %s %s by user %s (already in: %s)",
+            "Invite link %s joined: %s %s by user %s (already in: %s, slot: %s)",
             link.id,
             link.target_kind.value,
             link.target_id,
             user_id.value,
             entrada.already_in,
+            hueco,
         )
         if not entrada.already_in:
             try:
-                await self._aviso.entro(link, ficha, user_id)
+                await self._aviso.entro(
+                    link, ficha, user_id, hueco=entrada.slot_name, sin_alerta=entrada.quiet
+                )
             except Exception:
                 # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
                 logger.warning("Could not notify an invite link join", exc_info=True)
         return JoinByInviteLinkResponseDTO(
             target_kind=link.target_kind, target_id=link.target_id, already_in=entrada.already_in
         )
+
+    async def _entra(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        hueco: UUID | None,
+    ) -> EntradaEnElDestino:
+        """Entra en una plaza libre, o en el hueco reservado `hueco` si lo pide."""
+        if hueco is None:
+            return await self._destinos.entrar(kind, target_id, user_id, link_id)
+        return await self._destinos.reclamar(kind, target_id, user_id, link_id, hueco)

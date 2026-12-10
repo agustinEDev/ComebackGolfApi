@@ -23,11 +23,14 @@ def test_forgetting_runs_on_the_request_session_and_handing_over_on_the_activity
         uows=de_actividad,  # type: ignore[arg-type]
         round_achievements=rapidas,  # type: ignore[arg-type]
         tournament_achievements=torneos,  # type: ignore[arg-type]
+        buzon=object(),  # type: ignore[arg-type]
     )
 
     assert adaptador._forget._social_uow is de_la_peticion  # type: ignore[attr-defined]
     assert adaptador._forget._social_uow is not de_actividad.social  # type: ignore[attr-defined]
     cesion = adaptador._hand_over  # type: ignore[attr-defined]
+    # Retirar lo de quien deja un hueco reservado, también en la de la petición (ADR-066)
+    assert adaptador._withdraw._social_uow is de_la_peticion  # type: ignore[attr-defined]
     assert (cesion._history, cesion._quick_matches, cesion._tournaments) == (
         historial,
         rapidas,

@@ -1,0 +1,604 @@
+"""
+Huecos reservados de una partida rápida (ADR-066): reservar, ocupar con el enlace,
+liberar y lo que enseña el enlace.
+
+| Caso | Situación                                            | Resultado                              |
+|------|------------------------------------------------------|----------------------------------------|
+| G1   | El creador reserva el hueco de Juan                  | Invitado marcado; la respuesta lo dice |
+| C1   | Juan ocupa el hueco sin empezar                      | Es él; su nombre de hueco; sin publicar|
+| C2   | Ocupa en juego, con golpes del invitado              | Los golpes son suyos; número del icono |
+| C3   | Ocupa terminada                                      | Publica para él con su fin, sin alerta |
+| C4   | Ya ocupó ese hueco                                   | `already_in`                           |
+| C5   | Ya juega en ella                                     | ALREADY_PLAYING                        |
+| C6   | Ocupado por otro / no es un hueco                    | SLOT_TAKEN                             |
+| C7   | Le quitó el creador / cancelada / bloqueo            | CLOSED                                 |
+| C8   | No existe                                            | QuickMatchNotFoundError                |
+| C9   | Falla la publicación                                 | Lo ha ocupado igual                    |
+| L1   | El creador libera en juego                           | Golpes al invitado; él fuera; número   |
+| L2   | Libera terminada con «campo nuevo»                   | Se retira lo suyo y se cede el campo   |
+| L3   | Otro jugador intenta liberar                         | NotQuickMatchCreatorError              |
+| L4   | Alguien de fuera                                     | QuickMatchNotFoundError                |
+| F1   | Ficha: huecos libres, OPEN en juego y llena          | Solo los libres, en plazo              |
+| F2   | Ficha de una terminada fuera de plazo                | CLOSED, sin huecos                     |
+"""
+
+from datetime import timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from src.modules.quick_match.application.dto.quick_match_dto import (
+    AddGuestParticipantRequestDTO,
+    ClaimReservedSlotRequestDTO,
+    GetQuickMatchInviteCardRequestDTO,
+    ReleaseReservedSlotRequestDTO,
+)
+from src.modules.quick_match.application.exceptions import (
+    EntradaPorEnlaceNoDisponibleError,
+    HuecoReservadoNoDisponibleError,
+    NotQuickMatchCreatorError,
+    QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.ports.quick_match_activity_interface import (
+    ForgottenActivity,
+    QuickMatchActivityInterface,
+)
+from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
+    RoundAchievementsPublisherInterface,
+)
+from src.modules.quick_match.application.use_cases.add_guest_to_quick_match_use_case import (
+    AddGuestToQuickMatchUseCase,
+)
+from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
+    ClaimReservedSlotUseCase,
+)
+from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
+    GetQuickMatchInviteCardUseCase,
+)
+from src.modules.quick_match.application.use_cases.release_reserved_slot_use_case import (
+    ReleaseReservedSlotUseCase,
+)
+from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+from src.modules.quick_match.domain.value_objects.quick_match_hole_score_id import (
+    QuickMatchHoleScoreId,
+)
+from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    QuickMatchParticipant,
+)
+from src.modules.user.domain.value_objects.aviso_push import PushKind
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.scoring_format import ScoringFormat
+from tests.unit.modules.quick_match.conftest import create_golf_course, create_user
+
+pytestmark = pytest.mark.asyncio
+
+ENLACE = uuid4()
+AHORA = ahora_utc_sin_zona()
+
+
+class _Cuentas:
+    async def lock_active(self, user_id):
+        return True
+
+
+class _Publicador(RoundAchievementsPublisherInterface):
+    def __init__(self, falla: bool = False):
+        self.reclamadas: list[tuple] = []
+        self._falla = falla
+
+    async def publish(self, quick_match_id, published_at=None, finished_by=None):
+        return 0
+
+    async def publish_claimed(self, quick_match_id, player, finished_at):
+        if self._falla:
+            raise RuntimeError("Actividad caída")
+        self.reclamadas.append((quick_match_id, player, finished_at))
+        return 1
+
+
+class _Actividad(QuickMatchActivityInterface):
+    def __init__(self, campo_nuevo: bool = False):
+        self.retiradas: list[tuple] = []
+        self.cedidas: list[tuple] = []
+        self._campo_nuevo = campo_nuevo
+
+    async def forget(self, quick_match_id, player_ids):
+        return ForgottenActivity()
+
+    async def hand_over_new_course(self, golf_course_id, player_ids):
+        self.cedidas.append((golf_course_id, tuple(player_ids)))
+
+    async def withdraw_player(self, quick_match_id, player):
+        self.retiradas.append((quick_match_id, player))
+        return self._campo_nuevo
+
+
+class _Buzon:
+    def __init__(self):
+        self.avisos: list = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+
+class _Bloqueos:
+    def __init__(self, parejas=()):
+        self._parejas = {frozenset(p) for p in parejas}
+
+    async def hay_bloqueo(self, uno, otros):
+        return any(frozenset((uno, o)) in self._parejas for o in otros)
+
+
+async def _partida(qm_uow, golf_course_uow, creador: UserId):
+    campo = await create_golf_course(golf_course_uow, creador)
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=creador,
+        golf_course_id=campo.id,
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", handicap=18.4, reserved_for_link=True)
+    partida.add_participant(hueco)
+    async with qm_uow:
+        await qm_uow.quick_matches.add(partida)
+    return partida, hueco
+
+
+async def _guarda(qm_uow, partida):
+    async with qm_uow:
+        await qm_uow.quick_matches.update(partida)
+
+
+async def _golpe(qm_uow, partida, participante: ParticipantId, hoyo=1, golpes=5):
+    async with qm_uow:
+        await qm_uow.quick_match_hole_scores.add(
+            QuickMatchHoleScore.create(
+                id=QuickMatchHoleScoreId.generate(),
+                quick_match_id=partida.id,
+                hole_number=hoyo,
+                participant_id=participante,
+                score=golpes,
+                recorded_by_participant_id=partida.creator_participant_id,
+            )
+        )
+
+
+async def _golpes(qm_uow, partida):
+    async with qm_uow:
+        return await qm_uow.quick_match_hole_scores.find_by_match(partida.id)
+
+
+async def _leer(qm_uow, partida) -> QuickMatch:
+    async with qm_uow:
+        return await qm_uow.quick_matches.find_by_id(partida.id)
+
+
+def _ocupar(qm_uow, publicador=None, buzon=None, bloqueos=None, ahora=AHORA):
+    return ClaimReservedSlotUseCase(
+        qm_uow,
+        SimpleNamespace(users=_Cuentas()),
+        bloqueos=bloqueos,
+        achievements=publicador,
+        buzon=buzon or _Buzon(),
+        reloj=lambda: ahora,
+    )
+
+
+def _pide(partida, quien: UserId, hueco) -> ClaimReservedSlotRequestDTO:
+    return ClaimReservedSlotRequestDTO(
+        quick_match_id=partida.id.value,
+        user_id=quien.value,
+        invite_link_id=ENLACE,
+        participant_id=hueco.participant_id.value,
+    )
+
+
+async def test_creator_reserves_slot_for_the_link(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: una partida pendiente del creador
+    When: reserva el hueco de Juan, con su nombre y su hándicap
+    Then: es un invitado marcado como hueco; la respuesta lo dice (G1)
+    """
+    creador = await create_user(user_uow, "g1@test.com")
+    partida, _ = await _partida(qm_uow, golf_course_uow, creador.id)
+
+    respuesta = await AddGuestToQuickMatchUseCase(qm_uow, user_uow, golf_course_uow).execute(
+        AddGuestParticipantRequestDTO(
+            quick_match_id=partida.id.value,
+            requester_id=creador.id.value,
+            first_name="Luis",
+            last_name="Gil",
+            handicap=12.0,
+            reserved_for_link=True,
+        )
+    )
+
+    luis = next(p for p in respuesta.participants if p.name == "Luis Gil")
+    assert luis.reserved_for_link and luis.is_guest and not luis.claimed
+    assert (await _leer(qm_uow, partida)).find_participant(ParticipantId(luis.participant_id))
+
+
+async def test_claim_pending_slot_makes_him_the_player(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: el hueco de Juan sin empezar
+    When: Juan lo ocupa con el enlace
+    Then: es él, con el nombre del hueco en la respuesta; no se publica nada (C1)
+    """
+    creador = await create_user(user_uow, "c1@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    juan, publicador = UserId(uuid4()), _Publicador()
+
+    respuesta = await _ocupar(qm_uow, publicador).execute(_pide(partida, juan, hueco))
+
+    assert respuesta.already_in is False
+    assert respuesta.slot_name == "Juan Pérez"
+    assert respuesta.quiet is False
+    assert (await _leer(qm_uow, partida)).is_participant(ParticipantId(juan.value))
+    assert publicador.reclamadas == []
+
+
+async def test_claim_in_progress_moves_scores_and_counts_match_in_play(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: la partida en juego con dos hoyos del invitado y uno del creador
+    When: Juan ocupa el hueco
+    Then: los dos hoyos son suyos, el del creador no cambia; su número del icono (C2)
+    """
+    creador = await create_user(user_uow, "c2@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    await _guarda(qm_uow, partida)
+    await _golpe(qm_uow, partida, hueco.participant_id, 1)
+    await _golpe(qm_uow, partida, hueco.participant_id, 2)
+    await _golpe(qm_uow, partida, partida.creator_participant_id, 1)
+    juan, buzon = UserId(uuid4()), _Buzon()
+
+    await _ocupar(qm_uow, buzon=buzon).execute(_pide(partida, juan, hueco))
+
+    golpes = await _golpes(qm_uow, partida)
+    suyos = sorted(g.hole_number for g in golpes if g.participant_id == ParticipantId(juan.value))
+    assert suyos == [1, 2]
+    assert [g.hole_number for g in golpes if g.participant_id == hueco.participant_id] == []
+    assert len([g for g in golpes if g.participant_id == partida.creator_participant_id]) == 1
+    assert [(a.user_id, a.kind) for a in buzon.avisos] == [(juan, PushKind.BADGE)]
+
+
+async def test_claim_completed_publishes_for_him_quietly(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: la partida terminada hace 2 días
+    When: Juan ocupa su hueco
+    Then: se publica lo suyo con el fin de la partida; el aviso al creador, sin alerta (C3)
+    """
+    creador = await create_user(user_uow, "c3@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    fin = AHORA - timedelta(days=2)
+    partida.complete(fin)
+    await _guarda(qm_uow, partida)
+    juan, publicador, buzon = UserId(uuid4()), _Publicador(), _Buzon()
+
+    respuesta = await _ocupar(qm_uow, publicador, buzon).execute(_pide(partida, juan, hueco))
+
+    assert respuesta.quiet is True
+    assert publicador.reclamadas == [(str(partida.id.value), juan, fin)]
+    assert buzon.avisos == []
+
+
+async def test_claim_same_slot_twice_is_already_in(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: Juan ya ocupó el hueco
+    When: lo ocupa otra vez
+    Then: `already_in`, sin cambios (C4)
+    """
+    creador = await create_user(user_uow, "c4@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    juan = UserId(uuid4())
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+
+    respuesta = await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+
+    assert respuesta.already_in is True
+    assert respuesta.slot_name == "Juan Pérez"
+    assert len((await _leer(qm_uow, partida)).participants) == 2
+
+
+async def test_player_already_in_cannot_claim_a_slot(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: Ana ya juega en la partida
+    When: intenta ocupar el hueco de Juan
+    Then: ALREADY_PLAYING (C5)
+    """
+    creador = await create_user(user_uow, "c5@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    ana = UserId(uuid4())
+    partida.add_participant(QuickMatchParticipant.for_user(ana))
+    await _guarda(qm_uow, partida)
+
+    with pytest.raises(HuecoReservadoNoDisponibleError) as error:
+        await _ocupar(qm_uow).execute(_pide(partida, ana, hueco))
+
+    assert error.value.motivo == "ALREADY_PLAYING"
+
+
+async def test_taken_or_plain_guest_slot_is_taken(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: el hueco de Juan ya ocupado, y un invitado de los de siempre
+    When: Bea intenta ocupar cualquiera de los dos
+    Then: SLOT_TAKEN (C6)
+    """
+    creador = await create_user(user_uow, "c6@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    normal = QuickMatchParticipant.for_guest("Ana", "Gil")
+    partida.add_participant(normal)
+    await _guarda(qm_uow, partida)
+    await _ocupar(qm_uow).execute(_pide(partida, UserId(uuid4()), hueco))
+
+    for cual in (hueco, normal):
+        with pytest.raises(HuecoReservadoNoDisponibleError) as error:
+            await _ocupar(qm_uow).execute(_pide(partida, UserId(uuid4()), cual))
+        assert error.value.motivo == "SLOT_TAKEN"
+
+
+async def test_removed_cancelled_or_blocked_is_closed(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: Juan quitado por el creador; otra partida cancelada; Bea bloqueada con el creador
+    When: intentan ocupar el hueco
+    Then: CLOSED en los tres (C7)
+    """
+    creador = await create_user(user_uow, "c7@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    juan = UserId(uuid4())
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+    leida = await _leer(qm_uow, partida)
+    leida.release_slot(ParticipantId(juan.value), AHORA)
+    await _guarda(qm_uow, leida)
+    cancelada, hueco_c = await _partida(qm_uow, golf_course_uow, creador.id)
+    cancelada.cancel()
+    await _guarda(qm_uow, cancelada)
+    bea = UserId(uuid4())
+    bloqueos = _Bloqueos([(bea, creador.id)])
+
+    intentos = [
+        _ocupar(qm_uow).execute(_pide(partida, juan, hueco)),
+        _ocupar(qm_uow).execute(_pide(cancelada, UserId(uuid4()), hueco_c)),
+        _ocupar(qm_uow, bloqueos=bloqueos).execute(_pide(partida, bea, hueco)),
+    ]
+    for intento in intentos:
+        with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
+            await intento
+        assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+async def test_claim_missing_match_is_not_found(qm_uow):
+    """
+    Given: una partida que no existe
+    When: alguien ocupa un hueco suyo
+    Then: QuickMatchNotFoundError (C8)
+    """
+    with pytest.raises(QuickMatchNotFoundError):
+        await _ocupar(qm_uow).execute(
+            ClaimReservedSlotRequestDTO(
+                quick_match_id=uuid4(),
+                user_id=uuid4(),
+                invite_link_id=ENLACE,
+                participant_id=uuid4(),
+            )
+        )
+
+
+async def test_publication_failure_does_not_undo_the_claim(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: la partida terminada y Actividad caída
+    When: Juan ocupa su hueco
+    Then: lo ha ocupado igual (C9)
+    """
+    creador = await create_user(user_uow, "c9@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    partida.complete(AHORA - timedelta(days=1))
+    await _guarda(qm_uow, partida)
+    juan = UserId(uuid4())
+
+    await _ocupar(qm_uow, _Publicador(falla=True)).execute(_pide(partida, juan, hueco))
+
+    assert (await _leer(qm_uow, partida)).is_participant(ParticipantId(juan.value))
+
+
+def _liberar(qm_uow, user_uow, actividad=None, buzon=None):
+    return ReleaseReservedSlotUseCase(
+        qm_uow,
+        user_uow,
+        activity=actividad or _Actividad(),
+        buzon=buzon or _Buzon(),
+        reloj=lambda: AHORA,
+    )
+
+
+def _suelta(partida, quien: UserId, objetivo: UserId) -> ReleaseReservedSlotRequestDTO:
+    return ReleaseReservedSlotRequestDTO(
+        quick_match_id=partida.id.value,
+        requester_id=quien.value,
+        target_participant_id=objetivo.value,
+    )
+
+
+async def test_release_in_progress_returns_scores_to_guest(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: Juan en el hueco de una partida en juego, con un hoyo anotado
+    When: el creador lo libera
+    Then: el hoyo vuelve al invitado; Juan fuera y quitado; su número; nada que retirar (L1)
+    """
+    creador = await create_user(user_uow, "l1@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    await _guarda(qm_uow, partida)
+    juan, buzon, actividad = UserId(uuid4()), _Buzon(), _Actividad()
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+    await _golpe(qm_uow, partida, ParticipantId(juan.value), 3)
+
+    respuesta = await _liberar(qm_uow, user_uow, actividad, buzon).execute(
+        _suelta(partida, creador.id, juan)
+    )
+
+    golpes = await _golpes(qm_uow, partida)
+    assert [g.participant_id for g in golpes] == [hueco.participant_id]
+    leida = await _leer(qm_uow, partida)
+    assert not leida.is_participant(ParticipantId(juan.value))
+    assert leida.was_removed_by_creator(ParticipantId(juan.value))
+    assert [(a.user_id, a.kind) for a in buzon.avisos] == [(juan, PushKind.BADGE)]
+    assert actividad.retiradas == [] and actividad.cedidas == []
+    juan_de_nuevo = next(p for p in respuesta.participants if p.is_guest)
+    assert juan_de_nuevo.reserved_for_link and juan_de_nuevo.name == "Juan Pérez"
+
+
+async def test_release_completed_withdraws_and_hands_over_new_course(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: Juan en el hueco de una terminada, con su «campo nuevo» por ella
+    When: el creador lo libera
+    Then: se retira lo suyo y se cede su campo nuevo (L2)
+    """
+    creador = await create_user(user_uow, "l2@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    partida.complete(AHORA - timedelta(days=1))
+    await _guarda(qm_uow, partida)
+    juan, actividad = UserId(uuid4()), _Actividad(campo_nuevo=True)
+    await _ocupar(qm_uow, _Publicador()).execute(_pide(partida, juan, hueco))
+
+    await _liberar(qm_uow, user_uow, actividad).execute(_suelta(partida, creador.id, juan))
+
+    assert actividad.retiradas == [(str(partida.id.value), juan)]
+    assert actividad.cedidas == [(str(partida.golf_course_id.value), (juan,))]
+
+
+async def test_release_completed_without_new_course_does_not_hand_over(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: Juan en el hueco de una terminada, sin «campo nuevo» por ella
+    When: el creador lo libera
+    Then: se retira lo suyo, sin ceder nada (L2)
+    """
+    creador = await create_user(user_uow, "l2b@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    partida.complete(AHORA - timedelta(days=1))
+    await _guarda(qm_uow, partida)
+    juan, actividad = UserId(uuid4()), _Actividad()
+    await _ocupar(qm_uow, _Publicador()).execute(_pide(partida, juan, hueco))
+
+    await _liberar(qm_uow, user_uow, actividad).execute(_suelta(partida, creador.id, juan))
+
+    assert len(actividad.retiradas) == 1 and actividad.cedidas == []
+
+
+async def test_other_player_cannot_release(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: Juan en el hueco
+    When: el propio Juan intenta liberarlo
+    Then: NotQuickMatchCreatorError (L3)
+    """
+    creador = await create_user(user_uow, "l3@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    juan = UserId(uuid4())
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+
+    with pytest.raises(NotQuickMatchCreatorError):
+        await _liberar(qm_uow, user_uow).execute(_suelta(partida, juan, juan))
+
+
+async def test_outsider_or_missing_match_cannot_release(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: alguien que no juega, y una partida que no existe
+    When: intentan liberar
+    Then: QuickMatchNotFoundError (L4)
+    """
+    creador = await create_user(user_uow, "l4@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    juan = UserId(uuid4())
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+
+    with pytest.raises(QuickMatchNotFoundError):
+        await _liberar(qm_uow, user_uow).execute(_suelta(partida, UserId(uuid4()), juan))
+    with pytest.raises(QuickMatchNotFoundError):
+        await _liberar(qm_uow, user_uow).execute(
+            ReleaseReservedSlotRequestDTO(
+                quick_match_id=uuid4(), requester_id=creador.id.value, target_participant_id=uuid4()
+            )
+        )
+
+
+async def test_card_lists_open_slots_and_is_open_while_claimable(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: una partida en juego con un hueco libre, otro ocupado y la plaza llena
+    When: se pide su ficha
+    Then: OPEN, con solo el hueco libre (F1)
+    """
+    creador = await create_user(user_uow, "f1@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    otro = QuickMatchParticipant.for_guest("Luis", "Gil", reserved_for_link=True)
+    partida.add_participant(otro)
+    partida.add_participant(QuickMatchParticipant.for_guest("Ana", "Ruiz"))
+    partida.start([partida.creator_participant_id])
+    await _guarda(qm_uow, partida)
+    await _ocupar(qm_uow).execute(_pide(partida, UserId(uuid4()), otro))
+
+    ficha = await GetQuickMatchInviteCardUseCase(qm_uow, reloj=lambda: AHORA).execute(
+        GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
+    )
+
+    assert ficha.state is EstadoDeLaEntrada.OPEN
+    assert [(h.participant_id, h.name) for h in ficha.reserved_slots] == [
+        (hueco.participant_id.value, "Juan Pérez")
+    ]
+
+
+async def test_card_after_window_is_closed_without_slots(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: una partida con su hueco libre, terminada hace 8 días
+    When: se pide su ficha
+    Then: CLOSED y sin huecos (F2)
+    """
+    creador = await create_user(user_uow, "f2@test.com")
+    partida, _ = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    partida.complete(AHORA - timedelta(days=8))
+    await _guarda(qm_uow, partida)
+
+    ficha = await GetQuickMatchInviteCardUseCase(qm_uow, reloj=lambda: AHORA).execute(
+        GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
+    )
+
+    assert ficha.state is EstadoDeLaEntrada.CLOSED
+    assert ficha.reserved_slots == []
+
+
+async def test_claim_with_inactive_own_account_is_refused(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: Juan con la cuenta desactivada (su sesión aún vale)
+    When: intenta ocupar su hueco
+    Then: AccountNoLongerActiveError (401) y el hueco sigue libre (C10)
+    """
+    from src.modules.user.domain.errors.user_errors import AccountNoLongerActiveError
+
+    class _Inactivas:
+        async def lock_active(self, user_id):
+            return False
+
+    creador = await create_user(user_uow, "c10@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    caso = ClaimReservedSlotUseCase(qm_uow, SimpleNamespace(users=_Inactivas()))
+
+    with pytest.raises(AccountNoLongerActiveError):
+        await caso.execute(_pide(partida, UserId(uuid4()), hueco))
+
+    assert (await _leer(qm_uow, partida)).open_slots() == [hueco]

@@ -100,6 +100,8 @@ class AddGuestParticipantRequestDTO(BaseModel):
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    # Un hueco que esa persona ocupará con su cuenta y el enlace (ADR-066)
+    reserved_for_link: bool = False
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantRequestDTO":
@@ -297,6 +299,24 @@ class QuickMatchParticipantDTO(BaseModel):
             "el creador se lo pone (PUT .../participants/{id}/team). Sin él no se empieza."
         ),
     )
+    reserved_for_link: bool = Field(
+        default=False,
+        description=(
+            "True si es un hueco reservado para el enlace (ADR-066) que nadie ha ocupado: "
+            "un invitado que se ocupa con `POST /invite-links/{token}/claim`."
+        ),
+    )
+    claimed: bool = Field(
+        default=False,
+        description=(
+            "True si ocupó con su cuenta un hueco reservado: el creador puede liberarlo "
+            "(`POST .../participants/{id}/release`)."
+        ),
+    )
+    slot_name: str | None = Field(
+        default=None,
+        description="El nombre del hueco que ocupó («Juan Pérez»); null si no ocupó ninguno.",
+    )
 
 
 class QuickMatchResponseDTO(BaseModel):
@@ -482,6 +502,11 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     team_pending: bool = Field(
         default=False, description="Como en el detalle: sin equipo todavía en una por parejas."
     )
+    reserved_for_link: bool = Field(
+        default=False, description="Como en el detalle: un hueco reservado sin ocupar."
+    )
+    claimed: bool = Field(default=False, description="Como en el detalle: ocupó un hueco.")
+    slot_name: str | None = Field(default=None, description="Como en el detalle.")
 
 
 class SharedScoringAssignmentDTO(BaseModel):
@@ -556,6 +581,41 @@ class JoinQuickMatchByLinkResponseDTO(BaseModel):
     already_in: bool
 
 
+class ClaimReservedSlotRequestDTO(BaseModel):
+    """Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066)."""
+
+    quick_match_id: UUID
+    user_id: UUID
+    invite_link_id: UUID
+    participant_id: UUID
+
+
+class ClaimReservedSlotResponseDTO(BaseModel):
+    """
+    Si ya lo había ocupado, el nombre del hueco, y si el aviso al creador va sin alerta
+    (terminada: se publica en su sitio, sin sonar).
+    """
+
+    already_in: bool
+    slot_name: str | None = None
+    quiet: bool = False
+
+
+class ReleaseReservedSlotRequestDTO(BaseModel):
+    """El creador libera el hueco que ocupó un jugador (ADR-066)."""
+
+    quick_match_id: UUID
+    requester_id: UUID
+    target_participant_id: UUID
+
+
+class ReservedSlotDTO(BaseModel):
+    """Un hueco reservado sin ocupar: «¿Eres Juan?» (ADR-066)."""
+
+    participant_id: UUID
+    name: str
+
+
 class GetQuickMatchInviteCardRequestDTO(BaseModel):
     """De qué partida se pide lo que enseña su enlace."""
 
@@ -576,4 +636,8 @@ class QuickMatchInviteCardDTO(BaseModel):
     state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
     player_ids: list[UUID] = Field(
         default_factory=list, description="Los jugadores con cuenta ya dentro (con el creador)."
+    )
+    reserved_slots: list[ReservedSlotDTO] = Field(
+        default_factory=list,
+        description="Los huecos reservados sin ocupar, mientras se pueden ocupar.",
     )

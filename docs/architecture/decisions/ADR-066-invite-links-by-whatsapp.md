@@ -12,10 +12,9 @@ ADR-055 (main site in links), ADR-038 / BE #466 (client IP)
 
 ## Context
 
-Golf groups organise themselves in WhatsApp. The owner decided (10 Dec 2026) that the creator of a
-tournament or a quick match can invite with one button, and whoever taps the link signs up (or in)
-and is **inside** at once. ADR-053 («no token in the link») still holds for email invitations; for
-this separate link the owner chose the opposite: **a forwarded link also lets people in**.
+Golf groups organise themselves in WhatsApp. The owner decided (10 Dec 2026) that the creator invites
+with one button and whoever taps the link signs up (or in) and is **inside** at once. ADR-053 («no
+token in the link») still holds for email; here **a forwarded link also lets people in**.
 
 ## Decision
 
@@ -24,21 +23,18 @@ QUICK_MATCH}, target_id, created_by, created_at, revoked_at)`, one live per targ
 index). Only the target's creator gets it (`POST /invite-links`, get or create), rotates it
 (`POST /invite-links/{id}/rotate`, a new live link even from a revoked one, only while the target is
 still theirs) or revokes it (`POST /invite-links/{id}/revoke`, 204); others get 404
-`INVITE_LINK_NOT_FOUND`. Create and rotate lock the creator's account first (the deletion boundary,
-ADR-059) and then the target (advisory lock): one at a time per target, and a concurrent deletion
-revokes what they create. Create, rotate, revoke and join log an audit line (ids only).
+`INVITE_LINK_NOT_FOUND`. Create and rotate lock the creator's account (ADR-059), then the target
+(advisory lock). Create, rotate, revoke and join log an audit line (ids only).
 
-**Token without a stored secret.** URL `<first FRONTEND_URL>/i/{token}` (ADR-055), `token =
-b64url(link_id) + "." + b64url(HMAC-SHA256(k, link_id)[:16])`, `k = HKDF(SECRET_KEY,
-info="invite-links/v1")`, constant-time compare, canonical encoding only. A DB leak gives no working
-tokens; **changing `SECRET_KEY` invalidates every link** (creators get a new one by asking again).
+**Token without a stored secret.** `<first FRONTEND_URL>/i/{token}` (ADR-055), `token = b64url(id) +
+"." + b64url(HMAC-SHA256(HKDF(SECRET_KEY, "invite-links/v1"), id)[:16])`, constant-time, canonical
+only. A DB leak gives no tokens; **changing `SECRET_KEY` invalidates every link**.
 
 **Valid while the target is open**, one rule (`abierta_al_enlace`) for preview and join: a
 competition `ACTIVE`, within its deadline, without teams formed nor the draft room open (the link
 never undoes teams; invitations still do, B3); a quick match `PENDING`. Places follow the invitation
-rules (`exigir_sitio`): `max_players` counting APPROVED, or with tee windows their quota (the
-newcomer enters without a window); a quick match, its format's capacity. Decided under the target's
-row lock with fresh reads: what the session read before locking (the card) is forgotten.
+rules (`exigir_sitio`; with tee windows their quota, entering without one); a quick match, its
+format's capacity. Decided under the target's row lock with fresh reads.
 
 **Joining.** `POST /invite-links/{token}/join`, session + CSRF, **no verified email**. The link row is
 re-read `FOR SHARE` in the joining transaction (rotate/revoke take it `FOR UPDATE`): revoking and
@@ -59,37 +55,45 @@ creator's own link; the web opens the target) or `CLOSED`, which also covers, wi
   only being readmitted (approved, a new invitation accepted, added again) clears it.
 The enrolment or participant stores `joined_via_link_id`; the creator sees `joined_via_link`.
 
-**Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if the
-account is not active), target name, date (a quick match's in the inviter's time zone, Madrid by
-default), course, format, free places (null with tee windows), state (`OPEN`, `CLOSED`, `FULL`) and
-the canonical token. **A revoked link shows only `target_kind` and `REVOKED`.** Invalid MAC and
-unknown id: the same 404.
+**Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
+inactive), target name, date (a match's in the inviter's zone), course, format, free places, state
+(`OPEN`, `CLOSED`, `FULL`) and the canonical token. **Revoked: only `target_kind` and `REVOKED`.**
+Invalid MAC and unknown id: the same 404.
 
-**WhatsApp's card.** PRO's web is a Render Static Site: a Cloudflare Worker on `www…/i/*` (in the web
-repo) sends crawlers to `GET /invite-links/{token}/card`, a tiny HTML page with Open Graph tags («Ana
-te invita a Copa de Invierno», «Sáb 20 dic · La Reserva», the main site's brand image, the canonical
-`og:url`), escaped, no script, strict CSP, no cache. Bad or revoked token: the generic card.
+**WhatsApp's card.** A Cloudflare Worker on `www…/i/*` (web repo) sends crawlers to `GET
+/invite-links/{token}/card`: Open Graph tags («Ana te invita a Copa de Invierno», «Sáb 20 dic · La
+Reserva»), escaped, no script, strict CSP, no cache. Bad or revoked token: the generic card.
 
-**Limits.** Preview and card: the public limiter, per network for visitors; **pending BE #466** (real
-client IP) to count per visitor. Join: per user. Rotate: its own, 10/minute and 100/day per user.
-Revoked rows are kept (enrolments and participants say which link brought them in), so **create and
-rotate share one budget of new rows**: 100 per user in 24 h, counted under the account lock (429
-`INVITE_LINK_LIMIT_REACHED`, the old link stays live). Getting the live link and revoking spend none.
+**Limits.** Preview and card: the public limiter, per network for visitors (**pending BE #466**,
+real client IP). Join and claim: per user. Rotate: 10/minute and 100/day per user. Revoked rows are
+kept, so **create and rotate share 100 new rows per user in 24 h**, counted under the account lock
+(429 `INVITE_LINK_LIMIT_REACHED`, the old link stays live).
 **The token never reaches logs**: a filter on `uvicorn.access` and the Sentry hooks (URL, Referer,
 message) replace it with `[token]`; audit lines carry ids only.
 
-**Notice to the creator.** Activity `INVITE_LINK_JOINED` and an ALERT with the player as actor (a
-block silences it), grouped per target: «Juan y 3 más». Leaving and coming back replaces the notice
-without a new alert; a still pending alert moves to the new notice (`traslada_origenes`). The
-creator's scope lock is taken before reading the old notice: two at once ring once. The quick match one opens the match page (`/quick-matches/{id}/scoring`).
+**Notice to the creator.** Activity `INVITE_LINK_JOINED` and an ALERT with the player as actor,
+grouped per target: «Juan y 3 más». Coming back replaces it without a new alert (a pending one moves,
+`traslada_origenes`); the creator's lock makes two at once ring once.
 
-**Account deletion.** Anonymising the creator's account revokes all their links in the same
-transaction (ADR-059 order: the account first).
+**Reserved slots (quick match).** The creator reserves «Juan» as a guest marked
+`reserved_for_link` (guest rules; it takes a place). The preview lists unclaimed ones
+(`reserved_slots`: id and name) while claimable: pending, in progress or up to 7x24 h after
+finishing (ADR-065's window); then `state` is `OPEN` even if full or started. `POST
+/invite-links/{token}/claim {participant_id}` (same gates as join; a tournament link is `CLOSED`)
+turns the guest into the account under the match's row lock: same place, team and tees, the
+guest's scores move to the account (participant ids stay `user_id`), a started match keeps its
+frozen index and the claimer scores himself; the guest is kept in `claimed_slot`. 409
+`SLOT_TAKEN` / `ALREADY_PLAYING`. Claimed after finishing: his result and achievements are
+published only for him, dated as the match's publication, without ALERT; the creator's notice
+carries `slot_name` (no ALERT then either). The creator **releases** it (`POST
+.../participants/{id}/release`, same window): the guest comes back with the scores, the claimer
+is `removed_by_creator` and what the match published for him is withdrawn (his «new course»
+handed over).
+
+**Account deletion** revokes all the creator's links in the same transaction (ADR-059).
 
 ## Consequences
 
-- Sign-up keeps ADR-048; the web carries the token in `sessionStorage` across sign-up, sign-in and
-  verification.
-- A link leaked outside the group lets strangers take free places until the creator revokes it:
-  accepted by the owner; the creator sees and removes them.
-- The app (phase 3) claims `/i/*`; until then the link opens the web.
+- Sign-up keeps ADR-048; the web keeps the token in `sessionStorage` until the user is in.
+- A leaked link lets strangers take free places (or claim slots) until revoked: accepted by the
+  owner; the creator sees and removes (or releases) them. The app (phase 3) claims `/i/*`.

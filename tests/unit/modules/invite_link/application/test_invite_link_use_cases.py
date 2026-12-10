@@ -24,6 +24,13 @@ Los enlaces de invitación por WhatsApp, en la aplicación (ADR-066, tabla del 1
 | E6   | Sacar otro desde uno anulado                       | Uno nuevo, vivo                          |
 | E7   | Sacar otro con el destino borrado                  | InviteLinkNotFoundError                  |
 | U15  | Anulado entre la lectura y la entrada              | REVOKED: se decide con la fila bloqueada |
+| H1   | Ocupar un hueco de una partida                     | Lo ocupa; aviso con el nombre del hueco  |
+| H2   | Ocuparlo terminada                                 | Aviso sin alerta                         |
+| H3   | Ocupado / ya juega                                 | SLOT_TAKEN / ALREADY_PLAYING             |
+| H4   | Un hueco con el enlace de un torneo                | CLOSED, sin tocar el torneo              |
+| H5   | Ya lo había ocupado                                | `already_in`, sin aviso                  |
+| H6   | Ocupar con el creador desactivado o bloqueado      | CLOSED                                   |
+| P6   | Vista previa de una partida con huecos             | Los huecos; ninguno si no deja entrar    |
 """
 
 from datetime import date, datetime
@@ -48,6 +55,8 @@ from src.modules.invite_link.application.ports.destinos_port import (
     DestinoNoDisponibleError,
     EntradaEnElDestino,
     FichaDelDestino,
+    HuecoNoDisponibleError,
+    HuecoReservado,
     IDestinosDeLosEnlaces,
 )
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
@@ -78,6 +87,7 @@ pytestmark = pytest.mark.asyncio
 
 SITIO = "https://www.comebackgolf.com"
 COMP = InviteTargetKind.COMPETITION
+QM = InviteTargetKind.QUICK_MATCH
 
 
 class _Firma(IInviteLinkSigner):
@@ -102,12 +112,21 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.dentro: set[UserId] = set()
         self.entradas: list[tuple] = []
         self.no_disponible: EstadoDeLaEntrada | None = None
+        self.hueco_no_disponible: str | None = None
+        self.reclamados: list[tuple] = []
+        self.terminada = False
 
     def alta(
-        self, estado=EstadoDeLaEntrada.OPEN, dia=date(2026, 12, 20), instante=None, jugadores=()
+        self,
+        estado=EstadoDeLaEntrada.OPEN,
+        dia=date(2026, 12, 20),
+        instante=None,
+        jugadores=(),
+        huecos=(),
     ) -> UUID:
         target = uuid4()
         self.fichas[target] = FichaDelDestino(
+            reserved_slots=tuple(huecos),
             players=frozenset(jugadores),
             creator_id=self.creador,
             name="Copa de Invierno",
@@ -131,6 +150,16 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.entradas.append((kind, target_id, user_id, link_id))
         return EntradaEnElDestino(already_in=ya)
 
+    async def reclamar(self, kind, target_id, user_id, link_id, participant_id):
+        if self.hueco_no_disponible is not None:
+            raise HuecoNoDisponibleError(self.hueco_no_disponible)
+        if self.no_disponible is not None:
+            raise DestinoNoDisponibleError(self.no_disponible)
+        ya = user_id in self.dentro
+        self.dentro.add(user_id)
+        self.reclamados.append((kind, target_id, user_id, link_id, participant_id))
+        return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", quiet=self.terminada)
+
 
 class _Bloqueos(IBloqueosDeLosEnlaces):
     def __init__(self):
@@ -143,12 +172,14 @@ class _Bloqueos(IBloqueosDeLosEnlaces):
 class _Aviso:
     def __init__(self, falla=False):
         self.avisados: list = []
+        self.huecos: list = []
         self.falla = falla
 
-    async def entro(self, link, ficha, jugador):
+    async def entro(self, link, ficha, jugador, hueco=None, sin_alerta=False):
         if self.falla:
             raise RuntimeError("Actividad caída")
         self.avisados.append((link.id, jugador))
+        self.huecos.append((hueco, sin_alerta))
 
 
 class _Usuarios(SimpleNamespace):
@@ -201,10 +232,12 @@ class _Escena:
             self.uow, self.destinos, self.firma, self.usuarios
         ).execute(PreviewInviteLinkRequestDTO(token=token))
 
-    async def entrar(self, token, quien):
+    async def entrar(self, token, quien, hueco=None):
         return await JoinByInviteLinkUseCase(
             self.uow, self.destinos, self.firma, self.bloqueos, self.aviso, self.usuarios
-        ).execute(JoinByInviteLinkRequestDTO(token=token, user_id=quien.value))
+        ).execute(
+            JoinByInviteLinkRequestDTO(token=token, user_id=quien.value, participant_id=hueco)
+        )
 
     async def otro(self, link_id, quien=None):
         return await RotateInviteLinkUseCase(
@@ -614,6 +647,8 @@ async def test_preview_of_revoked_link_says_only_kind_and_state(escena):
         "course_name": None,
         "format": None,
         "free_places": None,
+        # Ni los huecos reservados de una partida (ADR-066)
+        "reserved_slots": [],
     }
     assert vista.state == "REVOKED"
 
@@ -710,3 +745,130 @@ async def test_create_and_rotate_lock_creator_account_and_refuse_inactive(escena
         await escena.mio(escena.destinos.alta())
     with pytest.raises(AccountNoLongerActiveError):
         await escena.otro(enlace.id)
+
+
+async def _partida_con_hueco(escena, **mas):
+    hueco = uuid4()
+    partida = escena.destinos.alta(
+        instante=datetime(2026, 12, 20, 9), huecos=[HuecoReservado(hueco, "Juan Pérez")], **mas
+    )
+    enlace = await escena.mio(partida, kind=QM)
+    return partida, enlace, hueco
+
+
+async def test_claim_slot_enters_it_and_notifies_with_slot_name(escena):
+    """
+    Given: una partida con el hueco de Juan
+    When: Juan lo ocupa con el enlace
+    Then: se ocupa ese hueco con el enlace, y el aviso al creador lleva su nombre (H1)
+    """
+    partida, enlace, hueco = await _partida_con_hueco(escena)
+    juan = UserId.generate()
+
+    respuesta = await escena.entrar(enlace.token, juan, hueco)
+
+    assert respuesta.already_in is False
+    assert respuesta.target_id == partida
+    assert escena.destinos.reclamados == [(QM, partida, juan, enlace.id, hueco)]
+    assert escena.destinos.entradas == []
+    assert escena.aviso.huecos == [("Juan Pérez", False)]
+
+
+async def test_claim_slot_of_finished_match_notifies_without_alert(escena):
+    """
+    Given: una partida terminada con el hueco de Juan
+    When: Juan lo ocupa
+    Then: el aviso al creador va sin alerta (H2)
+    """
+    _, enlace, hueco = await _partida_con_hueco(escena, estado=EstadoDeLaEntrada.OPEN)
+    escena.destinos.terminada = True
+
+    await escena.entrar(enlace.token, UserId.generate(), hueco)
+
+    assert escena.aviso.huecos == [("Juan Pérez", True)]
+
+
+@pytest.mark.parametrize("motivo", ["SLOT_TAKEN", "ALREADY_PLAYING"])
+async def test_claim_taken_slot_or_player_inside_is_not_available(escena, motivo):
+    """
+    Given: el hueco ya ocupado, o quien lo pide ya juega
+    When: intenta ocuparlo
+    Then: no disponible con ese motivo, sin aviso (H3)
+    """
+    _, enlace, hueco = await _partida_con_hueco(escena)
+    escena.destinos.hueco_no_disponible = motivo
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate(), hueco)
+
+    assert error.value.reason is MotivoNoDisponible(motivo)
+    assert escena.aviso.avisados == []
+
+
+async def test_claim_slot_with_tournament_link_is_closed(escena):
+    """
+    Given: el enlace de un torneo (no tiene huecos)
+    When: alguien pide ocupar un hueco con él
+    Then: CLOSED, sin tocar el torneo (H4)
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate(), uuid4())
+
+    assert error.value.reason is MotivoNoDisponible.CLOSED
+    assert escena.destinos.reclamados == [] and escena.destinos.entradas == []
+
+
+async def test_claim_slot_twice_is_already_in_without_notice(escena):
+    """
+    Given: Juan ya ocupó su hueco
+    When: lo ocupa otra vez
+    Then: `already_in`, sin segundo aviso (H5)
+    """
+    _, enlace, hueco = await _partida_con_hueco(escena)
+    juan = UserId.generate()
+    await escena.entrar(enlace.token, juan, hueco)
+
+    respuesta = await escena.entrar(enlace.token, juan, hueco)
+
+    assert respuesta.already_in is True
+    assert len(escena.aviso.avisados) == 1
+
+
+async def test_claim_slot_with_inactive_or_blocking_creator_is_closed(escena):
+    """
+    Given: el creador desactivado; luego activo pero bloqueado con Juan
+    When: Juan intenta ocupar el hueco
+    Then: CLOSED las dos veces, sin ocuparlo (H6)
+    """
+    _, enlace, hueco = await _partida_con_hueco(escena)
+    juan = UserId.generate()
+    escena.cuenta.is_active = False
+
+    with pytest.raises(InviteLinkNotAvailableError) as inactivo:
+        await escena.entrar(enlace.token, juan, hueco)
+    escena.cuenta.is_active = True
+    escena.bloqueos.parejas.add(frozenset({juan, escena.creador}))
+    with pytest.raises(InviteLinkNotAvailableError) as bloqueado:
+        await escena.entrar(enlace.token, juan, hueco)
+
+    assert inactivo.value.reason is bloqueado.value.reason is MotivoNoDisponible.CLOSED
+    assert escena.destinos.reclamados == []
+
+
+async def test_preview_lists_reserved_slots_only_when_it_lets_in(escena):
+    """
+    Given: una partida con el hueco de Juan
+    When: se ve el enlace; y con el creador desactivado
+    Then: el hueco con su id y su nombre; desactivado, ninguno (P6)
+    """
+    _, enlace, hueco = await _partida_con_hueco(escena)
+
+    vista = await escena.ver(enlace.token)
+    escena.cuenta.is_active = False
+    cerrada = await escena.ver(enlace.token)
+
+    assert [(h.participant_id, h.name) for h in vista.reserved_slots] == [(hueco, "Juan Pérez")]
+    assert cerrada.state == "CLOSED" and cerrada.reserved_slots == []

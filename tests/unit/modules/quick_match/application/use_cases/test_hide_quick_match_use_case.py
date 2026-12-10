@@ -78,6 +78,9 @@ class _Actividad(QuickMatchActivityInterface):
         self.olvidadas.append((quick_match_id, list(player_ids)))
         return ForgottenActivity(events=3, new_course_holders=self._con_campo_nuevo)
 
+    async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
+        return False
+
     async def hand_over_new_course(self, golf_course_id: str, player_ids: Sequence[UserId]) -> None:
         sigue = await self._qm_uow.quick_matches.count_all() > 0
         self.cedidas.append((golf_course_id, list(player_ids), self._qm_uow.committed, sigue))

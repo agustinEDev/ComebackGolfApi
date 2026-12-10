@@ -1,22 +1,39 @@
 """Caso de Uso: lo que enseña de una partida rápida su enlace de invitación (ADR-066)."""
 
+from collections.abc import Callable
+from datetime import datetime
+
 from src.modules.quick_match.application.dto.quick_match_dto import (
     GetQuickMatchInviteCardRequestDTO,
     QuickMatchInviteCardDTO,
+    ReservedSlotDTO,
 )
 from src.modules.quick_match.application.exceptions import QuickMatchNotFoundError
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
-from src.shared.domain.value_objects.estado_de_la_entrada import estado_de_la_entrada
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.value_objects.estado_de_la_entrada import (
+    EstadoDeLaEntrada,
+    estado_de_la_entrada,
+)
 
 
 class GetQuickMatchInviteCardUseCase:
-    """Su creador, nombre, día, campo, formato, huecos y estado: nada de sus jugadores."""
+    """
+    Su creador, nombre, día, campo, formato, plazas y estado; de sus jugadores, solo los
+    huecos reservados sin ocupar (el nombre que les puso el creador), mientras se pueden
+    ocupar. Con alguno, OPEN aunque esté llena o en juego (ADR-066).
+    """
 
-    def __init__(self, uow: QuickMatchUnitOfWorkInterface):
+    def __init__(
+        self,
+        uow: QuickMatchUnitOfWorkInterface,
+        reloj: Callable[[], datetime] = ahora_utc_sin_zona,
+    ):
         self._uow = uow
+        self._reloj = reloj
 
     async def execute(self, request: GetQuickMatchInviteCardRequestDTO) -> QuickMatchInviteCardDTO:
         """
@@ -30,6 +47,18 @@ class GetQuickMatchInviteCardUseCase:
             raise QuickMatchNotFoundError(f"Quick match not found: {quick_match_id}")
         libres = partida.free_places()
         estado = estado_de_la_entrada(abierta=partida.status.is_pending(), libres=libres)
+        huecos = (
+            [
+                ReservedSlotDTO(
+                    participant_id=h.participant_id.value, name=f"{h.first_name} {h.last_name}"
+                )
+                for h in partida.open_slots()
+            ]
+            if partida.slots_claimable_at(self._reloj())
+            else []
+        )
+        if huecos:
+            estado = EstadoDeLaEntrada.OPEN
         formato = partida.match_format or partida.scoring_format
         return QuickMatchInviteCardDTO(
             creator_id=partida.creator_id.value,
@@ -40,4 +69,5 @@ class GetQuickMatchInviteCardUseCase:
             free_places=libres,
             state=estado,
             player_ids=[p.user_id.value for p in partida.registered_participants() if p.user_id],
+            reserved_slots=huecos,
         )

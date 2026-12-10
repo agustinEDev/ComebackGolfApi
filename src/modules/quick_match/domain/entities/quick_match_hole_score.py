@@ -172,6 +172,14 @@ class QuickMatchHoleScore:
         self._recorded_by_participant_id = recorded_by_participant_id
         self._updated_at = ahora_utc_sin_zona()
 
+    def reassign_to(self, participant_id: ParticipantId) -> None:
+        """
+        Pasa el golpe a otro participante: el del hueco reservado que ocupa una cuenta, o
+        al revés al liberarlo (ADR-066). Quién lo apuntó no cambia.
+        """
+        self._participant_id = participant_id
+        self._updated_at = ahora_utc_sin_zona()
+
     # ===========================================
     # METODOS ESPECIALES
     # ===========================================

@@ -17,6 +17,8 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
 | K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
 |      |                                                            | segundo ve el primero     |
+| K8   | Dos ocupan a la vez el mismo hueco reservado               | Lo ocupa uno; el otro     |
+|      |                                                            | SLOT_TAKEN                |
 """
 
 import asyncio
@@ -134,10 +136,12 @@ async def _rotar(persona, link_id):
         )
 
 
-async def _entrar(persona, token):
+async def _entrar(persona, token, hueco=None):
     async with _sesion() as sesion:
         return await _casos(sesion).entrar.execute(
-            JoinByInviteLinkRequestDTO(token=token, user_id=persona["user"]["id"])
+            JoinByInviteLinkRequestDTO(
+                token=token, user_id=persona["user"]["id"], participant_id=hueco
+            )
         )
 
 
@@ -514,3 +518,59 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
         u=ana["user"]["id"],
     )
     assert eventos.scalar() == 1
+
+
+async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch):
+    """
+    Given: la partida de Ana con el hueco de Juan
+    When: Bea lo ocupa y, con ella ya dentro de la partida bloqueada, Carla también
+    Then: lo ocupa Bea; Carla espera a la fila y ve el hueco ocupado: SLOT_TAKEN (K8)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+
+    ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    r = await client.post(
+        f"/api/v1/quick-matches/{partida}/participants/guest",
+        json={"first_name": "Juan", "last_name": "Pérez", "reserved_for_link": True},
+    )
+    hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]
+    enlace = await _mio(ana, QM, partida)
+    original = caso.bloquea_la_cuenta_activa
+    llegadas: list[int] = []
+    bea_dentro = asyncio.Event()
+
+    async def bloquea_a_la_vez(usuarios, user_id, **kwargs):
+        llegadas.append(1)
+        if len(llegadas) == 1:
+            bea_dentro.set()
+            await _hasta_que_espere("SELECT quick_matches.%", lambda: len(llegadas) > 1)
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
+
+    primera = asyncio.create_task(_entrar(bea, enlace.token, hueco))
+    await bea_dentro.wait()
+    resultados = await asyncio.gather(
+        primera, _entrar(carla, enlace.token, hueco), return_exceptions=True
+    )
+
+    assert resultados[0].already_in is False
+    assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
+    assert resultados[1].reason is MotivoNoDisponible.SLOT_TAKEN
+    dentro = await sql_en_la_bd_de_test(
+        "select participants from quick_matches where id = :id", id=partida
+    )
+    usuarios = {p.get("user_id") for p in dentro.scalar()}
+    assert bea["user"]["id"] in usuarios and carla["user"]["id"] not in usuarios

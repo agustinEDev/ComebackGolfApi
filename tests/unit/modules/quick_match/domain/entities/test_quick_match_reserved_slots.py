@@ -1,0 +1,384 @@
+"""
+Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el sitio de
+«Juan» con su nombre y su hándicap, y Juan lo ocupa con su cuenta con el mismo enlace.
+
+| Caso | Situación                                            | Resultado                              |
+|------|------------------------------------------------------|----------------------------------------|
+| H1   | Reservar un hueco (invitado marcado)                 | Cuenta como plaza; está libre          |
+| H2   | Marca de reservado en un registrado                  | ValueError                             |
+| H3   | Ocupar el hueco sin empezar                          | Su cuenta, mismo sitio, su hándicap    |
+| H4   | Ocuparlo en juego                                    | Se queda el índice fijado; anota él    |
+| H5   | Ocuparlo en juego, partida de antes de fijar         | El hándicap del invitado, como suyo    |
+| H6   | Ocuparlo terminada dentro / fuera de 7x24 h          | Sí / SlotClaimWindowClosedViolation    |
+| H7   | Cancelada                                            | SlotClaimWindowClosedViolation         |
+| H8   | Un hueco ya ocupado, un invitado normal, uno que no  | SlotNotAvailableViolation              |
+|      | existe                                               |                                        |
+| H9   | Quien ya juega ocupa otro                            | DuplicateParticipantViolation          |
+| H10  | Liberar: vuelve el invitado, él queda quitado        | Sin anotar, sin papelera ni marca      |
+| H11  | Liberar a quien no ocupó un hueco                    | SlotNotClaimedViolation                |
+| H12  | Liberar fuera de plazo                               | SlotClaimWindowClosedViolation         |
+| H13  | Golpe de un hoyo pasa al nuevo participante          | `reassign_to`                          |
+"""
+
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+
+from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
+from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+    DuplicateParticipantViolation,
+    SlotClaimWindowClosedViolation,
+    SlotNotAvailableViolation,
+    SlotNotClaimedViolation,
+)
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+from src.modules.quick_match.domain.value_objects.quick_match_hole_score_id import (
+    QuickMatchHoleScoreId,
+)
+from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    QuickMatchParticipant,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.value_objects.gender import Gender
+from src.shared.domain.value_objects.scoring_format import ScoringFormat
+
+ENLACE = uuid4()
+
+
+def _partida() -> tuple[QuickMatch, QuickMatchParticipant]:
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=UserId(uuid4()),
+        golf_course_id=GolfCourseId(uuid4()),
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+    hueco = QuickMatchParticipant.for_guest(
+        "Juan",
+        "Pérez",
+        handicap=18.4,
+        tee_color=TeeColor.YELLOW,
+        tee_gender=Gender.MALE,
+        reserved_for_link=True,
+    )
+    partida.add_participant(hueco)
+    return partida, hueco
+
+
+def _empezada(partida: QuickMatch) -> None:
+    partida.start([partida.creator_participant_id])
+    partida.freeze_handicaps({})
+
+
+def test_reserved_slot_counts_as_a_place_and_is_open():
+    """
+    Given: una partida libre con el creador
+    When: el creador reserva el hueco de Juan
+    Then: ocupa una plaza y es un hueco libre, con su nombre (H1)
+    """
+    partida, hueco = _partida()
+
+    assert partida.free_places() == 2
+    assert partida.open_slots() == [hueco]
+    assert hueco.is_open_slot
+    assert hueco.claimed_slot is None
+
+
+def test_reserved_mark_on_registered_participant_is_rejected():
+    """
+    Given: un registrado
+    When: se marca como hueco reservado
+    Then: ValueError: solo un invitado guarda un sitio (H2)
+    """
+    with pytest.raises(ValueError):
+        QuickMatchParticipant(
+            participant_id=ParticipantId.generate(),
+            user_id=UserId(uuid4()),
+            first_name=None,
+            last_name=None,
+            handicap=None,
+            reserved_for_link=True,
+        )
+
+
+def test_normal_guest_is_not_an_open_slot():
+    """
+    Given: un invitado de los de siempre
+    When: se mira si es un hueco
+    Then: no lo es (H8)
+    """
+    assert not QuickMatchParticipant.for_guest("Ana", "Gil").is_open_slot
+
+
+def test_claim_pending_slot_takes_its_place_with_account_handicap():
+    """
+    Given: el hueco de Juan sin empezar
+    When: Juan lo ocupa con su cuenta
+    Then: es él, en el mismo sitio y con sus barras; su hándicap, el de su cuenta (H3)
+    """
+    partida, hueco = _partida()
+    juan = UserId(uuid4())
+
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    yo = partida.participants[1]
+    assert yo.user_id == juan
+    assert yo.participant_id == ParticipantId(juan.value)
+    assert yo.joined_via_link_id == ENLACE
+    assert (yo.tee_color, yo.tee_gender) == (TeeColor.YELLOW, Gender.MALE)
+    assert yo.custom_handicap is None and not yo.handicap_frozen
+    assert yo.effective_handicap(9.1) == 9.1
+    assert yo.claimed_slot is not None
+    assert yo.claimed_slot.slot_id == hueco.participant_id
+    assert (yo.claimed_slot.first_name, yo.claimed_slot.last_name) == ("Juan", "Pérez")
+    assert yo.claimed_slot.handicap == 18.4
+    assert partida.open_slots() == []
+    assert partida.scorer_ids == []
+
+
+def test_claim_started_slot_keeps_frozen_handicap_and_scores_himself():
+    """
+    Given: la partida empezada, con el índice de Juan fijado (18.4)
+    When: Juan ocupa el hueco
+    Then: juega con 18.4, no con el de su cuenta, y pasa a anotar (H4)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = UserId(uuid4())
+
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    yo = partida.find_participant(ParticipantId(juan.value))
+    assert yo is not None
+    assert yo.handicap_frozen and yo.starting_handicap == 18.4
+    assert yo.effective_handicap(2.0) == 18.4
+    assert partida.is_scorer(ParticipantId(juan.value))
+
+
+def test_claim_started_slot_without_frozen_handicap_keeps_guest_handicap():
+    """
+    Given: una partida en juego de antes de fijar el índice (nadie fijado)
+    When: Juan ocupa el hueco
+    Then: juega con el hándicap del invitado, como el suyo de la partida (H5)
+    """
+    partida, hueco = _partida()
+    partida.start([partida.creator_participant_id])
+    juan = UserId(uuid4())
+
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    yo = partida.find_participant(ParticipantId(juan.value))
+    assert yo is not None and yo.effective_handicap(2.0) == 18.4
+
+
+def test_claim_completed_slot_within_seven_days_and_not_after():
+    """
+    Given: la partida terminada
+    When: Juan la ocupa a los 7x24 h justos, y otra a los 7x24 h y un segundo
+    Then: dentro, sí; fuera, SlotClaimWindowClosedViolation (H6)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    fin = ahora_utc_sin_zona()
+    partida.complete(fin)
+    otra, hueco_otra = _partida()
+    _empezada(otra)
+    otra.complete(fin)
+
+    partida.claim_slot(hueco.participant_id, UserId(uuid4()), ENLACE, fin + timedelta(days=7))
+
+    assert partida.open_slots() == []
+    assert not otra.slots_claimable_at(fin + timedelta(days=7, seconds=1))
+    with pytest.raises(SlotClaimWindowClosedViolation):
+        otra.claim_slot(
+            hueco_otra.participant_id,
+            UserId(uuid4()),
+            ENLACE,
+            fin + timedelta(days=7, seconds=1),
+        )
+
+
+def test_claim_cancelled_slot_is_closed():
+    """
+    Given: la partida cancelada
+    When: Juan intenta ocupar su hueco
+    Then: SlotClaimWindowClosedViolation (H7)
+    """
+    partida, hueco = _partida()
+    partida.cancel()
+
+    assert not partida.slots_claimable_at(ahora_utc_sin_zona())
+    with pytest.raises(SlotClaimWindowClosedViolation):
+        partida.claim_slot(hueco.participant_id, UserId(uuid4()), ENLACE, ahora_utc_sin_zona())
+
+
+def test_claim_taken_normal_or_missing_slot_is_not_available():
+    """
+    Given: un hueco ya ocupado, un invitado normal y un id que no está
+    When: alguien intenta ocuparlos
+    Then: SlotNotAvailableViolation en los tres (H8)
+    """
+    partida, hueco = _partida()
+    normal = QuickMatchParticipant.for_guest("Ana", "Gil")
+    partida.add_participant(normal)
+    partida.claim_slot(hueco.participant_id, UserId(uuid4()), ENLACE, ahora_utc_sin_zona())
+
+    for pid in (hueco.participant_id, normal.participant_id, ParticipantId.generate()):
+        with pytest.raises(SlotNotAvailableViolation):
+            partida.claim_slot(pid, UserId(uuid4()), ENLACE, ahora_utc_sin_zona())
+
+
+def test_participant_cannot_claim_another_slot():
+    """
+    Given: el creador, que ya juega
+    When: intenta ocupar el hueco de Juan
+    Then: DuplicateParticipantViolation (H9)
+    """
+    partida, hueco = _partida()
+
+    with pytest.raises(DuplicateParticipantViolation):
+        partida.claim_slot(hueco.participant_id, partida.creator_id, ENLACE, ahora_utc_sin_zona())
+
+
+def test_release_restores_guest_and_marks_claimer_removed():
+    """
+    Given: Juan en el hueco, anotando, con la partida terminada en su papelera y fuera
+           de sus estadísticas
+    When: el creador libera el hueco
+    Then: vuelve «Juan Pérez» con su id, su barra y su índice fijado; Juan ya no anota,
+          sus marcas se van y queda quitado por el creador (H10)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = UserId(uuid4())
+    yo = ParticipantId(juan.value)
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+    partida.complete()
+    partida.hide_for(yo)
+    partida.exclude_from_stats_for(yo)
+
+    liberado = partida.release_slot(yo, ahora_utc_sin_zona())
+
+    assert liberado == juan
+    de_nuevo = partida.find_participant(hueco.participant_id)
+    assert de_nuevo is not None and de_nuevo.is_open_slot
+    assert (de_nuevo.first_name, de_nuevo.last_name, de_nuevo.handicap) == ("Juan", "Pérez", 18.4)
+    assert de_nuevo.tee_color == TeeColor.YELLOW and de_nuevo.joined_via_link_id is None
+    assert de_nuevo.handicap_frozen and de_nuevo.starting_handicap == 18.4
+    assert not partida.is_participant(yo)
+    assert not partida.is_scorer(yo)
+    assert not partida.is_hidden_for(yo) and not partida.is_stats_excluded_for(yo)
+    assert partida.was_removed_by_creator(yo)
+
+
+def test_release_pending_slot_restores_guest_handicap():
+    """
+    Given: Juan en el hueco sin empezar
+    When: el creador lo libera
+    Then: vuelve el invitado con su hándicap, sin fijar (H10)
+    """
+    partida, hueco = _partida()
+    juan = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    partida.release_slot(ParticipantId(juan.value), ahora_utc_sin_zona())
+
+    de_nuevo = partida.find_participant(hueco.participant_id)
+    assert de_nuevo is not None and de_nuevo.effective_handicap(None) == 18.4
+    assert not de_nuevo.handicap_frozen
+
+
+def test_release_participant_without_claimed_slot_is_rejected():
+    """
+    Given: el creador y un hueco sin ocupar
+    When: se intenta liberar a cualquiera de los dos
+    Then: SlotNotClaimedViolation (H11)
+    """
+    partida, hueco = _partida()
+
+    for pid in (partida.creator_participant_id, hueco.participant_id):
+        with pytest.raises(SlotNotClaimedViolation):
+            partida.release_slot(pid, ahora_utc_sin_zona())
+
+
+def test_release_after_window_is_rejected():
+    """
+    Given: Juan en el hueco de una partida terminada hace más de 7x24 h
+    When: el creador lo libera
+    Then: SlotClaimWindowClosedViolation (H12)
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+    fin = ahora_utc_sin_zona()
+    partida.complete(fin)
+
+    with pytest.raises(SlotClaimWindowClosedViolation):
+        partida.release_slot(ParticipantId(juan.value), fin + timedelta(days=8))
+
+
+def test_hole_score_reassigned_to_new_participant():
+    """
+    Given: el golpe de un hoyo del invitado, apuntado por el creador
+    When: pasa a la cuenta de quien ocupa el hueco
+    Then: es suyo; quién lo apuntó no cambia (H13)
+    """
+    antes, despues, creador = (
+        ParticipantId.generate(),
+        ParticipantId.generate(),
+        ParticipantId.generate(),
+    )
+    golpe = QuickMatchHoleScore.create(
+        id=QuickMatchHoleScoreId.generate(),
+        quick_match_id=QuickMatchId.generate(),
+        hole_number=1,
+        participant_id=antes,
+        score=5,
+        recorded_by_participant_id=creador,
+    )
+
+    golpe.reassign_to(despues)
+
+    assert golpe.participant_id == despues
+    assert golpe.recorded_by_participant_id == creador
+    assert golpe.score == 5
+
+
+def test_hole_score_ids_are_ordered_by_their_uuid():
+    """
+    Given: dos ids de golpe
+    When: se comparan (SQLAlchemy ordena así las filas que guarda a la vez)
+    Then: por su UUID; con otra cosa, no se comparan (H13)
+    """
+    menor = QuickMatchHoleScoreId("00000000-0000-4000-8000-000000000001")
+    mayor = QuickMatchHoleScoreId("00000000-0000-4000-8000-000000000002")
+
+    assert menor < mayor
+    assert not mayor < menor
+    assert not menor < QuickMatchHoleScoreId(menor.value)
+    assert menor.__lt__("otra cosa") is NotImplemented
+
+
+def test_claimed_slot_on_guest_is_rejected():
+    """
+    Given: un invitado
+    When: lleva la marca de haber ocupado un hueco
+    Then: ValueError: solo una cuenta ocupa un hueco (H2)
+    """
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import ClaimedSlot
+
+    with pytest.raises(ValueError):
+        QuickMatchParticipant(
+            participant_id=ParticipantId.generate(),
+            user_id=None,
+            first_name="Ana",
+            last_name="Gil",
+            handicap=None,
+            claimed_slot=ClaimedSlot(ParticipantId.generate(), "Ana", "Gil"),
+        )

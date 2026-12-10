@@ -1,5 +1,6 @@
 """Caso de Uso: Publicar como acabo cada uno una partida rapida (BE-2, bloque D)."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -155,10 +156,13 @@ class PublishQuickMatchResultUseCase:
         quick_match_id_raw: str,
         published_at: datetime | None = None,
         finished_by: UserId | None = None,
+        only_for: Collection[UserId] | None = None,
     ) -> int:
         """
         Publica el resultado de cada jugador con cuenta y devuelve cuantos.
-        `published_at`, la fecha con la que sale en Actividad si no es ahora.
+        `published_at`, la fecha con la que sale en Actividad si no es ahora. Con
+        `only_for`, solo el de esos jugadores (quien ocupa el hueco reservado de una
+        terminada, ADR-066): la clasificación es la de todos.
         """
         lectura = await self._leer(quick_match_id_raw)
         if lectura is None:
@@ -168,6 +172,9 @@ class PublishQuickMatchResultUseCase:
             eventos = self._clasificacion(lectura)
         else:
             eventos = self._match_play_de(lectura)
+        if only_for is not None:
+            para = set(only_for)
+            eventos = [e for e in eventos if e.user_id in para]
         if not eventos:
             return 0
 
@@ -194,6 +201,18 @@ class PublishQuickMatchResultUseCase:
             silenciados = (finished_by,) if finished_by is not None else ()
             await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)
         return len(eventos)
+
+    async def published_at_of(self, quick_match_id_raw: str) -> datetime | None:
+        """
+        Con qué fecha salió en Actividad cómo acabó la partida (la más antigua), o None si
+        no hay nada publicado: donde va lo de quien ocupa después un hueco (ADR-066).
+        """
+        async with self._social_uow:
+            eventos = await self._social_uow.activity_events.find_from_source(
+                quick_match_id_raw, [ActivityEventType.QUICK_MATCH_FINISHED]
+            )
+        fechas = [e.published_at for e in eventos if e.published_at is not None]
+        return min(fechas) if fechas else None
 
     # === Leer ===
 

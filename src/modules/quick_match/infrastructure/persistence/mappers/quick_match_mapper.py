@@ -32,6 +32,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_hole_score_id impo
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    ClaimedSlot,
     QuickMatchParticipant,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
@@ -134,6 +135,30 @@ class ScoringFormatType(sqlalchemy.types.TypeDecorator[ScoringFormat]):
         return ScoringFormat(value)
 
 
+def _hueco_a_json(hueco: ClaimedSlot | None) -> dict[str, Any] | None:
+    """El hueco reservado que ocupó, a JSONB (ADR-066)."""
+    if hueco is None:
+        return None
+    return {
+        "slot_id": str(hueco.slot_id.value),
+        "first_name": hueco.first_name,
+        "last_name": hueco.last_name,
+        "handicap": hueco.handicap,
+    }
+
+
+def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
+    """JSONB al hueco reservado que ocupó; ausente en las de antes."""
+    if not hueco:
+        return None
+    return ClaimedSlot(
+        slot_id=ParticipantId(hueco["slot_id"]),
+        first_name=hueco["first_name"],
+        last_name=hueco["last_name"],
+        handicap=hueco.get("handicap"),
+    )
+
+
 class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
     """
     TypeDecorator para serializar list[QuickMatchParticipant] a/desde JSONB.
@@ -151,7 +176,10 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "tee_gender": "MALE" | "FEMALE" | null,
         "starting_handicap": number | null,     # índice fijado al empezar (BE #514)
         "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
-        "joined_via_link_id": "uuid" | null     # entró por el enlace (ADR-066); ausente = no
+        "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
+        "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
+        "claimed_slot": {"slot_id", "first_name", "last_name", "handicap"} | null
+                                                # el hueco que ocupó con su cuenta (ADR-066)
     }
     """
 
@@ -176,6 +204,8 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "starting_handicap": p.starting_handicap,
                 "handicap_frozen": p.handicap_frozen,
                 "joined_via_link_id": (str(p.joined_via_link_id) if p.joined_via_link_id else None),
+                "reserved_for_link": p.reserved_for_link,
+                "claimed_slot": _hueco_a_json(p.claimed_slot),
             }
             for p in value
         ]
@@ -202,6 +232,8 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                     joined_via_link_id=(
                         uuid.UUID(p["joined_via_link_id"]) if p.get("joined_via_link_id") else None
                     ),
+                    reserved_for_link=bool(p.get("reserved_for_link", False)),
+                    claimed_slot=_hueco_de_json(p.get("claimed_slot")),
                 )
             )
         return participants

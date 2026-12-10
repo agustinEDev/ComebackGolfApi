@@ -48,3 +48,12 @@ class QuickMatchHoleScoreId:
 
     def __hash__(self) -> int:
         return hash(self.value)
+
+    def __lt__(self, other: object) -> bool:
+        """
+        Ordenable, como los demás ids: SQLAlchemy ordena por la clave las filas que guarda
+        a la vez (varios golpes que cambian de participante, ADR-066).
+        """
+        if not isinstance(other, QuickMatchHoleScoreId):
+            return NotImplemented
+        return self.value < other.value

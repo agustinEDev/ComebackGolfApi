@@ -1,0 +1,424 @@
+"""
+Actividad de los huecos reservados de una partida rápida (ADR-066).
+
+| Caso | Situación                                              | Resultado                         |
+|------|--------------------------------------------------------|-----------------------------------|
+| A1   | Resultado con `only_for`                               | Solo para él, con esa fecha       |
+| A2   | Logros con `only_for`                                  | Solo los suyos                    |
+| A3   | Fecha con la que se publicó la partida                 | La de su resultado; None sin nada |
+| A4   | Publicar lo de quien ocupó el hueco de una terminada   | En su sitio, solo él, sin alerta  |
+| A5   | Retirar lo de quien se libera                          | Solo lo suyo; dice su campo nuevo |
+| A6   | Aviso al creador de quien ocupa un hueco               | Con el nombre del hueco           |
+| A7   | El mismo aviso, ocupado tras terminar                  | Sin alerta: solo el número        |
+"""
+
+from datetime import datetime
+from uuid import uuid4
+
+import pytest
+
+from src.modules.golf_course.infrastructure.persistence.in_memory.in_memory_golf_course_unit_of_work import (
+    InMemoryGolfCourseUnitOfWork,
+)
+from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    QuickMatchParticipant,
+)
+from src.modules.quick_match.infrastructure.persistence.in_memory.in_memory_quick_match_unit_of_work import (
+    InMemoryQuickMatchUnitOfWork,
+)
+from src.modules.social.application.dto.invite_link_joined_dto import (
+    PublishInviteLinkJoinedRequestDTO,
+)
+from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
+    PublishInviteLinkJoinedUseCase,
+)
+from src.modules.social.application.use_cases.publish_quick_match_result_use_case import (
+    PublishQuickMatchResultUseCase,
+)
+from src.modules.social.application.use_cases.withdraw_player_quick_match_activity_use_case import (
+    WithdrawPlayerQuickMatchActivityUseCase,
+)
+from src.modules.social.domain.entities.activity_event import ActivityEvent
+from src.modules.social.domain.repositories.activity_event_repository_interface import (
+    ActivitySlice,
+)
+from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
+from src.modules.social.infrastructure.adapters.quick_match_achievements_publisher import (
+    QuickMatchAchievementsPublisher,
+)
+from src.modules.social.infrastructure.persistence.in_memory.in_memory_social_unit_of_work import (
+    InMemorySocialUnitOfWork,
+)
+from src.modules.user.domain.value_objects.aviso_push import PushKind
+from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+    InMemoryUnitOfWork as InMemoryUserUnitOfWork,
+)
+from src.shared.domain.value_objects.scoring_format import ScoringFormat
+from tests.unit.modules.social.application.use_cases.test_publish_quick_match_result_use_case import (
+    _campo,
+    _partida,
+    _tarjeta,
+    _user,
+)
+from tests.unit.modules.social.application.use_cases.test_publish_round_achievements_use_case import (
+    _create_course,
+    _played_match,
+    _use_case,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def social_uow():
+    return InMemorySocialUnitOfWork()
+
+
+@pytest.fixture
+def qm_uow():
+    return InMemoryQuickMatchUnitOfWork()
+
+
+@pytest.fixture
+def golf_course_uow():
+    return InMemoryGolfCourseUnitOfWork()
+
+
+@pytest.fixture
+def user_uow():
+    return InMemoryUserUnitOfWork()
+
+
+FECHA = datetime(2026, 12, 6, 18, 0)
+
+
+class _Buzon:
+    def __init__(self):
+        self.avisos: list = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, traslados):
+        return None
+
+
+async def _todos(social_uow, *users):
+    async with social_uow:
+        return await social_uow.activity_events.find_in(
+            [
+                ActivitySlice(
+                    user_ids=tuple(u.id for u in users), types=frozenset(ActivityEventType)
+                )
+            ],
+            limit=100,
+        )
+
+
+async def _dos_jugadores(qm_uow, golf_course_uow, user_uow):
+    ana, juan = await _user(user_uow, "Ana"), await _user(user_uow, "Juan")
+    campo = await _campo(golf_course_uow, ana.id)
+    partida = await _partida(
+        qm_uow,
+        campo,
+        ana,
+        [_tarjeta(4), _tarjeta(5)],
+        otros=[QuickMatchParticipant.for_user(juan.id)],
+    )
+    return ana, juan, partida
+
+
+async def test_result_only_for_publishes_only_for_him_with_that_date(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: una partida terminada de Ana y Juan
+    When: se publica su resultado solo para Juan con la fecha de la partida
+    Then: solo Juan lo tiene, con esa fecha (A1)
+    """
+    ana, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    caso = PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow)
+
+    publicados = await caso.execute(str(partida.id.value), published_at=FECHA, only_for=[juan.id])
+
+    eventos = await _todos(social_uow, ana, juan)
+    assert publicados == 1
+    assert [(e.user_id, e.published_at) for e in eventos] == [(juan.id, FECHA)]
+
+
+async def test_achievements_only_for_judge_only_his_round(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: una partida de Ana y Juan, los dos con un birdie
+    When: se publican los logros solo para Juan
+    Then: ninguno de Ana (A2)
+    """
+    ana, juan = await _user(user_uow, "Ana"), await _user(user_uow, "Juan")
+    campo = await _create_course(golf_course_uow, ana.id)
+    birdie = {**dict.fromkeys(range(1, 19), 4), 1: 3}
+    partida = await _played_match(
+        qm_uow,
+        campo,
+        ana,
+        scores_by_hole=birdie,
+        others=[QuickMatchParticipant.for_user(juan.id)],
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+
+    await _use_case(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        str(partida.id.value), published_at=FECHA, only_for=[juan.id]
+    )
+
+    eventos = await _todos(social_uow, ana, juan)
+    assert eventos and {e.user_id for e in eventos} == {juan.id}
+
+
+async def test_published_at_of_is_the_date_of_its_result(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: una partida publicada con fecha FECHA, y otra sin publicar
+    When: se pregunta con qué fecha se publicó
+    Then: FECHA; la otra, None (A3)
+    """
+    _, _, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    caso = PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow)
+    await caso.execute(str(partida.id.value), published_at=FECHA)
+
+    assert await caso.published_at_of(str(partida.id.value)) == FECHA
+    assert await caso.published_at_of(str(uuid4())) is None
+
+
+async def test_publish_claimed_goes_in_its_place_only_for_him_without_alert(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: la partida publicada con fecha FECHA para Ana (Juan aún no tenía cuenta en ella)
+    When: se publica lo de Juan, que acaba de ocupar su hueco
+    Then: su resultado sale con FECHA, Ana no recibe nada nuevo y a Juan no le suena (A4)
+    """
+    ana, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    buzon = _Buzon()
+    resultado = PublishQuickMatchResultUseCase(
+        social_uow, qm_uow, golf_course_uow, user_uow, buzon=buzon
+    )
+    await resultado.execute(str(partida.id.value), published_at=FECHA, only_for=[ana.id])
+    buzon.avisos.clear()
+    logros = _use_case(social_uow, qm_uow, golf_course_uow, user_uow)
+    publicador = QuickMatchAchievementsPublisher(logros, resultado)
+
+    await publicador.publish_claimed(str(partida.id.value), juan.id, datetime(2026, 12, 9))
+
+    eventos = [
+        e
+        for e in await _todos(social_uow, ana, juan)
+        if e.type is ActivityEventType.QUICK_MATCH_FINISHED
+    ]
+    assert sorted((str(e.user_id.value), e.published_at) for e in eventos) == sorted(
+        [(str(ana.id.value), FECHA), (str(juan.id.value), FECHA)]
+    )
+    assert all(a.kind is PushKind.BADGE for a in buzon.avisos)
+    assert any(a.user_id == juan.id for a in buzon.avisos)
+
+
+async def test_publish_claimed_without_previous_publication_uses_finish(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: una partida terminada sin nada publicado
+    When: se publica lo de Juan, que ocupó su hueco
+    Then: con la fecha del fin que se le da (A4)
+    """
+    _, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    resultado = PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow)
+    publicador = QuickMatchAchievementsPublisher(
+        _use_case(social_uow, qm_uow, golf_course_uow, user_uow), resultado
+    )
+    fin = datetime(2026, 12, 9, 10, 0)
+
+    await publicador.publish_claimed(str(partida.id.value), juan.id, fin)
+
+    (evento,) = [
+        e
+        for e in await _todos(social_uow, juan)
+        if e.type is ActivityEventType.QUICK_MATCH_FINISHED
+    ]
+    assert evento.published_at == fin
+
+
+async def test_withdraw_player_removes_only_his_and_reports_new_course(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: la partida publicada para Ana y Juan, y un «campo nuevo» de Juan por ella
+    When: se retira lo de Juan
+    Then: Ana conserva lo suyo; Juan nada de esa partida; dice que tenía campo nuevo (A5)
+    """
+    ana, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    origen = str(partida.id.value)
+    await PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        origen, published_at=FECHA
+    )
+    async with social_uow:
+        await social_uow.activity_events.add_many(
+            [
+                ActivityEvent.create(
+                    user_id=juan.id,
+                    type=ActivityEventType.NEW_COURSE,
+                    occurred_at=FECHA,
+                    source_match_id=origen,
+                    payload={"golf_course_id": str(partida.golf_course_id.value)},
+                )
+            ]
+        )
+    buzon = _Buzon()
+    caso = WithdrawPlayerQuickMatchActivityUseCase(social_uow, buzon)
+
+    async with social_uow:
+        campo_nuevo = await caso.execute(origen, juan.id)
+
+    assert campo_nuevo is True
+    assert [e.user_id for e in await _todos(social_uow, ana, juan)] == [ana.id]
+    assert any(a.user_id == juan.id and a.kind is PushKind.BADGE for a in buzon.avisos)
+
+
+async def test_withdraw_player_without_new_course_says_so(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: la partida publicada para los dos, sin campo nuevo de Juan
+    When: se retira lo de Juan
+    Then: False (A5)
+    """
+    _, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    await PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        str(partida.id.value)
+    )
+
+    async with social_uow:
+        campo_nuevo = await WithdrawPlayerQuickMatchActivityUseCase(social_uow, _Buzon()).execute(
+            str(partida.id.value), juan.id
+        )
+
+    assert campo_nuevo is False
+
+
+def _aviso(creador, jugador, quiet=False):
+    return PublishInviteLinkJoinedRequestDTO(
+        creator_id=creador.id.value,
+        player_id=jugador.id.value,
+        target_kind="QUICK_MATCH",
+        target_id=uuid4(),
+        course_name="La Reserva",
+        slot_name="Juan Pérez",
+        quiet=quiet,
+    )
+
+
+async def test_claim_notice_carries_the_slot_name(social_uow, user_uow):
+    """
+    Given: Juan ocupa el hueco «Juan Pérez» de la partida de Ana
+    When: se avisa a Ana
+    Then: el aviso lleva el nombre del hueco y suena (A6)
+    """
+    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
+
+    await PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon).execute(_aviso(ana, juan))
+
+    (evento,) = await _todos(social_uow, ana)
+    assert evento.payload["slot_name"] == "Juan Pérez"
+    assert [a.kind for a in buzon.avisos] == [PushKind.ALERT]
+
+
+async def test_claim_notice_after_finish_does_not_ring(social_uow, user_uow):
+    """
+    Given: Juan ocupa su hueco en una partida ya terminada
+    When: se avisa a Ana
+    Then: el aviso está, pero sin alerta: solo el número (A7)
+    """
+    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
+
+    await PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon).execute(
+        _aviso(ana, juan, quiet=True)
+    )
+
+    assert len(await _todos(social_uow, ana)) == 1
+    assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+
+async def test_published_at_of_takes_the_oldest(social_uow, qm_uow, golf_course_uow, user_uow):
+    """
+    Given: el resultado de Ana publicado con FECHA y el de Juan, después, con otra
+    When: se pregunta con qué fecha se publicó la partida
+    Then: la más antigua (A3)
+    """
+    ana, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    caso = PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow)
+    await caso.execute(str(partida.id.value), published_at=FECHA, only_for=[ana.id])
+    await caso.execute(
+        str(partida.id.value), published_at=datetime(2026, 12, 8), only_for=[juan.id]
+    )
+
+    assert await caso.published_at_of(str(partida.id.value)) == FECHA
+
+
+async def test_publish_claimed_does_not_publish_others_achievements(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: una partida terminada de Ana y Juan, los dos con un birdie, sin nada publicado
+    When: se publica lo de Juan, que ocupó su hueco
+    Then: ningún logro de Ana (A4)
+    """
+    ana, juan = await _user(user_uow, "Ana"), await _user(user_uow, "Juan")
+    campo = await _create_course(golf_course_uow, ana.id)
+    partida = await _played_match(
+        qm_uow,
+        campo,
+        ana,
+        scores_by_hole={**dict.fromkeys(range(1, 19), 4), 1: 3},
+        others=[QuickMatchParticipant.for_user(juan.id)],
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+    publicador = QuickMatchAchievementsPublisher(
+        _use_case(social_uow, qm_uow, golf_course_uow, user_uow),
+        PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow),
+    )
+
+    await publicador.publish_claimed(str(partida.id.value), juan.id, FECHA)
+
+    eventos = await _todos(social_uow, ana, juan)
+    assert eventos and {e.user_id for e in eventos} == {juan.id}
+
+
+async def test_withdraw_player_ignores_others_new_course(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: un «campo nuevo» de Ana por la partida, ninguno de Juan
+    When: se retira lo de Juan
+    Then: False: el de Ana no es suyo, y Ana lo conserva (A5)
+    """
+    ana, juan, partida = await _dos_jugadores(qm_uow, golf_course_uow, user_uow)
+    origen = str(partida.id.value)
+    async with social_uow:
+        await social_uow.activity_events.add_many(
+            [
+                ActivityEvent.create(
+                    user_id=ana.id,
+                    type=ActivityEventType.NEW_COURSE,
+                    occurred_at=FECHA,
+                    source_match_id=origen,
+                    payload={"golf_course_id": str(partida.golf_course_id.value)},
+                )
+            ]
+        )
+
+    async with social_uow:
+        campo_nuevo = await WithdrawPlayerQuickMatchActivityUseCase(social_uow, _Buzon()).execute(
+            origen, juan.id
+        )
+
+    assert campo_nuevo is False
+    assert [e.user_id for e in await _todos(social_uow, ana)] == [ana.id]

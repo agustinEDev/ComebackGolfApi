@@ -63,6 +63,8 @@ class PublishInviteLinkJoinedUseCase:
             **del_destino,
             "player_id": str(jugador.value),
             "player_name": cuenta.display_name if cuenta is not None else None,
+            # «Juan ha ocupado su hueco» (ADR-066)
+            "slot_name": request.slot_name,
         }
         origen = origen_de_la_entrada(destino, str(jugador.value))
         ahora = ahora_utc_sin_zona()
@@ -89,7 +91,8 @@ class PublishInviteLinkJoinedUseCase:
                 e for e in await repo.find_from_source(origen, [_TIPO]) if e.user_id == creador
             ]
             await repo.delete_from_source(origen, [_TIPO], creador)
-            repetidos = [e.id for e in eventos] if previos else []
+            # Ocupado tras terminar: sin alerta, solo el número (ADR-066)
+            repetidos = [e.id for e in eventos] if previos or request.quiet else []
             nuevos = await publica_y_avisa(
                 self._social_uow, self._buzon, eventos, repetidos=repetidos
             )

@@ -99,3 +99,14 @@ class EntradaPorEnlaceNoDisponibleError(Exception):
     def __init__(self, motivo: EstadoDeLaEntrada):
         self.motivo = motivo
         super().__init__(f"Cannot join through the invite link: {motivo}")
+
+
+class HuecoReservadoNoDisponibleError(Exception):
+    """
+    No se ocupa ese hueco reservado (ADR-066): `SLOT_TAKEN` (ya lo ocupó otro, o no es un
+    hueco) o `ALREADY_PLAYING` (quien lo pide ya juega en la partida).
+    """
+
+    def __init__(self, motivo: str):
+        self.motivo = motivo
+        super().__init__(f"Cannot claim the reserved slot: {motivo}")

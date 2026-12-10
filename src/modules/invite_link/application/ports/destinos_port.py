@@ -16,6 +16,14 @@ from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntra
 
 
 @dataclass(frozen=True)
+class HuecoReservado:
+    """Un hueco reservado sin ocupar de una partida: «¿Eres Juan?» (ADR-066)."""
+
+    participant_id: UUID
+    name: str
+
+
+@dataclass(frozen=True)
 class FichaDelDestino:
     """Lo que el enlace enseña de su destino, y quién lo creó."""
 
@@ -33,13 +41,20 @@ class FichaDelDestino:
     # Los jugadores con cuenta ya dentro de una partida (con el creador): un bloqueo con
     # cualquiera de ellos cierra la puerta (B1). En un torneo, vacío: cuenta el creador
     players: frozenset[UserId] = frozenset()
+    # Los huecos reservados sin ocupar de una partida, mientras se pueden ocupar
+    reserved_slots: tuple[HuecoReservado, ...] = ()
 
 
 @dataclass(frozen=True)
 class EntradaEnElDestino:
-    """Si ya estaba dentro antes de entrar (entrar dos veces no cambia nada)."""
+    """
+    Si ya estaba dentro antes de entrar (entrar dos veces no cambia nada). Al ocupar un
+    hueco reservado, su nombre, y si el aviso al creador va sin alerta (ya terminada).
+    """
 
     already_in: bool
+    slot_name: str | None = None
+    quiet: bool = False
 
 
 class DestinoNoDisponibleError(Exception):
@@ -48,6 +63,14 @@ class DestinoNoDisponibleError(Exception):
     def __init__(self, motivo: EstadoDeLaEntrada):
         self.motivo = motivo
         super().__init__(f"Target not available: {motivo}")
+
+
+class HuecoNoDisponibleError(Exception):
+    """No se ocupa ese hueco: `SLOT_TAKEN` (ocupado, o no es un hueco) o `ALREADY_PLAYING`."""
+
+    def __init__(self, motivo: str):
+        self.motivo = motivo
+        super().__init__(f"Reserved slot not available: {motivo}")
 
 
 class PerfilIncompletoParaEntrarError(Exception):
@@ -78,6 +101,24 @@ class IDestinosDeLosEnlaces(ABC):
         Raises:
             DestinoNoDisponibleError: Si está cerrado o lleno
             PerfilIncompletoParaEntrarError: Si le falta el género o el hándicap
+            DestinoDesaparecidoError: Si el destino ya no existe
+        """
+
+    @abstractmethod
+    async def reclamar(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        participant_id: UUID,
+    ) -> EntradaEnElDestino:
+        """
+        Ocupa con su cuenta el hueco reservado `participant_id` de una partida (ADR-066).
+
+        Raises:
+            DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
+            HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
             DestinoDesaparecidoError: Si el destino ya no existe
         """
 

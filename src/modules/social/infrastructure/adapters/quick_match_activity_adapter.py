@@ -13,6 +13,9 @@ from src.modules.social.application.use_cases.forget_quick_match_activity_use_ca
 from src.modules.social.application.use_cases.hand_over_new_course_use_case import (
     HandOverNewCourseUseCase,
 )
+from src.modules.social.application.use_cases.withdraw_player_quick_match_activity_use_case import (
+    WithdrawPlayerQuickMatchActivityUseCase,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
@@ -33,13 +36,21 @@ class QuickMatchActivityAdapter(QuickMatchActivityInterface):
         self,
         forget_use_case: ForgetQuickMatchActivityUseCase,
         hand_over_use_case: HandOverNewCourseUseCase,
+        withdraw_use_case: WithdrawPlayerQuickMatchActivityUseCase | None = None,
     ):
         self._forget = forget_use_case
         self._hand_over = hand_over_use_case
+        # Retirar lo de quien deja un hueco reservado (ADR-066), en la sesión de la petición
+        self._withdraw = withdraw_use_case
 
     async def forget(self, quick_match_id: str, player_ids: Sequence[UserId]) -> ForgottenActivity:
         borrados, con_campo_nuevo = await self._forget.execute(quick_match_id, player_ids)
         return ForgottenActivity(events=borrados, new_course_holders=tuple(con_campo_nuevo))
+
+    async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
+        if self._withdraw is None:
+            raise RuntimeError("Withdrawing a player's activity is not wired")
+        return await self._withdraw.execute(quick_match_id, player)
 
     async def hand_over_new_course(self, golf_course_id: str, player_ids: Sequence[UserId]) -> None:
         try:

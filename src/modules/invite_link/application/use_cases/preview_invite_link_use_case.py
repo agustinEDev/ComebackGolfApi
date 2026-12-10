@@ -3,6 +3,7 @@
 from src.modules.invite_link.application.dto.invite_link_dto import (
     InviteLinkPreviewDTO,
     PreviewInviteLinkRequestDTO,
+    ReservedSlotPreviewDTO,
 )
 from src.modules.invite_link.application.exceptions import InviteLinkNotFoundError
 from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
@@ -24,7 +25,8 @@ from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntra
 class PreviewInviteLinkUseCase:
     """
     El nombre de quien invita (`display_name`, la regla única del alias) y lo justo del
-    destino: nombre, fecha, campo, formato, plazas libres y estado, con el token canónico.
+    destino: nombre, fecha, campo, formato, plazas libres, estado y, de una partida, sus
+    huecos reservados sin ocupar, con el token canónico.
     Anulado (también al borrar la cuenta del creador): solo su tipo y `REVOKED`, nada más
     (M1). `CLOSED` y sin nombre si quien invita tiene la cuenta desactivada. Un token manipulado, uno de un enlace que no existe y uno
     cuyo destino ya no está: el mismo 404.
@@ -70,4 +72,11 @@ class PreviewInviteLinkUseCase:
             free_places=ficha.free_places,
             state=estado,
             token=token,
+            # «¿Eres Juan?»: solo si el enlace deja entrar (ADR-066)
+            reserved_slots=[
+                ReservedSlotPreviewDTO(participant_id=h.participant_id, name=h.name)
+                for h in ficha.reserved_slots
+            ]
+            if activo
+            else [],
         )

@@ -18,6 +18,9 @@ class MotivoNoDisponible(StrEnum):
     REVOKED = "REVOKED"
     # El creador abre su propio enlace: ya es el dueño del destino
     OWN_LINK = "OWN_LINK"
+    # Ocupar un hueco reservado (ADR-066): ya lo ocupó otro, o quien lo pide ya juega
+    SLOT_TAKEN = "SLOT_TAKEN"
+    ALREADY_PLAYING = "ALREADY_PLAYING"
 
 
 class InviteLinkNotAvailableError(Exception):

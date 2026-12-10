@@ -61,3 +61,46 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
                     "Could not publish the result of quick match %s", quick_match_id, exc_info=True
                 )
         return publicados
+
+    async def publish_claimed(
+        self, quick_match_id: str, player: UserId, finished_at: datetime | None
+    ) -> int:
+        """
+        Lo de quien ocupa el hueco reservado de una terminada (ADR-066): en su sitio (la
+        fecha con la que salió la partida, o su fin si no salió nada) y solo para él. Como
+        si él la hubiera terminado: su resultado sin alerta, solo el número.
+        """
+        fecha: datetime | None = None
+        if self._result is not None:
+            try:
+                fecha = await self._result.published_at_of(quick_match_id)
+            except Exception:
+                logger.warning(
+                    "Could not read when quick match %s was published",
+                    quick_match_id,
+                    exc_info=True,
+                )
+        fecha = fecha or finished_at
+        publicados = 0
+        try:
+            publicados += await self._publish.execute(
+                quick_match_id, published_at=fecha, only_for=[player]
+            )
+        except Exception:
+            logger.warning(
+                "Could not publish claimed achievements of quick match %s",
+                quick_match_id,
+                exc_info=True,
+            )
+        if self._result is not None:
+            try:
+                publicados += await self._result.execute(
+                    quick_match_id, published_at=fecha, finished_by=player, only_for=[player]
+                )
+            except Exception:
+                logger.warning(
+                    "Could not publish the claimed result of quick match %s",
+                    quick_match_id,
+                    exc_info=True,
+                )
+        return publicados

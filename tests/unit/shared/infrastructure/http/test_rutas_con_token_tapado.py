@@ -40,6 +40,8 @@ def _registro(ruta: str) -> logging.LogRecord:
     [
         (f"/api/v1/invite-links/{TOKEN}", "/api/v1/invite-links/[token]"),
         (f"/api/v1/invite-links/{TOKEN}/join", "/api/v1/invite-links/[token]/join"),
+        # Ocupar un hueco reservado (ADR-066)
+        (f"/api/v1/invite-links/{TOKEN}/claim", "/api/v1/invite-links/[token]/claim"),
         (f"/api/v1/invite-links/{TOKEN}/card", "/api/v1/invite-links/[token]/card"),
         (f"/api/v1/invite-links/{TOKEN}?x=1", "/api/v1/invite-links/[token]?x=1"),
         ("/api/v1/users/me", "/api/v1/users/me"),
