@@ -32,6 +32,12 @@ def _require_tee_color_for_gender(tee_color: str | None, tee_gender: str | None)
         raise ValueError("tee_color and tee_gender must be provided together.")
 
 
+def require_last_name_unless_reserved(last_name: str | None, reserved_for_link: bool) -> None:
+    """Un invitado lleva nombre y apellidos; un hueco reservado basta con el nombre."""
+    if not reserved_for_link and last_name is None:
+        raise ValueError("last_name is required unless the slot is reserved for the link.")
+
+
 class CreateQuickMatchRequestDTO(BaseModel):
     """DTO para crear una partida rapida. Exactamente uno de match_format/scoring_format."""
 
@@ -95,7 +101,8 @@ class AddGuestParticipantRequestDTO(BaseModel):
     quick_match_id: UUID
     requester_id: UUID
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    # Obligatorio salvo en un hueco reservado, que basta con el nombre (ADR-066)
+    last_name: str | None = Field(None, min_length=1, max_length=100)
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
@@ -106,6 +113,7 @@ class AddGuestParticipantRequestDTO(BaseModel):
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantRequestDTO":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
 
 

@@ -22,6 +22,13 @@ from src.shared.domain.value_objects.gender import Gender
 from .participant_id import ParticipantId
 
 VALID_TEAMS = {"A", "B"}
+
+
+def _nombre(first_name: str | None, last_name: str | None) -> str:
+    """«Juan Pérez», o «Juan» sin apellido."""
+    return " ".join(parte for parte in (first_name, last_name) if parte)
+
+
 MIN_HANDICAP = -10.0
 MAX_HANDICAP = 54.0
 
@@ -35,8 +42,14 @@ class ClaimedSlot:
 
     slot_id: ParticipantId
     first_name: str
-    last_name: str
+    # Un hueco basta con el nombre (decisión del dueño, 10 dic 2026)
+    last_name: str | None
     handicap: float | None = None
+
+    @property
+    def name(self) -> str:
+        """El nombre del hueco, como lo tecleó el creador («Juan» o «Juan Pérez»)."""
+        return _nombre(self.first_name, self.last_name)
 
 
 @dataclass(frozen=True)
@@ -89,7 +102,8 @@ class QuickMatchParticipant:
         else:
             if not self.first_name or not self.first_name.strip():
                 raise ValueError("Un participante invitado requiere first_name.")
-            if not self.last_name or not self.last_name.strip():
+            # Un hueco reservado basta con el nombre; un invitado normal, con los dos
+            if not self.reserved_for_link and (not self.last_name or not self.last_name.strip()):
                 raise ValueError("Un participante invitado requiere last_name.")
             if self.custom_handicap is not None:
                 raise ValueError("Un invitado no lleva custom_handicap; usa handicap.")
@@ -127,6 +141,11 @@ class QuickMatchParticipant:
         return self.user_id is None
 
     @property
+    def guest_name(self) -> str:
+        """El nombre de un invitado o un hueco, como lo tecleó el creador."""
+        return _nombre(self.first_name, self.last_name)
+
+    @property
     def is_open_slot(self) -> bool:
         """Un hueco reservado que nadie ha ocupado todavía (ADR-066)."""
         return self.is_guest and self.reserved_for_link
@@ -156,7 +175,7 @@ class QuickMatchParticipant:
             claimed_slot=ClaimedSlot(
                 slot_id=self.participant_id,
                 first_name=self.first_name or "",
-                last_name=self.last_name or "",
+                last_name=self.last_name,
                 handicap=self.handicap,
             ),
         )
@@ -197,6 +216,10 @@ class QuickMatchParticipant:
             return self.handicap
         if self.custom_handicap is not None:
             return self.custom_handicap
+        # Ocupó un hueco y su cuenta no tiene hándicap: el del hueco, de respaldo
+        # (decisión del dueño, 10 dic 2026)
+        if profile_handicap is None and self.claimed_slot is not None:
+            return self.claimed_slot.handicap
         return profile_handicap
 
     def frozen_with(self, profile_handicap: float | None) -> "QuickMatchParticipant":
@@ -246,7 +269,7 @@ class QuickMatchParticipant:
     def for_guest(
         cls,
         first_name: str,
-        last_name: str,
+        last_name: str | None,
         handicap: float | None = None,
         team: str | None = None,
         tee_color: TeeColor | None = None,
@@ -258,7 +281,8 @@ class QuickMatchParticipant:
             participant_id=ParticipantId.generate(),
             user_id=None,
             first_name=first_name.strip(),
-            last_name=last_name.strip(),
+            # Un apellido en blanco es no tenerlo (un hueco basta con el nombre)
+            last_name=(last_name or "").strip() or None,
             handicap=handicap,
             team=team,
             tee_color=tee_color,

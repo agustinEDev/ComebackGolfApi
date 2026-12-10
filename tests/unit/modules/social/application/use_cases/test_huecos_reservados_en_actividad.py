@@ -49,7 +49,7 @@ from src.modules.social.infrastructure.adapters.quick_match_achievements_publish
 from src.modules.social.infrastructure.persistence.in_memory.in_memory_social_unit_of_work import (
     InMemorySocialUnitOfWork,
 )
-from src.modules.user.domain.value_objects.aviso_push import PushKind
+from src.modules.user.domain.value_objects.aviso_push import PushKind, PushReason
 from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork as InMemoryUserUnitOfWork,
 )
@@ -327,8 +327,12 @@ async def test_claim_notice_carries_the_slot_name(social_uow, user_uow):
     await PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon).execute(_aviso(ana, juan))
 
     (evento,) = await _todos(social_uow, ana)
+    assert evento.type is ActivityEventType.INVITE_LINK_SLOT_CLAIMED
     assert evento.payload["slot_name"] == "Juan Pérez"
-    assert [a.kind for a in buzon.avisos] == [PushKind.ALERT]
+    assert [(a.kind, a.reason) for a in buzon.avisos] == [
+        (PushKind.ALERT, PushReason.INVITE_LINK_SLOT_CLAIMED)
+    ]
+    assert buzon.avisos[0].actor_id == juan.id
 
 
 async def test_claim_notice_after_finish_does_not_ring(social_uow, user_uow):
@@ -422,3 +426,68 @@ async def test_withdraw_player_ignores_others_new_course(
 
     assert campo_nuevo is False
     assert [e.user_id for e in await _todos(social_uow, ana)] == [ana.id]
+
+
+async def test_claiming_again_after_release_does_not_ring_again(social_uow, user_uow):
+    """
+    Given: Juan ocupó su hueco (sonó) y Ana se lo liberó
+    When: lo vuelve a ocupar
+    Then: el aviso se renueva sin volver a sonar (anti acoso)
+    """
+    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
+    caso = PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon)
+    aviso = _aviso(ana, juan)
+    await caso.execute(aviso)
+    buzon.avisos.clear()
+
+    await caso.execute(aviso)
+
+    assert len(await _todos(social_uow, ana)) == 1
+    assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+
+async def test_join_and_claim_are_separate_notices(social_uow, user_uow):
+    """
+    Given: Juan entró en una plaza libre de la partida de Ana
+    When: un aviso de entrar sin hueco
+    Then: es el de siempre, INVITE_LINK_JOINED, sin nombre de hueco
+    """
+    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
+    sin_hueco = _aviso(ana, juan).model_copy(update={"slot_name": None})
+
+    await PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon).execute(sin_hueco)
+
+    (evento,) = await _todos(social_uow, ana)
+    assert evento.type is ActivityEventType.INVITE_LINK_JOINED
+    assert "slot_name" not in evento.payload
+    assert buzon.avisos[0].reason is PushReason.INVITE_LINK_JOINED
+
+
+async def test_result_names_a_first_name_only_slot_by_its_name(
+    social_uow, qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: un individual de Ana contra el hueco «Juan», sin apellido ni ocupar
+    When: se publica cómo acabó
+    Then: su rival sale como «Juan», sin nada detrás (D5)
+    """
+    from src.shared.domain.value_objects.match_format import MatchFormat
+
+    ana = await _user(user_uow, "Ana")
+    campo = await _campo(golf_course_uow, ana.id)
+    partida = await _partida(
+        qm_uow,
+        campo,
+        ana,
+        [_tarjeta(4), _tarjeta(4)],
+        otros=[QuickMatchParticipant.for_guest("Juan", None, reserved_for_link=True)],
+        scoring_format=None,
+        match_format=MatchFormat.SINGLES,
+    )
+
+    await PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        str(partida.id.value)
+    )
+
+    (evento,) = await _todos(social_uow, ana)
+    assert evento.payload["opponents"] == [{"user_id": None, "name": "Juan"}]

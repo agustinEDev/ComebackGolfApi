@@ -293,3 +293,49 @@ class TestTextoDeQuienEntraPorElEnlace:
 
         assert es.cuerpo == "Juan y 3 más se han unido a Copa"
         assert en.cuerpo == "Juan and 3 more joined Copa"
+
+
+class TestTextoDeQuienOcupaSuHueco:
+    """«Juan ha ocupado su hueco en tu partida en X» y, agrupados, «Juan y 2 más» (ADR-066)."""
+
+    @pytest.mark.parametrize(
+        ("datos", "idioma", "cuerpo"),
+        [
+            (
+                {"quick_match_id": "q-1", "course_name": "La Reserva"},
+                "es",
+                "Juan ha ocupado su hueco en tu partida en La Reserva",
+            ),
+            (
+                {"quick_match_id": "q-1", "course_name": "La Reserva"},
+                "en",
+                "Juan took their spot in your match at La Reserva",
+            ),
+            ({"quick_match_id": "q-1"}, "es", "Juan ha ocupado su hueco en tu partida rápida"),
+            ({"quick_match_id": "q-1"}, "en", "Juan took their spot in your quick match"),
+        ],
+    )
+    def test_one_claim_names_player_and_match(self, datos, idioma, cuerpo):
+        """
+        Given: Juan ocupa con el enlace el hueco que le guardaron
+        When: Se redacta el aviso a su creador
+        Then: Su nombre y la partida; abre la partida
+        """
+        texto = redacta(PushReason.INVITE_LINK_SLOT_CLAIMED, datos, idioma, actor="Juan")
+
+        assert texto.cuerpo == cuerpo
+        assert texto.ruta == "/quick-matches/q-1/scoring"
+
+    def test_grouped_claims_name_first_and_count_others(self):
+        """
+        Given: Tres huecos ocupados en los mismos 10 minutos
+        When: Se redactan juntos
+        Then: «Juan y 2 más han ocupado sus huecos en tu partida en La Reserva»
+        """
+        datos = {"quick_match_id": "q-1", "course_name": "La Reserva"}
+
+        es = redacta(PushReason.INVITE_LINK_SLOT_CLAIMED, datos, "es", actor="Juan", cuantos=3)
+        en = redacta(PushReason.INVITE_LINK_SLOT_CLAIMED, datos, "en", actor="Juan", cuantos=3)
+
+        assert es.cuerpo == "Juan y 2 más han ocupado sus huecos en tu partida en La Reserva"
+        assert en.cuerpo == "Juan and 2 more took their spots in your match at La Reserva"

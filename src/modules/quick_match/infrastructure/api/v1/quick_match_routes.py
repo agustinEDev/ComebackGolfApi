@@ -61,6 +61,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     StartQuickMatchRequestDTO,
     SubmitHoleScoreRequestDTO,
     SubmitProxyHoleScoreRequestDTO,
+    require_last_name_unless_reserved,
     require_unique,
 )
 from src.modules.quick_match.application.exceptions import (
@@ -200,7 +201,12 @@ class AddGuestParticipantBody(BaseModel):
     """Body para añadir a mano un jugador invitado (sin cuenta)."""
 
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str | None = Field(
+        None,
+        min_length=1,
+        max_length=100,
+        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`).",
+    )
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
@@ -216,6 +222,7 @@ class AddGuestParticipantBody(BaseModel):
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
 
 

@@ -602,3 +602,85 @@ async def test_claim_with_inactive_own_account_is_refused(qm_uow, golf_course_uo
         await caso.execute(_pide(partida, UserId(uuid4()), hueco))
 
     assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
+
+
+async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: una partida pendiente
+    When: el creador reserva el hueco de «Juan», sin apellido; y un invitado normal sin él
+    Then: el hueco se llama «Juan» (en la partida y en el enlace); el invitado, rechazado (D5)
+    """
+    from pydantic import ValidationError
+
+    creador = await create_user(user_uow, "d5@test.com")
+    partida, _ = await _partida(qm_uow, golf_course_uow, creador.id)
+
+    respuesta = await AddGuestToQuickMatchUseCase(qm_uow, user_uow, golf_course_uow).execute(
+        AddGuestParticipantRequestDTO(
+            quick_match_id=partida.id.value,
+            requester_id=creador.id.value,
+            first_name="Luis",
+            reserved_for_link=True,
+        )
+    )
+    ficha = await GetQuickMatchInviteCardUseCase(qm_uow, reloj=lambda: AHORA).execute(
+        GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
+    )
+
+    luis = next(p for p in respuesta.participants if p.first_name == "Luis")
+    assert (luis.name, luis.last_name) == ("Luis", None)
+    assert "Luis" in [h.name for h in ficha.reserved_slots]
+    with pytest.raises(ValidationError):
+        AddGuestParticipantRequestDTO(
+            quick_match_id=partida.id.value, requester_id=creador.id.value, first_name="Ana"
+        )
+
+
+async def test_leaving_claimed_slot_through_remove_brings_it_back(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    Given: Juan en el hueco, sin empezar
+    When: se va él solo con «salir»
+    Then: vuelve el hueco y puede volver a ocuparlo (D3)
+    """
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        RemoveParticipantRequestDTO,
+    )
+    from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
+        RemoveParticipantUseCase,
+    )
+
+    creador = await create_user(user_uow, "d3@test.com")
+    juan = await create_user(user_uow, "d3j@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    await _ocupar(qm_uow).execute(_pide(partida, juan.id, hueco))
+
+    respuesta = await RemoveParticipantUseCase(qm_uow, user_uow).execute(
+        RemoveParticipantRequestDTO(
+            quick_match_id=partida.id.value,
+            requester_id=juan.id.value,
+            target_participant_id=juan.id.value,
+        )
+    )
+    otra_vez = await _ocupar(qm_uow).execute(_pide(partida, juan.id, hueco))
+
+    assert any(p.reserved_for_link for p in respuesta.participants)
+    assert otra_vez.already_in is False
+
+
+async def test_claim_first_name_only_slot_answers_its_name(qm_uow, golf_course_uow, user_uow):
+    """
+    Given: el hueco «Luis», sin apellido
+    When: Luis lo ocupa
+    Then: el nombre del hueco es «Luis», sin nada detrás (D5)
+    """
+    creador = await create_user(user_uow, "d5b@test.com")
+    partida, _ = await _partida(qm_uow, golf_course_uow, creador.id)
+    luis = QuickMatchParticipant.for_guest("Luis", None, reserved_for_link=True)
+    partida.add_participant(luis)
+    await _guarda(qm_uow, partida)
+
+    respuesta = await _ocupar(qm_uow).execute(_pide(partida, UserId(uuid4()), luis))
+
+    assert respuesta.slot_name == "Luis"

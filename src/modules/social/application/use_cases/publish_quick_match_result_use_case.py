@@ -479,7 +479,7 @@ class PublishQuickMatchResultUseCase:
         """El rival o compañero: el id de quien tiene cuenta; el nombre del invitado."""
         if p.user_id is not None:
             return {"user_id": str(p.user_id.value), "name": None}
-        return {"user_id": None, "name": f"{p.first_name} {p.last_name}".strip()}
+        return {"user_id": None, "name": p.guest_name}
 
     @staticmethod
     def _lado(ganador: str | None, bando: str) -> str:

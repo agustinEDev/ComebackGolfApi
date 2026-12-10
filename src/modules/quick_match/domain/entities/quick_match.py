@@ -736,7 +736,8 @@ class QuickMatch:
     ) -> None:
         """
         Elimina un participante mientras la partida esta PENDING. Con `by_creator`, le
-        quitó el creador y se recuerda (ADR-066); irse uno mismo no deja marca.
+        quitó el creador y se recuerda (ADR-066); irse uno mismo no deja marca. Si ocupaba
+        un hueco reservado, el hueco vuelve libre.
         """
         if not self._status.is_pending():
             raise InvalidQuickMatchStatusViolation(
@@ -754,7 +755,18 @@ class QuickMatch:
             )
 
         now = ahora_utc_sin_zona()
-        self._participants = [p for p in self._participants if p.participant_id != participant_id]
+        quitado = self.find_participant(participant_id)
+        if quitado is not None and quitado.claimed_slot is not None:
+            # Ocupaba un hueco reservado: vuelve el hueco, para él o para otro (decisión
+            # del dueño, 10 dic 2026). Sin empezar no hay golpes que devolver
+            self._participants = [
+                quitado.released() if p.participant_id == participant_id else p
+                for p in self._participants
+            ]
+        else:
+            self._participants = [
+                p for p in self._participants if p.participant_id != participant_id
+            ]
         if by_creator and participant_id not in self._removed_by_creator_ids:
             self._removed_by_creator_ids = [*self._removed_by_creator_ids, participant_id]
         self._updated_at = now

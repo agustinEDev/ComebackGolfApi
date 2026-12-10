@@ -76,19 +76,19 @@ grouped per target: «Juan y 3 más». Coming back replaces it without a new ale
 `traslada_origenes`); the creator's lock makes two at once ring once.
 
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked
-`reserved_for_link` (guest rules; it takes a place). The preview lists unclaimed ones
-(`reserved_slots`: id and name) while claimable: pending, in progress or up to 7x24 h after
-finishing (ADR-065's window); then `state` is `OPEN` even if full or started. `POST
-/invite-links/{token}/claim {participant_id}` (same gates as join; a tournament link is `CLOSED`)
-turns the guest into the account under the match's row lock: same place, team and tees, the
-guest's scores move to the account (participant ids stay `user_id`), a started match keeps its
-frozen index and the claimer scores himself; the guest is kept in `claimed_slot`. 409
-`SLOT_TAKEN` / `ALREADY_PLAYING`. Claimed after finishing: his result and achievements are
-published only for him, dated as the match's publication, without ALERT; the creator's notice
-carries `slot_name` (no ALERT then either). The creator **releases** it (`POST
-.../participants/{id}/release`, same window): the guest comes back with the scores, the claimer
-is `removed_by_creator` and what the match published for him is withdrawn (his «new course»
-handed over).
+`reserved_for_link` (first name enough; it takes a place). The preview lists unclaimed ones
+(`reserved_slots`) while claimable: pending, in progress or up to 7x24 h after finishing
+(ADR-065's window); then `state` is `OPEN` even if full or started. `POST
+/invite-links/{token}/claim {participant_id}` (join's gates; a tournament link is `CLOSED`) turns
+the guest into the account under the match's row lock: same place, team and tees, its scores move
+to the account, a started match keeps its frozen index (pending: his own, else the slot's) and he
+scores himself; the guest is kept in `claimed_slot`. 409 `SLOT_TAKEN` / `ALREADY_PLAYING`. After
+finishing, his result and achievements go out only for him, dated as the match's publication,
+without ALERT. The creator gets `INVITE_LINK_SLOT_CLAIMED` («Juan ha ocupado su hueco…», grouped,
+same anti-harassment rules; silent after finishing). The creator **releases** it (`POST
+.../participants/{id}/release`, same window): the guest returns with the scores, the claimer is
+`removed_by_creator` and his publications are withdrawn. Leaving (or a removal) brings the slot
+back too; only a removal marks him.
 
 **Account deletion** revokes all the creator's links in the same transaction (ADR-059).
 

@@ -100,9 +100,7 @@ class ClaimReservedSlotUseCase:
                 if actual.claimed_slot is not None and actual.claimed_slot.slot_id == hueco_id:
                     return ClaimReservedSlotResponseDTO(
                         already_in=True,
-                        slot_name=_nombre(
-                            actual.claimed_slot.first_name, actual.claimed_slot.last_name
-                        ),
+                        slot_name=actual.claimed_slot.name,
                     )
                 raise HuecoReservadoNoDisponibleError(ALREADY_PLAYING)
             await self._puede_entrar(partida, user_id)
@@ -123,7 +121,7 @@ class ClaimReservedSlotUseCase:
             terminada = partida.status == QuickMatchStatus.COMPLETED
             fin = partida.finished_at
 
-        nombre = _nombre(hueco.first_name, hueco.last_name)
+        nombre = hueco.guest_name
         if terminada:
             await self._publica(str(partida.id.value), user_id, fin)
         return ClaimReservedSlotResponseDTO(already_in=False, slot_name=nombre, quiet=terminada)
@@ -148,8 +146,3 @@ class ClaimReservedSlotUseCase:
             logger.warning(
                 "Could not publish a claimed slot of quick match %s", quick_match_id, exc_info=True
             )
-
-
-def _nombre(first_name: str | None, last_name: str | None) -> str:
-    """El nombre del hueco, como lo tecleó el creador («Juan Pérez»)."""
-    return f"{first_name} {last_name}"

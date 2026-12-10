@@ -21,6 +21,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 _TIPO = ActivityEventType.INVITE_LINK_JOINED
+_HUECO = ActivityEventType.INVITE_LINK_SLOT_CLAIMED
 
 
 def origen_de_la_entrada(target_id: str, player_id: str) -> str:
@@ -67,13 +68,15 @@ class PublishInviteLinkJoinedUseCase:
             "slot_name": request.slot_name,
         }
         origen = origen_de_la_entrada(destino, str(jugador.value))
+        # Ocupar un hueco reservado tiene su propio aviso y su texto (ADR-066)
+        tipo = _HUECO if request.slot_name else _TIPO
         ahora = ahora_utc_sin_zona()
         eventos = await stamp_for_publication(
             self._user_uow,
             [
                 ActivityEvent.create(
                     user_id=creador,
-                    type=_TIPO,
+                    type=tipo,
                     occurred_at=ahora,
                     source_match_id=origen,
                     payload={k: v for k, v in payload.items() if v is not None},
@@ -88,9 +91,9 @@ class PublishInviteLinkJoinedUseCase:
             # Si ya entró antes (salió y vuelve), su aviso se sustituye pero no vuelve a
             # sonar: solo el número (anti acoso, como lo repetido en los torneos)
             previos = [
-                e for e in await repo.find_from_source(origen, [_TIPO]) if e.user_id == creador
+                e for e in await repo.find_from_source(origen, [tipo]) if e.user_id == creador
             ]
-            await repo.delete_from_source(origen, [_TIPO], creador)
+            await repo.delete_from_source(origen, [tipo], creador)
             # Ocupado tras terminar: sin alerta, solo el número (ADR-066)
             repetidos = [e.id for e in eventos] if previos or request.quiet else []
             nuevos = await publica_y_avisa(

@@ -248,4 +248,6 @@ class TestTipos:
             "QUICK_MATCH_REOPENED",
             # Alguien entró con el enlace de invitación de WhatsApp (ADR-066, 10 dic 2026)
             "INVITE_LINK_JOINED",
+            # Alguien ocupó con el enlace el hueco que le guardaron (ADR-066)
+            "INVITE_LINK_SLOT_CLAIMED",
         }

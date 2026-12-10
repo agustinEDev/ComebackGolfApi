@@ -79,27 +79,35 @@ creador saca el suyo otra vez).
 - Huecos reservados de partida rápida (ADR-066), con el mismo enlace. Sin migración: dos
   claves nuevas en el JSONB de los participantes (`reserved_for_link`, `claimed_slot`).
   - `POST /api/v1/quick-matches/{id}/participants/guest` acepta `reserved_for_link: true`:
-    el creador guarda el sitio de «Juan» como un invitado (nombre, hándicap, barras y equipo
-    con las mismas reglas), y cuenta como plaza.
+    el creador guarda el sitio de «Juan» como un invitado (hándicap, barras y equipo con las
+    mismas reglas; basta el nombre: `last_name` es opcional solo en un hueco), y cuenta como
+    plaza.
   - La vista previa de una partida lista `reserved_slots` (`participant_id` y `name`) de
     los huecos sin ocupar mientras se pueden ocupar: sin empezar, en juego y hasta 7x24 h
     después de terminar. Con alguno, `state: OPEN` aunque esté llena o en juego (también
     en la tarjeta de WhatsApp). Anulado o con el creador desactivado, ninguno.
   - `POST /api/v1/invite-links/{token}/claim` (`{"participant_id"}`), con sesión, CSRF y sin
     correo verificado: el invitado pasa a ser su cuenta, en su sitio y con lo anotado (los
-    golpes pasan a él); empezada, juega con el índice fijado al empezar y anota él. Ya lo
+    golpes pasan a él); empezada, juega con el índice fijado al empezar y anota él; sin
+    empezar, con el de su cuenta y, si no tiene, con el del hueco. Ya lo
     había ocupado, 200 `already_in`. 409 `INVITE_LINK_NOT_AVAILABLE` con `reason`
     `SLOT_TAKEN` (ocupado por otro, o no es un hueco), `ALREADY_PLAYING` (ya juega en
     ella), o `CLOSED`, `REVOKED`, `OWN_LINK` como al entrar (también con el enlace de un
     torneo). Dos a la vez por el mismo hueco: lo ocupa uno.
   - Ocupado tras terminar: su resultado y sus logros salen en Actividad en su sitio (la
     fecha con la que salió la partida) y sin alerta al móvil; cuenta en sus estadísticas.
-  - El creador recibe `INVITE_LINK_JOINED` con `slot_name` en el payload («Juan ha ocupado
-    su hueco»), sin alerta si ya estaba terminada.
+  - El creador recibe un aviso propio, `INVITE_LINK_SLOT_CLAIMED` (Actividad y móvil), con
+    `slot_name` en el payload: «Juan ha ocupado su hueco en tu partida en X» (en inglés,
+    «Juan took their spot in your match at X»); agrupados, «Juan y 2 más han ocupado sus
+    huecos en …». Con las reglas de siempre (un bloqueo lo calla; volver a ocuparlo no vuelve
+    a sonar) y sin alerta si ya estaba terminada.
   - `POST /api/v1/quick-matches/{id}/participants/{participant_id}/release`, solo el
     creador: vuelve «Juan» con lo anotado y quien lo ocupó sale, marcado como quitado (el
     enlace ya no le deja volver); lo que la partida le publicó se retira. 409
     `SLOT_NOT_CLAIMED` o `SLOT_CLAIM_WINDOW_CLOSED`.
+  - Si quien ocupó un hueco sale él solo de la partida (sin empezar), o el creador le quita
+    con el botón de siempre (`DELETE .../participants/{id}`), vuelve el hueco libre para él
+    o para otro; solo si le quitó el creador queda marcado y el enlace no le deja volver.
   - En cada participante, `reserved_for_link` (hueco sin ocupar), `claimed` y `slot_name`
     (el nombre del hueco que ocupó; nunca en la vista de solo lectura de los amigos).
 

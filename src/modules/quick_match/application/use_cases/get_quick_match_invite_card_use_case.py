@@ -49,9 +49,7 @@ class GetQuickMatchInviteCardUseCase:
         estado = estado_de_la_entrada(abierta=partida.status.is_pending(), libres=libres)
         huecos = (
             [
-                ReservedSlotDTO(
-                    participant_id=h.participant_id.value, name=f"{h.first_name} {h.last_name}"
-                )
+                ReservedSlotDTO(participant_id=h.participant_id.value, name=h.guest_name)
                 for h in partida.open_slots()
             ]
             if partida.slots_claimable_at(self._reloj())

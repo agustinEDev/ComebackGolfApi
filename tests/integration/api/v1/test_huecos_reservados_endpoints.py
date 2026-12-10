@@ -15,6 +15,9 @@ Huecos reservados de una partida rápida, de punta a punta sobre PostgreSQL (ADR
 |      |                                                        | CLOSED                                 |
 | H6   | Liberar sin ser el creador / uno sin hueco             | 403 / 409 SLOT_NOT_CLAIMED             |
 | H7   | Sin sesión                                             | 401                                    |
+| D3   | Quien ocupó el hueco se va él solo / le quita el       | Vuelve el hueco; él puede volver /     |
+|      | creador, sin empezar                                   | 409 CLOSED                             |
+| D5   | Hueco solo con el nombre                               | «Juan»; un invitado normal, 422        |
 """
 
 import uuid
@@ -24,6 +27,7 @@ from httpx import AsyncClient
 
 from src.config.configuracion_de_push import ConfiguracionDePush
 from src.config.settings import Settings
+from tests.ayudas_de_la_cola import hexadecimal
 from tests.conftest import (
     create_admin_user,
     create_authenticated_user,
@@ -76,6 +80,16 @@ async def _partida_con_hueco(client, ana) -> tuple[str, str, str]:
     r = await client.post(ENLACES, json={"target_kind": "QUICK_MATCH", "target_id": partida})
     assert r.status_code == 200, r.text
     return partida, hueco["participant_id"], r.json()["token"]
+
+
+async def _con_token(client, persona) -> None:
+    """Un móvil con avisos: sin él no se encola ninguna alerta."""
+    set_auth_cookies(client, persona["cookies"])
+    r = await client.put(
+        "/api/v1/users/me/push-token",
+        json={"platform": "IOS", "token": hexadecimal(persona["user"]["first_name"])},
+    )
+    assert r.status_code in (200, 204), r.text
 
 
 async def _ocupa(client, persona, token, hueco):
@@ -166,6 +180,7 @@ class TestOcuparUnHueco:
         """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _con_token(client, ana)
         await _empieza(client, ana, partida)
         await _anota_al_hueco(client, ana, partida, hueco)
 
@@ -193,11 +208,21 @@ class TestOcuparUnHueco:
         aviso = (
             await sql_en_la_bd_de_test(
                 "select payload from activity_events where user_id = :u "
-                "and type = 'INVITE_LINK_JOINED'",
+                "and type = 'INVITE_LINK_SLOT_CLAIMED'",
                 u=ana["user"]["id"],
             )
         ).one()
         assert aviso.payload["slot_name"] == "Juan Pérez"
+        alerta = (
+            await sql_en_la_bd_de_test(
+                "select reason, group_key, actor_id from push_outbox "
+                "where user_id = :u and kind = 'ALERT'",
+                u=ana["user"]["id"],
+            )
+        ).one()
+        assert alerta.reason == "INVITE_LINK_SLOT_CLAIMED"
+        assert alerta.group_key == f"INVITE_LINK_SLOT_CLAIMED:{partida}"
+        assert str(alerta.actor_id) == juan["user"]["id"]
 
     async def test_claim_finished_publishes_in_place_quietly_and_counts_in_stats(
         self, client: AsyncClient
@@ -211,6 +236,8 @@ class TestOcuparUnHueco:
         """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         partida, hueco, token = await _partida_con_hueco(client, ana)
+        await _con_token(client, ana)
+        await _con_token(client, juan)
         await _empieza(client, ana, partida)
         await _anota_al_hueco(client, ana, partida, hueco, range(1, 19), 4)
         set_auth_cookies(client, ana["cookies"])
@@ -232,8 +259,11 @@ class TestOcuparUnHueco:
         fechas = {str(f.user_id): f.published_at for f in publicados}
         assert set(fechas) == {ana["user"]["id"], juan["user"]["id"]}
         assert fechas[juan["user"]["id"]] == fechas[ana["user"]["id"]]
+        # Con móvil y sin alertas: solo el número, de los dos
         assert await _alertas(juan) == 0
         assert await _alertas(ana) == alertas_antes
+        assert await _numeros(juan) > 0
+        assert await _numeros(ana) > 0
         set_auth_cookies(client, juan["cookies"])
         stats = (await client.get("/api/v1/users/me/stats")).json()
         assert stats["rounds_played"] == 1
@@ -271,6 +301,14 @@ class TestOcuparUnHueco:
         otra_vez = await _ocupa(client, juan, token, hueco)
         assert otra_vez.status_code == 409
         assert otra_vez.json()["reason"] == "CLOSED"
+
+
+async def _numeros(persona) -> int:
+    fila = await sql_en_la_bd_de_test(
+        "select count(*) from push_outbox where user_id = :u and kind = 'BADGE'",
+        u=persona["user"]["id"],
+    )
+    return int(fila.scalar())
 
 
 async def _alertas(persona) -> int:
@@ -354,3 +392,58 @@ class TestLoQueNoSePuede:
         r = await client.post(f"{ENLACES}/{token}/claim", json={"participant_id": hueco})
 
         assert r.status_code == 401, r.text
+
+
+class TestLasDecisionesDeLaTarde:
+    async def test_leaving_or_being_removed_brings_the_slot_back(self, client: AsyncClient):
+        """
+        Given: Juan en su hueco, sin empezar
+        When: se va él solo, lo vuelve a ocupar, y luego le quita Ana con el botón normal
+        Then: vuelve el hueco las dos veces; tras irse él, lo ocupa otra vez; tras
+              quitarle Ana, 409 CLOSED (D3)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        ruta = f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}"
+        assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+
+        set_auth_cookies(client, juan["cookies"])
+        se_va = await client.delete(ruta)
+        vuelve = await _ocupa(client, juan, token, hueco)
+        set_auth_cookies(client, ana["cookies"])
+        quitado = await client.delete(ruta)
+        otra_vez = await _ocupa(client, juan, token, hueco)
+
+        assert se_va.status_code == 200, se_va.text
+        assert [p["participant_id"] for p in se_va.json()["participants"] if p["is_guest"]] == [
+            hueco
+        ]
+        assert vuelve.status_code == 200, vuelve.text
+        assert quitado.status_code == 200, quitado.text
+        assert any(p["reserved_for_link"] for p in quitado.json()["participants"])
+        assert (otra_vez.status_code, otra_vez.json()["reason"]) == (409, "CLOSED")
+
+    async def test_slot_with_first_name_only(self, client: AsyncClient):
+        """
+        Given: la partida de Ana
+        When: reserva «Luis» sin apellido, y añade un invitado normal sin apellido
+        Then: el hueco se llama «Luis» en la partida y en el enlace; el invitado, 422 (D5)
+        """
+        ana = await _persona(client, "Ana")
+        partida, _, token = await _partida_con_hueco(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+
+        hueco = await client.post(
+            f"{PARTIDAS}/{partida}/participants/guest",
+            json={"first_name": "Luis", "reserved_for_link": True},
+        )
+        normal = await client.post(
+            f"{PARTIDAS}/{partida}/participants/guest", json={"first_name": "Eva"}
+        )
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+
+        assert hueco.status_code == 201, hueco.text
+        assert "Luis" in [p["name"] for p in hueco.json()["participants"]]
+        assert normal.status_code == 422, normal.text
+        assert "Luis" in [h["name"] for h in vista["reserved_slots"]]
