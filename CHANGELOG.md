@@ -7,38 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Cimientos de los enlaces de invitación por WhatsApp (ADR-066, que llega con ellos), sin nada
-visible todavía para quien no los use. Migración aditiva `c4f6a8b0d2e3`:
-`enrollments.removed_by_organizer` (false en todas las de antes) y
-`quick_matches.removed_by_creator_ids` (lista vacía).
+**La API y la web salen juntas**: la web trae la pantalla `/i/<token>`, la tarjeta del tipo
+nuevo de Actividad `INVITE_LINK_JOINED`, el botón «Invitar por WhatsApp» y el reparto de
+equipos de una partida por parejas; y un Worker de Cloudflare en `www…/i/*` (en el repo de la
+web) manda a los rastreadores a `GET /api/v1/invite-links/{token}/card`. Sin la web nadie crea
+enlaces, así que el aviso `INVITE_LINK_JOINED` no puede sonar antes. La API es aditiva: la web
+desplegada ignora el tipo nuevo y los campos nuevos.
+
+Invitar por WhatsApp, fase 1 (ADR-066). Módulo nuevo `invite_link`. Migraciones aditivas
+`b2d4f6a8c0e1` (tabla nueva `invite_links`, uno vivo por destino con un índice único parcial,
+y `enrollments.joined_via_link_id`, nula, con clave ajena ON DELETE SET NULL) y `c4f6a8b0d2e3`
+(`enrollments.removed_by_organizer`, false en todas las de antes, y
+`quick_matches.removed_by_creator_ids`, lista vacía), y `e6b8d0f2a4c6`, un índice parcial
+concurrente sobre `enrollments.joined_via_link_id`. Sin variables nuevas: la clave de los
+tokens se deriva de `SECRET_KEY`, y **cambiar `SECRET_KEY` invalida todos los enlaces** (cada
+creador saca el suyo otra vez).
 
 ### Added
 
+- `POST /api/v1/invite-links` (`target_kind` COMPETITION o QUICK_MATCH y `target_id`): el
+  creador obtiene el enlace de su torneo o su partida rápida; si no tiene, se crea, y
+  pedirlo otra vez da el mismo. `POST /api/v1/invite-links/{id}/rotate` saca otro (el de
+  antes deja de valer; desde uno anulado también da uno nuevo; solo si el destino sigue
+  siendo suyo; con su propio límite: 10 por minuto y 100 al día por usuario) y
+  `POST /api/v1/invite-links/{id}/revoke` lo anula (204). A quien no es el creador, 404
+  `INVITE_LINK_NOT_FOUND`. La dirección, `<sitio principal>/i/<token>`; solo vale el token
+  canónico. Crear, sacar otro, anular y entrar dejan una línea de auditoría en el log (ids
+  del enlace, del destino y del usuario, sin datos personales).
+- `GET /api/v1/invite-links/{token}`, sin sesión: `inviter_name` (el nombre con el que se ve
+  a quien invita, su alias si lo tiene; null si su cuenta ya no está activa) y del destino
+  solo nombre, fecha (la de una partida, en la zona de quien invita; Madrid si no tiene),
+  campo, formato, plazas libres (null con franjas), estado (`OPEN`, `CLOSED` o `FULL`) y el
+  token canónico. De uno anulado, solo `target_kind` y `state: REVOKED`. Un token manipulado
+  y uno de un enlace que no existe, el mismo 404. Con el límite de lo público: por red para
+  quien no tiene sesión, hasta que cuente la IP real (BE #466).
+- `POST /api/v1/invite-links/{token}/join`, con sesión, CSRF y sin correo verificado: en un
+  torneo entra aprobado con las reglas de aceptar una invitación (su solicitud o su
+  invitación pendiente quedan aprobadas; una inscripción cerrada se reutiliza; con franjas,
+  entra sin franja y la pone el organizador); en una partida rápida pendiente, sin ser amigo
+  del creador y, en un Fourball o un Foursomes, sin equipo. Ya dentro, 200 con
+  `already_in`. Si no se puede, 409 `INVITE_LINK_NOT_AVAILABLE` con `reason`: `CLOSED`
+  (cerrado, con los equipos formados o la sala del draft abierta; un bloqueo en cualquier
+  sentido con el creador o, en una partida, con cualquiera de los que ya juegan; el creador
+  con la cuenta desactivada; o le quitó o rechazó el organizador, le retiró su invitación
+  —a su cuenta o a su correo verificado— o le quitó el creador de la partida: irse uno
+  mismo no cuenta, y solo le devuelve el paso que le readmitan —aprobar su solicitud, una
+  invitación nueva aceptada, que el creador le añada—, no pedir plaza él otra vez),
+  `FULL`, `REVOKED` u `OWN_LINK` (el creador con su propio enlace). Sin género o sin
+  hándicap en un Stableford o un Medal, 400 `GENDER_REQUIRED` o `HANDICAP_REQUIRED`. Dos a
+  la vez por la última plaza: entra uno; anular mientras alguien entra espera a que termine.
+- `GET /api/v1/invite-links/{token}/card`: la tarjeta de WhatsApp, un HTML mínimo con Open
+  Graph («Ana te invita a Copa de Invierno», «Sáb 20 dic · La Reserva», la imagen de marca
+  del sitio principal) sin script; con un token malo o de un enlace anulado, la genérica de
+  Comeback Golf.
+- Actividad `INVITE_LINK_JOINED` para el creador, con su aviso al móvil agrupado por el
+  destino («Juan se ha unido a X con tu enlace»; varios seguidos, «Juan y 3 más»). Si el
+  mismo jugador sale y vuelve, el aviso se sustituye sin volver a sonar.
+- `joined_via_link` en las inscripciones (solo para el organizador y los admin) y en los
+  participantes de una partida rápida (solo para su creador).
 - `PUT /api/v1/quick-matches/{id}/participants/{participant_id}/team` (`{"team": "A"|"B"}`):
-  el creador pone o cambia de equipo a un participante de un Fourball o un Foursomes,
-  mientras la partida está pendiente y si en ese equipo cabe. `team_pending` en cada
-  participante dice quién espera equipo, y empezar con alguien sin él da 422
-  `PARTICIPANTS_WITHOUT_TEAM`.
-- Quitar a un inscrito y rechazar una solicitud dejan constancia de que lo hizo el
-  organizador (se borra al readmitirle: aprobar su solicitud o una invitación aceptada;
-  volver por su cuenta no la borra); quitar a un participante de una partida rápida, de que
-  lo hizo su creador (se borra si le vuelve a añadir).
-
-- Núcleo de los enlaces de invitación (módulo nuevo `invite_link`), todavía sin rutas: el
-  enlace (uno vivo por destino, token con HMAC y clave derivada de `SECRET_KEY`), entrar en
-  un torneo o una partida rápida con él (reglas de aceptar una invitación, sin correo
-  verificado; un Fourball o un Foursomes, sin equipo), su vista previa y sacar otro o
-  anularlo. `joined_via_link` en las inscripciones (para el organizador) y en los
-  participantes (para el creador). Al borrar una cuenta se anulan sus enlaces. Migraciones
-  aditivas `b2d4f6a8c0e1` (tabla `invite_links` y `enrollments.joined_via_link_id`) y
-  `e6b8d0f2a4c6` (índice parcial concurrente de esa columna).
+  el creador pone el equipo de quien entró sin él por el enlace, o lo cambia de equipo si
+  cabe, mientras la partida está pendiente. `team_pending` en cada participante dice quién
+  lo espera, y empezar sin todos los equipos da 422 `PARTICIPANTS_WITHOUT_TEAM`.
+- Al borrar la cuenta se anulan todos sus enlaces de invitación, en la misma transacción:
+  quien pulse uno ve `REVOKED`, sin su nombre.
 
 ### Changed
 
-- Aceptar una invitación y apuntarse a una pública comparten las reglas de entrar ya
-  aprobado (`entrada_aprobada`), sin cambiar su comportamiento.
-- Los textos de «indica tu género» e «indica tu hándicap» al apuntarse salen de un solo
-  sitio, y la zona horaria por defecto (Madrid) pasa a `shared`.
+- Aceptar una invitación y apuntarse a una pública comparten con el enlace las reglas de
+  entrar ya aprobado (`entrada_aprobada`), sin cambiar su comportamiento.
+- Quitar a un inscrito y rechazar una solicitud dejan constancia de que lo hizo el
+  organizador; quitar a un participante de una partida rápida, de que lo hizo su creador.
 
 ## [2.88.1] - 2026-12-10
 

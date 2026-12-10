@@ -1,0 +1,89 @@
+"""Caso de Uso: «Juan se ha unido a X con tu enlace», para el creador (ADR-066)."""
+
+from uuid import NAMESPACE_URL, uuid5
+
+from src.modules.social.application.avisos_de_actividad import publica_y_avisa
+from src.modules.social.application.dto.invite_link_joined_dto import (
+    PublishInviteLinkJoinedRequestDTO,
+)
+from src.modules.social.application.publication import stamp_for_publication
+from src.modules.social.domain.entities.activity_event import ActivityEvent
+from src.modules.social.domain.repositories.social_unit_of_work_interface import (
+    SocialUnitOfWorkInterface,
+)
+from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
+from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
+from src.modules.user.domain.repositories.user_unit_of_work_interface import (
+    UserUnitOfWorkInterface,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+_TIPO = ActivityEventType.INVITE_LINK_JOINED
+
+
+def origen_de_la_entrada(target_id: str, player_id: str) -> str:
+    """
+    El origen del aviso: uno por destino y jugador (la clave única es usuario, origen y
+    tipo). Un UUID derivado de los dos, que cabe en la columna (36).
+    """
+    return str(uuid5(NAMESPACE_URL, f"invite-link:{target_id}:{player_id}"))
+
+
+class PublishInviteLinkJoinedUseCase:
+    """
+    Publica el aviso al creador en su transacción y encola su ALERT (con Juan de actor,
+    así que un bloqueo la calla al enviarla) agrupada por el destino: varios seguidos
+    suenan una vez, «Juan y 3 más». Si el mismo jugador vuelve a entrar, el aviso de antes
+    se sustituye y no vuelve a sonar.
+    """
+
+    def __init__(
+        self,
+        social_uow: SocialUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos,
+    ):
+        self._social_uow = social_uow
+        self._user_uow = user_uow
+        self._buzon = buzon
+
+    async def execute(self, request: PublishInviteLinkJoinedRequestDTO) -> None:
+        creador = UserId(request.creator_id)
+        jugador = UserId(request.player_id)
+        async with self._user_uow:
+            cuenta = await self._user_uow.users.find_by_id(jugador)
+        destino = str(request.target_id)
+        if request.target_kind == "QUICK_MATCH":
+            del_destino = {"quick_match_id": destino, "course_name": request.course_name}
+        else:
+            del_destino = {"competition_id": destino, "competition_name": request.target_name}
+        payload = {
+            **del_destino,
+            "player_id": str(jugador.value),
+            "player_name": cuenta.display_name if cuenta is not None else None,
+        }
+        origen = origen_de_la_entrada(destino, str(jugador.value))
+        ahora = ahora_utc_sin_zona()
+        eventos = await stamp_for_publication(
+            self._user_uow,
+            [
+                ActivityEvent.create(
+                    user_id=creador,
+                    type=_TIPO,
+                    occurred_at=ahora,
+                    source_match_id=origen,
+                    payload={k: v for k, v in payload.items() if v is not None},
+                )
+            ],
+        )
+        async with self._social_uow:
+            repo = self._social_uow.activity_events
+            # Si ya entró antes (salió y vuelve), su aviso se sustituye pero no vuelve a
+            # sonar: solo el número (anti acoso, como lo repetido en los torneos)
+            ya_avisado = any(
+                e.user_id == creador for e in await repo.find_from_source(origen, [_TIPO])
+            )
+            await repo.delete_from_source(origen, [_TIPO], creador)
+            repetidos = [e.id for e in eventos] if ya_avisado else []
+            await publica_y_avisa(self._social_uow, self._buzon, eventos, repetidos=repetidos)

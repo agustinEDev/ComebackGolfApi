@@ -247,3 +247,49 @@ class TestPartidaReabierta:
         )
 
         assert "@" not in texto.cuerpo
+
+
+class TestTextoDeQuienEntraPorElEnlace:
+    """«Juan se ha unido a X con tu enlace» y, agrupados, «Juan y 3 más» (ADR-066)."""
+
+    @pytest.mark.parametrize(
+        ("datos", "idioma", "cuerpo", "ruta"),
+        [
+            (TORNEO, "es", "Juan se ha unido a Copa con tu enlace", "/competitions/c-1"),
+            (TORNEO, "en", "Juan joined Copa through your link", "/competitions/c-1"),
+            (
+                {"quick_match_id": "q-1", "course_name": "La Reserva"},
+                "es",
+                "Juan se ha unido a tu partida en La Reserva con tu enlace",
+                "/quick-matches/q-1/scoring",
+            ),
+            (
+                {"quick_match_id": "q-1"},
+                "en",
+                "Juan joined your quick match through your link",
+                "/quick-matches/q-1/scoring",
+            ),
+        ],
+    )
+    def test_one_join_names_player_and_target(self, datos, idioma, cuerpo, ruta):
+        """
+        Given: Alguien entra por el enlace en un torneo o una partida
+        When: Se redacta el aviso a su creador
+        Then: Su nombre, el destino y la ruta a ese destino
+        """
+        texto = redacta(PushReason.INVITE_LINK_JOINED, datos, idioma, actor="Juan")
+
+        assert texto.cuerpo == cuerpo
+        assert texto.ruta == ruta
+
+    def test_grouped_joins_name_first_and_count_others(self):
+        """
+        Given: Cuatro entradas por el enlace en los mismos 10 minutos
+        When: Se redactan juntas
+        Then: «Juan y 3 más se han unido a Copa»
+        """
+        es = redacta(PushReason.INVITE_LINK_JOINED, TORNEO, "es", actor="Juan", cuantos=4)
+        en = redacta(PushReason.INVITE_LINK_JOINED, TORNEO, "en", actor="Juan", cuantos=4)
+
+        assert es.cuerpo == "Juan y 3 más se han unido a Copa"
+        assert en.cuerpo == "Juan and 3 more joined Copa"

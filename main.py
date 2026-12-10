@@ -106,6 +106,7 @@ from src.modules.golf_course.infrastructure.api.v1 import (  # noqa: E402
     golf_course_routes,
     hole_map_routes,
 )
+from src.modules.invite_link.infrastructure.api.v1 import invite_link_routes  # noqa: E402
 from src.modules.quick_match.infrastructure.api.v1 import quick_match_routes  # noqa: E402
 from src.modules.social.application.use_cases.upload_profile_photo_use_case import (  # noqa: E402
     MAX_UPLOAD_BYTES as MAX_PHOTO_UPLOAD_BYTES,
@@ -712,6 +713,13 @@ app.include_router(
     quick_match_routes.router,
     prefix="/api/v1",
     tags=["Quick Matches"],
+)
+
+# Los enlaces de invitación por WhatsApp (ADR-066)
+app.include_router(
+    invite_link_routes.router,
+    prefix="/api/v1",
+    tags=["Invite Links"],
 )
 
 app.include_router(

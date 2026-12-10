@@ -91,6 +91,9 @@ from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_li
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
+from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
+    PublishInviteLinkJoinedUseCase,
+)
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
@@ -155,9 +158,15 @@ def get_bloqueos_de_los_enlaces(
     return BloqueosDeLosEnlacesAdapter(social_uow)
 
 
-def get_aviso_de_entrada_por_enlace() -> IAvisoDeEntradaPorEnlace:
-    """Provisional: sin aviso al creador hasta que llegue `INVITE_LINK_JOINED`."""
-    return AvisoDeEntradaPorEnlaceAdapter()
+def get_aviso_de_entrada_por_enlace(
+    social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+) -> IAvisoDeEntradaPorEnlace:
+    """«Juan se ha unido con tu enlace», con su aviso al móvil en la misma transacción."""
+    return AvisoDeEntradaPorEnlaceAdapter(
+        PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon=buzon)
+    )
 
 
 def get_get_my_invite_link_use_case(
