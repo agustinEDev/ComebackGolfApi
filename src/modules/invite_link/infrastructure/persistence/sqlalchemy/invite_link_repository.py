@@ -1,5 +1,6 @@
 """Repositorio SQLAlchemy de los enlaces de invitación (ADR-066)."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -15,6 +16,7 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 from src.modules.invite_link.infrastructure.persistence.mappers.invite_link_mapper import (
     invite_links_table,
 )
+from src.modules.user.domain.value_objects.user_id import UserId
 
 # Insertar, y si choca con uno que se anula a la vez, otra vez
 _INTENTOS = 3
@@ -38,6 +40,16 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
         return await self._session.get(
             InviteLink, link_id, with_for_update={"read": True}, populate_existing=True
         )
+
+    async def count_created_by_since(self, user_id: UserId, since: datetime) -> int:
+        """Por el índice de `created_by`: los de un usuario son pocos."""
+        c = invite_links_table.c
+        resultado = await self._session.execute(
+            select(func.count())
+            .select_from(invite_links_table)
+            .where(c.created_by == user_id, c.created_at >= since)
+        )
+        return resultado.scalar_one()
 
     async def find_live_for_target(
         self, target_kind: InviteTargetKind, target_id: UUID

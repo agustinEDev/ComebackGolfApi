@@ -15,6 +15,8 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      |                                                            | uno vivo, el último       |
 | K5   | Borrar la cuenta mientras crea su enlace                   | El enlace queda anulado   |
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
+| K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
+|      |                                                            | segundo ve el primero     |
 """
 
 import asyncio
@@ -60,6 +62,7 @@ from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_r
 )
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from tests.ayudas_de_la_cola import hexadecimal
 from tests.conftest import (
     add_one_session,
     create_admin_user,
@@ -425,3 +428,89 @@ async def test_live_link_revoked_after_conflict_retries_insert(client, monkeypat
 
     assert guardado.id == nuevo.id
     assert guardado.is_live
+
+
+async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatch):
+    """
+    Given: dos publicaciones a la vez de «Bea se ha unido con tu enlace» para Ana (la
+           primera ya ha mirado si Ana tenía el aviso y sigue sin confirmar)
+    When: la segunda llega a mirarlo
+    Then: espera el candado de Ana; al verlo publicado no vuelve a sonar: una sola
+          alerta y un solo aviso (K7)
+    """
+    from src.config.configuracion_de_push import ConfiguracionDePush
+    from src.config.settings import Settings
+    from src.modules.social.application.dto.invite_link_joined_dto import (
+        PublishInviteLinkJoinedRequestDTO,
+    )
+    from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
+        PublishInviteLinkJoinedUseCase,
+    )
+    from src.modules.social.infrastructure.adapters.causas_de_los_avisos_adapter import (
+        SQLAlchemyCausasDeLosAvisos,
+    )
+    from src.modules.social.infrastructure.persistence.sqlalchemy.activity_event_repository import (
+        SQLAlchemyActivityEventRepository,
+    )
+    from src.modules.user.infrastructure.persistence.sqlalchemy.push_outbox_repository import (
+        SQLAlchemyPushOutboxRepository,
+    )
+
+    # Los avisos encendidos: si no, ni se guarda el token ni se encola nada
+    monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(apns=True))
+    ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.put(
+        "/api/v1/users/me/push-token", json={"platform": "IOS", "token": hexadecimal("k7")}
+    )
+    assert r.status_code < 300, r.text
+    peticion = PublishInviteLinkJoinedRequestDTO(
+        creator_id=ana["user"]["id"],
+        player_id=bea["user"]["id"],
+        target_kind="COMPETITION",
+        target_id=uuid.uuid4(),
+        target_name="Copa de Carreras",
+    )
+    original = SQLAlchemyActivityEventRepository.find_from_source
+    lecturas: list[asyncio.Event] = []
+    primera_sigue, primera_hecha = asyncio.Event(), asyncio.Event()
+
+    async def lee_y_para(self, source_id, types):
+        leido = await original(self, source_id, types)
+        lecturas.append(asyncio.Event())
+        lecturas[-1].set()
+        # La primera se queda abierta tras leer; la segunda no sigue hasta que la
+        # primera confirme (si leyó antes, borra el aviso ya publicado y suena otra vez)
+        await (primera_sigue if len(lecturas) == 1 else primera_hecha).wait()
+        return leido
+
+    monkeypatch.setattr(SQLAlchemyActivityEventRepository, "find_from_source", lee_y_para)
+
+    async def publica():
+        async with _sesion() as sesion:
+            buzon = SQLAlchemyPushOutboxRepository(sesion, SQLAlchemyCausasDeLosAvisos(sesion))
+            caso = PublishInviteLinkJoinedUseCase(
+                get_social_uow(sesion), get_uow(sesion), buzon=buzon
+            )
+            await caso.execute(peticion)
+
+    primera = asyncio.create_task(publica())
+    while not lecturas:
+        await asyncio.sleep(0.01)
+    segunda = asyncio.create_task(publica())
+    await _hasta_que_espere("SELECT pg_advisory_xact_lock%", lambda: len(lecturas) > 1)
+    primera_sigue.set()
+    await primera
+    primera_hecha.set()
+    await segunda
+
+    alertas = await sql_en_la_bd_de_test(
+        "select count(*) from push_outbox where user_id = :u and reason = 'INVITE_LINK_JOINED'",
+        u=ana["user"]["id"],
+    )
+    assert alertas.scalar() == 1
+    eventos = await sql_en_la_bd_de_test(
+        "select count(*) from activity_events where user_id = :u and type = 'INVITE_LINK_JOINED'",
+        u=ana["user"]["id"],
+    )
+    assert eventos.scalar() == 1

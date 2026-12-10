@@ -28,3 +28,12 @@ class InviteLinkNotAvailableError(Exception):
     def __init__(self, reason: MotivoNoDisponible):
         self.reason = reason
         super().__init__(f"Invite link not available: {reason}")
+
+
+class InviteLinkLimitReachedError(Exception):
+    """
+    Ya creó (o sacó) los enlaces nuevos que caben en un día: cada uno es una fila que se
+    queda. El que tiene vivo lo sigue teniendo, y anular sigue valiendo.
+    """
+
+    error_code = "INVITE_LINK_LIMIT_REACHED"

@@ -59,6 +59,7 @@ class PushReason(StrEnum):
     RFEG_HANDICAP_NOT_FOUND = "RFEG_HANDICAP_NOT_FOUND"
     TEAMS_UNDONE_BY_ENTRY = "TEAMS_UNDONE_BY_ENTRY"
     QUICK_MATCH_REOPENED = "QUICK_MATCH_REOPENED"
+    INVITE_LINK_JOINED = "INVITE_LINK_JOINED"
 
 
 # Lo único que puede llevar un aviso: lo que su texto y su ruta necesitan. Una lista
@@ -95,9 +96,10 @@ UNA_AL_DIA_POR_PARTIDA = frozenset(
 )
 VENTANA_DE_LAS_PARTIDAS = timedelta(hours=24)
 
-# Los que se agrupan por competición: el primero sale ya; los que llegan en los 10
-# minutos siguientes, juntos («3 jugadores se han apuntado»)
-SE_AGRUPAN = frozenset({PushReason.PLAYER_JOINED})
+# Los que se agrupan por su destino (la competición o, quien entra por el enlace, también
+# la partida rápida): el primero sale ya; los que llegan en los 10 minutos siguientes,
+# juntos («3 jugadores se han apuntado», «Juan y 3 más», ADR-066)
+SE_AGRUPAN = frozenset({PushReason.PLAYER_JOINED, PushReason.INVITE_LINK_JOINED})
 
 
 class PushSource(StrEnum):
@@ -178,7 +180,8 @@ class AvisoPush:
 
     @property
     def group_key(self) -> str | None:
-        """La clave con la que se agrupa (por competición), o None si va solo."""
-        if self.reason in SE_AGRUPAN and self.params.get("competition_id"):
-            return f"{self.reason}:{self.params['competition_id']}"
+        """La clave con la que se agrupa (por su destino), o None si va solo."""
+        destino = self.params.get("competition_id") or self.params.get("quick_match_id")
+        if self.reason in SE_AGRUPAN and destino:
+            return f"{self.reason}:{destino}"
         return None

@@ -146,3 +146,16 @@ class TestAvisoPush:
         assert apuntado.group_key == "PLAYER_JOINED:c1"
         assert aprobada.group_key is None
         assert AvisoPush.alerta(YO, PushReason.PLAYER_JOINED).group_key is None
+
+    def test_group_key_of_invite_link_joined_is_per_target(self):
+        """
+        Given: Entradas por el enlace en un torneo y en una partida rápida (ADR-066)
+        When: Se mira su grupo
+        Then: Se agrupan por su destino; sin destino, van solas
+        """
+        torneo = AvisoPush.alerta(YO, PushReason.INVITE_LINK_JOINED, {"competition_id": "c1"})
+        partida = AvisoPush.alerta(YO, PushReason.INVITE_LINK_JOINED, {"quick_match_id": "q1"})
+
+        assert torneo.group_key == "INVITE_LINK_JOINED:c1"
+        assert partida.group_key == "INVITE_LINK_JOINED:q1"
+        assert AvisoPush.alerta(YO, PushReason.INVITE_LINK_JOINED).group_key is None

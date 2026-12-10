@@ -1,11 +1,13 @@
 """El repositorio de los enlaces de invitación (ADR-066)."""
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 from uuid import UUID
 
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.user.domain.value_objects.user_id import UserId
 
 
 class InviteLinkRepositoryInterface(ABC):
@@ -49,6 +51,10 @@ class InviteLinkRepositoryInterface(ABC):
         Guarda `link` si su destino no tiene ya uno vivo; si lo tiene (dos peticiones a la
         vez), no guarda nada y devuelve el vivo. Así nunca hay dos.
         """
+
+    @abstractmethod
+    async def count_created_by_since(self, user_id: UserId, since: datetime) -> int:
+        """Cuántos enlaces creó ese usuario desde `since`, vivos o anulados."""
 
     @abstractmethod
     async def update(self, link: InviteLink) -> None:

@@ -246,4 +246,6 @@ class TestTipos:
             "TEAMS_UNDONE_BY_ENTRY",
             # Partida rápida reabierta por su creador (API #146, 8 dic 2026)
             "QUICK_MATCH_REOPENED",
+            # Alguien entró con el enlace de invitación de WhatsApp (ADR-066, 10 dic 2026)
+            "INVITE_LINK_JOINED",
         }

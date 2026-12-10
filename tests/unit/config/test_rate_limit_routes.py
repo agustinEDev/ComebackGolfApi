@@ -44,7 +44,12 @@ ANONYMOUS_ROUTE_KEYS = {"refresh_access_token": refresh_token_rate_limit_key}
 
 # Públicas que cuentan por usuario si llega un token válido, y si no por red: no
 # piden sesión para que una caducada no las rompa (resumen público, 28 oct 2026)
-PUBLICAS_POR_USUARIO = {"get_competition_summary"}
+PUBLICAS_POR_USUARIO = {
+    "get_competition_summary",
+    # La vista previa y la tarjeta de WhatsApp de un enlace de invitación (ADR-066)
+    "preview_invite_link",
+    "invite_link_card",
+}
 
 
 def _routes(routes) -> Iterator[APIRoute]:
@@ -361,3 +366,19 @@ def test_apple_public_routes_have_their_own_limit_per_network(ruta):
 
     assert [str(lim.limit) for lim in limites] == ["30 per 1 minute"]
     assert all(_clave(lim) is get_client_identifier for lim in limites)
+
+
+def test_rotate_invite_link_has_its_own_per_user_limit():
+    """
+    Given: POST /invite-links/{link_id}/rotate, que crea una fila nueva cada vez (ADR-066)
+    When: Se buscan sus límites
+    Then: Tiene uno propio por usuario, más bajo que el general: 10 por minuto y 100 al día
+    """
+    limites = {
+        _label(route): limits
+        for route, limits, requires_session in _limited_routes()
+        if requires_session
+    }
+
+    (suyos,) = [v for k, v in limites.items() if k.endswith("/invite-links/{link_id}/rotate")]
+    assert sorted(str(lim.limit) for lim in suyos) == ["10 per 1 minute", "100 per 1 day"]

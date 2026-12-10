@@ -69,6 +69,7 @@ SUENAN = frozenset(
         ActivityEventType.RFEG_HANDICAP_NOT_FOUND,
         ActivityEventType.TEAMS_UNDONE_BY_ENTRY,
         ActivityEventType.QUICK_MATCH_REOPENED,
+        ActivityEventType.INVITE_LINK_JOINED,
     }
 )
 
@@ -106,6 +107,9 @@ def _datos(evento: ActivityEvent) -> dict[str, Any]:
         ActivityEventType.QUICK_MATCH_REOPENED,
     ):
         datos["quick_match_id"] = evento.source_match_id
+    if evento.type is ActivityEventType.INVITE_LINK_JOINED and evento.payload.get("quick_match_id"):
+        # Su origen no es la partida (es uno por jugador): la partida va en el payload
+        datos["quick_match_id"] = str(evento.payload["quick_match_id"])
     return datos
 
 

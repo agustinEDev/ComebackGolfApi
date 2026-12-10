@@ -71,6 +71,9 @@ class ActivityEventType(StrEnum):
     # «Ana ha reabierto la partida en X» (API #146): para los demás jugadores con
     # cuenta. Se queda al volver a terminarla; otra reapertura lo sustituye
     QUICK_MATCH_REOPENED = "QUICK_MATCH_REOPENED"
+    # «Juan se ha unido a X con tu enlace» (ADR-066): para el creador del torneo o la
+    # partida rápida. Uno por jugador y destino; si vuelve a entrar, se renueva
+    INVITE_LINK_JOINED = "INVITE_LINK_JOINED"
 
     @property
     def is_achievement(self) -> bool:
