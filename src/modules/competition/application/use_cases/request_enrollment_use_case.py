@@ -291,7 +291,7 @@ class RequestEnrollmentUseCase:
                 # Entró esperando: si se queda sin plaza ni espera, sale (W2, A4)
                 enrollment.entra_esperando()
                 await self._uow.enrollments.update(enrollment)
-            aceptada = await self._aceptar_su_invitacion(competition, user_id)
+            aceptada = await self._aceptar_su_invitacion(competition, enrollment)
             cerradas = await al_entrar_uno(self._uow, competition, aprobadas_antes)
             await self._numero_al_entrar(competition, aceptada, cerradas)
 
@@ -442,7 +442,16 @@ class RequestEnrollmentUseCase:
         return False
 
     async def _aceptar_su_invitacion(
-        self, competition: Competition, user_id: UserId
+        self, competition: Competition, enrollment: Enrollment
     ) -> Invitation | None:
-        """La invitación pendiente que tenía a esa competición queda aceptada (D14)."""
-        return await aceptar_su_invitacion(self._uow, self._user_repo, competition, user_id)
+        """
+        La invitación pendiente que tenía a esa competición queda aceptada (D14). Es del
+        organizador, así que le readmite si le había quitado, como al aceptarla por su ruta.
+        """
+        aceptada = await aceptar_su_invitacion(
+            self._uow, self._user_repo, competition, enrollment.user_id
+        )
+        if aceptada is not None and enrollment.removed_by_organizer:
+            enrollment.readmitida_por_el_organizador()
+            await self._uow.enrollments.update(enrollment)
+        return aceptada
