@@ -72,6 +72,9 @@ from src.modules.quick_match.application.use_cases.reopen_quick_match_use_case i
 from src.modules.quick_match.application.use_cases.set_participant_handicap_use_case import (
     SetParticipantHandicapUseCase,
 )
+from src.modules.quick_match.application.use_cases.set_participant_team_use_case import (
+    SetParticipantTeamUseCase,
+)
 from src.modules.quick_match.application.use_cases.start_quick_match_use_case import (
     StartQuickMatchUseCase,
 )
@@ -190,6 +193,14 @@ def get_set_quick_match_participant_handicap_use_case(
 ) -> SetParticipantHandicapUseCase:
     """Proveedor del caso de uso SetParticipantHandicapUseCase."""
     return SetParticipantHandicapUseCase(uow, user_uow)
+
+
+def get_set_quick_match_participant_team_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> SetParticipantTeamUseCase:
+    """El creador pone el equipo de quien entró sin él por el enlace (ADR-066)."""
+    return SetParticipantTeamUseCase(uow, user_uow)
 
 
 def get_start_quick_match_use_case(

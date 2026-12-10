@@ -18,19 +18,13 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.correo_del_invitado import (
     correo_del_invitado,
 )
-from src.modules.competition.application.services.cupo_de_la_competicion import (
-    al_entrar_uno,
-    exigir_sitio,
+from src.modules.competition.application.services.cupo_de_la_competicion import al_entrar_uno
+from src.modules.competition.application.services.entrada_aprobada import (
+    exigir_que_puede_entrar,
+    hacer_sitio,
+    inscribir_aprobado,
 )
-from src.modules.competition.application.services.equipos_formados import (
-    reiniciar_para_que_entre,
-)
-from src.modules.competition.application.services.genero_obligatorio import exigir_genero
-from src.modules.competition.application.services.handicap_obligatorio import exigir_handicap
-from src.modules.competition.application.services.inscripcion_que_vuelve import (
-    guardar_la_inscripcion,
-    viva,
-)
+from src.modules.competition.application.services.inscripcion_que_vuelve import viva
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     AlLlenarse,
     avisar_al_llenarse,
@@ -46,7 +40,6 @@ from src.modules.competition.application.services.numero_de_los_invitados import
 from src.modules.competition.application.services.numero_del_icono import los_que_organizan
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
-    exigir_el_plazo,
 )
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
@@ -59,11 +52,7 @@ from src.modules.competition.domain.exceptions.competition_violations import (
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
-from src.modules.competition.domain.services.competition_policy import (
-    INSCRIPCION_CERRADA,
-    CompetitionPolicy,
-)
-from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.services.competition_policy import INSCRIPCION_CERRADA
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
@@ -365,16 +354,11 @@ class RespondToInvitationUseCase:
         if not competition:
             raise CompetitionNotFoundError(f"Competition not found: {invitation.competition_id}")
 
-        CompetitionPolicy.can_accept_invitation(competition.status)
-        # Pasado el plazo, aunque siga abierta, no se entra (C2). Rechazar, sí
-        await exigir_el_plazo(self._plazo, competition)
-
-        # Sin género no se sabe desde qué barras juega (#710). Antes de aceptar:
-        # la invitación se queda pendiente para cuando lo rellene
-        await exigir_genero(self._user_uow.users, current_user_id, es_quien_se_apunta=True)
-        # Y en un Stableford o un Medal, su hándicap: de él sale su categoría (#251)
-        await exigir_handicap(
-            self._user_uow.users, competition, current_user_id, es_quien_se_apunta=True
+        # Abierta y en plazo (C2; rechazar sí se puede), con género (#710) y, en un
+        # Stableford o un Medal, con hándicap (#251). Si falta algo, la invitación se
+        # queda pendiente para cuando lo rellene. Las mismas reglas que el enlace (ADR-066)
+        await exigir_que_puede_entrar(
+            self._user_uow.users, self._plazo, competition, current_user_id
         )
 
         existing_enrollment = await self._uow.enrollments.find_by_user_and_competition(
@@ -395,29 +379,17 @@ class RespondToInvitationUseCase:
                 "User already has an enrollment in this competition."
             )
 
-        # Con franjas, el cupo es de sus plazas (28 oct 2026)
-        approved_count = await exigir_sitio(self._uow, competition)
-
-        # Con la sala de draft abierta no entra: la invitacion sigue pendiente.
-        # Con los equipos formados y sin partidos entra y se deshacen; con
-        # partidos, no (B3, 15 nov 2026). Lo ultimo antes de entrar: si algo
-        # anterior lo impide, los equipos siguen como estaban
-        deshechos = await reiniciar_para_que_entre(self._uow, competition)
+        # Con franjas, el cupo es de sus plazas (28 oct 2026). Con la sala de draft
+        # abierta no entra: la invitacion sigue pendiente. Con los equipos formados y
+        # sin partidos entra y se deshacen; con partidos, no (B3, 15 nov 2026)
+        approved_count, deshechos = await hacer_sitio(self._uow, competition)
 
         invitation.accept(respondida_por=current_user_id)
 
-        if solicitud is not None:
-            solicitud.approve()
-            await self._uow.enrollments.update(solicitud)
-            enrollment = solicitud
-        else:
-            enrollment = await guardar_la_inscripcion(
-                self._uow,
-                existing_enrollment,
-                aprobada=True,
-                competition_id=CompetitionId(invitation.competition_id.value),
-                user_id=current_user_id,
-            )
+        # Aceptar la invitación del organizador le readmite, si él le había quitado (ADR-066)
+        enrollment = await inscribir_aprobado(
+            self._uow, competition, current_user_id, existing_enrollment, solicitud, readmite=True
+        )
         await self._uow.invitations.update(invitation)
 
         cerradas = await al_entrar_uno(self._uow, competition, approved_count)

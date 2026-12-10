@@ -28,6 +28,7 @@ from src.config.dependencies import (
     get_remove_quick_match_participant_use_case,
     get_reopen_quick_match_use_case,
     get_set_quick_match_participant_handicap_use_case,
+    get_set_quick_match_participant_team_use_case,
     get_start_quick_match_use_case,
     get_submit_quick_match_hole_score_use_case,
     get_submit_quick_match_proxy_hole_score_use_case,
@@ -53,6 +54,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     RemoveParticipantRequestDTO,
     ReopenQuickMatchRequestDTO,
     SetParticipantHandicapRequestDTO,
+    SetParticipantTeamRequestDTO,
     SharedQuickMatchDetailResponseDTO,
     StartQuickMatchRequestDTO,
     SubmitHoleScoreRequestDTO,
@@ -106,6 +108,9 @@ from src.modules.quick_match.application.use_cases.reopen_quick_match_use_case i
 )
 from src.modules.quick_match.application.use_cases.set_participant_handicap_use_case import (
     SetParticipantHandicapUseCase,
+)
+from src.modules.quick_match.application.use_cases.set_participant_team_use_case import (
+    SetParticipantTeamUseCase,
 )
 from src.modules.quick_match.application.use_cases.start_quick_match_use_case import (
     StartQuickMatchUseCase,
@@ -200,6 +205,12 @@ class AddGuestParticipantBody(BaseModel):
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
         return self
+
+
+class SetParticipantTeamBody(BaseModel):
+    """El equipo de un participante en una partida por parejas (ADR-066)."""
+
+    team: str = Field(..., pattern="^(A|B)$")
 
 
 class SetParticipantHandicapBody(BaseModel):
@@ -517,6 +528,33 @@ async def set_participant_handicap(
 
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+
+@router.put(
+    "/quick-matches/{quick_match_id}/participants/{target_participant_id}/team",
+    response_model=QuickMatchResponseDTO,
+    summary="Set participant team",
+    description=(
+        "Creator puts a participant in team A or B in a Fourball or Foursomes, while the "
+        "match is PENDING: whoever joined through the invite link enters without a team "
+        "(ADR-066), and the match cannot start until everyone has one."
+    ),
+)
+async def set_participant_team(
+    quick_match_id: UUID,
+    target_participant_id: UUID,
+    body: SetParticipantTeamBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: SetParticipantTeamUseCase = Depends(get_set_quick_match_participant_team_use_case),
+):
+    return await use_case.execute(
+        SetParticipantTeamRequestDTO(
+            quick_match_id=quick_match_id,
+            requester_id=current_user.id,
+            target_participant_id=target_participant_id,
+            team=body.team,
+        )
+    )
 
 
 @router.post(

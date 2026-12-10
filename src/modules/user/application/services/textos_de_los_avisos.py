@@ -17,11 +17,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from zoneinfo import ZoneInfo
 
 from src.modules.user.domain.value_objects.aviso_push import PushReason
 
-ZONA_POR_DEFECTO = ZoneInfo("Europe/Madrid")
 RUTA_DE_ACTIVIDAD = "/feed"
 RUTA_DE_INVITACIONES = "/player/invitations"
 RUTA_DE_AMIGOS = "/friends"

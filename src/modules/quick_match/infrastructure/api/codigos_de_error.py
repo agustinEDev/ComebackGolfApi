@@ -35,6 +35,7 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     InvalidTeamAssignmentViolation,
     NotAssignedScorerViolation,
     NotQuickMatchParticipantViolation,
+    ParticipantsWithoutTeamViolation,
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
     ReopenedQuickMatchCannotBeCancelledViolation,
@@ -71,6 +72,8 @@ CODIGOS: dict[type[Exception], int] = {
     ReopenLimitReachedViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
     IncompleteRosterViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # Alguien entró por el enlace sin equipo (ADR-066): ver CON_SU_CODIGO
+    ParticipantsWithoutTeamViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAllowanceViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidParticipantError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidScorerConfigurationViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -87,5 +90,7 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         ReopenWindowClosedViolation,
         ReopenedQuickMatchCannotBeCancelledViolation,
         ReopenLimitReachedViolation,
+        # PARTICIPANTS_WITHOUT_TEAM: la web le dice al creador que ponga los equipos
+        ParticipantsWithoutTeamViolation,
     }
 )

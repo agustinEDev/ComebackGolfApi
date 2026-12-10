@@ -159,7 +159,7 @@ class RemoveEnrolledPlayerUseCase:
             await exigir_sin_draft_abierto(self._uow, competition.id)
 
             # La entidad valida el estado: solo un aprobado
-            enrollment.withdraw()
+            enrollment.quitar_por_el_organizador()
             asignadas: list[tuple[Round, UserId]] = []
             fotos = await sacar_de_la_competicion(
                 self._uow,

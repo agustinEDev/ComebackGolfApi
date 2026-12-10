@@ -141,6 +141,8 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenLimitReachedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidScorerConfigurationViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidTeamAssignmentViolation": 422,
+    # Alguien entró por el enlace sin equipo (ADR-066)
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.ParticipantsWithoutTeamViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotQuickMatchParticipantViolation": 404,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.QuickMatchFullViolation": 422,
@@ -442,6 +444,9 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "ReopenedQuickMatchCannotBeCancelledViolation",
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "ReopenLimitReachedViolation",
+        # PARTICIPANTS_WITHOUT_TEAM (ADR-066)
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "ParticipantsWithoutTeamViolation",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

@@ -363,6 +363,53 @@ class TestSinFranjas:
         assert despues.status == InvitationStatus.ACCEPTED
         assert [args[0].id for args in e.actividad.de("invitation_answered")] == [invitacion.id]
 
+    async def test_d14_accepting_invitation_on_the_way_readmits_removed_player(self, e):
+        """
+        Given: Alguien a quien el organizador quitó, con una invitación pendiente suya
+        When: Se apunta a la pública (y de paso acepta la invitación)
+        Then: Dentro y readmitido: sin la marca de quitado, como si aceptara por su ruta
+        """
+        await e.ryder()
+        quien = await e.dentro()
+        async with e.uow:
+            vieja = await e.uow.enrollments.find_by_user_and_competition(quien, e.competicion.id)
+            vieja.quitar_por_el_organizador()
+            await e.uow.enrollments.update(vieja)
+            await e.uow.invitations.add(
+                Invitation.create(
+                    id=InvitationId.generate(),
+                    competition_id=e.competicion.id,
+                    inviter_id=e.creador,
+                    invitee_email=f"{quien.value}@example.com",
+                    invitee_user_id=quien,
+                )
+            )
+
+        await e.entra(quien)
+
+        inscripcion = await e.inscripcion(quien)
+        assert inscripcion.status == EnrollmentStatus.APPROVED
+        assert not inscripcion.removed_by_organizer
+
+    async def test_d14_joining_alone_without_invitation_keeps_removed_mark(self, e):
+        """
+        Given: Alguien a quien el organizador quitó, sin invitación
+        When: Se apunta él solo a la pública
+        Then: Dentro, pero la marca de quitado se queda: no le ha readmitido nadie
+        """
+        await e.ryder()
+        quien = await e.dentro()
+        async with e.uow:
+            vieja = await e.uow.enrollments.find_by_user_and_competition(quien, e.competicion.id)
+            vieja.quitar_por_el_organizador()
+            await e.uow.enrollments.update(vieja)
+
+        await e.entra(quien)
+
+        inscripcion = await e.inscripcion(quien)
+        assert inscripcion.status == EnrollmentStatus.APPROVED
+        assert inscripcion.removed_by_organizer
+
     async def test_d14_tambien_la_que_se_mando_a_su_correo_sin_cuenta(self, e):
         await e.ryder()
         quien = UserId(uuid4())

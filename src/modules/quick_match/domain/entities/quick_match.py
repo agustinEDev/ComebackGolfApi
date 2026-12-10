@@ -29,6 +29,7 @@ from ..exceptions.quick_match_violations import (
     InvalidScorerConfigurationViolation,
     InvalidTeamAssignmentViolation,
     NotQuickMatchParticipantViolation,
+    ParticipantsWithoutTeamViolation,
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
     ReopenedQuickMatchCannotBeCancelledViolation,
@@ -81,6 +82,7 @@ class QuickMatch:
         scorer_ids: list[ParticipantId] | None = None,
         hidden_by_participant_ids: list[ParticipantId] | None = None,
         stats_excluded_by_participant_ids: list[ParticipantId] | None = None,
+        removed_by_creator_ids: list[ParticipantId] | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         started_at: datetime | None = None,
@@ -107,6 +109,9 @@ class QuickMatch:
         self._stats_excluded_by_participant_ids = (
             list(stats_excluded_by_participant_ids) if stats_excluded_by_participant_ids else []
         )
+        # A quienes quitó el creador: con el enlace de invitación no vuelven; si él les
+        # vuelve a añadir, sí (Agustín, 10 dic 2026)
+        self._removed_by_creator_ids = list(removed_by_creator_ids or [])
         self._created_at = created_at or ahora_utc_sin_zona()
         self._updated_at = updated_at or ahora_utc_sin_zona()
         # Cuándo empezó, para cerrarla sola; las de antes de guardarlo no lo tienen
@@ -477,6 +482,10 @@ class QuickMatch:
             return self._match_format.players_per_team() * 2
         return MAX_FREE_PLAY_PLAYERS
 
+    def free_places(self) -> int:
+        """Los huecos que quedan hasta la capacidad del formato."""
+        return max(self.capacity() - len(self._participants), 0)
+
     def is_roster_complete(self) -> bool:
         """
         Match play (Ryder Cup): exige el roster exacto de la capacidad del formato.
@@ -525,6 +534,19 @@ class QuickMatch:
     def _team_count(self, team: str) -> int:
         return sum(1 for p in self._participants if p.team == team)
 
+    def uses_teams(self) -> bool:
+        """Si es por parejas (Fourball o Foursomes): cada jugador va en el A o en el B."""
+        return self._match_format is not None and self._match_format != MatchFormat.SINGLES
+
+    def participants_without_team(self) -> list[ParticipantId]:
+        """
+        En una por parejas, quienes entraron con el enlace y esperan a que el creador les
+        ponga equipo (ADR-066). En las demás, nadie: ahí no hay equipos.
+        """
+        if not self.uses_teams():
+            return []
+        return [p.participant_id for p in self._participants if p.team is None]
+
     # ===========================================
     # METODOS DE COMANDO (CAMBIOS DE ESTADO)
     # ===========================================
@@ -562,10 +584,77 @@ class QuickMatch:
         # Reasignar (no `.append()` in-place) para que SQLAlchemy detecte el cambio
         # en la columna JSONB `participants` al hacer flush/commit.
         self._participants = [*self._participants, participant]
+        # Si el creador le había quitado, al añadirle otra vez se olvida (ADR-066)
+        if participant.participant_id in self._removed_by_creator_ids:
+            self._removed_by_creator_ids = [
+                i for i in self._removed_by_creator_ids if i != participant.participant_id
+            ]
         self._updated_at = now
 
-    def remove_participant(self, participant_id: ParticipantId) -> None:
-        """Elimina un participante mientras la partida esta PENDING."""
+    def add_participant_without_team(self, participant: QuickMatchParticipant) -> None:
+        """
+        Entra sin equipo en una partida por parejas: quien llega con el enlace de
+        invitación (ADR-066). El equipo se lo pone luego el creador (`assign_team`), y
+        hasta entonces no se empieza. Solo mientras está PENDING y con hueco.
+        """
+        if not self.uses_teams():
+            raise InvalidTeamAssignmentViolation("This quick match format does not use teams.")
+        if participant.team is not None:
+            raise InvalidTeamAssignmentViolation("A participant without team has no team.")
+        if not self._status.is_pending():
+            raise InvalidQuickMatchStatusViolation(
+                f"Cannot add participants to a quick match in status {self._status.value}."
+            )
+        if self.is_participant(participant.participant_id):
+            raise DuplicateParticipantViolation(
+                f"{participant.participant_id} is already a participant of this quick match."
+            )
+        if len(self._participants) >= self.capacity():
+            raise QuickMatchFullViolation(
+                f"Quick match already has the maximum of {self.capacity()} participants."
+            )
+        self._participants = [*self._participants, participant]
+        self._updated_at = ahora_utc_sin_zona()
+
+    def assign_team(self, participant_id: ParticipantId, team: str) -> None:
+        """
+        El creador pone (o cambia) el equipo de un participante en una partida por
+        parejas, mientras está PENDING y si en ese equipo cabe (ADR-066).
+        """
+        if not self.uses_teams() or self._match_format is None:
+            raise InvalidTeamAssignmentViolation("This quick match format does not use teams.")
+        if team not in ("A", "B"):
+            raise InvalidTeamAssignmentViolation("team must be 'A' or 'B' for this format.")
+        if not self._status.is_pending():
+            raise InvalidQuickMatchStatusViolation(
+                f"Cannot change teams in a quick match in status {self._status.value}."
+            )
+        participant = self.find_participant(participant_id)
+        if participant is None:
+            raise NotQuickMatchParticipantViolation(
+                f"{participant_id} is not a participant of this quick match."
+            )
+        if participant.team == team:
+            return
+        if self._team_count(team) >= self._match_format.players_per_team():
+            raise QuickMatchFullViolation(f"Team {team} is already full.")
+        self._participants = [
+            p.with_team(team) if p.participant_id == participant_id else p
+            for p in self._participants
+        ]
+        self._updated_at = ahora_utc_sin_zona()
+
+    def was_removed_by_creator(self, participant_id: ParticipantId) -> bool:
+        """Si el creador le quitó (y no le ha vuelto a añadir): el enlace no le deja volver."""
+        return participant_id in self._removed_by_creator_ids
+
+    def remove_participant(
+        self, participant_id: ParticipantId, *, by_creator: bool = False
+    ) -> None:
+        """
+        Elimina un participante mientras la partida esta PENDING. Con `by_creator`, le
+        quitó el creador y se recuerda (ADR-066); irse uno mismo no deja marca.
+        """
         if not self._status.is_pending():
             raise InvalidQuickMatchStatusViolation(
                 f"Cannot remove participants from a quick match in status {self._status.value}."
@@ -583,6 +672,8 @@ class QuickMatch:
 
         now = ahora_utc_sin_zona()
         self._participants = [p for p in self._participants if p.participant_id != participant_id]
+        if by_creator and participant_id not in self._removed_by_creator_ids:
+            self._removed_by_creator_ids = [*self._removed_by_creator_ids, participant_id]
         self._updated_at = now
 
     def set_participant_handicap(
@@ -746,6 +837,11 @@ class QuickMatch:
             raise IncompleteRosterViolation(
                 f"Quick match requires exactly {self.capacity()} participants to start "
                 f"({len(self._participants)} currently)."
+            )
+        # Quien entró por el enlace en una por parejas, sin equipo todavía (ADR-066)
+        if self.participants_without_team():
+            raise ParticipantsWithoutTeamViolation(
+                "Every participant needs a team before the match starts."
             )
 
         self._validate_scorer_ids(scorer_ids)
