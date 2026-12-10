@@ -1,0 +1,30 @@
+"""Errores de la aplicación de los enlaces de invitación (ADR-066)."""
+
+from enum import StrEnum
+
+
+class InviteLinkNotFoundError(Exception):
+    """
+    El enlace no existe, su token no es bueno, su destino ya no está o no es del creador
+    que lo pide: el mismo 404 para todo, sin decir cuál.
+    """
+
+
+class MotivoNoDisponible(StrEnum):
+    """Por qué no se entra con un enlace que sí existe."""
+
+    CLOSED = "CLOSED"
+    FULL = "FULL"
+    REVOKED = "REVOKED"
+    # El creador abre su propio enlace: ya es el dueño del destino
+    OWN_LINK = "OWN_LINK"
+
+
+class InviteLinkNotAvailableError(Exception):
+    """El enlace existe pero no deja entrar, con su motivo."""
+
+    error_code = "INVITE_LINK_NOT_AVAILABLE"
+
+    def __init__(self, reason: MotivoNoDisponible):
+        self.reason = reason
+        super().__init__(f"Invite link not available: {reason}")

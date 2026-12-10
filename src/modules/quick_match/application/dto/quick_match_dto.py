@@ -12,6 +12,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
     MAX_HANDICAP,
     MIN_HANDICAP,
 )
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 # Del enum, no de una lista escrita a mano: añadir un color nuevo no puede
 # dejar la validación de la API por detrás del dominio.
@@ -282,6 +283,13 @@ class QuickMatchParticipantDTO(BaseModel):
     is_guest: bool = False
     tee_color: str | None = None
     tee_gender: str | None = None
+    joined_via_link: bool = Field(
+        default=False,
+        description=(
+            "True si entró con el enlace de invitación de WhatsApp (ADR-066). Solo lo ve "
+            "el creador; para los demás, siempre false."
+        ),
+    )
     team_pending: bool = Field(
         default=False,
         description=(
@@ -467,6 +475,10 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     is_guest: bool = False
     tee_color: str | None = None
     tee_gender: str | None = None
+    joined_via_link: bool = Field(
+        default=False,
+        description="Como en el detalle: si entró con el enlace de invitación, solo para su creador.",
+    )
     team_pending: bool = Field(
         default=False, description="Como en el detalle: sin equipo todavía en una por parejas."
     )
@@ -528,3 +540,40 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
 
 
 CreateAndStartQuickMatchResponseDTO.model_rebuild()
+
+
+class JoinQuickMatchByLinkRequestDTO(BaseModel):
+    """Quién entra en la partida y con qué enlace, ya comprobado por quien llama (ADR-066)."""
+
+    quick_match_id: UUID
+    user_id: UUID
+    invite_link_id: UUID
+
+
+class JoinQuickMatchByLinkResponseDTO(BaseModel):
+    """Si ya estaba dentro: entrar dos veces no cambia nada."""
+
+    already_in: bool
+
+
+class GetQuickMatchInviteCardRequestDTO(BaseModel):
+    """De qué partida se pide lo que enseña su enlace."""
+
+    quick_match_id: UUID
+
+
+class QuickMatchInviteCardDTO(BaseModel):
+    """Lo que el enlace enseña de una partida rápida (ADR-066)."""
+
+    creator_id: UUID
+    name: str | None = None
+    played_at: datetime = Field(
+        ..., description="Cuándo se juega (al empezar, o al crearla), en UTC sin zona."
+    )
+    golf_course_id: UUID
+    format: str = Field(..., description="SINGLES, FOURBALL, FOURSOMES o el del partido libre.")
+    free_places: int
+    state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
+    player_ids: list[UUID] = Field(
+        default_factory=list, description="Los jugadores con cuenta ya dentro (con el creador)."
+    )

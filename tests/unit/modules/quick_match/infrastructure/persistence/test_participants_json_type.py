@@ -58,3 +58,17 @@ def test_una_partida_guardada_antes_del_cambio_se_lee_sin_fijar():
 
     assert leido.handicap_frozen is False
     assert leido.effective_handicap(profile_handicap=30.0) == 30.0
+
+
+def test_store_participant_joined_through_link_keeps_link_id():
+    """
+    Given: un participante que entró por el enlace de invitación (ADR-066)
+    When: se guarda y se lee
+    Then: conserva el id del enlace; uno sin enlace sigue sin él
+    """
+    enlace = uuid4()
+    por_enlace = QuickMatchParticipant.for_user(UserId(uuid4()), joined_via_link_id=enlace)
+    sin_enlace = QuickMatchParticipant.for_user(UserId(uuid4()))
+
+    assert _ida_y_vuelta(por_enlace).joined_via_link_id == enlace
+    assert _ida_y_vuelta(sin_enlace).joined_via_link_id is None

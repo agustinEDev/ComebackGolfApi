@@ -1,0 +1,143 @@
+"""
+Adaptador: los torneos y las partidas rápidas, vistos desde los enlaces (ADR-066).
+
+Cada módulo aplica sus reglas con sus casos de uso; aquí solo se traducen sus respuestas
+y sus errores a los del puerto, y se pone el nombre del campo.
+"""
+
+from uuid import UUID
+
+from src.modules.competition.application.dto.invite_link_entry_dto import (
+    GetCompetitionInviteCardRequestDTO,
+    JoinCompetitionByLinkRequestDTO,
+)
+from src.modules.competition.application.exceptions import (
+    CompetitionNotFoundError,
+    EntradaPorEnlaceNoDisponibleError as TorneoNoDisponibleError,
+)
+from src.modules.competition.application.services.genero_obligatorio import GenderRequiredError
+from src.modules.competition.application.services.handicap_obligatorio import (
+    HandicapRequiredError,
+)
+from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
+    GetCompetitionInviteCardUseCase,
+)
+from src.modules.competition.application.use_cases.join_competition_by_invite_link_use_case import (
+    JoinCompetitionByInviteLinkUseCase,
+)
+from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
+    GolfCourseUnitOfWorkInterface,
+)
+from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.invite_link.application.ports.destinos_port import (
+    DestinoDesaparecidoError,
+    DestinoNoDisponibleError,
+    EntradaEnElDestino,
+    FichaDelDestino,
+    IDestinosDeLosEnlaces,
+    PerfilIncompletoParaEntrarError,
+)
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.quick_match.application.dto.quick_match_dto import (
+    GetQuickMatchInviteCardRequestDTO,
+    JoinQuickMatchByLinkRequestDTO,
+)
+from src.modules.quick_match.application.exceptions import (
+    EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
+    QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
+    GetQuickMatchInviteCardUseCase,
+)
+from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
+    JoinQuickMatchByInviteLinkUseCase,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+
+
+class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
+    """Los casos de uso de cada módulo, y los campos para su nombre."""
+
+    def __init__(
+        self,
+        ficha_del_torneo: GetCompetitionInviteCardUseCase,
+        entrar_en_el_torneo: JoinCompetitionByInviteLinkUseCase,
+        ficha_de_la_partida: GetQuickMatchInviteCardUseCase,
+        entrar_en_la_partida: JoinQuickMatchByInviteLinkUseCase,
+        golf_course_uow: GolfCourseUnitOfWorkInterface,
+    ):
+        self._ficha_del_torneo = ficha_del_torneo
+        self._entrar_en_el_torneo = entrar_en_el_torneo
+        self._ficha_de_la_partida = ficha_de_la_partida
+        self._entrar_en_la_partida = entrar_en_la_partida
+        self._golf_course_uow = golf_course_uow
+
+    async def _campo(self, golf_course_id: UUID | None) -> str | None:
+        if golf_course_id is None:
+            return None
+        async with self._golf_course_uow:
+            campo = await self._golf_course_uow.golf_courses.find_by_id(
+                GolfCourseId(golf_course_id)
+            )
+        return campo.name if campo is not None else None
+
+    async def ficha(self, kind: InviteTargetKind, target_id: UUID) -> FichaDelDestino | None:
+        if kind is InviteTargetKind.COMPETITION:
+            try:
+                torneo = await self._ficha_del_torneo.execute(
+                    GetCompetitionInviteCardRequestDTO(competition_id=target_id)
+                )
+            except CompetitionNotFoundError:
+                return None
+            return FichaDelDestino(
+                creator_id=UserId(torneo.creator_id),
+                name=torneo.name,
+                date=torneo.start_date,
+                course_name=await self._campo(torneo.golf_course_id),
+                format=torneo.tournament_type,
+                free_places=torneo.free_places,
+                state=torneo.state,
+            )
+        try:
+            partida = await self._ficha_de_la_partida.execute(
+                GetQuickMatchInviteCardRequestDTO(quick_match_id=target_id)
+            )
+        except QuickMatchNotFoundError:
+            return None
+        return FichaDelDestino(
+            creator_id=UserId(partida.creator_id),
+            name=partida.name,
+            date=None,
+            played_at=partida.played_at,
+            course_name=await self._campo(partida.golf_course_id),
+            format=partida.format or None,
+            free_places=partida.free_places,
+            state=partida.state,
+            players=frozenset(UserId(i) for i in partida.player_ids),
+        )
+
+    async def entrar(
+        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId, link_id: UUID
+    ) -> EntradaEnElDestino:
+        try:
+            if kind is InviteTargetKind.COMPETITION:
+                torneo = await self._entrar_en_el_torneo.execute(
+                    JoinCompetitionByLinkRequestDTO(
+                        competition_id=target_id, user_id=user_id.value, invite_link_id=link_id
+                    )
+                )
+                return EntradaEnElDestino(already_in=torneo.already_in)
+            partida = await self._entrar_en_la_partida.execute(
+                JoinQuickMatchByLinkRequestDTO(
+                    quick_match_id=target_id, user_id=user_id.value, invite_link_id=link_id
+                )
+            )
+            return EntradaEnElDestino(already_in=partida.already_in)
+        except (TorneoNoDisponibleError, PartidaNoDisponibleError) as e:
+            raise DestinoNoDisponibleError(e.motivo) from e
+        except GenderRequiredError as e:
+            raise PerfilIncompletoParaEntrarError("GENDER_REQUIRED") from e
+        except HandicapRequiredError as e:
+            raise PerfilIncompletoParaEntrarError("HANDICAP_REQUIRED") from e
+        except (CompetitionNotFoundError, QuickMatchNotFoundError) as e:
+            raise DestinoDesaparecidoError() from e

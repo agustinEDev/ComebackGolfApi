@@ -60,6 +60,9 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 from src.modules.golf_course.infrastructure.persistence.sqlalchemy.golf_course_unit_of_work import (
     SQLAlchemyGolfCourseUnitOfWork,
 )
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.enlaces_de_la_cuenta import (
+    SQLAlchemyEnlacesDeLaCuenta,
+)
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     QuickMatchActivityInterface,
 )
@@ -577,6 +580,8 @@ def get_anonimiza_la_cuenta(
         SQLAlchemyDatosPersonalesDeUsuario(session),
         SQLAlchemyDatosPersonalesSociales(session),
         SQLAlchemyDatosPersonalesDeCompeticion(session),
+        # Sus enlaces de invitación, anulados (ADR-066)
+        SQLAlchemyEnlacesDeLaCuenta(session),
         # La cola, la última: después de las invitaciones (ADR-063)
         SQLAlchemyColaDeAvisosDeLaCuenta(session),
     ]

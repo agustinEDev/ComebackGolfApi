@@ -121,6 +121,16 @@ class InvitationRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def la_ultima_esta_retirada(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> bool:
+        """
+        Si su invitación más reciente a esa competición (por su usuario o por su correo)
+        la retiró el organizador (CANCELLED): hasta que le vuelva a invitar, el enlace de
+        invitación no le deja entrar (ADR-066, B2).
+        """
+
+    @abstractmethod
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
         """TODAS las invitaciones PENDING de una competicion, sin paginar (#710)."""
         pass

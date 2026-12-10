@@ -221,6 +221,8 @@ class EnrollmentDTOMapper:
                 categorias,
                 ve_todos_los_correos or e.user_id == viewer_id,
                 visibility,
+                # Quién llegó por el enlace (ADR-066): lo ve quien lo ve todo
+                organiza=ve_todos_los_correos,
             )
             for e in enrollments
         ]
@@ -232,6 +234,7 @@ class EnrollmentDTOMapper:
         categorias: Mapping[UserId, int | None] | None,
         con_correo: bool,
         visibility: Visibility,
+        organiza: bool = False,
     ) -> EnrollmentResponseDTO:
         return EnrollmentResponseDTO(
             id=enrollment.id.value,
@@ -245,6 +248,7 @@ class EnrollmentDTOMapper:
             fixed_handicap=enrollment.fixed_handicap if categorias else None,
             category=categorias.get(enrollment.user_id) if categorias else None,
             use_real_name=enrollment.use_real_name,
+            joined_via_link=organiza and enrollment.joined_via_link_id is not None,
             created_at=enrollment.created_at,
             updated_at=enrollment.updated_at,
         )

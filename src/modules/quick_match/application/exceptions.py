@@ -1,5 +1,7 @@
 """Excepciones compartidas de la capa de aplicacion del modulo QuickMatch."""
 
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+
 
 class QuickMatchNotFoundError(Exception):
     """La partida rapida no existe."""
@@ -86,3 +88,14 @@ class QuickMatchNotSharedError(Exception):
     """
 
     pass
+
+
+class EntradaPorEnlaceNoDisponibleError(Exception):
+    """
+    Con el enlace de invitación no se entra en la partida (ADR-066): `CLOSED` (ya no está
+    pendiente, o le quitó el creador) o `FULL` (sin hueco).
+    """
+
+    def __init__(self, motivo: EstadoDeLaEntrada):
+        self.motivo = motivo
+        super().__init__(f"Cannot join through the invite link: {motivo}")

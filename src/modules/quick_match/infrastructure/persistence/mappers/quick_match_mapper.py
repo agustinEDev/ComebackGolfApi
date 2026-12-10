@@ -150,7 +150,8 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "tee_color": "YELLOW" | ... | null,
         "tee_gender": "MALE" | "FEMALE" | null,
         "starting_handicap": number | null,     # índice fijado al empezar (BE #514)
-        "handicap_frozen": bool                 # ausente en partidas de antes = sin fijar
+        "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
+        "joined_via_link_id": "uuid" | null     # entró por el enlace (ADR-066); ausente = no
     }
     """
 
@@ -174,6 +175,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "tee_gender": p.tee_gender.value if p.tee_gender else None,
                 "starting_handicap": p.starting_handicap,
                 "handicap_frozen": p.handicap_frozen,
+                "joined_via_link_id": (str(p.joined_via_link_id) if p.joined_via_link_id else None),
             }
             for p in value
         ]
@@ -197,6 +199,9 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                     tee_gender=Gender(p["tee_gender"]) if p.get("tee_gender") else None,
                     starting_handicap=p.get("starting_handicap"),
                     handicap_frozen=bool(p.get("handicap_frozen", False)),
+                    joined_via_link_id=(
+                        uuid.UUID(p["joined_via_link_id"]) if p.get("joined_via_link_id") else None
+                    ),
                 )
             )
         return participants

@@ -24,6 +24,15 @@ visible todavía para quien no los use. Migración aditiva `c4f6a8b0d2e3`:
   volver por su cuenta no la borra); quitar a un participante de una partida rápida, de que
   lo hizo su creador (se borra si le vuelve a añadir).
 
+- Núcleo de los enlaces de invitación (módulo nuevo `invite_link`), todavía sin rutas: el
+  enlace (uno vivo por destino, token con HMAC y clave derivada de `SECRET_KEY`), entrar en
+  un torneo o una partida rápida con él (reglas de aceptar una invitación, sin correo
+  verificado; un Fourball o un Foursomes, sin equipo), su vista previa y sacar otro o
+  anularlo. `joined_via_link` en las inscripciones (para el organizador) y en los
+  participantes (para el creador). Al borrar una cuenta se anulan sus enlaces. Migraciones
+  aditivas `b2d4f6a8c0e1` (tabla `invite_links` y `enrollments.joined_via_link_id`) y
+  `e6b8d0f2a4c6` (índice parcial concurrente de esa columna).
+
 ### Changed
 
 - Aceptar una invitación y apuntarse a una pública comparten las reglas de entrar ya

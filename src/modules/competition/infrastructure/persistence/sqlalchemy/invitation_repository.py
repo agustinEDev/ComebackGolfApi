@@ -188,6 +188,19 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         # El decorador de la columna ya da un InvitationId
         return InvitacionPendiente(fila.id, fila.expires_at) if fila else None
 
+    async def la_ultima_esta_retirada(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> bool:
+        tabla = invitations_table.c
+        stmt = (
+            select(tabla.status)
+            .where(_para_quien(user_id, email), tabla.competition_id == competition_id)
+            .order_by(tabla.created_at.desc())
+            .limit(1)
+        )
+        estado = (await self._session.execute(stmt)).scalar()
+        return estado == InvitationStatus.CANCELLED.value
+
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
         stmt = select(Invitation).where(
             and_(

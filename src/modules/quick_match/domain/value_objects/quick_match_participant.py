@@ -13,6 +13,7 @@ listar, eliminar y asignar anotador independientemente del tipo.
 """
 
 from dataclasses import dataclass, replace
+from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -54,6 +55,9 @@ class QuickMatchParticipant:
     # distinto de «partida de antes de fijarse», que sigue mirando el perfil
     starting_handicap: float | None = None
     handicap_frozen: bool = False
+    # Entró con el enlace de invitación de WhatsApp (ADR-066): su id, para que el
+    # creador sepa quién llegó por él
+    joined_via_link_id: UUID | None = None
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
@@ -142,6 +146,7 @@ class QuickMatchParticipant:
         team: str | None = None,
         tee_color: TeeColor | None = None,
         tee_gender: Gender | None = None,
+        joined_via_link_id: UUID | None = None,
     ) -> "QuickMatchParticipant":
         """Crea un participante registrado (identificado por su UserId)."""
         return cls(
@@ -153,6 +158,7 @@ class QuickMatchParticipant:
             team=team,
             tee_color=tee_color,
             tee_gender=tee_gender,
+            joined_via_link_id=joined_via_link_id,
         )
 
     @classmethod

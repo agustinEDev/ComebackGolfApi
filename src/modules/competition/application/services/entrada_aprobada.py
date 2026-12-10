@@ -13,6 +13,8 @@ quien entra, en este orden:
    se reutiliza o se crea una (release social 2).
 """
 
+from uuid import UUID
+
 from src.modules.competition.application.services.correo_del_invitado import (
     correo_del_invitado,
 )
@@ -91,16 +93,18 @@ async def inscribir_aprobado(
     user_id: UserId,
     existente: Enrollment | None,
     pendiente: Enrollment | None,
+    joined_via_link_id: UUID | None = None,
     *,
     readmite: bool = False,
 ) -> Enrollment:
     """
     Le inscribe aprobado: su inscripción pendiente (`pendiente`) se aprueba; si no, con su
-    inscripción cerrada (`existente`) o una nueva. Con `readmite` (le invitó el organizador), se borra la
+    inscripción cerrada (`existente`) o una nueva. Con `joined_via_link_id`, recuerda que
+    entró por ese enlace (ADR-066). Con `readmite` (le invitó el organizador), se borra la
     marca de que el organizador le había quitado.
     """
     if pendiente is not None:
-        pendiente.approve()
+        pendiente.approve(via_link=joined_via_link_id)
         if readmite:
             pendiente.readmitida_por_el_organizador()
         await uow.enrollments.update(pendiente)
@@ -111,6 +115,7 @@ async def inscribir_aprobado(
         aprobada=True,
         competition_id=competition.id,
         user_id=user_id,
+        joined_via_link_id=joined_via_link_id,
     )
     if readmite and inscripcion.removed_by_organizer:
         inscripcion.readmitida_por_el_organizador()

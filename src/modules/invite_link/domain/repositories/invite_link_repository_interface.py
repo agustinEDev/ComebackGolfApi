@@ -1,0 +1,48 @@
+"""El repositorio de los enlaces de invitación (ADR-066)."""
+
+from abc import ABC, abstractmethod
+from uuid import UUID
+
+from src.modules.invite_link.domain.entities.invite_link import InviteLink
+from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+
+
+class InviteLinkRepositoryInterface(ABC):
+    """Guarda y lee enlaces. Toda la persistencia es async."""
+
+    @abstractmethod
+    async def find_by_id(self, link_id: InviteLinkId) -> InviteLink | None:
+        """El enlace, vivo o anulado; None si no existe."""
+
+    @abstractmethod
+    async def find_by_id_for_update(self, link_id: InviteLinkId) -> InviteLink | None:
+        """
+        El enlace con su fila bloqueada hasta el final de la transacción: anular y entrar
+        (o sacar otro) se ordenan.
+        """
+
+    @abstractmethod
+    async def find_by_id_for_share(self, link_id: InviteLinkId) -> InviteLink | None:
+        """
+        El enlace con su fila bloqueada para leer hasta el final de la transacción: dos
+        entradas a la vez no se esperan entre sí, pero anular o sacar otro (que la
+        bloquean para escribir) esperan a que terminen, y al revés.
+        """
+
+    @abstractmethod
+    async def find_live_for_target(
+        self, target_kind: InviteTargetKind, target_id: UUID
+    ) -> InviteLink | None:
+        """El enlace vivo de ese destino, si lo hay (como mucho uno)."""
+
+    @abstractmethod
+    async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
+        """
+        Guarda `link` si su destino no tiene ya uno vivo; si lo tiene (dos peticiones a la
+        vez), no guarda nada y devuelve el vivo. Así nunca hay dos.
+        """
+
+    @abstractmethod
+    async def update(self, link: InviteLink) -> None:
+        """Guarda los cambios de un enlace (su anulación)."""
