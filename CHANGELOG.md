@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.88.1] - 2026-12-10
+
 **Tras la release, comprobar en PRO los avisos al iPhone (APNs) e Iniciar sesión con Apple**:
 cryptography sube de versión mayor (51) y viene compilada con OpenSSL 4.1.1. Lo que usamos
 (cargar las claves .p8 y RSA, AES-GCM, firmas ES256/RS256 con PyJWT) no cambia y los tests
