@@ -24,7 +24,9 @@ QUICK_MATCH}, target_id, created_by, created_at, revoked_at)`, one live per targ
 index). Only the target's creator gets it (`POST /invite-links`, get or create), rotates it
 (`POST /invite-links/{id}/rotate`, a new live link even from a revoked one, only while the target is
 still theirs) or revokes it (`POST /invite-links/{id}/revoke`, 204); others get 404
-`INVITE_LINK_NOT_FOUND`. Create, rotate, revoke and join log an audit line (link, target, user ids).
+`INVITE_LINK_NOT_FOUND`. Create and rotate lock the creator's account first (the deletion boundary,
+ADR-059) and then the target (advisory lock): one at a time per target, and a concurrent deletion
+revokes what they create. Create, rotate, revoke and join log an audit line (ids only).
 
 **Token without a stored secret.** URL `<first FRONTEND_URL>/i/{token}` (ADR-055), `token =
 b64url(link_id) + "." + b64url(HMAC-SHA256(k, link_id)[:16])`, `k = HKDF(SECRET_KEY,
@@ -35,7 +37,8 @@ tokens; **changing `SECRET_KEY` invalidates every link** (creators get a new one
 competition `ACTIVE`, within its deadline, without teams formed nor the draft room open (the link
 never undoes teams; invitations still do, B3); a quick match `PENDING`. Places follow the invitation
 rules (`exigir_sitio`): `max_players` counting APPROVED, or with tee windows their quota (the
-newcomer enters without a window); a quick match, its format's capacity. Under the target's row lock.
+newcomer enters without a window); a quick match, its format's capacity. Decided under the target's
+row lock with fresh reads: what the session read before locking (the card) is forgotten.
 
 **Joining.** `POST /invite-links/{token}/join`, session + CSRF, **no verified email**. The link row is
 re-read `FOR SHARE` in the joining transaction (rotate/revoke take it `FOR UPDATE`): revoking and
@@ -47,7 +50,8 @@ a team**, which the creator assigns (`PUT /quick-matches/{id}/participants/{pid}
 `team_pending`); the match cannot start until everyone has one (422 `PARTICIPANTS_WITHOUT_TEAM`).
 Not possible → 409 `INVITE_LINK_NOT_AVAILABLE` with `reason`: `FULL`, `REVOKED`, `OWN_LINK` (the
 creator's own link; the web opens the target) or `CLOSED`, which also covers, without saying why:
-- a block, either way, with the creator; in a quick match, with **any account player already in**;
+- a block, either way, with the creator; in a quick match, with **any account player already in**,
+  checked inside the match's row lock (two players blocked with each other cannot both enter);
 - a creator whose account is deactivated (reversible, so not `REVOKED`);
 - **whoever the organiser removed or rejected** (`removed_by_organizer`), whose **invitation the
   organiser withdrew** (latest invitation CANCELLED, to their account or verified email), or whom
