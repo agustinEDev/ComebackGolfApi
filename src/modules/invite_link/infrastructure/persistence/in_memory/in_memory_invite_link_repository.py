@@ -37,6 +37,9 @@ class InMemoryInviteLinkRepository(InviteLinkRepositoryInterface):
             None,
         )
 
+    async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
+        return None
+
     async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
         vivo = await self.find_live_for_target(link.target_kind, link.target_id)
         if vivo is not None:

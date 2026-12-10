@@ -98,6 +98,15 @@ def lista_leida(session: AsyncSession, clave: Hashable) -> list | None:
     return list(lista)
 
 
+def olvidar_lo_leido(session: AsyncSession) -> None:
+    """
+    Olvida todo lo recordado en la sesión: tras bloquear una fila para decidir, lo leído
+    antes puede estar viejo (otra transacción pudo cambiarlo mientras se esperaba).
+    """
+    session.info.pop(_LEIDOS, None)
+    session.info.pop(_LISTAS, None)
+
+
 def olvidar_listas(session: AsyncSession, tipo: str) -> None:
     """Olvida las listas de ese tipo: quien escribe cambia lo que contienen."""
     listas = session.info.get(_LISTAS, {})

@@ -15,6 +15,9 @@ from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError,
     QuickMatchNotFoundError,
 )
+from src.modules.quick_match.application.ports.bloqueos_con_los_jugadores_interface import (
+    IBloqueosConLosJugadores,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -44,9 +47,16 @@ class JoinQuickMatchByInviteLinkUseCase:
     la vez por el último hueco se esperan en su fila y entra uno.
     """
 
-    def __init__(self, uow: QuickMatchUnitOfWorkInterface, user_uow: UserUnitOfWorkInterface):
+    def __init__(
+        self,
+        uow: QuickMatchUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        bloqueos: IBloqueosConLosJugadores | None = None,
+    ):
         self._uow = uow
         self._user_uow = user_uow
+        # Los bloqueos con los que ya juegan, mirados con la partida bloqueada (B1)
+        self._bloqueos = bloqueos
 
     async def execute(
         self, request: JoinQuickMatchByLinkRequestDTO
@@ -74,6 +84,12 @@ class JoinQuickMatchByInviteLinkUseCase:
             )
             if estado is not EstadoDeLaEntrada.OPEN:
                 raise EntradaPorEnlaceNoDisponibleError(estado)
+            # Con los que juegan AHORA, en esta transacción: dos bloqueados entre sí que
+            # entran a la vez se esperan en la fila de la partida, y el segundo ya ve al
+            # primero (B1). Cerrada, sin decir por qué
+            jugadores = [p.user_id for p in partida.registered_participants() if p.user_id]
+            if self._bloqueos is not None and await self._bloqueos.hay_bloqueo(user_id, jugadores):
+                raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
             participante = QuickMatchParticipant.for_user(

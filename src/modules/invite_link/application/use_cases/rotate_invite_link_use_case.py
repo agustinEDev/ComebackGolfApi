@@ -14,6 +14,10 @@ from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
+from src.modules.user.domain.repositories.user_unit_of_work_interface import (
+    UserUnitOfWorkInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -24,8 +28,9 @@ class RotateInviteLinkUseCase:
     """
     «Sacar otro» deja siempre un enlace nuevo y vivo: se anulan el de partida (aunque ya
     estuviera anulado: rotar uno anulado da uno nuevo) y el vivo de su destino, y se crea
-    otro, en la misma transacción y con sus filas bloqueadas. Dos a la vez: la segunda
-    espera a la primera y anula el que esta acaba de crear; queda uno vivo, el último.
+    otro, en la misma transacción, con la cuenta y el destino bloqueados. Dos a la vez: la
+    segunda espera a la primera y anula el que esta acaba de crear; queda uno vivo, el
+    último, y cada una devuelve el suyo.
 
     Solo su creador, y solo si el destino existe y sigue siendo suyo; si no, 404.
     """
@@ -36,11 +41,13 @@ class RotateInviteLinkUseCase:
         destinos: IDestinosDeLosEnlaces,
         firma: IInviteLinkSigner,
         sitio: str,
+        user_uow: UserUnitOfWorkInterface,
     ):
         self._uow = uow
         self._destinos = destinos
         self._firma = firma
         self._sitio = sitio
+        self._user_uow = user_uow
 
     async def execute(self, request: InviteLinkActionRequestDTO) -> InviteLinkResponseDTO:
         """
@@ -58,6 +65,11 @@ class RotateInviteLinkUseCase:
         ahora = ahora_utc_sin_zona()
         async with self._uow:
             repo = self._uow.invite_links
+            # Su cuenta lo primero, como en el borrado (ADR-059), y luego el destino: dos
+            # «sacar otro» a la vez, aunque partan de enlaces distintos, van de uno en uno y
+            # cada uno anula el que dejó el otro
+            await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
+            await repo.lock_target(kind, target_id)
             viejo = await el_suyo(repo, request.link_id, user_id)
             vivo = await repo.find_live_for_target(kind, target_id)
             if vivo is not None:

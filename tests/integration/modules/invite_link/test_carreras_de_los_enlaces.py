@@ -1,0 +1,427 @@
+"""
+Las carreras de los enlaces de invitación, sobre PostgreSQL y con los casos de uso (ADR-066).
+
+Sin esperas fijas (BE #156): el orden se fuerza con ganchos en el punto exacto y esperando
+a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
+
+| Caso | Situación                                                  | Resultado                 |
+|------|------------------------------------------------------------|---------------------------|
+| K1   | Se forman los equipos entre leer la ficha y bloquear       | CLOSED: se relee tras el  |
+|      | el torneo                                                  | bloqueo                   |
+| K2   | Se quita la franja entre leer la ficha y bloquear el       | FULL: las rondas se       |
+|      | torneo (lleno sin franjas)                                 | releen tras el bloqueo    |
+| K3   | Dos bloqueados entre sí entran a la vez en una partida     | Entra uno; el otro CLOSED |
+| K4   | Dos «sacar otro» a la vez desde enlaces anulados distintos | Dos enlaces distintos;    |
+|      |                                                            | uno vivo, el último       |
+| K5   | Borrar la cuenta mientras crea su enlace                   | El enlace queda anulado   |
+| K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
+"""
+
+import asyncio
+import contextlib
+import uuid
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from main import app as fastapi_app
+from src.config.dependencies import get_buzon_de_la_app, get_db_session
+from src.config.dependencies.comun import (
+    get_competition_uow,
+    get_golf_course_uow,
+    get_quick_match_uow,
+    get_social_uow,
+    get_uow,
+)
+from src.config.dependencies.enlaces import (
+    get_aviso_de_entrada_por_enlace,
+    get_bloqueos_de_los_enlaces,
+    get_destinos_de_los_enlaces,
+    get_get_my_invite_link_use_case,
+    get_invite_link_signer,
+    get_invite_link_uow,
+    get_join_by_invite_link_use_case,
+    get_rotate_invite_link_use_case,
+)
+from src.modules.invite_link.application.dto.invite_link_dto import (
+    GetMyInviteLinkRequestDTO,
+    InviteLinkActionRequestDTO,
+    JoinByInviteLinkRequestDTO,
+)
+from src.modules.invite_link.application.exceptions import (
+    InviteLinkNotAvailableError,
+    MotivoNoDisponible,
+)
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_repository import (
+    SQLAlchemyInviteLinkRepository,
+)
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from tests.conftest import (
+    add_one_session,
+    create_admin_user,
+    create_authenticated_user,
+    create_competition,
+    inscrito_por_invitacion,
+    set_auth_cookies,
+    sql_en_la_bd_de_test,
+)
+from tests.integration.api.v1.test_quick_match_endpoints import _create_approved_golf_course
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+
+CLAVE = "P@ssw0rd123!"
+SITIO = "https://www.comebackgolf.com"
+COMP, QM = InviteTargetKind.COMPETITION, InviteTargetKind.QUICK_MATCH
+
+
+@contextlib.asynccontextmanager
+async def _sesion():
+    """Una sesión propia sobre la BD del test, como la de una petición."""
+    override = fastapi_app.dependency_overrides[get_db_session]
+    async with contextlib.aclosing(override()) as sesiones:
+        async for sesion in sesiones:
+            yield sesion
+            return
+
+
+def _casos(sesion) -> SimpleNamespace:
+    """Los casos de uso de los enlaces, montados como en la API, sobre esa sesión."""
+    users = get_uow(sesion)
+    destinos = get_destinos_de_los_enlaces(
+        get_competition_uow(sesion),
+        users,
+        None,
+        SIN_AVISOS,
+        get_quick_match_uow(sesion),
+        get_golf_course_uow(sesion),
+        get_social_uow(sesion),
+    )
+    uow, firma = get_invite_link_uow(sesion), get_invite_link_signer()
+    return SimpleNamespace(
+        mio=get_get_my_invite_link_use_case(uow, destinos, firma, SITIO, users),
+        rotar=get_rotate_invite_link_use_case(uow, destinos, firma, SITIO, users),
+        entrar=get_join_by_invite_link_use_case(
+            uow,
+            destinos,
+            firma,
+            get_bloqueos_de_los_enlaces(get_social_uow(sesion)),
+            get_aviso_de_entrada_por_enlace(),
+            users,
+        ),
+    )
+
+
+async def _mio(persona, kind, target_id):
+    async with _sesion() as sesion:
+        return await _casos(sesion).mio.execute(
+            GetMyInviteLinkRequestDTO(
+                user_id=persona["user"]["id"], target_kind=kind, target_id=target_id
+            )
+        )
+
+
+async def _rotar(persona, link_id):
+    async with _sesion() as sesion:
+        return await _casos(sesion).rotar.execute(
+            InviteLinkActionRequestDTO(user_id=persona["user"]["id"], link_id=link_id)
+        )
+
+
+async def _entrar(persona, token):
+    async with _sesion() as sesion:
+        return await _casos(sesion).entrar.execute(
+            JoinByInviteLinkRequestDTO(token=token, user_id=persona["user"]["id"])
+        )
+
+
+async def _persona(client, nombre) -> dict:
+    return await create_authenticated_user(
+        client, f"kar_{nombre.lower()}_{uuid.uuid4().hex[:6]}@test.com", CLAVE, nombre, "Carrera"
+    )
+
+
+async def _hasta_que_espere(patron: str, o_si, tope=500) -> bool:
+    """True en cuanto alguien espera un bloqueo en una sentencia como `patron`; False si
+    antes `o_si()` dice que el otro pasó sin esperar."""
+    for _ in range(tope):
+        fila = await sql_en_la_bd_de_test(
+            "select count(*) from pg_stat_activity where datname = current_database() "
+            "and wait_event_type = 'Lock' and query ilike :patron",
+            patron=patron,
+        )
+        if fila.scalar() > 0:
+            return True
+        if o_si():
+            return False
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"nadie llegó a esperar en {patron}")
+
+
+async def _torneo(client, ana, **mas) -> dict:
+    inicio = ahora_utc_sin_zona().date() + timedelta(days=30)
+    datos = {
+        "name": "Copa de Carreras",
+        "start_date": inicio.isoformat(),
+        "end_date": inicio.isoformat(),
+        "main_country": "ES",
+        "play_mode": "HANDICAP",
+        "visibility": "PRIVATE",
+        **mas,
+    }
+    return await create_competition(client, ana["cookies"], datos)
+
+
+async def test_teams_formed_between_card_and_lock_close_the_door(client, monkeypatch):
+    """
+    Given: Bea entrando con el enlace, con la ficha del torneo ya leída (sin equipos)
+    When: se forman los equipos justo antes de que bloquee el torneo
+    Then: CLOSED: con el torneo bloqueado se relee si tiene equipos (K1)
+    """
+    from src.modules.competition.application.use_cases import (
+        join_competition_by_invite_link_use_case as caso,
+    )
+
+    ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+    torneo = await _torneo(client, ana)
+    enlace = await _mio(ana, COMP, torneo["id"])
+    original = caso.bloquea_la_cuenta_activa
+
+    async def equipos_y_bloquea(usuarios, user_id, **kwargs):
+        await sql_en_la_bd_de_test(
+            "insert into team_assignments (id, competition_id, mode, team_a_player_ids, "
+            "team_b_player_ids, created_at) values (:id, :c, 'MANUAL', '[]', '[]', now())",
+            id=str(uuid.uuid4()),
+            c=torneo["id"],
+        )
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", equipos_y_bloquea)
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await _entrar(bea, enlace.token)
+
+    assert error.value.reason is MotivoNoDisponible.CLOSED
+
+
+async def test_window_removed_between_card_and_lock_rereads_rounds(client, monkeypatch):
+    """
+    Given: un Stableford de 2 plazas ocupadas, con una franja (que hace que no mande el
+           máximo); Carla entrando con la ficha ya leída
+    When: se quita la franja justo antes de que bloquee el torneo
+    Then: FULL: con el torneo bloqueado se releen sus rondas y vuelve a mandar el máximo (K2)
+    """
+    from src.modules.competition.application.use_cases import (
+        join_competition_by_invite_link_use_case as caso,
+    )
+
+    ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+    for persona in (ana, bea, carla):
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 15.0 where id = :u", u=persona["user"]["id"]
+        )
+    torneo = await _torneo(
+        client,
+        ana,
+        tournament_type="STABLEFORD",
+        stroke_play={"category_limits": [12.0]},
+        max_players=2,
+    )
+    await inscrito_por_invitacion(client, ana["cookies"], torneo["id"], bea)
+    await add_one_session(client, ana["cookies"], torneo)
+    enlace = await _mio(ana, COMP, torneo["id"])
+    original = caso.bloquea_la_cuenta_activa
+
+    async def sin_franja_y_bloquea(usuarios, user_id, **kwargs):
+        await sql_en_la_bd_de_test("delete from rounds where competition_id = :c", c=torneo["id"])
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", sin_franja_y_bloquea)
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await _entrar(carla, enlace.token)
+
+    assert error.value.reason is MotivoNoDisponible.FULL
+
+
+async def test_two_players_blocked_with_each_other_cannot_both_enter(client, monkeypatch):
+    """
+    Given: la partida de Ana; Bea bloqueó a Carla
+    When: Bea entra y, con ella ya dentro de la partida bloqueada, Carla también
+    Then: entra Bea; Carla, CLOSED: se mira con los que juegan ahora, en la misma
+          transacción (K3)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        join_quick_match_by_invite_link_use_case as caso,
+    )
+
+    ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    set_auth_cookies(client, bea["cookies"])
+    bloqueo = await client.post(f"/api/v1/friends/{carla['user']['id']}/block")
+    assert bloqueo.status_code in (200, 201), bloqueo.text
+    enlace = await _mio(ana, QM, partida)
+    original = caso.bloquea_la_cuenta_activa
+    llegadas: list[int] = []
+    bea_dentro = asyncio.Event()
+
+    async def bloquea_a_la_vez(usuarios, user_id, **kwargs):
+        llegadas.append(1)
+        if len(llegadas) == 1:
+            bea_dentro.set()
+            await _hasta_que_espere("SELECT quick_matches.%", lambda: len(llegadas) > 1)
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
+
+    primera = asyncio.create_task(_entrar(bea, enlace.token))
+    await bea_dentro.wait()
+    resultados = await asyncio.gather(primera, _entrar(carla, enlace.token), return_exceptions=True)
+
+    assert resultados[0].already_in is False
+    assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
+    assert resultados[1].reason is MotivoNoDisponible.CLOSED
+
+
+async def test_two_rotations_from_different_revoked_links_give_two_links(client, monkeypatch):
+    """
+    Given: dos enlaces ya anulados (A y B) y el vivo que los sustituyó
+    When: se saca otro desde A y, con esa rotación a medias, otro desde B
+    Then: dos enlaces nuevos distintos; queda vivo uno, el último (K4)
+    """
+    ana = await _persona(client, "Ana")
+    torneo = await _torneo(client, ana)
+    a = await _mio(ana, COMP, torneo["id"])
+    b = await _rotar(ana, a.id)
+    await _rotar(ana, b.id)
+    original = SQLAlchemyInviteLinkRepository.add_unless_one_is_live
+    llegadas: list[int] = []
+    primera_dentro = asyncio.Event()
+
+    async def alta_a_la_vez(self, link):
+        llegadas.append(1)
+        if len(llegadas) == 1:
+            primera_dentro.set()
+            await _hasta_que_espere("SELECT %", lambda: len(llegadas) > 1)
+        return await original(self, link)
+
+    monkeypatch.setattr(SQLAlchemyInviteLinkRepository, "add_unless_one_is_live", alta_a_la_vez)
+
+    primera = asyncio.create_task(_rotar(ana, a.id))
+    await primera_dentro.wait()
+    desde_a, desde_b = await asyncio.gather(primera, _rotar(ana, b.id))
+
+    assert desde_a.id != desde_b.id
+    vivos = await sql_en_la_bd_de_test(
+        "select id from invite_links where target_id = :t and revoked_at is null",
+        t=torneo["id"],
+    )
+    assert [str(f.id) for f in vivos.all()] == [str(desde_b.id)]
+
+
+async def test_account_deleted_while_creating_link_leaves_it_revoked(client, monkeypatch):
+    """
+    Given: Ana creando el enlace de su torneo (terminado: si no, no se deja borrar)
+    When: borra su cuenta con la creación a medias
+    Then: el borrado espera a la creación (la cuenta bloqueada) y anula el enlace (K5)
+    """
+    ana = await _persona(client, "Ana")
+    torneo = await _torneo(client, ana)
+    await sql_en_la_bd_de_test(
+        "update competitions set status = 'COMPLETED' where id = :c", c=torneo["id"]
+    )
+    original = SQLAlchemyInviteLinkRepository.add_unless_one_is_live
+    borrado: list = []
+    creando = asyncio.Event()
+
+    async def alta_esperando(self, link):
+        creando.set()
+        await _hasta_que_espere("SELECT users.%", lambda: bool(borrado))
+        return await original(self, link)
+
+    monkeypatch.setattr(SQLAlchemyInviteLinkRepository, "add_unless_one_is_live", alta_esperando)
+
+    class _Buzon:
+        async def send(self, subject, text, reply_to):
+            return True
+
+    fastapi_app.dependency_overrides[get_buzon_de_la_app] = _Buzon
+
+    async def borra():
+        cookies = ana["cookies"]
+        async with AsyncClient(
+            transport=ASGITransport(app=fastapi_app),
+            base_url="http://test",
+            headers={"X-Test-Client-ID": f"kar-{uuid.uuid4()}"},
+            cookies=cookies,
+        ) as propio:
+            r = await propio.post(
+                "/api/v1/users/me/delete",
+                json={"password": CLAVE},
+                headers={"X-CSRF-Token": cookies.get("csrf_token", "")},
+            )
+        borrado.append(r)
+        return r
+
+    try:
+        creacion = asyncio.create_task(_mio(ana, COMP, torneo["id"]))
+        await creando.wait()
+        enlace, respuesta = await asyncio.gather(creacion, borra())
+    finally:
+        fastapi_app.dependency_overrides.pop(get_buzon_de_la_app, None)
+
+    assert respuesta.status_code == 200, respuesta.text
+    fila = await sql_en_la_bd_de_test(
+        "select revoked_at from invite_links where id = :id", id=str(enlace.id)
+    )
+    assert fila.scalar() is not None
+
+
+async def test_live_link_revoked_after_conflict_retries_insert(client, monkeypatch):
+    """
+    Given: un enlace vivo del torneo, y otro que se da de alta a la vez y choca con él
+    When: el vivo se anula entre el choque y la lectura del vivo
+    Then: se reintenta: queda el nuevo, vivo, sin error (K6)
+    """
+    from src.modules.invite_link.domain.entities.invite_link import InviteLink
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    ana = await _persona(client, "Ana")
+    torneo = await _torneo(client, ana)
+    vivo = await _mio(ana, COMP, torneo["id"])
+    original = SQLAlchemyInviteLinkRepository.find_live_for_target
+    anulado: list[int] = []
+
+    async def anulado_antes_de_leer(self, kind, target_id):
+        if not anulado:
+            anulado.append(1)
+            await sql_en_la_bd_de_test(
+                "update invite_links set revoked_at = now() where id = :id", id=str(vivo.id)
+            )
+        return await original(self, kind, target_id)
+
+    monkeypatch.setattr(
+        SQLAlchemyInviteLinkRepository, "find_live_for_target", anulado_antes_de_leer
+    )
+    nuevo = InviteLink.create(
+        COMP, uuid.UUID(torneo["id"]), UserId(ana["user"]["id"]), ahora_utc_sin_zona()
+    )
+
+    async with _sesion() as sesion:
+        guardado = await SQLAlchemyInviteLinkRepository(sesion).add_unless_one_is_live(nuevo)
+        await sesion.commit()
+
+    assert guardado.id == nuevo.id
+    assert guardado.is_live

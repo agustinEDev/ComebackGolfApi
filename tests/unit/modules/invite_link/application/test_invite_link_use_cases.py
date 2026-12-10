@@ -179,10 +179,18 @@ class _Escena:
             async def find_by_id(self, user_id):
                 return escena.cuenta if user_id == creador else None
 
+            async def lock_active(self, user_id):
+                """Crear y sacar otro bloquean la cuenta de su creador (ADR-059)."""
+                escena.bloqueadas.append(user_id)
+                return user_id != creador or escena.cuenta.is_active
+
+        self.bloqueadas: list[UserId] = []
         self.usuarios = _Usuarios(users=_Repo())
 
     async def mio(self, target, quien=None, kind=COMP):
-        return await GetMyInviteLinkUseCase(self.uow, self.destinos, self.firma, SITIO).execute(
+        return await GetMyInviteLinkUseCase(
+            self.uow, self.destinos, self.firma, SITIO, self.usuarios
+        ).execute(
             GetMyInviteLinkRequestDTO(
                 user_id=(quien or self.creador).value, target_kind=kind, target_id=target
             )
@@ -199,7 +207,9 @@ class _Escena:
         ).execute(JoinByInviteLinkRequestDTO(token=token, user_id=quien.value))
 
     async def otro(self, link_id, quien=None):
-        return await RotateInviteLinkUseCase(self.uow, self.destinos, self.firma, SITIO).execute(
+        return await RotateInviteLinkUseCase(
+            self.uow, self.destinos, self.firma, SITIO, self.usuarios
+        ).execute(
             InviteLinkActionRequestDTO(user_id=(quien or self.creador).value, link_id=link_id)
         )
 
@@ -676,3 +686,24 @@ async def test_join_rotate_and_revoke_leave_audit_trace(escena, caplog):
     unida = next(t for t in trazas if "joined" in t)
     assert str(enlace.id) in unida and str(torneo) in unida and str(juan.value) in unida
     assert all("Agus" not in t for t in trazas)
+
+
+async def test_create_and_rotate_lock_creator_account_and_refuse_inactive(escena):
+    """
+    Given: un creador con su enlace
+    When: lo pide y saca otro; luego su cuenta se desactiva (o se borra) y lo intenta otra vez
+    Then: las dos primeras bloquean su cuenta (como el borrado, ADR-059); con la cuenta ya
+          no activa, ni lo crea ni saca otro
+    """
+    from src.modules.user.domain.errors.user_errors import AccountNoLongerActiveError
+
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    await escena.otro(enlace.id)
+    assert escena.bloqueadas.count(escena.creador) == 2
+
+    escena.cuenta.is_active = False
+    with pytest.raises(AccountNoLongerActiveError):
+        await escena.mio(escena.destinos.alta())
+    with pytest.raises(AccountNoLongerActiveError):
+        await escena.otro(enlace.id)

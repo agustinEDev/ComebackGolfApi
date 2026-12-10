@@ -107,6 +107,7 @@ from src.modules.competition.infrastructure.persistence.sqlalchemy.team_assignme
 from src.shared.domain.repositories.country_repository_interface import (
     CountryRepositoryInterface,
 )
+from src.shared.infrastructure.persistence.leidos_en_la_sesion import olvidar_lo_leido
 from src.shared.infrastructure.persistence.sqlalchemy.country_repository import (
     SQLAlchemyCountryRepository,
 )
@@ -234,6 +235,10 @@ class SQLAlchemyCompetitionUnitOfWork(CompetitionUnitOfWorkInterface):
         """SAVEPOINT de Postgres: deshace solo lo escrito dentro."""
         async with self._session.begin_nested():
             yield
+
+    def olvidar_lo_leido(self) -> None:
+        """Olvida lo recordado en la sesión (`leidos_en_la_sesion`): se vuelve a leer."""
+        olvidar_lo_leido(self._session)
 
     def is_active(self) -> bool:
         return self._session.is_active

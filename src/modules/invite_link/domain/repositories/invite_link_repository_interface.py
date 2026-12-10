@@ -37,6 +37,13 @@ class InviteLinkRepositoryInterface(ABC):
         """El enlace vivo de ese destino, si lo hay (como mucho uno)."""
 
     @abstractmethod
+    async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
+        """
+        Bloquea el destino hasta el final de la transacción: crear y sacar otro de un mismo
+        destino se hacen de uno en uno, y cada uno lee el enlace vivo de después del otro.
+        """
+
+    @abstractmethod
     async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
         """
         Guarda `link` si su destino no tiene ya uno vivo; si lo tiene (dos peticiones a la

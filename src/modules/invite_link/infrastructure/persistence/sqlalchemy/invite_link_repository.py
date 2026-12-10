@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,9 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 from src.modules.invite_link.infrastructure.persistence.mappers.invite_link_mapper import (
     invite_links_table,
 )
+
+# Insertar, y si choca con uno que se anula a la vez, otra vez
+_INTENTOS = 3
 
 
 class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
@@ -41,44 +44,59 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
     ) -> InviteLink | None:
         c = invite_links_table.c
         resultado = await self._session.execute(
-            select(InviteLink).where(
+            select(InviteLink)
+            .where(
                 c.target_kind == target_kind,
                 c.target_id == target_id,
                 c.revoked_at.is_(None),
             )
+            # Releído: el de la sesión pudo anularse en otra transacción
+            .execution_options(populate_existing=True)
         )
         return resultado.scalars().first()
+
+    async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
+        """Un bloqueo consultivo de la transacción, con la clave del destino."""
+        await self._session.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtextextended(f"{target_kind.value}:{target_id}", 0)
+                )
+            )
+        )
 
     async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
         """
         `INSERT ... ON CONFLICT DO NOTHING` sobre el índice único parcial: si otra petición
         creó el suyo a la vez, no falla, y se devuelve el que quedó. Una anulación de antes
-        ya está escrita: `update` la vuelca al momento, y el índice la ve.
+        ya está escrita: `update` la vuelca al momento, y el índice la ve. Si el que chocó
+        se anula antes de leerlo, se vuelve a intentar.
         """
-        insertado = await self._session.execute(
-            insert(invite_links_table)
-            .values(
-                id=link.id,
-                target_kind=link.target_kind,
-                target_id=link.target_id,
-                created_by=link.created_by,
-                created_at=link.created_at,
-                revoked_at=link.revoked_at,
+        for _ in range(_INTENTOS):
+            insertado = await self._session.execute(
+                insert(invite_links_table)
+                .values(
+                    id=link.id,
+                    target_kind=link.target_kind,
+                    target_id=link.target_id,
+                    created_by=link.created_by,
+                    created_at=link.created_at,
+                    revoked_at=link.revoked_at,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["target_kind", "target_id"],
+                    index_where=text("revoked_at IS NULL"),
+                )
+                .returning(invite_links_table.c.id)
             )
-            .on_conflict_do_nothing(
-                index_elements=["target_kind", "target_id"],
-                index_where=text("revoked_at IS NULL"),
-            )
-            .returning(invite_links_table.c.id)
-        )
-        if insertado.first() is not None:
-            guardado = await self.find_by_id(link.id)
-            if guardado is not None:
-                return guardado
-        vivo = await self.find_live_for_target(link.target_kind, link.target_id)
-        if vivo is None:  # pragma: no cover - el conflicto implica que hay uno vivo
-            raise RuntimeError("Invite link conflict without a live link")
-        return vivo
+            if insertado.first() is not None:
+                guardado = await self.find_by_id(link.id)
+                if guardado is not None:
+                    return guardado
+            vivo = await self.find_live_for_target(link.target_kind, link.target_id)
+            if vivo is not None:
+                return vivo
+        raise RuntimeError("Invite link conflict without a live link")
 
     async def update(self, link: InviteLink) -> None:
         self._session.add(link)

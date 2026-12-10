@@ -14,6 +14,10 @@ from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
 )
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
+from src.modules.user.domain.repositories.user_unit_of_work_interface import (
+    UserUnitOfWorkInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
@@ -24,7 +28,8 @@ class GetMyInviteLinkUseCase:
     """
     Su enlace vivo, o uno nuevo si no tiene: pedirlo dos veces da el mismo (el token se
     recalcula, no se guarda). Solo el creador del destino; a cualquier otro, y si el
-    destino no existe, el mismo 404.
+    destino no existe, el mismo 404. Con su cuenta (activa) bloqueada y el destino también:
+    ni un borrado a la vez le deja un enlace vivo, ni dos peticiones crean dos.
     """
 
     def __init__(
@@ -33,12 +38,14 @@ class GetMyInviteLinkUseCase:
         destinos: IDestinosDeLosEnlaces,
         firma: IInviteLinkSigner,
         sitio: str,
+        user_uow: UserUnitOfWorkInterface,
     ):
         self._uow = uow
         self._destinos = destinos
         self._firma = firma
         # La dirección principal del front (la primera de FRONTEND_URL, ADR-055)
         self._sitio = sitio
+        self._user_uow = user_uow
 
     async def execute(self, request: GetMyInviteLinkRequestDTO) -> InviteLinkResponseDTO:
         """
@@ -51,6 +58,10 @@ class GetMyInviteLinkUseCase:
             raise InviteLinkNotFoundError("Invite link not found")
         async with self._uow:
             repo = self._uow.invite_links
+            # Su cuenta, activa y bloqueada lo primero, como en el borrado (ADR-059): una
+            # cuenta que se borra a la vez no se queda con un enlace vivo
+            await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
+            await repo.lock_target(request.target_kind, request.target_id)
             link = await repo.find_live_for_target(request.target_kind, request.target_id)
             if link is None:
                 # Dos peticiones a la vez: el repositorio deja uno solo y devuelve ese

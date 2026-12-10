@@ -70,6 +70,9 @@ from src.modules.invite_link.infrastructure.adapters.aviso_de_entrada_adapter im
 from src.modules.invite_link.infrastructure.adapters.bloqueos_adapter import (
     BloqueosDeLosEnlacesAdapter,
 )
+from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adapter import (
+    BloqueosEnLaPartidaAdapter,
+)
 from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
     DestinosDeLosEnlacesAdapter,
 )
@@ -122,6 +125,7 @@ def get_destinos_de_los_enlaces(
     buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
     quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+    social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
 ) -> IDestinosDeLosEnlaces:
     """
     Los torneos y las partidas rápidas, con sus casos de uso. El plazo de inscripción se
@@ -137,7 +141,9 @@ def get_destinos_de_los_enlaces(
             competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
         ),
         GetQuickMatchInviteCardUseCase(quick_match_uow),
-        JoinQuickMatchByInviteLinkUseCase(quick_match_uow, user_uow),
+        JoinQuickMatchByInviteLinkUseCase(
+            quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow)
+        ),
         golf_course_uow,
     )
 
@@ -159,9 +165,10 @@ def get_get_my_invite_link_use_case(
     destinos: IDestinosDeLosEnlaces = Depends(get_destinos_de_los_enlaces),
     firma: IInviteLinkSigner = Depends(get_invite_link_signer),
     sitio: str = Depends(get_sitio_de_los_enlaces),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> GetMyInviteLinkUseCase:
-    """El enlace del creador, o uno nuevo."""
-    return GetMyInviteLinkUseCase(uow, destinos, firma, sitio)
+    """El enlace del creador, o uno nuevo, con su cuenta bloqueada (ADR-059)."""
+    return GetMyInviteLinkUseCase(uow, destinos, firma, sitio, user_uow)
 
 
 def get_rotate_invite_link_use_case(
@@ -169,9 +176,10 @@ def get_rotate_invite_link_use_case(
     destinos: IDestinosDeLosEnlaces = Depends(get_destinos_de_los_enlaces),
     firma: IInviteLinkSigner = Depends(get_invite_link_signer),
     sitio: str = Depends(get_sitio_de_los_enlaces),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> RotateInviteLinkUseCase:
-    """Sacar otro enlace, si el destino sigue siendo suyo."""
-    return RotateInviteLinkUseCase(uow, destinos, firma, sitio)
+    """Sacar otro enlace, si el destino sigue siendo suyo, con su cuenta bloqueada."""
+    return RotateInviteLinkUseCase(uow, destinos, firma, sitio, user_uow)
 
 
 def get_revoke_invite_link_use_case(

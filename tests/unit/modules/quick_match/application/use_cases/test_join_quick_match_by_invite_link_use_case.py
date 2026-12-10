@@ -295,3 +295,42 @@ async def test_card_lists_players_with_account(qm_uow):
     ficha = await GetQuickMatchInviteCardUseCase(qm_uow).execute(_ficha(partida))
 
     assert set(ficha.player_ids) == {creador.value, juan.value}
+
+
+class _BloqueosEnLaPartida:
+    """Bloqueos fijos entre parejas; apunta contra quién se preguntó."""
+
+    def __init__(self, *parejas):
+        self.parejas = {frozenset(p) for p in parejas}
+        self.preguntas: list[set] = []
+
+    async def hay_bloqueo(self, uno, otros):
+        self.preguntas.append(set(otros))
+        return any(frozenset({uno, otro}) in self.parejas for otro in otros)
+
+
+async def test_join_checks_blocks_with_players_inside_the_lock(qm_uow):
+    """
+    Given: Bea ya dentro de la partida; Carla tiene un bloqueo con Bea
+    When: Carla entra con el enlace
+    Then: CLOSED: los bloqueos se miran con los que juegan ahora, con la partida bloqueada
+          (B1), y se pregunta por todos los que tienen cuenta (con el creador)
+    """
+    creador, bea, carla = UserId(uuid4()), UserId(uuid4()), UserId(uuid4())
+    partida = await _partida(qm_uow, creador)
+    await _entrar(qm_uow, partida, bea)
+    bloqueos = _BloqueosEnLaPartida((bea, carla))
+    caso = JoinQuickMatchByInviteLinkUseCase(
+        qm_uow, SimpleNamespace(users=_Cuentas()), bloqueos=bloqueos
+    )
+
+    with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
+        await caso.execute(
+            JoinQuickMatchByLinkRequestDTO(
+                quick_match_id=partida.id.value, user_id=carla.value, invite_link_id=ENLACE
+            )
+        )
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+    assert bloqueos.preguntas == [{creador, bea}]
+    assert not (await _leer(qm_uow, partida)).is_participant(ParticipantId(carla.value))

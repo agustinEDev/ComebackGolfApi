@@ -108,6 +108,9 @@ class JoinCompetitionByInviteLinkUseCase:
             competition = await self._uow.competitions.find_by_id_for_update(competition_id)
             if competition is None:
                 raise CompetitionNotFoundError(f"Competition not found: {competition_id}")
+            # Con la fila bloqueada se decide con lo de ahora: la ficha leída antes dejó en
+            # la sesión sus rondas y si tiene equipos, y pudieron cambiar mientras tanto
+            self._uow.olvidar_lo_leido()
 
             existente = await self._uow.enrollments.find_by_user_and_competition(
                 user_id, competition_id
