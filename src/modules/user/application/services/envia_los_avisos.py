@@ -45,7 +45,6 @@ from src.modules.user.application.ports.push_sender_port import (
     ResultadoDelEnvio,
 )
 from src.modules.user.application.services.textos_de_los_avisos import (
-    ZONA_POR_DEFECTO,
     idioma_de_la_cuenta,
     redacta,
     resumen,
@@ -60,6 +59,7 @@ from src.modules.user.domain.value_objects.aviso_push import PushSource
 from src.modules.user.domain.value_objects.push_token import PushToken
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.value_objects.zona_por_defecto import ZONA_POR_DEFECTO
 
 logger = logging.getLogger(__name__)
 

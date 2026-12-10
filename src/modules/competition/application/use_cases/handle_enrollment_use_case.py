@@ -190,11 +190,13 @@ class HandleEnrollmentUseCase:
                 # al quitar a alguien (27 oct 2026); con partidos, no entra (30 oct)
                 deshechos = await reiniciar_para_que_entre(self._uow, competition)
                 enrollment.approve()
+                # Aprobarla le readmite, si le había quitado o rechazado antes (ADR-066)
+                enrollment.readmitida_por_el_organizador()
                 # Si era la última plaza, las invitaciones pendientes se quedan sin
                 # ella ya (BE #359)
                 sin_plaza = await al_entrar_uno(self._uow, competition, approved_count)
             elif request.action == "REJECT":
-                enrollment.reject()
+                enrollment.rechazar_por_el_organizador()
             else:
                 raise InvalidActionError(
                     f"Acción no válida: {request.action}. Use 'APPROVE' o 'REJECT'"

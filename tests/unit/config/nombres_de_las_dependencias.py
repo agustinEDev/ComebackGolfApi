@@ -325,6 +325,8 @@ NOMBRES_DE_ANTES = (
     "get_vista_de_competicion_use_case",
     "get_withdraw_enrollment_use_case",
     "get_withdraw_match_player_use_case",
+    # El creador pone el equipo de quien entró sin él (ADR-066, 10 dic 2026)
+    "get_set_quick_match_participant_team_use_case",
     "security",
     "settings",
 )

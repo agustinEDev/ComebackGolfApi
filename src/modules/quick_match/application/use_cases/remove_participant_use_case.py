@@ -51,7 +51,10 @@ class RemoveParticipantUseCase:
                     "Only the participant themselves or the creator can remove a participant."
                 )
 
-            quick_match.remove_participant(target_participant_id)
+            # Si le quita el creador, se recuerda: el enlace no le deja volver (ADR-066)
+            quick_match.remove_participant(
+                target_participant_id, by_creator=is_creator and not is_self_leave
+            )
             await self._uow.quick_matches.update(quick_match)
 
         return await QuickMatchDTOMapper.to_response_dto(

@@ -24,6 +24,13 @@ class HandicapRequiredError(PerfilIncompletoError):
     """Quien entra en un stroke play no tiene hándicap, ni uno personalizado."""
 
 
+# El texto a quien se apunta sin hándicap: el mismo aquí y en el enlace (ADR-066)
+SIN_HANDICAP_PARA_APUNTARSE = (
+    "Para apuntarte a un Stableford o un Medal, indica tu hándicap en tu perfil: "
+    "de él sale tu categoría."
+)
+
+
 async def exigir_handicap(
     user_repository: UserRepositoryInterface,
     competition: Competition,
@@ -57,10 +64,7 @@ async def exigir_handicap(
             "organizador juegas en él, y de tu hándicap sale tu categoría."
         )
     if es_quien_se_apunta:
-        raise HandicapRequiredError(
-            "Para apuntarte a un Stableford o un Medal, indica tu hándicap en tu perfil: "
-            "de él sale tu categoría."
-        )
+        raise HandicapRequiredError(SIN_HANDICAP_PARA_APUNTARSE)
     raise HandicapRequiredError(
         "Este jugador no tiene hándicap en su perfil: para inscribirlo, ponle uno personalizado."
     )

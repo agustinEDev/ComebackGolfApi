@@ -115,6 +115,15 @@ class SetParticipantHandicapRequestDTO(BaseModel):
     handicap: float | None = Field(None, ge=MIN_HANDICAP, le=MAX_HANDICAP)
 
 
+class SetParticipantTeamRequestDTO(BaseModel):
+    """El creador pone el equipo de un participante en una partida por parejas (ADR-066)."""
+
+    quick_match_id: UUID
+    requester_id: UUID
+    target_participant_id: UUID
+    team: str = Field(..., pattern="^(A|B)$")
+
+
 class RemoveParticipantRequestDTO(BaseModel):
     """DTO para eliminar un participante (leave o kick por el creador)."""
 
@@ -273,6 +282,13 @@ class QuickMatchParticipantDTO(BaseModel):
     is_guest: bool = False
     tee_color: str | None = None
     tee_gender: str | None = None
+    team_pending: bool = Field(
+        default=False,
+        description=(
+            "True si la partida es por parejas y aún no tiene equipo: entró con el enlace y "
+            "el creador se lo pone (PUT .../participants/{id}/team). Sin él no se empieza."
+        ),
+    )
 
 
 class QuickMatchResponseDTO(BaseModel):
@@ -451,6 +467,9 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     is_guest: bool = False
     tee_color: str | None = None
     tee_gender: str | None = None
+    team_pending: bool = Field(
+        default=False, description="Como en el detalle: sin equipo todavía en una por parejas."
+    )
 
 
 class SharedScoringAssignmentDTO(BaseModel):

@@ -122,6 +122,10 @@ class QuickMatchParticipant:
             handicap_frozen=True,
         )
 
+    def with_team(self, team: str) -> "QuickMatchParticipant":
+        """Copia en ese equipo (el creador se lo pone a quien entró sin él, ADR-066)."""
+        return replace(self, team=team)
+
     def with_handicap(self, handicap: float | None) -> "QuickMatchParticipant":
         """
         Devuelve una copia con el handicap actualizado: `handicap` manual si es

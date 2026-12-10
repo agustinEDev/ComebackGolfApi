@@ -265,6 +265,10 @@ class TestNamesFollowTheActivityRule:
             "is_guest",
             "tee_color",
             "tee_gender",
+            # Si entró con el enlace (ADR-066): un sí o un no, solo true para el creador
+            "joined_via_link",
+            # Sin equipo todavía en una por parejas (ADR-066): un sí o un no
+            "team_pending",
         }
 
         detalle = await escena.ver()

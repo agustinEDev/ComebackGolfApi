@@ -55,6 +55,15 @@ class IncompleteRosterViolation(BusinessRuleViolation):
     pass
 
 
+class ParticipantsWithoutTeamViolation(BusinessRuleViolation):
+    """
+    En una partida por parejas alguien entró con el enlace y aún no tiene equipo: hasta que
+    el creador se lo ponga no se empieza (ADR-066).
+    """
+
+    error_code = "PARTICIPANTS_WITHOUT_TEAM"
+
+
 class CreatorCannotBeRemovedViolation(BusinessRuleViolation):
     """El creador no puede ser eliminado como participante; debe cancelar la partida."""
 

@@ -751,6 +751,8 @@ enrollments_table = Table(
     Column("entered_waiting", Boolean, nullable=False, server_default="false"),
     Column("created_at", DateTime, nullable=False),
     Column("updated_at", DateTime, nullable=False),
+    # La cerró el organizador: con el enlace de invitación no vuelve (ADR-066)
+    Column("removed_by_organizer", Boolean, nullable=False, server_default="false"),
 )
 
 
@@ -1469,6 +1471,7 @@ def start_competition_mappers():
                 "_fixed_handicap": enrollments_table.c.fixed_handicap,
                 "_fixed_category": enrollments_table.c.fixed_category,
                 "_entered_waiting": enrollments_table.c.entered_waiting,
+                "_removed_by_organizer": enrollments_table.c.removed_by_organizer,
                 "_created_at": enrollments_table.c.created_at,
                 "_updated_at": enrollments_table.c.updated_at,
                 # Composite VOs → private attrs

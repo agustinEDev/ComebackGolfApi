@@ -54,6 +54,7 @@ class Enrollment:
         entered_waiting: bool = False,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
+        removed_by_organizer: bool = False,
     ):
         # Validaciones
         """
@@ -80,6 +81,9 @@ class Enrollment:
         # Entró en la competición apuntándose a una lista de espera: si se queda
         # sin plaza y sin espera, sale (W2 y A4, 28 oct 2026)
         self._entered_waiting = entered_waiting
+        # La cerró el organizador (le quitó o rechazó su solicitud): con el enlace de
+        # invitación no vuelve; por otra vía, sí (Agustín, 10 dic 2026)
+        self._removed_by_organizer = removed_by_organizer
         self._created_at = created_at or ahora_utc_sin_zona()
         self._updated_at = updated_at or ahora_utc_sin_zona()
 
@@ -191,6 +195,11 @@ class Enrollment:
         return self._use_real_name
 
     @property
+    def removed_by_organizer(self) -> bool:
+        """Si la cerró el organizador (le quitó o rechazó su solicitud)."""
+        return self._removed_by_organizer
+
+    @property
     def created_at(self) -> datetime:
         return self._created_at
 
@@ -272,6 +281,23 @@ class Enrollment:
 
         self._status = EnrollmentStatus.REJECTED
         self._updated_at = ahora_utc_sin_zona()
+
+    def quitar_por_el_organizador(self) -> None:
+        """El organizador le quita (APPROVED → WITHDRAWN): con el enlace ya no vuelve."""
+        self.withdraw()
+        self._removed_by_organizer = True
+
+    def rechazar_por_el_organizador(self) -> None:
+        """El organizador rechaza su solicitud: con el enlace ya no vuelve."""
+        self.reject()
+        self._removed_by_organizer = True
+
+    def readmitida_por_el_organizador(self) -> None:
+        """
+        El organizador le readmite (aprueba su solicitud o acepta su invitación): el enlace
+        de invitación vuelve a valerle (ADR-066).
+        """
+        self._removed_by_organizer = False
 
     def withdraw(self) -> None:
         """Retira la inscripción voluntariamente (APPROVED → WITHDRAWN)."""
@@ -362,6 +388,8 @@ class Enrollment:
         self._tee_color = tee_color
         self._fixed_handicap = None
         self._fixed_category = None
+        # La marca de «le quitó el organizador» se queda: volver por su cuenta no la
+        # borra; solo `readmitida_por_el_organizador` (ADR-066)
         self._created_at = ahora_utc_sin_zona()
         self._updated_at = self._created_at
 

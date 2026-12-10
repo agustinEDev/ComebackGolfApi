@@ -27,14 +27,14 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.baja_de_la_competicion import (
     exigir_sin_draft_abierto,
 )
-from src.modules.competition.application.services.correo_del_invitado import (
-    correo_del_invitado,
-)
 from src.modules.competition.application.services.cupo_de_la_competicion import (
     al_entrar_uno,
     exigir_sitio,
 )
 from src.modules.competition.application.services.enrollment_opener import EnrollmentOpener
+from src.modules.competition.application.services.entrada_aprobada import (
+    aceptar_su_invitacion,
+)
 from src.modules.competition.application.services.equipos_formados import (
     exigir_sin_equipos_formados,
 )
@@ -70,8 +70,6 @@ from src.modules.competition.domain.exceptions.competition_violations import (
     DuplicateEnrollmentViolation,
     EnrollmentPastStartDateViolation,
     InvalidCompetitionStatusViolation,
-    InvalidInvitationStatusViolation,
-    InvitationExpiredViolation,
     MaxEnrollmentsExceededViolation,
 )
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
@@ -93,7 +91,7 @@ from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.services.instante_utc import ahora_en_utc, ahora_utc_sin_zona
+from src.shared.domain.services.instante_utc import ahora_en_utc
 
 
 class CompetitionNotActiveError(Exception):
@@ -447,25 +445,4 @@ class RequestEnrollmentUseCase:
         self, competition: Competition, user_id: UserId
     ) -> Invitation | None:
         """La invitación pendiente que tenía a esa competición queda aceptada (D14)."""
-        usuario = await self._user_repo.find_by_id(user_id)
-        # Por su correo, solo si lo ha verificado (F-07)
-        correo = (
-            correo_del_invitado(str(usuario.email.value), usuario.email_verified)
-            if usuario is not None and usuario.email
-            else None
-        )
-        pendiente = await self._uow.invitations.pendiente_de(
-            user_id, correo, competition.id, ahora_utc_sin_zona()
-        )
-        if pendiente is None:
-            return None
-        invitacion = await self._uow.invitations.find_by_id_for_update(pendiente.id)
-        if invitacion is None:
-            return None
-        try:
-            invitacion.accept()
-        except (InvitationExpiredViolation, InvalidInvitationStatusViolation):
-            # Caducó entre leerla y aceptarla: entra igual, sin ella (code-review)
-            return None
-        await self._uow.invitations.update(invitacion)
-        return invitacion
+        return await aceptar_su_invitacion(self._uow, self._user_repo, competition, user_id)

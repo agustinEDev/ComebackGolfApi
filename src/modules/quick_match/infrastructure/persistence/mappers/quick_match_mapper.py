@@ -257,6 +257,8 @@ quick_matches_table = Table(
     # la sigue viendo, marcada, y puede volver atras. Antes esto y ocultarla
     # eran la misma marca y el mismo boton (BE #242).
     Column("stats_excluded_by_participant_ids", ScorerIdsJsonType, nullable=False, default=list),
+    # A quienes quitó el creador: el enlace de invitación no les deja volver (ADR-066)
+    Column("removed_by_creator_ids", ScorerIdsJsonType, nullable=False, default=list),
     Column("created_at", DateTime, nullable=False),
     Column("updated_at", DateTime, nullable=False),
     # Cuándo empezó, para cerrarla sola al acabar el día siguiente; las de
@@ -324,6 +326,7 @@ def start_quick_match_mappers() -> None:
                 "_participants": quick_matches_table.c.participants,
                 "_scorer_ids": quick_matches_table.c.scorer_ids,
                 "_hidden_by_participant_ids": quick_matches_table.c.hidden_by_participant_ids,
+                "_removed_by_creator_ids": quick_matches_table.c.removed_by_creator_ids,
                 "_stats_excluded_by_participant_ids": (
                     quick_matches_table.c.stats_excluded_by_participant_ids
                 ),

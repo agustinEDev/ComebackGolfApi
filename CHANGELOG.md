@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Cimientos de los enlaces de invitación por WhatsApp (ADR-066, que llega con ellos), sin nada
+visible todavía para quien no los use. Migración aditiva `c4f6a8b0d2e3`:
+`enrollments.removed_by_organizer` (false en todas las de antes) y
+`quick_matches.removed_by_creator_ids` (lista vacía).
+
+### Added
+
+- `PUT /api/v1/quick-matches/{id}/participants/{participant_id}/team` (`{"team": "A"|"B"}`):
+  el creador pone o cambia de equipo a un participante de un Fourball o un Foursomes,
+  mientras la partida está pendiente y si en ese equipo cabe. `team_pending` en cada
+  participante dice quién espera equipo, y empezar con alguien sin él da 422
+  `PARTICIPANTS_WITHOUT_TEAM`.
+- Quitar a un inscrito y rechazar una solicitud dejan constancia de que lo hizo el
+  organizador (se borra al readmitirle: aprobar su solicitud o una invitación aceptada;
+  volver por su cuenta no la borra); quitar a un participante de una partida rápida, de que
+  lo hizo su creador (se borra si le vuelve a añadir).
+
+### Changed
+
+- Aceptar una invitación y apuntarse a una pública comparten las reglas de entrar ya
+  aprobado (`entrada_aprobada`), sin cambiar su comportamiento.
+- Los textos de «indica tu género» e «indica tu hándicap» al apuntarse salen de un solo
+  sitio, y la zona horaria por defecto (Madrid) pasa a `shared`.
+
 ## [2.88.1] - 2026-12-10
 
 **Tras la release, comprobar en PRO los avisos al iPhone (APNs) e Iniciar sesión con Apple**:
