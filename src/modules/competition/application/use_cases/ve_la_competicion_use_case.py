@@ -4,7 +4,7 @@ from src.modules.competition.application.dto.puerta_de_la_privada_dto import (
     LaVeResponseDTO,
     VeLaCompeticionRequestDTO,
 )
-from src.modules.competition.application.services.quien_ve_la_privada import la_ve
+from src.modules.competition.application.services.quien_ve_la_privada import la_ve_si_existe
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -27,10 +27,8 @@ class VeLaCompeticionUseCase:
             competition = await self._uow.competitions.find_by_id(
                 CompetitionId(request.competition_id)
             )
-            if competition is None:
-                return LaVeResponseDTO(la_ve=False)
             return LaVeResponseDTO(
-                la_ve=await la_ve(
+                la_ve=await la_ve_si_existe(
                     self._uow,
                     competition,
                     UserId(request.viewer_id),

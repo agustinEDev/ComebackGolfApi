@@ -22,6 +22,20 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 _VIVAS = frozenset({EnrollmentStatus.APPROVED, EnrollmentStatus.INVITED})
 
 
+async def la_ve_si_existe(
+    uow: CompetitionUnitOfWorkInterface,
+    competition: Competition | None,
+    quien: UserId,
+    *,
+    es_admin: bool = False,
+    email: str | None = None,
+) -> bool:
+    """La de las puertas por id: `la_ve`; sin el torneo, `False` (se responde igual)."""
+    if competition is None:
+        return False
+    return await la_ve(uow, competition, quien, es_admin=es_admin, email=email)
+
+
 async def la_ve(
     uow: CompetitionUnitOfWorkInterface,
     competition: Competition,
@@ -48,7 +62,7 @@ async def la_ve(
         su_inscripcion = suya.status if suya is not None else None
     if su_inscripcion in _VIVAS or invitado:
         return True
-    invitadas = await uow.invitations.competiciones_con_invitacion_pendiente(
-        quien, email, ahora_utc_sin_zona()
+    # Una consulta por esta competición, no las de todas las suyas
+    return await uow.invitations.tiene_invitacion_viva(
+        quien, email, competition.id, ahora_utc_sin_zona()
     )
-    return competition.id in invitadas

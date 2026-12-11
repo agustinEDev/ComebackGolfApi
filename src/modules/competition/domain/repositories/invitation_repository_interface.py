@@ -96,6 +96,16 @@ class InvitationRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def tiene_invitacion_viva(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+    ) -> bool:
+        """
+        Si tiene una invitación viva a esa competición (la misma regla que
+        `competiciones_con_invitacion_pendiente`), con una sola consulta por ella.
+        """
+        pass
+
+    @abstractmethod
     async def competiciones_con_invitacion_pendiente(
         self, user_id: UserId, email: str | None, now: datetime
     ) -> set[CompetitionId]:

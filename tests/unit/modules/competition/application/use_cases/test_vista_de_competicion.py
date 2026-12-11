@@ -55,6 +55,7 @@ def _uows(competicion, pendiente=None):
     uow.competitions.find_by_id = AsyncMock(return_value=competicion)
     uow.invitations.pendiente_de = AsyncMock(return_value=pendiente)
     uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(return_value=set())
+    uow.invitations.tiene_invitacion_viva = AsyncMock(return_value=False)
     uow.enrollments.find_by_competition_and_status = AsyncMock(return_value=[])
     uow.enrollments.find_by_user_and_competition = AsyncMock(return_value=None)
     uow.team_assignments.find_by_competition = AsyncMock(return_value=None)
@@ -232,7 +233,7 @@ class TestFichaDeUnaPrivada:
 
         with pytest.raises(CompetitionNotFoundError):
             await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
-        uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(return_value={comp.id})
+        uow.invitations.tiene_invitacion_viva = AsyncMock(return_value=True)
         dto = await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
 
         assert dto.id == comp.id
@@ -249,7 +250,7 @@ class TestFichaDeUnaPrivada:
 
         await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
 
-        uow.invitations.competiciones_con_invitacion_pendiente.assert_not_awaited()
+        uow.invitations.tiene_invitacion_viva.assert_not_awaited()
 
 
 class TestLaReglaAntesDeAbrirYDeMontar:

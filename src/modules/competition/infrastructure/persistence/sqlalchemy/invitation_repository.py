@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -172,6 +172,18 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         stmt = select(invitations_table.c.competition_id).where(_suya_y_viva(user_id, email, now))
         result = await self._session.execute(stmt)
         return set(result.scalars().all())
+
+    async def tiene_invitacion_viva(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+    ) -> bool:
+        """Una consulta por esa competición: si existe una suya y viva."""
+        stmt = select(
+            exists().where(
+                _suya_y_viva(user_id, email, now),
+                invitations_table.c.competition_id == competition_id,
+            )
+        )
+        return bool((await self._session.execute(stmt)).scalar())
 
     async def pendiente_de(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime

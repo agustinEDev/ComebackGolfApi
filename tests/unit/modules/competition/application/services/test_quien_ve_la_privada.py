@@ -186,3 +186,28 @@ async def test_what_the_caller_already_read_is_not_read_again():
         con_invitacion = await la_ve(uow, competicion, YO, inscripcion_leida=True, invitado=True)
 
     assert (invitada, con_invitacion) == (True, True)
+
+
+async def test_the_invitation_is_asked_for_that_tournament_only():
+    """
+    V8. Given una invitación pendiente a su cuenta en el privado
+    When: se aplica la regla
+    Then: lo ve preguntando por la de ese torneo, sin traer las de todos los suyos
+    """
+    from unittest.mock import AsyncMock
+
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    async with uow:
+        await uow.invitations.add(
+            Invitation.create(
+                id=InvitationId.generate(),
+                competition_id=competicion.id,
+                inviter_id=ORGANIZADOR,
+                invitee_email="yo@test.com",
+                invitee_user_id=YO,
+            )
+        )
+    uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(side_effect=AssertionError)
+
+    assert await _ve(uow, competicion) is True

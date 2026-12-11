@@ -22,7 +22,9 @@ class BlockerRole(StrEnum):
 
     # En un torneo sin terminar ni cancelar
     ENROLLED = "enrolled"  # inscrito (aprobado)
-    REQUESTED = "requested"  # pidió plaza y aún no se la han dado
+    # Pidió plaza y aún no se la han dado. Ya no se da: una solicitud se retira sola al
+    # borrar la cuenta (11 dic 2026). Se queda por compatibilidad: la web aún lo traduce
+    REQUESTED = "requested"
     INVITED = "invited"  # invitado, sin responder
     ORGANIZER = "organizer"  # lo creó
     CAPTAIN = "captain"

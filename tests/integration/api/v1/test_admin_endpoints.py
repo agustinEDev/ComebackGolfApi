@@ -252,7 +252,7 @@ class TestAdminDeleteUser:
         When: un admin borra su cuenta
         Then: 204 y la solicitud retirada (CANCELLED): no la retiene (11 dic 2026)
         """
-        from tests.integration.api.v1.test_borrar_la_propia_cuenta_endpoints import (
+        from tests.integration.api.v1.test_borrar_la_cuenta_con_solicitudes_endpoints import (
             _solicitud_de,
         )
 
