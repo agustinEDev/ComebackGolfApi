@@ -296,11 +296,12 @@ class Enrollment:
 
     def pedida_por_el_enlace(self, link_id: UUID) -> bool:
         """
-        Una solicitud sin enlace que se vuelve a pedir con uno (ADR-066): se queda con él,
-        para que apagar «aprobar cada entrada» la incluya. Con enlace o no siendo una
-        solicitud, nada. Devuelve si ha cambiado.
+        Una solicitud que se vuelve a pedir con un enlace (ADR-066): se queda con ese, el
+        último por el que la pidió (sin enlace, o por uno ya sustituido: decisión del dueño,
+        11 dic 2026), para que apagar «aprobar cada entrada» en él la incluya. Con ese
+        mismo, o no siendo una solicitud, nada. Devuelve si ha cambiado.
         """
-        if self._status is not EnrollmentStatus.REQUESTED or self._joined_via_link_id:
+        if self._status is not EnrollmentStatus.REQUESTED or self._joined_via_link_id == link_id:
             return False
         self._joined_via_link_id = link_id
         self._updated_at = ahora_utc_sin_zona()
