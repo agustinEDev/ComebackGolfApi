@@ -51,6 +51,13 @@ from src.modules.competition.application.use_cases.reveal_envelopes_use_case imp
 from src.modules.competition.application.use_cases.submit_envelope_use_case import (
     SubmitEnvelopeUseCase,
 )
+from src.modules.competition.application.use_cases.ve_la_competicion_use_case import (
+    VeLaCompeticionUseCase,
+)
+from src.modules.competition.application.use_cases.ve_la_inscripcion_use_case import (
+    VeLaInscripcionUseCase,
+)
+from src.modules.competition.application.use_cases.ve_la_ronda_use_case import VeLaRondaUseCase
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -254,3 +261,24 @@ def get_generate_matches_use_case(
         handicap_service=handicap_service,
         actividad=actividad,
     )
+
+
+def get_ve_la_competicion_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+) -> VeLaCompeticionUseCase:
+    """Si quien mira ve un torneo privado por su id (11 dic 2026)."""
+    return VeLaCompeticionUseCase(uow)
+
+
+def get_ve_la_ronda_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+) -> VeLaRondaUseCase:
+    """Si quien mira ve el torneo de una ronda (11 dic 2026)."""
+    return VeLaRondaUseCase(uow)
+
+
+def get_ve_la_inscripcion_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+) -> VeLaInscripcionUseCase:
+    """Si quien mira ve el torneo de una inscripción (11 dic 2026)."""
+    return VeLaInscripcionUseCase(uow)

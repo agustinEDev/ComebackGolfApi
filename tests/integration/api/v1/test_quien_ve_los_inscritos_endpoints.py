@@ -168,14 +168,12 @@ class _BastaError(Exception):
 class _PuertaAbierta:
     """La puerta de la privada, que deja pasar a todos (11 dic 2026)."""
 
-    async def de_la_competicion(self, *_args, **_kwargs) -> bool:
-        return True
+    async def execute(self, _request):
+        from src.modules.competition.application.dto.puerta_de_la_privada_dto import (
+            LaVeResponseDTO,
+        )
 
-    async def de_la_ronda(self, *_args, **_kwargs) -> bool:
-        return True
-
-    async def de_la_inscripcion(self, *_args, **_kwargs) -> bool:
-        return True
+        return LaVeResponseDTO(la_ve=True)
 
 
 async def test_14_la_agenda_sabe_quien_mira(client: AsyncClient):
@@ -183,21 +181,21 @@ async def test_14_la_agenda_sabe_quien_mira(client: AsyncClient):
     from main import app
     from src.config.dependencies import (
         get_get_schedule_use_case,
-        get_puerta_de_la_privada_use_case,
+        get_ve_la_competicion_use_case,
     )
 
     yo = await _verificado(client, "Mira")
     set_auth_cookies(client, yo["cookies"])
     app.dependency_overrides[get_get_schedule_use_case] = _Apunta
     # La puerta de la privada, abierta: aquí solo importa con qué se llama a la agenda
-    app.dependency_overrides[get_puerta_de_la_privada_use_case] = _PuertaAbierta
+    app.dependency_overrides[get_ve_la_competicion_use_case] = _PuertaAbierta
     try:
         # Al caso de uso solo se le pregunta con qué le llaman: lo que lanza acaba en 500
         r = await client.get(f"/api/v1/competitions/{uuid.uuid4()}/schedule")
         assert r.status_code == 500
     finally:
         app.dependency_overrides.pop(get_get_schedule_use_case, None)
-        app.dependency_overrides.pop(get_puerta_de_la_privada_use_case, None)
+        app.dependency_overrides.pop(get_ve_la_competicion_use_case, None)
 
     (llamada,) = _Apunta.llamadas
     assert str(llamada["viewer_id"].value) == yo["user"]["id"]
@@ -210,21 +208,21 @@ async def test_la_lista_sabe_el_correo_de_quien_mira(client: AsyncClient):
     from main import app
     from src.config.dependencies import (
         get_list_enrollments_use_case,
-        get_puerta_de_la_privada_use_case,
+        get_ve_la_competicion_use_case,
     )
 
     yo = await _verificado(client, "Lista")
     set_auth_cookies(client, yo["cookies"])
     app.dependency_overrides[get_list_enrollments_use_case] = _Apunta
     # La puerta de la privada, abierta: aquí solo importa con qué se llama a la lista
-    app.dependency_overrides[get_puerta_de_la_privada_use_case] = _PuertaAbierta
+    app.dependency_overrides[get_ve_la_competicion_use_case] = _PuertaAbierta
     try:
         # Al caso de uso solo se le pregunta con qué le llaman: lo que lanza acaba en 500
         r = await client.get(f"/api/v1/competitions/{uuid.uuid4()}/enrollments")
         assert r.status_code == 500
     finally:
         app.dependency_overrides.pop(get_list_enrollments_use_case, None)
-        app.dependency_overrides.pop(get_puerta_de_la_privada_use_case, None)
+        app.dependency_overrides.pop(get_ve_la_competicion_use_case, None)
 
     (llamada,) = _Apunta.llamadas
     assert str(llamada["viewer_id"].value) == yo["user"]["id"]
