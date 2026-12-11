@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from src.config.dependencies import (
     get_current_user,
+    get_current_user_optional,
     get_get_my_invite_link_use_case,
     get_join_by_invite_link_use_case,
     get_preview_invite_link_use_case,
@@ -204,13 +205,15 @@ class SetApprovalBody(BaseModel):
     response_model=InviteLinkResponseDTO,
     summary="Aprobar cada entrada",
     description=(
-        "Solo el creador, en el enlace vivo de su torneo privado: quien entre con él deja "
-        "su solicitud, que aprueba o rechaza como las demás. Sacar otro enlace lo conserva. "
-        "Apagarlo aprueba las pedidas por el enlace, por orden de llegada mientras quepan; "
-        "las demás siguen pendientes. Si el torneo pasa a público, deja de aplicarse. "
-        "422 INVITE_LINK_APPROVAL_NOT_SUPPORTED al encenderlo con `reason` QUICK_MATCH "
-        "(partida rápida) o PUBLIC_TOURNAMENT; 409 INVITE_LINK_NOT_AVAILABLE (REVOKED) si "
-        "está anulado."
+        "Solo el creador, mientras el torneo sea suyo. Encenderlo, en el enlace vivo de su "
+        "torneo privado: quien entre con él deja su solicitud, que aprueba o rechaza como "
+        "las demás. Sacar otro enlace lo conserva. Al pasar de encendido a apagado, con el "
+        "torneo abierto, aprueba las pedidas por el enlace (por ese, si está anulado), por "
+        "orden de llegada mientras quepan; las demás siguen pendientes. Apagarlo vale "
+        "también en uno anulado y en una partida rápida (no cambia nada). Si el torneo pasa "
+        "a público, deja de aplicarse. Al encenderlo: 422 INVITE_LINK_APPROVAL_NOT_SUPPORTED "
+        "con `reason` QUICK_MATCH o PUBLIC_TOURNAMENT; 409 INVITE_LINK_NOT_AVAILABLE "
+        "(REVOKED) si está anulado."
     ),
 )
 # Apagarla aprueba solicitudes en bloque: el mismo límite por usuario que sacar otro
@@ -246,16 +249,25 @@ async def set_invite_link_approval(
     "/{token}",
     response_model=InviteLinkPreviewDTO,
     summary="Vista previa de un enlace",
-    description="Sin sesión: quién invita (su alias si lo tiene) y lo justo del torneo o la partida.",
+    description=(
+        "Sin sesión: quién invita (su alias si lo tiene) y lo justo del torneo o la partida. "
+        "Con sesión (opcional), `requires_approval` es false si quien mira ya está invitado "
+        "por el organizador: entraría directo."
+    ),
 )
 @limiter.limit(limite_de_lo_publico)
 async def preview_invite_link(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     token: Token,
+    current_user: UserResponseDTO | None = Depends(get_current_user_optional),
     use_case: PreviewInviteLinkUseCase = Depends(get_preview_invite_link_use_case),
 ):
     try:
-        return await use_case.execute(PreviewInviteLinkRequestDTO(token=token))
+        return await use_case.execute(
+            PreviewInviteLinkRequestDTO(
+                token=token, viewer_id=current_user.id if current_user is not None else None
+            )
+        )
     except InviteLinkNotFoundError:
         return _no_existe()
 

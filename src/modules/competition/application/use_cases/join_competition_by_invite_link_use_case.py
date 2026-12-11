@@ -36,6 +36,9 @@ from src.modules.competition.application.services.invitaciones_al_cerrar import 
     AlLlenarse,
     avisar_al_llenarse,
 )
+from src.modules.competition.application.services.invitado_por_el_organizador import (
+    invitado_por_el_organizador,
+)
 from src.modules.competition.application.services.numero_de_los_invitados import (
     las_que_contaban,
     numeros_de_los_invitados,
@@ -45,7 +48,6 @@ from src.modules.competition.application.services.plazo_de_inscripcion import (
 )
 from src.modules.competition.application.services.puerta_del_enlace import abierta_al_enlace
 from src.modules.competition.domain.entities.competition import Competition
-from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
 from src.modules.competition.domain.exceptions.competition_violations import (
     CompetitionFullViolation,
@@ -62,7 +64,6 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
@@ -154,10 +155,15 @@ class JoinCompetitionByInviteLinkUseCase:
             # (con la plaza mirada otra vez al aprobar). Si el organizador ya le invitó
             # (inscripción INVITED o invitación pendiente), eso ya es su aprobación
             aprobar = request.requires_approval and not competition.accepts_enrollment_requests()
-            if aprobar and not await self._invitado(competition, user_id, correo, pendiente):
+            if aprobar and not await invitado_por_el_organizador(
+                self._uow, competition.id, user_id, correo, pendiente
+            ):
                 # Ya la tenía: la misma, después de las puertas (cerrado o lleno se dice).
-                # No está dentro: `already_in` es solo eso
+                # No está dentro: `already_in` es solo eso. Si la pidió sin enlace, se
+                # queda con este: apagar la aprobación la incluye
                 if existente is not None and existente.status is EnrollmentStatus.REQUESTED:
+                    existente.pedida_por_el_enlace(request.invite_link_id)
+                    await self._uow.enrollments.update(existente)
                     return JoinCompetitionByLinkResponseDTO(
                         already_in=False, pending_approval=True, repeated_request=True
                     )
@@ -191,24 +197,6 @@ class JoinCompetitionByInviteLinkUseCase:
         await avisar_al_llenarse(self._actividad, competition, cerradas)
         await self._actividad.enrolled(competition, enrollment, accepted_request=False)
         return JoinCompetitionByLinkResponseDTO(already_in=False)
-
-    async def _invitado(
-        self,
-        competition: Competition,
-        user_id: UserId,
-        correo: str | None,
-        pendiente: Enrollment | None,
-    ) -> bool:
-        """
-        Si el organizador ya le invitó: una inscripción INVITED o una invitación viva (a su
-        cuenta o a su correo verificado, `correo`).
-        """
-        if pendiente is not None and pendiente.status is EnrollmentStatus.INVITED:
-            return True
-        invitacion = await self._uow.invitations.pendiente_de(
-            user_id, correo, competition.id, ahora_utc_sin_zona()
-        )
-        return invitacion is not None
 
     async def _numeros(
         self,

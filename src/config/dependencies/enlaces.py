@@ -167,7 +167,7 @@ def get_destinos_de_los_enlaces(
         CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
     )
     return DestinosDeLosEnlacesAdapter(
-        GetCompetitionInviteCardUseCase(competition_uow, plazo),
+        GetCompetitionInviteCardUseCase(competition_uow, plazo, user_uow.users),
         JoinCompetitionByInviteLinkUseCase(
             competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
         ),

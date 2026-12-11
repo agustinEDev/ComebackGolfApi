@@ -40,6 +40,7 @@ Los enlaces de invitación por WhatsApp, en la aplicación (ADR-066, tabla del 1
 |      |                                                    | aviso de «se ha unido»                   |
 """
 
+import logging
 from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -133,6 +134,8 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.publicadas: list[tuple] = []
         self.aprobadas_solas: list[tuple] = []
         self.pedidas: set = set()
+        self.invitados: set = set()
+        self.falla_al_aprobar = False
         self.falla_al_publicar = False
 
     def alta(
@@ -160,8 +163,11 @@ class _Destinos(IDestinosDeLosEnlaces):
         )
         return target
 
-    async def ficha(self, kind, target_id):
-        return self.fichas.get(target_id)
+    async def ficha(self, kind, target_id, viewer=None):
+        ficha = self.fichas.get(target_id)
+        if ficha is None or viewer is None:
+            return ficha
+        return replace(ficha, viewer_invited=viewer in self.invitados)
 
     async def entrar(self, kind, target_id, user_id, link_id, requires_approval=False):
         if self.no_disponible is not None:
@@ -189,8 +195,10 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.reclamados.append((kind, target_id, user_id, link_id, participant_id))
         return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", finished=self.terminada)
 
-    async def aprueba_las_solicitudes(self, kind, target_id, organizador):
-        self.aprobadas_solas.append((kind, target_id, organizador))
+    async def aprueba_las_solicitudes(self, kind, target_id, organizador, link_id=None):
+        self.aprobadas_solas.append((kind, target_id, organizador, link_id))
+        if self.falla_al_aprobar:
+            raise RuntimeError("Base de datos caída")
 
     async def publica_lo_ocupado(self, kind, target_id, user_id):
         # Apunta el intento antes de fallar: así se ve que se intentó
@@ -267,10 +275,14 @@ class _Escena:
             )
         )
 
-    async def ver(self, token):
+    async def ver(self, token, quien=None):
         return await PreviewInviteLinkUseCase(
             self.uow, self.destinos, self.firma, self.usuarios
-        ).execute(PreviewInviteLinkRequestDTO(token=token))
+        ).execute(
+            PreviewInviteLinkRequestDTO(
+                token=token, viewer_id=quien.value if quien is not None else None
+            )
+        )
 
     async def entrar(self, token, quien, hueco=None):
         return await JoinByInviteLinkUseCase(
@@ -1171,7 +1183,7 @@ async def test_turning_approval_off_approves_the_pending_requests(escena):
     await escena.aprobacion(enlace.id, False)
 
     assert encendida == []
-    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador)]
+    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, None)]
 
 
 async def test_requesting_twice_tells_the_organiser_once(escena):
@@ -1193,3 +1205,92 @@ async def test_requesting_twice_tells_the_organiser_once(escena):
         (False, True),
     ]
     assert [quien for _, quien in escena.aviso.avisados] == [juan]
+
+
+async def test_turning_approval_off_twice_approves_once(escena):
+    """
+    Given: el enlace de un torneo con la aprobación encendida
+    When: el organizador la apaga, y manda «apagada» otra vez
+    Then: se piden las solicitudes solo al pasar de encendida a apagada (AP10)
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    await escena.aprobacion(enlace.id, False)
+    await escena.aprobacion(enlace.id, True)
+
+    await escena.aprobacion(enlace.id, False)
+    await escena.aprobacion(enlace.id, False)
+
+    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, None)]
+
+
+async def test_turning_off_a_revoked_link_approves_its_own_requests(escena):
+    """
+    Given: un enlace con la aprobación encendida, anulado (ya no deja entrar)
+    When: el organizador la apaga en él; y la intenta encender otra vez
+    Then: apagarla vale y pide las solicitudes que entraron por ese enlace; encenderla en
+          un anulado, REVOKED (AP11)
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    await escena.aprobacion(enlace.id, True)
+    await escena.anular(enlace.id)
+
+    apagada = await escena.aprobacion(enlace.id, False)
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.aprobacion(enlace.id, True)
+
+    assert apagada.requires_approval is False
+    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, enlace.id)]
+    assert error.value.reason is MotivoNoDisponible.REVOKED
+
+
+async def test_turning_off_in_a_quick_match_does_nothing(escena):
+    """
+    Given: el enlace de una partida rápida (nunca pide aprobar)
+    When: el creador la apaga
+    Then: no es un error: el enlace como estaba, sin pedir nada (AP12)
+    """
+    partida = await escena.mio(escena.destinos.alta(instante=datetime(2026, 12, 20)), kind=QM)
+
+    apagada = await escena.aprobacion(partida.id, False)
+
+    assert apagada.requires_approval is False
+    assert escena.destinos.aprobadas_solas == []
+
+
+async def test_turning_off_survives_a_failure_approving_them(escena, caplog):
+    """
+    Given: la aprobación encendida; aprobar las solicitudes falla de forma imprevista
+    When: el organizador la apaga
+    Then: apagada igualmente (ya guardado): no un 500; el fallo queda en un WARNING (AP13)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    await escena.aprobacion(enlace.id, True)
+    escena.destinos.falla_al_aprobar = True
+
+    with caplog.at_level(logging.WARNING):
+        apagada = await escena.aprobacion(enlace.id, False)
+
+    assert apagada.requires_approval is False
+    async with escena.uow:
+        guardado = await escena.uow.invite_links.find_by_id(InviteLinkId(enlace.id))
+    assert guardado.requires_approval is False
+    assert "Could not approve the link requests" in caplog.text
+
+
+async def test_preview_for_someone_already_invited_does_not_ask_approval(escena):
+    """
+    Given: un enlace que pide aprobar; Eva ya invitada por el organizador, Juan no
+    When: ven la vista previa con su sesión; y un visitante sin ella
+    Then: a Eva, que no se revisa (entrará directa); a Juan y al visitante, que sí (AP14)
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    await escena.aprobacion(enlace.id, True)
+    eva, juan = UserId.generate(), UserId.generate()
+    escena.destinos.invitados.add(eva)
+
+    vistas = [await escena.ver(enlace.token, q) for q in (eva, juan, None)]
+
+    assert [v.requires_approval for v in vistas] == [False, True, True]

@@ -12,9 +12,13 @@ entran solas, por orden de llegada y mientras quepan, con las reglas de aprobar 
 | L5   | Inscripciones cerradas (Stableford)           | Nada, sin error                         |
 | L6   | Avisos                                        | «Aceptado» a cada una; el número del    |
 |      |                                               | organizador, una vez; a él, ninguno más |
+| L7   | Ryder con las inscripciones cerradas          | Nada: solo con el torneo abierto        |
+| L8   | Bloqueado el torneo                           | Se olvida lo leído antes                |
+| L9   | Solo las de un enlace (uno anulado)           | Las de los otros siguen pendientes      |
 """
 
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 
@@ -50,13 +54,15 @@ class _Aprobar(_Escena):
                 await self.uow.enrollments.update(inscripcion)
         return list(reversed(quienes))
 
-    async def apagar(self, torneo, quien: UserId | None = None) -> int:
+    async def apagar(self, torneo, quien: UserId | None = None, enlace=None) -> int:
         self.buzon.avisos.clear()
         respuesta = await ApproveLinkRequestsUseCase(
             self.uow, self.usuarios, actividad=self.actividad, buzon=self.buzon
         ).execute(
             ApproveLinkRequestsRequestDTO(
-                competition_id=torneo.value, organizer_id=(quien or self.creador).value
+                competition_id=torneo.value,
+                organizer_id=(quien or self.creador).value,
+                invite_link_id=enlace,
             )
         )
         return respuesta.approved
@@ -151,3 +157,60 @@ async def test_each_one_gets_accepted_and_the_organiser_only_his_number(escena):
     assert [(c.args[1].user_id, c.args[2]) for c in aceptadas] == [(q, True) for q in quienes]
     assert {c[0] for c in llamadas} <= {"enrolled", "invitations_closed", "invitations_no_place"}
     assert [(a.user_id, a.kind.value) for a in escena.buzon.avisos] == [(escena.creador, "BADGE")]
+
+
+async def test_closed_ryder_cup_approves_nothing(escena):
+    """
+    L7. Given una Ryder con las inscripciones cerradas (a mano se podría aprobar)
+    When: apaga
+    Then: nada: en bloque solo con el torneo abierto al enlace
+    """
+    torneo = await escena.torneo()
+    quienes = await escena.solicitudes(torneo, 1)
+    async with escena.uow:
+        competicion = await escena.uow.competitions.find_by_id(torneo)
+        competicion.close_enrollments()
+        await escena.uow.competitions.update(competicion)
+
+    assert await escena.apagar(torneo) == 0
+    assert await escena.estados(torneo, quienes) == [EnrollmentStatus.REQUESTED]
+
+
+async def test_forgets_what_was_read_once_the_tournament_is_locked(escena, monkeypatch):
+    """L8. Given el torneo / When apaga / Then con el torneo bloqueado olvida lo leído antes."""
+    torneo = await escena.torneo()
+    await escena.solicitudes(torneo, 1)
+    pasos: list[str] = []
+    bloquea = escena.uow.competitions.find_by_id_for_update
+
+    async def bloqueado(competition_id):
+        pasos.append("bloquea")
+        return await bloquea(competition_id)
+
+    monkeypatch.setattr(escena.uow.competitions, "find_by_id_for_update", bloqueado)
+    monkeypatch.setattr(escena.uow, "olvidar_lo_leido", lambda: pasos.append("olvida"))
+
+    await escena.apagar(torneo)
+
+    assert pasos[:2] == ["bloquea", "olvida"]
+
+
+async def test_only_the_requests_of_that_link(escena):
+    """
+    L9. Given dos solicitudes por el enlace y otra por un enlace anterior
+    When: se apaga en el anterior (anulado)
+    Then: entra solo la suya; las otras siguen pendientes
+    """
+    torneo = await escena.torneo()
+    quienes = await escena.solicitudes(torneo, 2)
+    otro = escena.enlace
+    escena.enlace = uuid4()
+    (del_anterior,) = await escena.solicitudes(torneo, 1)
+
+    assert await escena.apagar(torneo, enlace=escena.enlace) == 1
+    assert await escena.estados(torneo, [*quienes, del_anterior]) == [
+        EnrollmentStatus.REQUESTED,
+        EnrollmentStatus.REQUESTED,
+        EnrollmentStatus.APPROVED,
+    ]
+    assert otro != escena.enlace

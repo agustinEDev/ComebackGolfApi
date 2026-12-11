@@ -106,11 +106,16 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             )
         return campo.name if campo is not None else None
 
-    async def ficha(self, kind: InviteTargetKind, target_id: UUID) -> FichaDelDestino | None:
+    async def ficha(
+        self, kind: InviteTargetKind, target_id: UUID, viewer: UserId | None = None
+    ) -> FichaDelDestino | None:
         if kind is InviteTargetKind.COMPETITION:
             try:
                 torneo = await self._ficha_del_torneo.execute(
-                    GetCompetitionInviteCardRequestDTO(competition_id=target_id)
+                    GetCompetitionInviteCardRequestDTO(
+                        competition_id=target_id,
+                        viewer_id=viewer.value if viewer is not None else None,
+                    )
                 )
             except CompetitionNotFoundError:
                 return None
@@ -123,6 +128,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                 free_places=torneo.free_places,
                 state=torneo.state,
                 approval_allowed=torneo.is_private,
+                viewer_invited=torneo.viewer_invited,
             )
         try:
             partida = await self._ficha_de_la_partida.execute(
@@ -217,13 +223,19 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         )
 
     async def aprueba_las_solicitudes(
-        self, kind: InviteTargetKind, target_id: UUID, organizador: UserId
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        organizador: UserId,
+        link_id: UUID | None = None,
     ) -> None:
         # Solo un torneo pide aprobar cada entrada
         if kind is InviteTargetKind.COMPETITION:
             await self._aprobar_las_del_enlace.execute(
                 ApproveLinkRequestsRequestDTO(
-                    competition_id=target_id, organizer_id=organizador.value
+                    competition_id=target_id,
+                    organizer_id=organizador.value,
+                    invite_link_id=link_id,
                 )
             )
 

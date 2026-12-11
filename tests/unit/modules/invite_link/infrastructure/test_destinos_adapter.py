@@ -107,6 +107,7 @@ async def test_card_of_tournament_has_first_course_name():
         tournament_type="MEDAL",
         free_places=3,
         state="OPEN",
+        is_private=True,
     )
 
     resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())

@@ -48,9 +48,10 @@ class SetInviteLinkApprovalRequestDTO(BaseModel):
 
 
 class PreviewInviteLinkRequestDTO(BaseModel):
-    """El token del enlace que se quiere ver."""
+    """El token del enlace que se quiere ver, y quién lo mira, si tiene sesión."""
 
     token: str
+    viewer_id: UUID | None = None
 
 
 class ReservedSlotPreviewDTO(BaseModel):

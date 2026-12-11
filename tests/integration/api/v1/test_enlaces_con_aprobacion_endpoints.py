@@ -17,6 +17,10 @@ Aprobar cada entrada que llega por el enlace de un torneo, de punta a punta (ADR
 |      |                                                        | y se entra directo                     |
 | S4   | Aprobar o rechazar la solicitud                        | El número del organizador vuelve; el   |
 |      |                                                        | aviso sigue en Actividad               |
+| A11  | Apagarla otra vez («false» repetido)                   | No aprueba más: solo al pasar de       |
+|      |                                                        | encendida a apagada                    |
+| A12  | Apagarla en un enlace anulado / en una partida         | Entran las suyas / 200, nada           |
+| A13  | Vista previa con sesión, ya invitado                   | `requires_approval` false para él      |
 """
 
 import uuid
@@ -370,3 +374,93 @@ class TestElAvisoDeLaSolicitud:
             u=ana["user"]["id"],
         )
         assert avisos.scalar() == 1
+
+
+class TestApagarYVer:
+    async def test_sending_off_again_approves_no_more(self, client: AsyncClient):
+        """
+        Given: el torneo de Ana de 2 plazas (ella y 1 libre) con 3 solicitudes por el enlace
+        When: Ana la apaga (entra 1); se abren más plazas y manda «apagada» otra vez
+        Then: la segunda no aprueba a nadie: siguen 2 pendientes (A11)
+        """
+        ana = await _persona(client, "Ana")
+        quienes = [await _persona(client, n) for n in ("Bea", "Carla", "Dora")]
+        torneo = await _torneo(client, ana, plazas=2)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        for quien in quienes:
+            await _entra(client, quien, enlace["token"])
+
+        await _aprobacion(client, ana, enlace["id"], False)
+        primera = [(await _inscripcion(torneo["id"], q)).status for q in quienes]
+        await sql_en_la_bd_de_test(
+            "update competitions set max_players = 10 where id = :c", c=torneo["id"]
+        )
+        otra = await _aprobacion(client, ana, enlace["id"], False)
+
+        assert otra.status_code == 200, otra.text
+        assert primera == ["APPROVED", "REQUESTED", "REQUESTED"]
+        assert [(await _inscripcion(torneo["id"], q)).status for q in quienes] == primera
+
+    async def test_turning_off_a_revoked_link_or_a_match(self, client: AsyncClient):
+        """
+        Given: Bea pidió entrar por un enlace con la aprobación que Ana luego sustituyó (el
+               nuevo la conserva) y Carla por el nuevo; y el enlace de una partida de Ana
+        When: Ana la apaga en el anulado; y en el de la partida
+        Then: entra Bea, Carla sigue pendiente; la partida, 200 sin cambios (A12)
+        """
+        ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+        torneo = await _torneo(client, ana)
+        viejo = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, viejo["id"], True)
+        await _entra(client, bea, viejo["token"])
+        set_auth_cookies(client, ana["cookies"])
+        nuevo = (await client.post(f"{ENLACES}/{viejo['id']}/rotate")).json()
+        await _entra(client, carla, nuevo["token"])
+        admin = await create_admin_user(
+            client, f"apr_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Aprueba"
+        )
+        campo = await _create_approved_golf_course(client, admin, ana)
+        set_auth_cookies(client, ana["cookies"])
+        partida = (
+            await client.post(
+                "/api/v1/quick-matches",
+                json={"golf_course_id": campo, "scoring_format": "STABLEFORD"},
+            )
+        ).json()["id"]
+        de_la_partida = await _enlace(client, ana, "QUICK_MATCH", partida)
+
+        en_el_anulado = await _aprobacion(client, ana, viejo["id"], False)
+        en_la_partida = await _aprobacion(client, ana, de_la_partida["id"], False)
+
+        assert en_el_anulado.status_code == 200, en_el_anulado.text
+        assert (await _inscripcion(torneo["id"], bea)).status == "APPROVED"
+        assert (await _inscripcion(torneo["id"], carla)).status == "REQUESTED"
+        assert en_la_partida.status_code == 200, en_la_partida.text
+        assert en_la_partida.json()["requires_approval"] is False
+
+    async def test_preview_with_session_knows_he_is_invited(self, client: AsyncClient):
+        """
+        Given: el enlace de Ana con la aprobación encendida; Bea invitada por Ana, Carla no
+        When: ven la vista previa con su sesión; y un visitante sin ella
+        Then: a Bea, que no se revisa; a Carla y al visitante, que sí (A13)
+        """
+        ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        set_auth_cookies(client, ana["cookies"])
+        invitada = await client.post(
+            f"/api/v1/competitions/{torneo['id']}/invitations",
+            json={"invitee_user_id": bea["user"]["id"]},
+        )
+        assert invitada.status_code == 201, invitada.text
+
+        vistas = []
+        for quien in (bea, carla, None):
+            client.cookies.clear()
+            if quien is not None:
+                set_auth_cookies(client, quien["cookies"])
+            vistas.append((await client.get(f"{ENLACES}/{enlace['token']}")).json())
+
+        assert [v["requires_approval"] for v in vistas] == [False, True, True]

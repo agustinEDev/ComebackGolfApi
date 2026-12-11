@@ -734,3 +734,25 @@ async def test_join_with_approval_in_a_public_tournament_enters_directly(escena)
 
     assert respuesta.pending_approval is False
     assert (await escena.inscripcion(torneo, juan)).status is EnrollmentStatus.APPROVED
+
+
+async def test_join_with_approval_marks_an_old_request_with_the_link(escena):
+    """
+    Given: Juan con una solicitud de antes, sin enlace (pidió plaza por su cuenta)
+    When: entra con el enlace que pide aprobar
+    Then: la misma solicitud, ahora con el enlace: apagar la aprobación la incluye (R6)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.guarda(
+        Enrollment.request(id=EnrollmentId.generate(), competition_id=torneo, user_id=juan)
+    )
+
+    respuesta = await escena.entrar(torneo, juan, aprobar=True)
+
+    inscripcion = await escena.inscripcion(torneo, juan)
+    assert respuesta.repeated_request is True
+    assert (inscripcion.status, inscripcion.joined_via_link_id) == (
+        EnrollmentStatus.REQUESTED,
+        escena.enlace,
+    )

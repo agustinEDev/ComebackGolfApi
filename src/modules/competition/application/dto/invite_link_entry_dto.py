@@ -31,9 +31,10 @@ class JoinCompetitionByLinkResponseDTO(BaseModel):
 
 
 class GetCompetitionInviteCardRequestDTO(BaseModel):
-    """De qué torneo se pide lo que enseña su enlace."""
+    """De qué torneo se pide lo que enseña su enlace, y quién mira, si tiene sesión."""
 
     competition_id: UUID
+    viewer_id: UUID | None = None
 
 
 class CompetitionInviteCardDTO(BaseModel):
@@ -49,7 +50,12 @@ class CompetitionInviteCardDTO(BaseModel):
     )
     state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
     is_private: bool = Field(
-        True, description="Si es privado: solo ahí se puede aprobar cada entrada (ADR-066)."
+        ..., description="Si es privado: solo ahí se puede aprobar cada entrada (ADR-066)."
+    )
+    viewer_invited: bool = Field(
+        False,
+        description="Si quien mira (con sesión) ya está invitado: entraría directo aunque el "
+        "enlace pida aprobar cada entrada.",
     )
 
 
@@ -58,6 +64,8 @@ class ApproveLinkRequestsRequestDTO(BaseModel):
 
     competition_id: UUID
     organizer_id: UUID
+    # Solo las que entraron por ese enlace (uno anulado); sin él, las de cualquiera
+    invite_link_id: UUID | None = None
 
 
 class ApproveLinkRequestsResponseDTO(BaseModel):

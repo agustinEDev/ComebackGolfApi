@@ -46,6 +46,8 @@ class FichaDelDestino:
     reserved_slots: tuple[HuecoReservado, ...] = ()
     # Si puede pedir aprobar cada entrada: solo un torneo privado (decisión del dueño)
     approval_allowed: bool = False
+    # Si quien mira (con sesión) ya está invitado por el organizador: entraría directo
+    viewer_invited: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,8 +98,10 @@ class IDestinosDeLosEnlaces(ABC):
     """Los torneos y las partidas rápidas, vistos desde los enlaces."""
 
     @abstractmethod
-    async def ficha(self, kind: InviteTargetKind, target_id: UUID) -> FichaDelDestino | None:
-        """La ficha del destino; None si ya no existe."""
+    async def ficha(
+        self, kind: InviteTargetKind, target_id: UUID, viewer: UserId | None = None
+    ) -> FichaDelDestino | None:
+        """La ficha del destino; None si ya no existe. Con `viewer`, si ya está invitado."""
 
     @abstractmethod
     async def entrar(
@@ -138,12 +142,17 @@ class IDestinosDeLosEnlaces(ABC):
 
     @abstractmethod
     async def aprueba_las_solicitudes(
-        self, kind: InviteTargetKind, target_id: UUID, organizador: UserId
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        organizador: UserId,
+        link_id: UUID | None = None,
     ) -> None:
         """
         Aprueba, por orden de llegada y mientras haya plaza, las solicitudes que llegaron por
-        el enlace (el organizador acaba de apagar la aprobación), con las reglas de aprobar
-        una a mano; las que no caben siguen pendientes. Se llama ya guardado el cambio.
+        un enlace (por `link_id`, si se dice) al apagar el organizador la aprobación, con las
+        reglas de aprobar una a mano y solo con el destino abierto al enlace; las que no
+        caben siguen pendientes. Se llama ya guardado el cambio.
         """
 
     @abstractmethod

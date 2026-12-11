@@ -19,6 +19,7 @@ from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interf
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
@@ -54,7 +55,8 @@ class PreviewInviteLinkUseCase:
         if not link.is_live:
             # Anulado: ni quién invita ni nada del destino, solo que ya no vale (M1)
             return InviteLinkPreviewDTO(target_kind=link.target_kind, state="REVOKED", token=token)
-        ficha = await self._destinos.ficha(link.target_kind, link.target_id)
+        quien = UserId(request.viewer_id) if request.viewer_id is not None else None
+        ficha = await self._destinos.ficha(link.target_kind, link.target_id, quien)
         if ficha is None:
             raise InviteLinkNotFoundError("Invite link not found")
         async with self._user_uow:
@@ -72,8 +74,11 @@ class PreviewInviteLinkUseCase:
             free_places=ficha.free_places,
             state=estado,
             token=token,
-            # En un torneo que ya es público no se aplica (decisión del dueño)
-            requires_approval=link.requires_approval and ficha.approval_allowed,
+            # En un torneo que ya es público no se aplica (decisión del dueño), ni a quien
+            # mira con sesión y ya está invitado: entraría directo
+            requires_approval=link.requires_approval
+            and ficha.approval_allowed
+            and not ficha.viewer_invited,
             # «¿Eres Juan?»: solo si el enlace deja entrar (ADR-066)
             reserved_slots=[
                 ReservedSlotPreviewDTO(participant_id=h.participant_id, name=h.name)

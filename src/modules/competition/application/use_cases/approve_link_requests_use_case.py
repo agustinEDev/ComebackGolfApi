@@ -1,6 +1,7 @@
 """Caso de Uso: Al apagar «aprobar cada entrada», las solicitudes del enlace entran solas."""
 
 import logging
+from uuid import UUID
 
 from src.modules.competition.application.dto.invite_link_entry_dto import (
     ApproveLinkRequestsRequestDTO,
@@ -34,6 +35,7 @@ from src.modules.competition.application.services.plazo_de_inscripcion import (
     EnrollmentDeadlinePassedError,
     PlazoDeInscripcion,
 )
+from src.modules.competition.application.services.puerta_del_enlace import abierta_al_enlace
 from src.modules.competition.domain.entities.enrollment import Enrollment, EnrollmentStateError
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -60,8 +62,9 @@ _NO_ENTRA_NADIE = (
 
 class ApproveLinkRequestsUseCase:
     """
-    El organizador apagó «aprobar cada entrada» en el enlace de su torneo (ADR-066): las
-    solicitudes que llegaron por un enlace entran por orden de llegada mientras quepan, con
+    El organizador apagó «aprobar cada entrada» en el enlace de su torneo (ADR-066): con el
+    torneo abierto al enlace, las solicitudes que llegaron por un enlace (o por ese, si se
+    dice: uno anulado) entran por orden de llegada mientras quepan, con
     las reglas de aprobar una a mano (`aprobar_la_inscripcion`). A quien le falta perfil
     se queda pendiente y se sigue con la siguiente; cuando ya no cabe nadie, se para y las
     demás siguen pendientes, para decidirlas a mano.
@@ -94,7 +97,15 @@ class ApproveLinkRequestsUseCase:
             )
             if competition is None or competition.creator_id != UserId(request.organizer_id):
                 return ApproveLinkRequestsResponseDTO(approved=0)
-            for vista in await self._por_el_enlace(competition.id):
+            # Con la fila bloqueada se decide con lo de ahora: la ficha leída antes dejó en
+            # la sesión sus rondas, sus equipos y su draft, como al entrar con el enlace
+            self._uow.olvidar_lo_leido()
+            # En bloque, solo con el torneo abierto al enlace (activo, en plazo, sin equipos
+            # formados ni draft abierto); si no, no entra nadie: se deciden a mano
+            if not await abierta_al_enlace(self._uow, self._plazo, competition):
+                return ApproveLinkRequestsResponseDTO(approved=0)
+            por_el_enlace = await self._por_el_enlace(competition.id, request.invite_link_id)
+            for vista in por_el_enlace:
                 # Releída con su fila bloqueada, como al aprobar a mano: pudo cancelarla
                 solicitud = await self._uow.enrollments.find_by_id_for_update(vista.id)
                 if solicitud is None or solicitud.status is not EnrollmentStatus.REQUESTED:
@@ -137,12 +148,22 @@ class ApproveLinkRequestsUseCase:
             )
         return ApproveLinkRequestsResponseDTO(approved=len(entraron))
 
-    async def _por_el_enlace(self, competition_id: CompetitionId) -> list[Enrollment]:
-        """Las solicitudes que llegaron por un enlace, por orden de llegada (y su id)."""
+    async def _por_el_enlace(
+        self, competition_id: CompetitionId, link_id: UUID | None
+    ) -> list[Enrollment]:
+        """
+        Las solicitudes que llegaron por un enlace (por `link_id`, si se dice), por orden
+        de llegada (y su id).
+        """
         solicitudes = await self._uow.enrollments.find_by_competition_and_status(
             competition_id, EnrollmentStatus.REQUESTED
         )
         return sorted(
-            (s for s in solicitudes if s.joined_via_link_id is not None),
+            (
+                s
+                for s in solicitudes
+                if s.joined_via_link_id is not None
+                and (link_id is None or s.joined_via_link_id == link_id)
+            ),
             key=lambda s: (s.created_at, str(s.id.value)),
         )

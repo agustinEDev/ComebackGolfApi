@@ -179,3 +179,23 @@ class TestQuitadoPorElOrganizador:
         inscripcion.readmitida_por_el_organizador()
 
         assert not inscripcion.removed_by_organizer
+
+
+def test_request_through_link_marks_only_a_request_without_link():
+    """
+    Given: una solicitud sin enlace, otra con uno y una aprobada sin enlace
+    When: se piden por un enlace nuevo
+    Then: la primera se queda con él; la segunda con el suyo; la aprobada, sin cambios
+    """
+    nuevo, viejo = uuid4(), uuid4()
+    sin = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
+    con = Enrollment.request(
+        EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()), joined_via_link_id=viejo
+    )
+    aprobada = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
+    aprobada.approve()
+
+    for inscripcion in (sin, con, aprobada):
+        inscripcion.pedida_por_el_enlace(nuevo)
+
+    assert [i.joined_via_link_id for i in (sin, con, aprobada)] == [nuevo, viejo, None]

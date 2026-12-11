@@ -34,12 +34,16 @@ creador saca el suyo otra vez).
     `requires_approval`. Sacar otro enlace la conserva, y también pedir uno nuevo tras
     anularlo (hereda la del último). Encenderla en una partida rápida o en un torneo público,
     422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED` con `reason` `QUICK_MATCH` o
-    `PUBLIC_TOURNAMENT`; anulado, 409 con `REVOKED`; de otro, 404. Cada cambio deja su línea
-    de auditoría.
-  - **Apagarla aprueba** las solicitudes que llegaron por el enlace, por orden de llegada y
-    mientras quepan, con las reglas de aprobar a mano (plazas o franjas, equipos, draft,
-    plazo, perfil): a quien le falta perfil se le salta; sin sitio se para y las demás siguen
-    pendientes. Cada una recibe «aceptado» como al aprobarla; el organizador, solo su número.
+    `PUBLIC_TOURNAMENT`; en uno anulado, 409 con `REVOKED`; de otro, 404. Apagarla vale
+    siempre: también en uno anulado y en una partida rápida (ahí no cambia nada). Cada cambio
+    deja su línea de auditoría.
+  - **Al pasar de encendida a apagada, aprueba** las solicitudes que llegaron por el enlace
+    (en uno anulado, solo las suyas), por orden de llegada y mientras quepan, solo con el
+    torneo abierto al enlace (activo, en plazo, sin equipos formados ni draft abierto) y con
+    las reglas de aprobar a mano: a quien le falta perfil se le salta; sin sitio se para y las
+    demás siguen pendientes. Mandar «apagada» otra vez no aprueba más. Cada una recibe
+    «aceptado» como al aprobarla; el organizador, solo su número. Si falla de forma
+    imprevista, queda apagada igual (sin 500) y se registra.
   - Encendida, entrar con el enlace pasa las mismas puertas (bloqueos, quitados, equipos,
     draft, plazo, perfil, plazas; cerrado o lleno ganan aunque ya tuviera la solicitud) pero
     deja una solicitud `REQUESTED` con el enlace, que no ocupa plaza: `POST .../join`
@@ -51,7 +55,10 @@ creador saca el suyo otra vez).
     torneo. En el número cuenta la solicitud, no el aviso: al aprobarla o rechazarla deja de
     contar y el aviso sigue en Actividad. La aprueba o rechaza como siempre; aprobada mira la
     plaza en ese momento; rechazada, el enlace le responde CLOSED. Si el organizador ya le
-    había invitado (también a su correo verificado), entra directo.
+    había invitado (también a su correo verificado), entra directo. Una solicitud de antes
+    sin enlace se queda con él al pedirla por el enlace.
+  - `GET /api/v1/invite-links/{token}` acepta la sesión (opcional): si quien mira ya está
+    invitado, `requires_approval: false` para él. Sin sesión, como siempre.
   - Si el torneo pasa a público, deja de aplicarse: la vista previa dice
     `requires_approval: false` y se entra directo.
   - La vista previa y el enlace del organizador dicen `requires_approval`.

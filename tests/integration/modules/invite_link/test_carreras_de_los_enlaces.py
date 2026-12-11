@@ -19,8 +19,8 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      |                                                            | segundo ve el primero     |
 | K8   | Dos ocupan a la vez el mismo hueco reservado               | Lo ocupa uno; el otro     |
 |      |                                                            | SLOT_TAKEN                |
-| K9   | Dos «apagar la aprobación» a la vez, con más solicitudes   | Entran las que caben, de  |
-|      | que plazas                                                 | una en una; nunca de más  |
+| K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
+|      | con más solicitudes que plazas                             | una en una; nunca de más  |
 """
 
 import asyncio
@@ -650,11 +650,12 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
 
 async def test_two_turning_approval_off_at_once_never_overfill(client, monkeypatch):
     """
-    Given: un torneo de 3 plazas (Ana y 2 libres) con 3 solicitudes por el enlace
-    When: Ana apaga la aprobación dos veces a la vez; la primera, con una ya aprobada y el
-          torneo bloqueado, se para
-    Then: la segunda espera al bloqueo del torneo; entran las 2 primeras en llegar, la
-          tercera sigue pendiente: nunca de más (K9)
+    Given: un torneo de 3 plazas (Ana y 2 libres); Bea pidió entrar por un enlace ya
+           sustituido (el nuevo conserva la aprobación), Carla y Dora por el nuevo
+    When: Ana apaga la aprobación en el nuevo y, con una ya aprobada y el torneo bloqueado,
+          también en el anulado
+    Then: la segunda espera al bloqueo del torneo; entran Bea y Carla, Dora sigue
+          pendiente: nunca de más (K9)
     """
     from src.modules.competition.application.use_cases import (
         approve_link_requests_use_case as caso,
@@ -662,11 +663,13 @@ async def test_two_turning_approval_off_at_once_never_overfill(client, monkeypat
 
     ana = await _persona(client, "Ana")
     torneo = await _torneo(client, ana, max_players=3)
-    enlace = await _mio(ana, COMP, torneo["id"])
-    await _aprobacion(ana, enlace.id, True)
-    quienes = [await _persona(client, n) for n in ("Bea", "Carla", "Dora")]
-    for quien in quienes:
-        assert (await _entrar(quien, enlace.token)).pending_approval is True
+    viejo = await _mio(ana, COMP, torneo["id"])
+    await _aprobacion(ana, viejo.id, True)
+    bea, carla, dora = [await _persona(client, n) for n in ("Bea", "Carla", "Dora")]
+    assert (await _entrar(bea, viejo.token)).pending_approval is True
+    nuevo = await _rotar(ana, viejo.id)
+    for quien in (carla, dora):
+        assert (await _entrar(quien, nuevo.token)).pending_approval is True
     original = caso.aprobar_la_inscripcion
     llego, sigue = asyncio.Event(), asyncio.Event()
 
@@ -680,10 +683,10 @@ async def test_two_turning_approval_off_at_once_never_overfill(client, monkeypat
     monkeypatch.setattr(caso, "aprobar_la_inscripcion", a_medias)
 
     async with _tareas() as vivas:
-        primera = asyncio.create_task(_aprobacion(ana, enlace.id, False))
+        primera = asyncio.create_task(_aprobacion(ana, nuevo.id, False))
         vivas.append(primera)
         await _al_punto(llego, primera)
-        segunda = asyncio.create_task(_aprobacion(ana, enlace.id, False))
+        segunda = asyncio.create_task(_aprobacion(ana, viejo.id, False))
         vivas.append(segunda)
         # La sentencia sale cortada en pg_stat_activity: se ve hasta su FROM
         espero = await _hasta_que_espere("%FROM competitions%", segunda.done)
@@ -698,7 +701,7 @@ async def test_two_turning_approval_off_at_once_never_overfill(client, monkeypat
                 u=quien["user"]["id"],
             )
         ).scalar_one()
-        for quien in quienes
+        for quien in (bea, carla, dora)
     ]
     assert espero is True
     assert estados == ["APPROVED", "APPROVED", "REQUESTED"]

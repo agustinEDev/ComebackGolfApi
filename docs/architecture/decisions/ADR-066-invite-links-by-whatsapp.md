@@ -24,15 +24,15 @@ rotates it (`.../{id}/rotate`, even from a revoked one, while the target is thei
 without a stored secret.** `<first FRONTEND_URL>/i/{token}`, `b64url(id).b64url(HMAC-SHA256(
 HKDF(SECRET_KEY), id)[:16])`; a DB leak gives no tokens; **changing `SECRET_KEY` voids every link**.
 
-**Approving each entry (private tournaments only).** `POST .../{id}/approval` (limited, tournament
-still his, account then link locked; 422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`, `reason`
-`QUICK_MATCH`/`PUBLIC_TOURNAMENT`); a new link keeps the last one's; ignored while public. On,
-joining (same gates first) leaves a `REQUESTED` enrolment with `joined_via_link_id`, no place taken:
-`pending_approval`, `already_in` false (only means inside); repeating changes nothing. The organiser
-gets `INVITE_LINK_ENTRY_REQUESTED` (grouped), never in the badge by itself (the request is). Invited
-by him → straight in. He approves or rejects as usual (rejected: `CLOSED`). **Switching it off
-approves** the link's requests in order of arrival while they fit, with the approve rules (no
-profile: skipped; no room, deadline, closed, teams: stop): each «accepted».
+**Approving each entry.** `POST .../{id}/approval` (limited, tournament still his, account and link
+locked). On: live link of a private tournament (422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`, `reason`
+`QUICK_MATCH`/`PUBLIC_TOURNAMENT`; revoked, 409); off: always (a match: no-op). New links keep the
+last one's; ignored while public. On, joining leaves a `REQUESTED` enrolment with
+`joined_via_link_id` (an old one gets it), no place taken: `pending_approval`, `already_in` false;
+repeating: nothing. The organiser gets `INVITE_LINK_ENTRY_REQUESTED` (grouped), not in the badge
+(the request is). Invited by him → straight in (a signed-in preview says so). **From on to off, it
+approves** the link's requests (a revoked one: only its own) in order of arrival while they fit,
+tournament open to the link, approve rules (no profile: skip; no room: stop); a failure only logs.
 
 **Valid while the target is open** (`abierta_al_enlace`, preview and join): a competition `ACTIVE`,
 in its deadline, no teams formed nor draft room open (the link never undoes teams); a quick match
