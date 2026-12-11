@@ -59,9 +59,9 @@ class AnonimizaLaCuenta:
 
     async def _retira_sus_solicitudes(self, user_id: UserId) -> int:
         """
-        Sus solicitudes, retiradas. Si una pasó a aprobada o invitada mientras, se vuelve a
-        mirar lo que la retiene: con algo, 409 con eso; sin nada (ya no estaba), se retiran
-        otra vez. Nunca un 409 con la lista vacía.
+        Sus solicitudes, retiradas. Si una pasó a aprobada o invitada mientras (las demás ya
+        se retiraron), se vuelve a mirar lo que la retiene: con algo, 409 con eso; sin nada
+        (ya no estaba), sigue con las retiradas. Nunca un 409 con la lista vacía.
         """
         try:
             return await self._actividad.retira_sus_solicitudes(user_id)
@@ -69,7 +69,7 @@ class AnonimizaLaCuenta:
             retenida = await self._actividad.lo_que_la_retiene(user_id)
             if retenida:
                 raise AccountInActiveCompetitionError(retenida) from e
-        return await self._actividad.retira_sus_solicitudes(user_id)
+            return e.retiradas
 
     async def en_la_transaccion_abierta(
         self,

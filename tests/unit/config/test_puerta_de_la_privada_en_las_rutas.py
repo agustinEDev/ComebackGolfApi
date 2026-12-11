@@ -1,6 +1,7 @@
 """
-Guardián: toda ruta GET que lea un torneo por su id (o por el de una de sus rondas o
-inscripciones) lleva la puerta de la privada, o está en una lista de excepciones con su
+Guardián: toda ruta GET que lea un torneo por su id (o por el de algo suyo: una ronda, una
+inscripción, un partido, una partida, un equipo, una invitación o un sobre) lleva la puerta
+de la privada, o está en una lista de excepciones con su
 motivo (decisión del dueño, 11 dic 2026; ADR-066). Una ruta nueva sin decidir, falla.
 """
 
@@ -24,9 +25,23 @@ EXCEPCIONES = {
     "get_overall_standings": "lo jugado: su regla (403), con la llave de la Actividad",
     "get_scratch_standings": "lo jugado: su regla (403), con la llave de la Actividad",
     "get_leaderboard": "lo jugado: su regla (403), con la llave de la Actividad",
+    "get_match_detail": "un partido, lo jugado: su regla (403), con la llave de la Actividad",
+    "get_scoring_view": "un partido, lo jugado: su regla (403), con la llave de la Actividad",
+    "get_tee_group_scoring_view": "una partida, lo jugado: su regla (403), con la llave",
 }
 
-_IDS = ("{competition_id}", "{round_id}", "{enrollment_id}")
+# Por el id del torneo o de algo suyo: una ronda, una inscripción, un partido, una partida,
+# un equipo, una invitación o un sobre
+_IDS = (
+    "{competition_id}",
+    "{round_id}",
+    "{enrollment_id}",
+    "{match_id}",
+    "{group_id}",
+    "{team_id}",
+    "{invitation_id}",
+    "{envelope_id}",
+)
 
 
 def _las_de_un_torneo():

@@ -199,7 +199,7 @@ async def test_borrar_con_una_solicitud_aprobada_a_la_vez_da_retenida():
     bloqueo = AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa", BlockerRole.ENROLLED)
     actividad = MagicMock()
     actividad.lo_que_la_retiene = AsyncMock(side_effect=[[], [bloqueo]])
-    actividad.retira_sus_solicitudes = AsyncMock(side_effect=SolicitudYaNoPendienteError)
+    actividad.retira_sus_solicitudes = AsyncMock(side_effect=SolicitudYaNoPendienteError(0))
 
     with pytest.raises(AccountInActiveCompetitionError) as error:
         await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(
@@ -211,9 +211,10 @@ async def test_borrar_con_una_solicitud_aprobada_a_la_vez_da_retenida():
 
 async def test_borrar_si_lo_que_la_retiene_ya_no_es_nada_sigue():
     """
-    Given: Al retirar sus solicitudes, una cambió; al volver a mirar, nada la retiene
+    Given: Al retirar sus solicitudes, una cambió (se retiraron 2 de las demás); al volver a
+           mirar, nada la retiene
     When: Se anonimiza la cuenta
-    Then: Se borra (se vuelven a retirar): nunca un 409 con la lista vacía
+    Then: Se borra sin volver a pasar, contando las 2: nunca un 409 con la lista vacía
     """
     from unittest.mock import AsyncMock, MagicMock
 
@@ -224,13 +225,16 @@ async def test_borrar_si_lo_que_la_retiene_ya_no_es_nada_sigue():
 
     actividad = MagicMock()
     actividad.lo_que_la_retiene = AsyncMock(return_value=[])
-    actividad.retira_sus_solicitudes = AsyncMock(side_effect=[SolicitudYaNoPendienteError, 0])
+    actividad.retira_sus_solicitudes = AsyncMock(side_effect=SolicitudYaNoPendienteError(2))
     uow = MagicMock()
     uow.oauth_accounts.find_by_user_id = AsyncMock(return_value=[])
     uow.users.save = AsyncMock()
     user = MagicMock()
 
-    await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(uow, user, ahora=None)
+    borradas = await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(
+        uow, user, ahora=None
+    )
 
     user.anonimiza.assert_called_once()
-    assert actividad.retira_sus_solicitudes.await_count == 2
+    assert actividad.retira_sus_solicitudes.await_count == 1
+    assert borradas["enrollment_requests_withdrawn"] == 2

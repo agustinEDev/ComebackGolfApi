@@ -37,7 +37,14 @@ logger = logging.getLogger(__name__)
 
 
 class SolicitudYaNoPendienteError(Exception):
-    """Una solicitud que se iba a retirar al borrar la cuenta dejó de estar pendiente."""
+    """
+    Una solicitud que se iba a retirar al borrar la cuenta pasó a aprobada o invitada. Las
+    demás ya se retiraron (`retiradas`), con el número de quien organiza encolado.
+    """
+
+    def __init__(self, retiradas: int):
+        self.retiradas = retiradas
+        super().__init__(f"A request stopped being pending; {retiradas} withdrawn")
 
 
 class QuickMatchPurge(Protocol):
@@ -145,16 +152,18 @@ class ActividadDeLaCuenta:
         número de quien organiza, encolado (una solicitud menos). Devuelve cuántas.
 
         Raises:
-            SolicitudYaNoPendienteError: Si una pasó a aprobada o invitada mientras tanto:
-                quien borra vuelve a mirar lo que la retiene (una cerrada se salta)
+            SolicitudYaNoPendienteError: Si una pasó a aprobada o invitada mientras tanto,
+                al final, con las demás ya retiradas: quien borra vuelve a mirar lo que la
+                retiene (una cerrada se salta)
         """
         uow = self._competition_uow
         abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
-        retiradas, organizan = 0, set()
+        retiradas, organizan, cambio = 0, set(), False
         for competition_id, estado in abiertas:
             # Lo que la retiene ya se miró: una aprobada o invitada aquí es de después
             if estado is not EnrollmentStatus.REQUESTED:
-                raise SolicitudYaNoPendienteError(competition_id)
+                cambio = True
+                continue
             vista = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
             solicitud = (
                 await uow.enrollments.find_by_id_for_update(vista.id) if vista is not None else None
@@ -164,7 +173,8 @@ class ActividadDeLaCuenta:
                 continue
             if solicitud.status is not EnrollmentStatus.REQUESTED:
                 # La aprobaron o la invitaron mientras: eso sí la retiene
-                raise SolicitudYaNoPendienteError(competition_id)
+                cambio = True
+                continue
             solicitud.cancel()
             await uow.enrollments.update(solicitud)
             retiradas += 1
@@ -173,6 +183,8 @@ class ActividadDeLaCuenta:
                 organizan |= los_que_organizan(competicion)
         if organizan:
             await self._buzon.encola(numeros_de(organizan))
+        if cambio:
+            raise SolicitudYaNoPendienteError(retiradas)
         return retiradas
 
     async def _de_partidas_rapidas(self, user_id: UserId) -> list[AccountBlocker]:

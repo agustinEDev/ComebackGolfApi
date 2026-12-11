@@ -624,3 +624,30 @@ async def test_retirar_una_solicitud_cerrada_mientras_se_salta(cerrada):
 
     async with e.competiciones:
         assert await e.actividad.retira_sus_solicitudes(e.yo) == 0
+
+
+async def test_retirar_sigue_con_las_demas_y_lo_cuenta_aunque_una_cambie():
+    """
+    B12. Given: Su solicitud pendiente en el torneo de Luis y, en otro, una inscripción ya
+         aprobada (aparecida después de mirar lo que la retiene)
+    When: Se retiran sus solicitudes
+    Then: La de Luis, retirada y su número encolado igualmente; el error lo dice al final,
+          con cuántas se retiraron (quien borra no tiene que volver a pasar)
+    """
+    from src.modules.user.application.services.actividad_de_la_cuenta import (
+        SolicitudYaNoPendienteError,
+    )
+
+    e = _Escenario()
+    buzon = _Buzon()
+    e.actividad = ActividadDeLaCuenta(e.competiciones, e.partidas, buzon=buzon)
+    luis = UserId.generate()
+    await e.inscripcion(await e.competicion("ACTIVE"), "APPROVED")
+    await e.inscripcion(await e.competicion("ACTIVE", creador=luis), "REQUESTED")
+
+    with pytest.raises(SolicitudYaNoPendienteError) as error:
+        async with e.competiciones:
+            await e.actividad.retira_sus_solicitudes(e.yo)
+
+    assert error.value.retiradas == 1
+    assert [a.user_id for a in buzon.avisos] == [luis]
