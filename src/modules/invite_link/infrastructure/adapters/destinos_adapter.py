@@ -228,10 +228,10 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         target_id: UUID,
         organizador: UserId,
         link_id: UUID,
-    ) -> int:
+    ) -> list[UserId]:
         # Solo un torneo pide aprobar cada entrada
         if kind is not InviteTargetKind.COMPETITION:
-            return 0
+            return []
         aprobadas = await self._aprobar_las_del_enlace.execute(
             ApproveLinkRequestsRequestDTO(
                 competition_id=target_id,
@@ -239,7 +239,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                 invite_link_id=link_id,
             )
         )
-        return aprobadas.approved
+        return [UserId(u) for u in aprobadas.user_ids]
 
     async def publica_lo_ocupado(
         self, kind: InviteTargetKind, target_id: UUID, user_id: UserId

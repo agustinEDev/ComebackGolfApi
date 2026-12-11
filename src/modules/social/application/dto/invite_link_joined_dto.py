@@ -22,3 +22,6 @@ class PublishInviteLinkJoinedRequestDTO(BaseModel):
     slot_name: str | None = None
     # Solo pide entrar: el enlace del torneo pide aprobar cada entrada (ADR-066)
     pending_approval: bool = False
+    # Entró al apagar el organizador la aprobación: sustituye a «pide entrar» sin sonar y
+    # con su fecha (ADR-066)
+    silent: bool = False

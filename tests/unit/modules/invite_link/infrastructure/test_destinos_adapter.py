@@ -314,6 +314,9 @@ async def test_claim_and_publish_reach_the_match_use_cases():
     )
 
 
+ENTRAN = (uuid4(), uuid4())
+
+
 class _Apunta(_Caso):
     def __init__(self):
         super().__init__()
@@ -321,15 +324,15 @@ class _Apunta(_Caso):
 
     async def execute(self, request):
         self.pedidos.append(request)
-        return SimpleNamespace(approved=3)
+        return SimpleNamespace(user_ids=list(ENTRAN))
 
 
 async def test_approve_requests_goes_to_the_tournament_only():
     """
     Given: el organizador apaga la aprobación de un enlace
     When: se piden las solicitudes de un torneo y de una partida
-    Then: el torneo con su id, el organizador y el enlace, y dice cuántas entraron; la
-          partida, nada y 0 (no pide aprobar)
+    Then: el torneo con su id, el organizador y el enlace, y dice quiénes entraron; la
+          partida, nada y nadie (no pide aprobar)
     """
     caso = _Apunta()
     adaptador = _adaptador(aprobar=caso)
@@ -338,7 +341,7 @@ async def test_approve_requests_goes_to_the_tournament_only():
     del_torneo = await adaptador.aprueba_las_solicitudes(COMP, torneo, organizador, enlace)
     de_la_partida = await adaptador.aprueba_las_solicitudes(QM, uuid4(), organizador, enlace)
 
-    assert (del_torneo, de_la_partida) == (3, 0)
+    assert (del_torneo, de_la_partida) == ([UserId(u) for u in ENTRAN], [])
     assert [(p.competition_id, p.organizer_id, p.invite_link_id) for p in caso.pedidos] == [
         (torneo, organizador.value, enlace)
     ]

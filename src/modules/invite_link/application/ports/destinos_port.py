@@ -147,13 +147,13 @@ class IDestinosDeLosEnlaces(ABC):
         target_id: UUID,
         organizador: UserId,
         link_id: UUID,
-    ) -> int:
+    ) -> list[UserId]:
         """
         Aprueba, por orden de llegada y mientras haya plaza, las solicitudes que llegaron por
         el enlace `link_id` al apagar el organizador la aprobación, con las reglas de aprobar
         una a mano y solo con el destino abierto al enlace; las que no caben siguen
         pendientes. Va en la transacción del cambio, con el enlace bloqueado. Devuelve
-        cuántas entraron.
+        quiénes entraron, por orden de llegada.
         """
 
     @abstractmethod

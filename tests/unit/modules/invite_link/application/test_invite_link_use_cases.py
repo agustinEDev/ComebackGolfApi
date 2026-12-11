@@ -136,7 +136,7 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.pedidas: set = set()
         self.invitados: set = set()
         self.falla_al_aprobar = False
-        self.entran_solas = 0
+        self.entran_solas: list = []
         self.falla_al_publicar = False
 
     def alta(
@@ -200,7 +200,7 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.aprobadas_solas.append((kind, target_id, organizador, link_id))
         if self.falla_al_aprobar:
             raise RuntimeError("Base de datos caída")
-        return self.entran_solas
+        return list(self.entran_solas)
 
     async def publica_lo_ocupado(self, kind, target_id, user_id):
         # Apunta el intento antes de fallar: así se ve que se intentó
@@ -222,9 +222,11 @@ class _Aviso:
         self.avisados: list = []
         self.huecos: list = []
         self.pendientes: list = []
+        self.silenciosos: list = []
         self.falla = falla
 
-    async def entro(self, link, ficha, jugador, hueco=None, pendiente=False):
+    async def entro(self, link, ficha, jugador, hueco=None, pendiente=False, silencioso=False):
+        self.silenciosos.append(silencioso)
         if self.falla:
             raise RuntimeError("Actividad caída")
         self.avisados.append((link.id, jugador))
@@ -302,7 +304,7 @@ class _Escena:
 
     async def aprobacion(self, link_id, valor, quien=None):
         return await SetInviteLinkApprovalUseCase(
-            self.uow, self.destinos, self.firma, SITIO, self.usuarios
+            self.uow, self.destinos, self.firma, SITIO, self.usuarios, self.aviso
         ).execute(
             SetInviteLinkApprovalRequestDTO(
                 user_id=(quien or self.creador).value, link_id=link_id, requires_approval=valor
@@ -1283,7 +1285,7 @@ async def test_turning_off_says_how_many_entered(escena):
     """
     enlace = await escena.mio(escena.destinos.alta())
     await escena.aprobacion(enlace.id, True)
-    escena.destinos.entran_solas = 2
+    escena.destinos.entran_solas = [UserId.generate(), UserId.generate()]
 
     apagada = await escena.aprobacion(enlace.id, False)
     encendida = await escena.aprobacion(enlace.id, True)
@@ -1371,3 +1373,38 @@ async def test_rotating_takes_the_time_after_locking_the_target(escena, monkeypa
     await escena.otro(enlace.id)
 
     assert pasos == ["bloquea", "hora"]
+
+
+async def test_who_enters_on_turning_off_replaces_their_notice_silently(escena):
+    """
+    Given: la aprobación encendida; al apagarla entran Juan y Bea
+    When: el organizador la apaga
+    Then: a cada uno, «se ha unido» en silencio (sustituye a «pide entrar», sin sonar) (AP18)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    await escena.aprobacion(enlace.id, True)
+    juan, bea = UserId.generate(), UserId.generate()
+    escena.destinos.entran_solas = [juan, bea]
+
+    await escena.aprobacion(enlace.id, False)
+
+    assert [quien for _, quien in escena.aviso.avisados] == [juan, bea]
+    assert escena.aviso.silenciosos == [True, True]
+
+
+async def test_a_failing_notice_after_turning_off_does_not_undo_it(escena, caplog):
+    """
+    Given: al apagar entra Juan; el aviso de Actividad falla
+    When: el organizador la apaga
+    Then: apagada y Juan dentro (ya guardado); el fallo, en un WARNING (AP19)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    await escena.aprobacion(enlace.id, True)
+    escena.destinos.entran_solas = [UserId.generate()]
+    escena.aviso.falla = True
+
+    with caplog.at_level(logging.WARNING):
+        apagada = await escena.aprobacion(enlace.id, False)
+
+    assert (apagada.requires_approval, apagada.approved_count) == (False, 1)
+    assert "Could not notify" in caplog.text

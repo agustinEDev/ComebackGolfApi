@@ -118,7 +118,9 @@ def _casos(sesion) -> SimpleNamespace:
     return SimpleNamespace(
         mio=get_get_my_invite_link_use_case(uow, destinos, firma, SITIO, users),
         rotar=get_rotate_invite_link_use_case(uow, destinos, firma, SITIO, users),
-        aprobacion=get_set_invite_link_approval_use_case(uow, destinos, firma, SITIO, users),
+        aprobacion=get_set_invite_link_approval_use_case(
+            uow, destinos, firma, SITIO, users, get_aviso_de_entrada_por_enlace()
+        ),
         entrar=get_join_by_invite_link_use_case(
             uow,
             destinos,

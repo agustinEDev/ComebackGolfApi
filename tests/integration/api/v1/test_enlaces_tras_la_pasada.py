@@ -18,6 +18,7 @@ from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
     _persona,
     _torneo,
 )
+from tests.integration.api.v1.test_huecos_reservados_endpoints import _con_token
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -98,3 +99,50 @@ class TestSolicitudQuePasaAlEnlaceNuevo:
         assert str(por_b) == b["id"]
         assert apagada.json()["approved_count"] == 1
         assert (await _fila(torneo["id"], bea)).status == "APPROVED"
+
+
+class TestAvisoTrasAprobarEnBloque:
+    @pytest.fixture(autouse=True)
+    def _avisos_encendidos(self, monkeypatch):
+        """Con los avisos al móvil encendidos: sin ellos no se encola nada."""
+        from src.config.configuracion_de_push import ConfiguracionDePush
+        from src.config.settings import Settings
+
+        monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(apns=True))
+
+    async def test_bulk_entry_turns_the_request_notice_into_joined_silently(
+        self, client: AsyncClient
+    ):
+        """
+        D5. Given Ana con móvil y la aprobación encendida; Bea pidió entrar por el enlace
+        When: Ana apaga la aprobación y Bea entra sola
+        Then: en la Actividad de Ana, «Bea se ha unido» en lugar de «pide entrar», y ninguna
+              alerta «se ha unido» en la cola
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        await _con_token(client, ana)
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        await _entra(client, bea, enlace["token"])
+
+        apagada = await _aprobacion(client, ana, enlace["id"], False)
+
+        assert apagada.json()["approved_count"] == 1
+        tipos = (
+            (
+                await sql_en_la_bd_de_test(
+                    "select type from activity_events where user_id = :u and type like 'INVITE_LINK_%'",
+                    u=ana["user"]["id"],
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert tipos == ["INVITE_LINK_JOINED"]
+        alertas = await sql_en_la_bd_de_test(
+            "select count(*) from push_outbox where user_id = :u and kind = 'ALERT' "
+            "and reason = 'INVITE_LINK_JOINED'",
+            u=ana["user"]["id"],
+        )
+        assert alertas.scalar() == 0

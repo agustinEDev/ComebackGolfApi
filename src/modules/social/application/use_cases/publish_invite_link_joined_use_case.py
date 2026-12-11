@@ -101,7 +101,12 @@ class PublishInviteLinkJoinedUseCase:
                 if e.user_id == creador
             ]
             await repo.delete_from_source(origen, _LOS_DEL_ENLACE, creador)
-            repetidos = [e.id for e in eventos] if previos else []
+            repetidos = [e.id for e in eventos] if previos or request.silent else []
+            if request.silent and previos:
+                # En silencio, con la fecha del que sustituye: ni sube en Actividad ni
+                # suena; su alerta pendiente se pierde con él (ya no es verdad)
+                for evento in eventos:
+                    evento.keep_published_at(previos[0].published_at)
             nuevos = await publica_y_avisa(
                 self._social_uow, self._buzon, eventos, repetidos=repetidos
             )
@@ -109,7 +114,7 @@ class PublishInviteLinkJoinedUseCase:
             # perdería al borrarlo (como en los avisos de los torneos). Si cambia de tipo
             # («pide entrar» y luego «se ha unido»), pasa a decir lo nuevo (motivo, datos,
             # grupo); sin volver a sonar: si ya salió, no hay nada que cambiar
-            if previos and nuevos:
+            if previos and nuevos and not request.silent:
                 viejo, nuevo = previos[0], nuevos[0]
                 if viejo.type is nuevo.type:
                     await self._buzon.traslada_origenes({str(viejo.id): str(nuevo.id)})

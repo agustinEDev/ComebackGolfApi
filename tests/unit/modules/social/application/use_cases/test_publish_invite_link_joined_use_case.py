@@ -228,3 +228,24 @@ async def test_replacing_with_another_type_rewrites_the_pending_alert():
     assert nueva.group_key == f"INVITE_LINK_JOINED:{TORNEO}"
     assert nueva.params["competition_id"] == str(TORNEO)
     assert len([a for a in buzon.avisos if a.kind is PushKind.ALERT]) == 1
+
+
+async def test_silent_replacement_of_a_request_does_not_ring_nor_move_its_alert():
+    """
+    Given: Juan pidió entrar (aviso y alerta «pide entrar», aún por salir)
+    When: entra al apagar el organizador la aprobación: «se ha unido» en silencio
+    Then: el aviso pasa a «se ha unido» con la fecha del de antes; no suena, y la alerta de
+          la solicitud no pasa al nuevo (se pierde con el aviso borrado) (ADR-066)
+    """
+    social, buzon = InMemorySocialUnitOfWork(), _Buzon()
+    await _caso(social, buzon).execute(_torneo().model_copy(update={"pending_approval": True}))
+    async with social:
+        (pidio,) = [e for e in social.activity_events._events if e.user_id == CREADOR]
+    buzon.avisos.clear()
+
+    await _caso(social, buzon).execute(_torneo().model_copy(update={"silent": True}))
+
+    (entro,) = await _del_creador(social)
+    assert entro.published_at == pidio.published_at
+    assert [a for a in buzon.avisos if a.kind is PushKind.ALERT] == []
+    assert (buzon.traslados, buzon.sustituidas) == ({}, {})
