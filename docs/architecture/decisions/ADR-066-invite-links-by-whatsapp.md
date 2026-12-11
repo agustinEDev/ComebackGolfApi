@@ -22,14 +22,14 @@ QUICK_MATCH}, target_id, created_by, created_at, revoked_at, requires_approval)`
 (`.../{id}/revoke`, 204); others get 404 `INVITE_LINK_NOT_FOUND`. Create and rotate lock the account
 (ADR-059), then the target (advisory lock). Every change logs an audit line (ids only).
 
-**Approving each entry (tournaments).** The organiser switches `requires_approval` on or off
-(`POST /invite-links/{id}/approval`, live link, row locked; 422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`
-for a quick match); rotating keeps it; existing links are off. On, joining has the same gates
-(blocks, removed, teams, draft, deadline, profile, places) but leaves a `REQUESTED` enrolment with
-`joined_via_link_id` (`pending_approval`, idempotent) that takes no place, refreshes the organiser's
-pending-requests number and sends no «joined» notice; already invited by him → straight in. He
-approves (places checked then) or rejects (`removed_by_organizer`: the link answers `CLOSED`) with
-the usual endpoints; switching it off approves nothing. The preview says `requires_approval`.
+**Approving each entry (tournaments).** The organiser switches `requires_approval` (`POST
+/invite-links/{id}/approval`, live link, row locked; 422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED` for a
+match); rotating, or a new link after revoking, keeps the last one's; old links are off. On, joining
+has the same gates but leaves a `REQUESTED` enrolment with `joined_via_link_id` (`pending_approval`,
+idempotent) that takes no place; the organiser gets `INVITE_LINK_ENTRY_REQUESTED` («Juan pide entrar
+en X con tu enlace», grouped, anti-harassment rules, opens the tournament), counted once with the
+pending request. Already invited by him → straight in. He approves (places checked then) or rejects
+(the link then answers `CLOSED`) as usual; switching it off approves nothing. The preview says it.
 
 **Token without a stored secret.** `<first FRONTEND_URL>/i/{token}`, `b64url(id).b64url(HMAC-SHA256(
 HKDF(SECRET_KEY), id)[:16])`; a DB leak gives no tokens; **changing `SECRET_KEY` voids every link**.
@@ -68,8 +68,8 @@ kept (enrolments and participants say which link brought them in), so **create a
 100 new rows per user in 24 h**, counted under the account lock (429 `INVITE_LINK_LIMIT_REACHED`).
 **The token never reaches logs**: `uvicorn.access` and Sentry (URL, Referer, message) see `[token]`.
 
-**Notice to the creator.** `INVITE_LINK_JOINED` + ALERT (player as actor), grouped: «Juan y 3 más».
-Coming back replaces it without a new alert; the creator's lock makes two at once ring once.
+**Notice to the creator.** `INVITE_LINK_JOINED` + ALERT (player as actor), grouped («Juan y 3 más»);
+coming back replaces it silently; the creator's lock makes two at once ring once.
 
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked
 `reserved_for_link` (first name enough; also when creating and starting at once). The preview lists

@@ -51,6 +51,18 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
         )
         return resultado.scalar_one()
 
+    async def last_for_target(
+        self, target_kind: InviteTargetKind, target_id: UUID
+    ) -> InviteLink | None:
+        c = invite_links_table.c
+        resultado = await self._session.execute(
+            select(InviteLink)
+            .where(c.target_kind == target_kind, c.target_id == target_id)
+            .order_by(c.created_at.desc(), c.id.desc())
+            .limit(1)
+        )
+        return resultado.scalars().first()
+
     async def find_live_for_target(
         self, target_kind: InviteTargetKind, target_id: UUID
     ) -> InviteLink | None:

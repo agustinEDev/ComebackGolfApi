@@ -65,10 +65,11 @@ class ILoQueEsperaAlJugador(ABC):
         """
 
     @abstractmethod
-    async def solicitudes_por_aprobar(self, user_id: UserId) -> int:
+    async def solicitudes_por_aprobar(self, user_id: UserId) -> list[tuple[str, str]]:
         """
-        Cuántas competiciones ACTIVE que creó tienen alguna inscripción REQUESTED: una por
-        competición, como la tarjeta de la web.
+        Las inscripciones REQUESTED de las competiciones ACTIVE que creó, como (competición,
+        jugador): el número cuenta una por competición, como la tarjeta de la web, y cada
+        una deja de contar su aviso de «pide entrar» (ADR-066).
         """
 
     @abstractmethod

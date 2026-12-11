@@ -145,8 +145,8 @@ class JoinByInviteLinkUseCase:
             entrada.already_in,
             hueco,
         )
-        # Una solicitud por aprobar no «se ha unido»: el organizador la ve entre las suyas
-        if not entrada.already_in and not entrada.pending_approval:
+        # También una solicitud: el organizador recibe que alguien pide entrar (ADR-066)
+        if not entrada.already_in:
             await self._despues_de_entrar(link, ficha, user_id, hueco, entrada)
         return JoinByInviteLinkResponseDTO(
             target_kind=link.target_kind,
@@ -174,7 +174,13 @@ class JoinByInviteLinkUseCase:
             except Exception:
                 logger.warning("Could not publish a claimed slot", exc_info=True)
         try:
-            await self._aviso.entro(link, ficha, user_id, hueco=entrada.slot_name)
+            await self._aviso.entro(
+                link,
+                ficha,
+                user_id,
+                hueco=entrada.slot_name,
+                pendiente=entrada.pending_approval,
+            )
         except Exception:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)

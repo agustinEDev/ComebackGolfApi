@@ -61,6 +61,7 @@ class PushReason(StrEnum):
     QUICK_MATCH_REOPENED = "QUICK_MATCH_REOPENED"
     INVITE_LINK_JOINED = "INVITE_LINK_JOINED"
     INVITE_LINK_SLOT_CLAIMED = "INVITE_LINK_SLOT_CLAIMED"
+    INVITE_LINK_ENTRY_REQUESTED = "INVITE_LINK_ENTRY_REQUESTED"
 
 
 # Lo único que puede llevar un aviso: lo que su texto y su ruta necesitan. Una lista
@@ -106,6 +107,8 @@ SE_AGRUPAN = frozenset(
         PushReason.INVITE_LINK_JOINED,
         # «Juan y 2 más han ocupado sus huecos» (ADR-066)
         PushReason.INVITE_LINK_SLOT_CLAIMED,
+        # «Juan y 2 más piden entrar» (ADR-066), por el torneo
+        PushReason.INVITE_LINK_ENTRY_REQUESTED,
     }
 )
 

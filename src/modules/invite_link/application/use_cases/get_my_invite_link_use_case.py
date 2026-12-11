@@ -70,8 +70,18 @@ class GetMyInviteLinkUseCase:
                 # Solo uno nuevo gasta del presupuesto: pedir el vivo, no
                 await comprueba_el_presupuesto(repo, user_id, ahora)
                 # Dos peticiones a la vez: el repositorio deja uno solo y devuelve ese
+                # Si el último de ese destino pedía aprobar cada entrada, este también
+                # (ADR-066), como al sacar otro
+                ultimo = await repo.last_for_target(request.target_kind, request.target_id)
+                aprobar = ultimo is not None and ultimo.requires_approval
                 link = await repo.add_unless_one_is_live(
-                    InviteLink.create(request.target_kind, request.target_id, user_id, ahora)
+                    InviteLink.create(
+                        request.target_kind,
+                        request.target_id,
+                        user_id,
+                        ahora,
+                        requires_approval=aprobar,
+                    )
                 )
                 logger.info(
                     "Invite link %s created: %s %s by user %s",

@@ -196,13 +196,15 @@ class _Aviso:
     def __init__(self, falla=False):
         self.avisados: list = []
         self.huecos: list = []
+        self.pendientes: list = []
         self.falla = falla
 
-    async def entro(self, link, ficha, jugador, hueco=None):
+    async def entro(self, link, ficha, jugador, hueco=None, pendiente=False):
         if self.falla:
             raise RuntimeError("Actividad caída")
         self.avisados.append((link.id, jugador))
         self.huecos.append(hueco)
+        self.pendientes.append(pendiente)
 
 
 class _Usuarios(SimpleNamespace):
@@ -1030,8 +1032,8 @@ async def test_join_with_approval_asks_the_target_and_skips_the_joined_notice(es
     """
     Given: un enlace de torneo con la aprobación encendida, y luego apagada
     When: Juan entra con él; después, Bea
-    Then: a Juan se le pide aprobar y queda pendiente, sin aviso de «se ha unido»; a Bea
-          no, y su aviso sale (AP4)
+    Then: a Juan se le pide aprobar y queda pendiente, y el organizador recibe el aviso de
+          que pide entrar; a Bea no, y su aviso es el de siempre (AP4)
     """
     enlace = await escena.mio(escena.destinos.alta())
     await escena.aprobacion(enlace.id, True)
@@ -1043,4 +1045,42 @@ async def test_join_with_approval_asks_the_target_and_skips_the_joined_notice(es
 
     assert escena.destinos.con_aprobacion == [True, False]
     assert (de_juan.pending_approval, de_bea.pending_approval) == (True, False)
-    assert [quien for _, quien in escena.aviso.avisados] == [bea]
+    assert [quien for _, quien in escena.aviso.avisados] == [juan, bea]
+    assert escena.aviso.pendientes == [True, False]
+
+
+async def test_new_link_after_revoking_inherits_approval(escena):
+    """
+    Given: el enlace de un torneo con la aprobación encendida, anulado
+    When: el organizador pide su enlace otra vez («obtener o crear»)
+    Then: el nuevo la sigue pidiendo, como al sacar otro (AP5)
+    """
+    torneo = escena.destinos.alta()
+    viejo = await escena.mio(torneo)
+    await escena.aprobacion(viejo.id, True)
+    await escena.anular(viejo.id)
+    otro_torneo = await escena.mio(escena.destinos.alta())
+
+    nuevo = await escena.mio(torneo)
+
+    assert nuevo.id != viejo.id
+    assert nuevo.requires_approval is True
+    assert otro_torneo.requires_approval is False
+
+
+async def test_new_link_inherits_from_the_last_one_not_an_older_one(escena):
+    """
+    Given: un enlace con la aprobación encendida; otro sacado de él, apagada y anulado
+    When: el organizador pide su enlace otra vez
+    Then: apagada: manda el último, no uno anterior (AP5)
+    """
+    torneo = escena.destinos.alta()
+    primero = await escena.mio(torneo)
+    await escena.aprobacion(primero.id, True)
+    segundo = await escena.otro(primero.id)
+    await escena.aprobacion(segundo.id, False)
+    await escena.anular(segundo.id)
+
+    nuevo = await escena.mio(torneo)
+
+    assert nuevo.requires_approval is False

@@ -27,6 +27,7 @@ class AvisoDeEntradaPorEnlaceAdapter(IAvisoDeEntradaPorEnlace):
         ficha: FichaDelDestino,
         jugador: UserId,
         hueco: str | None = None,
+        pendiente: bool = False,
     ) -> None:
         es_torneo = link.target_kind is InviteTargetKind.COMPETITION
         await self._publica.execute(
@@ -38,5 +39,6 @@ class AvisoDeEntradaPorEnlaceAdapter(IAvisoDeEntradaPorEnlace):
                 target_name=ficha.name if es_torneo else None,
                 course_name=ficha.course_name,
                 slot_name=hueco,
+                pending_approval=pendiente,
             )
         )

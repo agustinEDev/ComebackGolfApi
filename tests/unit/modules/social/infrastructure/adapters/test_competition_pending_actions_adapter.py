@@ -63,3 +63,34 @@ async def test_adapter_drops_unverified_email():
     await CompetitionPendingActionsAdapter(caso).count(UserId.generate(), "a@b.com", False)
 
     assert caso.execute.await_args.args[0].verified_email is None
+
+
+async def test_adapter_skips_the_notice_of_each_pending_entry_request():
+    """
+    Given: Una solicitud de Juan por el enlace pendiente en la competición c1
+    When: El adaptador cuenta
+    Then: Su aviso «pide entrar» no cuenta otra vez: ya cuenta la solicitud (ADR-066)
+    """
+    from uuid import uuid4
+
+    from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
+        origen_de_la_entrada,
+    )
+
+    competicion, juan = str(uuid4()), str(uuid4())
+    caso = AsyncMock()
+    caso.execute.return_value = MyPendingActionsCountDTO(
+        enrollment_requests=1, enrollment_request_entries=[[competicion, juan]]
+    )
+
+    r = await CompetitionPendingActionsAdapter(caso).count(UserId.generate(), None, False)
+
+    assert r.total == 1
+    assert r.notices == frozenset(
+        {
+            (
+                ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+                origen_de_la_entrada(competicion, juan),
+            )
+        }
+    )

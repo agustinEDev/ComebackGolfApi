@@ -263,7 +263,8 @@ async def test_q3_enrollment_requests_count_once_per_own_active_competition(db_s
     Q3. Given dos REQUESTED en una ACTIVE mía, una en otra ACTIVE mía, una en mi CLOSED y
         una en la ACTIVE de otro
     When: Se cuentan las solicitudes por aprobar
-    Then: 2: una por competición con alguna, como la tarjeta de la web
+    Then: las tres mías de ACTIVE, de dos competiciones (una por competición en el número,
+          como la tarjeta de la web)
     """
     s = db_session
     yo, otro = await _persona(s), await _persona(s)
@@ -280,7 +281,10 @@ async def test_q3_enrollment_requests_count_once_per_own_active_competition(db_s
             )
     await s.flush()
 
-    assert await SQLAlchemyLoQueEsperaAlJugador(s).solicitudes_por_aprobar(yo) == 2
+    solicitudes = await SQLAlchemyLoQueEsperaAlJugador(s).solicitudes_por_aprobar(yo)
+    # Cada una (competición, jugador): tres, de dos competiciones
+    assert len(solicitudes) == 3
+    assert len({c for c, _ in solicitudes}) == 2
 
 
 async def test_q4_sessions_without_matches_match_the_use_case(db_session):

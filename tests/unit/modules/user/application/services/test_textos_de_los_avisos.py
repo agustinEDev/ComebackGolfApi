@@ -339,3 +339,43 @@ class TestTextoDeQuienOcupaSuHueco:
 
         assert es.cuerpo == "Juan y 2 más han ocupado sus huecos en tu partida en La Reserva"
         assert en.cuerpo == "Juan and 2 more took their spots in your match at La Reserva"
+
+
+class TestTextoDeQuienPideEntrar:
+    """«Juan pide entrar en Copa con tu enlace» y, agrupados, «Juan y 2 más» (ADR-066)."""
+
+    @pytest.mark.parametrize(
+        ("datos", "idioma", "cuerpo"),
+        [
+            (TORNEO, "es", "Juan pide entrar en Copa con tu enlace"),
+            (TORNEO, "en", "Juan asks to join Copa through your link"),
+            ({"competition_id": "c-1"}, "es", "Juan pide entrar en tu torneo con tu enlace"),
+            (
+                {"competition_id": "c-1"},
+                "en",
+                "Juan asks to join your tournament through your link",
+            ),
+        ],
+    )
+    def test_one_request_names_player_and_tournament(self, datos, idioma, cuerpo):
+        """
+        Given: Juan pide entrar por el enlace que pide aprobar cada entrada
+        When: Se redacta el aviso al organizador
+        Then: Su nombre y el torneo; lleva al torneo, donde se aprueba
+        """
+        texto = redacta(PushReason.INVITE_LINK_ENTRY_REQUESTED, datos, idioma, actor="Juan")
+
+        assert texto.cuerpo == cuerpo
+        assert texto.ruta == "/competitions/c-1"
+
+    def test_grouped_requests_name_first_and_count_others(self):
+        """
+        Given: Tres solicitudes en los mismos 10 minutos
+        When: Se redactan juntas
+        Then: «Juan y 2 más piden entrar en Copa»
+        """
+        es = redacta(PushReason.INVITE_LINK_ENTRY_REQUESTED, TORNEO, "es", actor="Juan", cuantos=3)
+        en = redacta(PushReason.INVITE_LINK_ENTRY_REQUESTED, TORNEO, "en", actor="Juan", cuantos=3)
+
+        assert es.cuerpo == "Juan y 2 más piden entrar en Copa"
+        assert en.cuerpo == "Juan and 2 more ask to join Copa"

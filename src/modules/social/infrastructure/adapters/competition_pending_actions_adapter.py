@@ -13,6 +13,9 @@ from src.modules.social.application.ports.pending_actions_interface import (
     CompetitionPendingActions,
     CompetitionPendingActionsInterface,
 )
+from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
+    origen_de_la_entrada,
+)
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -55,6 +58,11 @@ class CompetitionPendingActionsAdapter(CompetitionPendingActionsInterface):
             | {
                 (ActivityEventType.RFEG_HANDICAP_NOT_FOUND, c)
                 for c in contadas.handicaps_competition_ids_as_player
+            }
+            # Las solicitudes por el enlace, por el origen de su aviso (ADR-066)
+            | {
+                (ActivityEventType.INVITE_LINK_ENTRY_REQUESTED, origen_de_la_entrada(c, u))
+                for c, u in contadas.enrollment_request_entries
             }
         )
         return CompetitionPendingActions(total=contadas.total, notices=frozenset(avisos))

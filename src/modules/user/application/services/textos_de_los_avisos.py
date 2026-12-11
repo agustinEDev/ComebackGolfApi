@@ -206,6 +206,29 @@ def _por_el_enlace(datos: Mapping[str, str], idioma: str, actor: str, cuantos: i
     )
 
 
+def _pide_entrar(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -> str:
+    """
+    «Juan pide entrar en Copa con tu enlace» (ADR-066); agrupados, «Juan y 2 más piden
+    entrar en Copa». Sin nombre, «tu torneo». Lleva al torneo, donde se aprueba.
+    """
+    es = idioma == "es"
+    torneo = _sin_correos(datos.get("competition_name")) or (
+        "tu torneo" if es else "your tournament"
+    )
+    if cuantos > 1:
+        otros = cuantos - 1
+        return (
+            f"{actor} y {otros} más piden entrar en {torneo}"
+            if es
+            else f"{actor} and {otros} more ask to join {torneo}"
+        )
+    return (
+        f"{actor} pide entrar en {torneo} con tu enlace"
+        if es
+        else f"{actor} asks to join {torneo} through your link"
+    )
+
+
 def _su_hueco(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -> str:
     """
     «Juan ha ocupado su hueco en tu partida en La Reserva» (ADR-066); agrupados, «Juan y 2
@@ -339,6 +362,8 @@ def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
         return _por_el_enlace(datos, idioma, actor, cuantos)
     if reason is PushReason.INVITE_LINK_SLOT_CLAIMED:
         return _su_hueco(datos, idioma, actor, cuantos)
+    if reason is PushReason.INVITE_LINK_ENTRY_REQUESTED:
+        return _pide_entrar(datos, idioma, actor, cuantos)
     return _partida_rapida(datos, idioma)
 
 

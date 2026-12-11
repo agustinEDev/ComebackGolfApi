@@ -29,15 +29,20 @@ creador saca el suyo otra vez).
   `invite_links.requires_approval`, apagada en todos los de antes.
   - `POST /api/v1/invite-links/{id}/approval` (`{"requires_approval": true|false}`), solo el
     organizador, en el enlace vivo de su torneo: devuelve el enlace con `requires_approval`.
-    Sacar otro enlace la conserva; apagarla no aprueba las solicitudes ya hechas. En una
+    Sacar otro enlace la conserva, y también pedir uno nuevo tras anularlo (hereda la del
+    último); apagarla no aprueba las solicitudes ya hechas. En una
     partida rápida, 422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`; anulado, 409 con `REVOKED`;
     de otro, 404. Cada cambio deja su línea de auditoría.
   - Encendida, entrar con el enlace pasa las mismas puertas (bloqueos, quitados, equipos,
     draft, plazo, perfil, plazas) pero deja una solicitud `REQUESTED` con el enlace, que no
     ocupa plaza: `POST .../join` responde `pending_approval: true` (pulsar otra vez da la
-    misma, con `already_in: true`). El organizador la ve entre sus solicitudes por aprobar
-    (su número se refresca), sin el aviso de «se ha unido», y la aprueba o rechaza como
-    siempre; aprobada mira la plaza en ese momento; rechazada, el enlace le responde CLOSED.
+    misma, con `already_in: true`). El organizador recibe el aviso nuevo
+    `INVITE_LINK_ENTRY_REQUESTED` (Actividad y móvil): «Juan pide entrar en la Copa de
+    Invierno con tu enlace» («Juan asks to join … through your link»); agrupados, «Juan y 2
+    más piden entrar en …», por torneo, con Juan de actor (un bloqueo lo calla) y sin volver
+    a sonar si pulsa otra vez; abre el torneo. Mientras está por aprobar cuenta una vez en su
+    número, como la solicitud. La aprueba o rechaza como siempre; aprobada mira la plaza en
+    ese momento; rechazada, el enlace le responde CLOSED.
     Si el organizador ya le había invitado, entra directo.
   - La vista previa y el enlace del organizador dicen `requires_approval`.
 

@@ -87,8 +87,9 @@ async def test_los_tipos_nuevos_caben_y_no_se_duplican(db_session):
     # las invitaciones con la inscripción cerrada (INVITATION_ACCEPTABLE_AGAIN y
     # TEAMS_UNDONE_BY_ENTRY, 15 nov 2026), y la partida rápida reabierta
     # (QUICK_MATCH_REOPENED, API #146), y quien entra con el enlace de invitación
-    # (INVITE_LINK_JOINED, ADR-066) o ocupa su hueco reservado (INVITE_LINK_SLOT_CLAIMED)
-    assert len(await _tipos(repository, user)) == len(nuevos) == 24
+    # (INVITE_LINK_JOINED, ADR-066), ocupa su hueco reservado (INVITE_LINK_SLOT_CLAIMED) o
+    # pide entrar en un torneo que aprueba cada entrada (INVITE_LINK_ENTRY_REQUESTED)
+    assert len(await _tipos(repository, user)) == len(nuevos) == 25
 
 
 async def test_borrar_desde_un_origen_de_un_jugador(db_session):

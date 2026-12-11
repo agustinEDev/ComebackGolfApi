@@ -74,7 +74,7 @@ class TestAprobarCadaEntrada:
         When: Bea entra con él, y otra vez
         Then: su solicitud REQUESTED con el enlace, la misma las dos veces; las plazas
               libres no cambian; la vista previa dice que se revisa; a Ana no le llega
-              «se ha unido» (A1, A3, A5, A6)
+              «se ha unido» (le llega que pide entrar) (A1, A3, A5, A6)
         """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         torneo = await _torneo(client, ana)
@@ -194,3 +194,76 @@ class TestAprobarCadaEntrada:
         assert en_el_anulado.status_code == 409, en_el_anulado.text
         assert en_el_anulado.json()["reason"] == "REVOKED"
         assert de_otra.status_code == 404, de_otra.text
+
+
+async def _numero(client, persona) -> int:
+    set_auth_cookies(client, persona["cookies"])
+    r = await client.get("/api/v1/users/me/badge")
+    assert r.status_code == 200, r.text
+    return r.json()["count"]
+
+
+class TestElAvisoDeLaSolicitud:
+    async def test_organiser_is_told_and_it_counts_once_while_pending(self, client: AsyncClient):
+        """
+        Given: el torneo de Ana con la aprobación encendida
+        When: Bea pide entrar con el enlace
+        Then: Ana tiene su aviso «pide entrar» con Bea de actor; en su número cuenta una
+              vez (la solicitud), no dos (S2)
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        antes = await _numero(client, ana)
+
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        despues = await _numero(client, ana)
+
+        aviso = (
+            await sql_en_la_bd_de_test(
+                "select payload from activity_events where user_id = :u "
+                "and type = 'INVITE_LINK_ENTRY_REQUESTED'",
+                u=ana["user"]["id"],
+            )
+        ).one()
+        assert aviso.payload["player_id"] == bea["user"]["id"]
+        assert despues == antes + 1
+
+    async def test_new_link_after_revoking_inherits_approval(self, client: AsyncClient):
+        """
+        Given: el enlace del torneo de Ana con la aprobación encendida, anulado
+        When: Ana pide su enlace otra vez
+        Then: el nuevo la conserva (S3)
+        """
+        ana = await _persona(client, "Ana")
+        torneo = await _torneo(client, ana)
+        viejo = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, viejo["id"], True)
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"{ENLACES}/{viejo['id']}/revoke")).status_code == 204
+
+        nuevo = await _enlace(client, ana, "COMPETITION", torneo["id"])
+
+        assert nuevo["id"] != viejo["id"]
+        assert nuevo["requires_approval"] is True
+
+    async def test_new_link_inherits_from_the_last_one(self, client: AsyncClient):
+        """
+        Given: un enlace con la aprobación encendida; otro sacado de él, apagada y anulado
+        When: Ana pide su enlace otra vez
+        Then: apagada: manda el último (S3)
+        """
+        ana = await _persona(client, "Ana")
+        torneo = await _torneo(client, ana)
+        primero = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, primero["id"], True)
+        set_auth_cookies(client, ana["cookies"])
+        segundo = (await client.post(f"{ENLACES}/{primero['id']}/rotate")).json()
+        await _aprobacion(client, ana, segundo["id"], False)
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{ENLACES}/{segundo['id']}/revoke")
+
+        nuevo = await _enlace(client, ana, "COMPETITION", torneo["id"])
+
+        assert nuevo["requires_approval"] is False

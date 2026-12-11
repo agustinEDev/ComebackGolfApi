@@ -71,6 +71,7 @@ SUENAN = frozenset(
         ActivityEventType.QUICK_MATCH_REOPENED,
         ActivityEventType.INVITE_LINK_JOINED,
         ActivityEventType.INVITE_LINK_SLOT_CLAIMED,
+        ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
     }
 )
 

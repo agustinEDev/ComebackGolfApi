@@ -22,9 +22,10 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 _TIPO = ActivityEventType.INVITE_LINK_JOINED
 _HUECO = ActivityEventType.INVITE_LINK_SLOT_CLAIMED
-# Entrar y ocupar un hueco son el mismo aviso para el creador (mismo jugador, mismo
-# destino): uno sustituye al otro y no vuelve a sonar
-_LOS_DOS = (_TIPO, _HUECO)
+_SOLICITUD = ActivityEventType.INVITE_LINK_ENTRY_REQUESTED
+# Entrar, ocupar un hueco y pedir entrar son el mismo aviso para el creador (mismo
+# jugador, mismo destino): uno sustituye al otro y no vuelve a sonar
+_LOS_DOS = (_TIPO, _HUECO, _SOLICITUD)
 
 
 def origen_de_la_entrada(target_id: str, player_id: str) -> str:
@@ -72,7 +73,7 @@ class PublishInviteLinkJoinedUseCase:
         }
         origen = origen_de_la_entrada(destino, str(jugador.value))
         # Ocupar un hueco reservado tiene su propio aviso y su texto (ADR-066)
-        tipo = _HUECO if request.slot_name else _TIPO
+        tipo = _SOLICITUD if request.pending_approval else _HUECO if request.slot_name else _TIPO
         ahora = ahora_utc_sin_zona()
         eventos = await stamp_for_publication(
             self._user_uow,
