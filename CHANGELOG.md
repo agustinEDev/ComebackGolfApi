@@ -33,8 +33,11 @@ creador saca el suyo otra vez).
   antes de su firma, y la tarjeta da la genérica (200) y la vista previa, entrar y ocupar,
   404 `INVITE_LINK_NOT_FOUND`.
 - Decisiones del dueño:
-  - Quitado por el organizador y luego invitado otra vez (invitación pendiente): el enlace
-    le deja entrar como a cualquier invitado; queda readmitido y su invitación, aceptada.
+  - Quitado por el organizador y LUEGO invitado otra vez (invitación pendiente mandada
+    después de quitarle): el enlace le deja entrar como a cualquier invitado; queda
+    readmitido y su invitación, aceptada. Una invitación de antes sigue dando CLOSED.
+    Migración aditiva `a9c1e3f5b7d8`: `enrollments.removed_at` (cuándo le quitó o rechazó;
+    las ya marcadas toman su `updated_at`).
   - Una solicitud por el enlace A que se vuelve a pedir por el B (tras sacar otro) pasa a B
     y entra al apagar la aprobación en B.
   - Al apagar la aprobación, el aviso «pide entrar» de quien entra solo pasa a
@@ -48,7 +51,8 @@ creador saca el suyo otra vez).
   - **La ficha de un torneo privado y lo que cuelga de ella por su id** (agenda, campos,
     barras, draft, mis partidas, invitaciones, sobres de una sesión, barras de una
     inscripción) solo la ven el organizador, un admin, quien tiene una inscripción aprobada
-    o invitada y quien tiene una invitación pendiente o en espera; quien solo pidió entrar,
+    o invitada y quien tiene una invitación pendiente o en espera (también la lista de
+    inscritos, que antes salía vacía); quien solo pidió entrar,
     no (ve lo del enlace y su «Solicitud enviada»). Al resto, el mismo 404 que si no
     existiera, que oculta sus datos pero no que existe (el resumen es público). Un guardián
     exige la puerta, o un motivo, en cada ruta GET por el id de un torneo, una ronda o una
@@ -59,7 +63,9 @@ creador saca el suyo otra vez).
   - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
     no trae `requested`); se retiran solas (CANCELLED) en la misma transacción, releídas
     con su fila bloqueada (si la aprobaron a la vez, 409 con lo que la retiene ahora), y se
-    encola el número del organizador. Igual al borrarla un admin o al avisar Apple.
+    encola el número del organizador. Una que la rechazaron o cancelaron a la vez se salta,
+    y nunca sale un 409 sin nada. Los avisos «X pide entrar» de esa cuenta se borran. Igual
+    al borrarla un admin, al avisar Apple y en el repaso diario de borrados de Apple.
 
 ### Added
 

@@ -51,9 +51,9 @@ with `reason` `FULL`, `REVOKED`, `OWN_LINK` or `CLOSED`, which also covers, with
 block either way with the creator (in a quick match, with **any account player in**, checked under
 the match's lock); a deactivated creator; **whoever the organiser removed or rejected**, whose
 invitation he withdrew, or whom the match's creator removed (leaving on one's own does not count;
-being readmitted, or a new invitation, which also readmits, clears it). **Notice to the creator.**
-`INVITE_LINK_JOINED` + ALERT (player as actor), grouped («Juan y 3 más»); coming back replaces it
-silently (a pending alert takes the new text); the creator's lock makes two ring once.
+readmission, or an invitation sent after the removal (`removed_at`), clears it). **Notice to the
+creator.** `INVITE_LINK_JOINED` + ALERT (player as actor), grouped («Juan y 3 más»); coming back
+replaces it silently (a pending alert takes the new text); the creator's lock makes two ring once.
 
 **Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
 inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLOSED`, `FULL`),
