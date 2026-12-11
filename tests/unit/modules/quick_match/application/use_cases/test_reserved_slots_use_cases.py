@@ -1005,7 +1005,20 @@ async def test_release_and_removal_leave_an_audit_line_with_ids_only(
         )
     )
 
-    lineas = [r.getMessage() for r in caplog.records if str(partida.id.value) in r.getMessage()]
-    assert any("released" in x and str(juan.value) in x for x in lineas), lineas
-    assert any("removed" in x and str(bea.value) in x for x in lineas), lineas
-    assert all("Juan" not in x and "Pérez" not in x for x in lineas)
+    de_la_partida = [r for r in caplog.records if r.args and r.args[0] == partida.id.value]
+    liberadas = [
+        r.args
+        for r in de_la_partida
+        if r.msg == "Quick match %s: reserved slot %s released by creator %s (was user %s)"
+    ]
+    quitadas = [
+        r.args
+        for r in de_la_partida
+        if r.msg == "Quick match %s: participant %s removed by %s (left on own: %s)"
+    ]
+    # Una por acción, solo con ids (y si se fue él): ningún nombre
+    assert liberadas == [
+        (partida.id.value, hueco.participant_id.value, creador.id.value, juan.value)
+    ]
+    assert quitadas == [(partida.id.value, bea.value, creador.id.value, False)]
+    assert all("Juan" not in r.getMessage() for r in de_la_partida)

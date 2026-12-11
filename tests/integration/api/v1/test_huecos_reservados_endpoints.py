@@ -31,6 +31,7 @@ Huecos reservados de una partida rápida, de punta a punta sobre PostgreSQL (ADR
 | C3   | Liberar en una reabierta                               | Se va su «reabierta»                   |
 """
 
+import re
 import uuid
 
 import pytest
@@ -299,6 +300,14 @@ class TestOcuparUnHueco:
         set_auth_cookies(client, ana["cookies"])
         assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
         assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+        tenia = await sql_en_la_bd_de_test(
+            "select count(*) from activity_events where source_match_id = :m and user_id = :u "
+            "and type = 'QUICK_MATCH_FINISHED'",
+            m=partida,
+            u=juan["user"]["id"],
+        )
+        # Ocuparlo le publicó su resultado: lo que sigue prueba que se retira
+        assert tenia.scalar() == 1
 
         set_auth_cookies(client, ana["cookies"])
         r = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
@@ -485,8 +494,13 @@ class TestRevisionDeLaRama:
         _, _, token = await _partida_con_hueco(client, ana)
         client.cookies.clear()
 
-        html = (await client.get(f"{ENLACES}/{token}/card")).text
+        r = await client.get(f"{ENLACES}/{token}/card")
+        html = r.text
 
+        # La tarjeta de ESTE enlace (no la genérica): si no, no nombrar a nadie no probaría nada
+        assert r.status_code == 200, r.text
+        og_url = re.search(r'<meta property="og:url" content="([^"]+)">', html)
+        assert og_url is not None and og_url.group(1).endswith(f"/i/{token}"), html
         assert "Juan" not in html and "Pérez" not in html and "P&#233;rez" not in html
 
     async def test_in_play_preview_is_closed_but_lists_slots(self, client: AsyncClient):

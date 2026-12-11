@@ -804,3 +804,88 @@ async def test_rewrite_opens_no_unit_of_work_inside_its_transaction(
     await caso.rewrite(str(partida.id.value))
 
     assert abiertas == []
+
+
+async def _individual_sin_publicar(qm_uow, golf_course_uow, user_uow):
+    """Ana contra el hueco «Juan Pérez», terminada y SIN publicar todavía."""
+    from src.shared.domain.value_objects.match_format import MatchFormat
+
+    ana = await _user(user_uow, "Ana")
+    campo = await _campo(golf_course_uow, ana.id)
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
+    partida = await _partida(
+        qm_uow,
+        campo,
+        ana,
+        [_tarjeta(4), _tarjeta(5)],
+        otros=[hueco],
+        scoring_format=None,
+        match_format=MatchFormat.SINGLES,
+    )
+    return ana, partida, hueco
+
+
+def _al_sellar(monkeypatch, cambio):
+    """Hace `cambio` justo antes de escribir: ya calculado lo que se publica."""
+    from src.modules.social.application.use_cases import (
+        publish_quick_match_result_use_case as modulo,
+    )
+
+    original = modulo.stamp_for_publication
+    hecho: list[int] = []
+
+    async def _y_cambia(user_uow, eventos, published_at=None):
+        if not hecho:
+            hecho.append(1)
+            await cambio()
+        return await original(user_uow, eventos, published_at)
+
+    monkeypatch.setattr(modulo, "stamp_for_publication", _y_cambia)
+    return hecho
+
+
+async def test_result_published_while_someone_claims_names_his_account(
+    social_uow, qm_uow, golf_course_uow, user_uow, monkeypatch
+):
+    """
+    Given: se publica cómo acabó el individual de Ana contra el hueco (aún invitado)
+    When: Juan lo ocupa entre calcularlo y escribirlo
+    Then: el resultado de Ana nace con su rival ya con cuenta: se calcula otra vez con la
+          partida releída bajo el bloqueo (R5)
+    """
+    ana, partida, hueco = await _individual_sin_publicar(qm_uow, golf_course_uow, user_uow)
+    juan = await _user(user_uow, "Juan")
+    hecho = _al_sellar(monkeypatch, lambda: _ocupa(qm_uow, partida, hueco, juan))
+    caso = PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow)
+
+    await caso.execute(str(partida.id.value), only_for=[ana.id])
+
+    (de_ana,) = await _todos(social_uow, ana)
+    assert hecho == [1]
+    assert de_ana.payload["opponents"] == [{"user_id": str(juan.id.value), "name": None}]
+    # Y entero, golpes incluidos, como lo calcula una reescritura de ahora: nada viejo
+    await caso.rewrite(str(partida.id.value))
+    (reescrito,) = await _todos(social_uow, ana)
+    assert reescrito.payload == de_ana.payload
+
+
+async def test_result_published_while_someone_is_released_names_the_guest(
+    social_uow, qm_uow, golf_course_uow, user_uow, monkeypatch
+):
+    """
+    Given: Juan ocupó el hueco y se publica cómo acabó (para Ana)
+    When: Ana lo libera entre calcularlo y escribirlo
+    Then: el resultado de Ana nace con el invitado de rival, no con la cuenta liberada (R5)
+    """
+    ana, partida, hueco = await _individual_sin_publicar(qm_uow, golf_course_uow, user_uow)
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    hecho = _al_sellar(monkeypatch, lambda: _libera(qm_uow, partida, hueco, juan))
+
+    await PublishQuickMatchResultUseCase(social_uow, qm_uow, golf_course_uow, user_uow).execute(
+        str(partida.id.value), only_for=[ana.id]
+    )
+
+    (de_ana,) = await _todos(social_uow, ana)
+    assert hecho == [1]
+    assert de_ana.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]

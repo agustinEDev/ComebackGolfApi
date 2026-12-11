@@ -25,7 +25,8 @@ Los enlaces de invitación por WhatsApp, en la aplicación (ADR-066, tabla del 1
 | E7   | Sacar otro con el destino borrado                  | InviteLinkNotFoundError                  |
 | U15  | Anulado entre la lectura y la entrada              | REVOKED: se decide con la fila bloqueada |
 | H1   | Ocupar un hueco de una partida                     | Lo ocupa; aviso con el nombre del hueco  |
-| H2   | Ocuparlo terminada                                 | Aviso sin alerta                         |
+| H2   | Ocuparlo terminada                                 | Aviso que suena (por si es un impostor); |
+|      |                                                    | lo suyo se publica después de guardar    |
 | H3   | Ocupado / ya juega                                 | SLOT_TAKEN / ALREADY_PLAYING             |
 | H4   | Un hueco con el enlace de un torneo                | CLOSED, sin tocar el torneo              |
 | H5   | Ya lo había ocupado                                | `already_in`, sin aviso                  |
@@ -164,9 +165,10 @@ class _Destinos(IDestinosDeLosEnlaces):
         return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", finished=self.terminada)
 
     async def publica_lo_ocupado(self, kind, target_id, user_id):
+        # Apunta el intento antes de fallar: así se ve que se intentó
+        self.publicadas.append((kind, target_id, user_id))
         if self.falla_al_publicar:
             raise RuntimeError("Actividad caída")
-        self.publicadas.append((kind, target_id, user_id))
 
 
 class _Bloqueos(IBloqueosDeLosEnlaces):
@@ -782,11 +784,12 @@ async def test_claim_slot_enters_it_and_notifies_with_slot_name(escena):
     assert escena.aviso.huecos == ["Juan Pérez"]
 
 
-async def test_claim_slot_of_finished_match_notifies_without_alert(escena):
+async def test_claim_slot_of_finished_match_notifies_creator_and_publishes_after(escena):
     """
     Given: una partida terminada con el hueco de Juan
     When: Juan lo ocupa
-    Then: el aviso al creador va sin alerta (H2)
+    Then: el creador recibe su aviso, que suena como cualquiera (ADR-066), y lo de Juan se
+          publica después de guardar (H2)
     """
     partida, enlace, hueco = await _partida_con_hueco(escena, estado=EstadoDeLaEntrada.OPEN)
     escena.destinos.terminada = True
@@ -887,21 +890,38 @@ async def test_preview_lists_reserved_slots_only_when_it_lets_in(escena):
     assert cerrada.state == "CLOSED" and cerrada.reserved_slots == []
 
 
-async def test_claim_in_play_does_not_publish_and_publication_failure_is_swallowed(escena):
+async def test_claim_in_play_does_not_publish(escena):
     """
-    Given: Juan ocupa su hueco en juego; y Bea el suyo en una terminada, con Actividad caída
-    When: entran
-    Then: lo de Juan no se publica (no ha terminado); Bea entra igual (H2)
+    Given: una partida en juego con el hueco de Juan
+    When: Juan lo ocupa
+    Then: no se publica nada (no ha terminado); el creador recibe su aviso (H2)
     """
     _, enlace, hueco = await _partida_con_hueco(escena)
-    await escena.entrar(enlace.token, UserId.generate(), hueco)
-    sin_publicar = list(escena.destinos.publicadas)
-    escena.destinos.terminada = True
-    escena.destinos.falla_al_publicar = True
 
     respuesta = await escena.entrar(enlace.token, UserId.generate(), hueco)
 
-    assert sin_publicar == [] and respuesta.already_in is False
+    assert respuesta.already_in is False
+    assert escena.destinos.publicadas == []
+    assert escena.aviso.huecos == ["Juan Pérez"]
+
+
+async def test_publication_failure_does_not_undo_the_claim_nor_the_notice(escena):
+    """
+    Given: una partida terminada nueva, con su hueco libre, y Actividad caída al publicar
+    When: Bea lo ocupa
+    Then: se intentó publicar, falló, y aun así ocupó el hueco y el creador tiene su aviso
+    """
+    partida, enlace, hueco = await _partida_con_hueco(escena)
+    escena.destinos.terminada = True
+    escena.destinos.falla_al_publicar = True
+    bea = UserId.generate()
+
+    respuesta = await escena.entrar(enlace.token, bea, hueco)
+
+    assert respuesta.already_in is False
+    assert escena.destinos.reclamados[-1][2] == bea
+    assert escena.destinos.publicadas == [(QM, partida, bea)]
+    assert [(link.value, quien) for link, quien in escena.aviso.avisados] == [(enlace.id, bea)]
 
 
 @pytest.mark.parametrize(

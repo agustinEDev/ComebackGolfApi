@@ -636,5 +636,6 @@ async def test_claimed_slot_name_never_reaches_an_outside_viewer(escena):
 
     suya = next(p for p in de_fuera.participants if p.participant_id == escena.bea.id.value)
     propia = next(p for p in de_bea.participants if p.participant_id == escena.bea.id.value)
-    assert suya.name is not None and suya.claimed is True and suya.slot_name is None
+    assert suya.name == escena.bea.display_name
+    assert suya.claimed is True and suya.slot_name is None
     assert propia.slot_name == "Juan Pérez"
