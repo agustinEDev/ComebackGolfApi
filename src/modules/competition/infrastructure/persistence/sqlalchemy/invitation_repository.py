@@ -176,17 +176,17 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
     async def pendiente_de(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
     ) -> InvitacionPendiente | None:
-        """Su invitación aún aceptable a esa competición, la más reciente: solo id y caducidad."""
+        """Su invitación aún aceptable a esa competición, la más reciente: id y fechas."""
         tabla = invitations_table.c
         stmt = (
-            select(tabla.id, tabla.expires_at)
+            select(tabla.id, tabla.expires_at, tabla.created_at)
             .where(suya_y_aceptable(user_id, email, now), tabla.competition_id == competition_id)
             .order_by(tabla.created_at.desc())
             .limit(1)
         )
         fila = (await self._session.execute(stmt)).first()
         # El decorador de la columna ya da un InvitationId
-        return InvitacionPendiente(fila.id, fila.expires_at) if fila else None
+        return InvitacionPendiente(fila.id, fila.expires_at, fila.created_at) if fila else None
 
     async def la_ultima_esta_retirada(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId

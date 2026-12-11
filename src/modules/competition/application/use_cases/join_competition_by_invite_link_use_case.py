@@ -132,7 +132,12 @@ class JoinCompetitionByInviteLinkUseCase:
             # Si el organizador ya le invitó (inscripción INVITED o invitación viva a su cuenta
             # o a su correo verificado): eso manda sobre todo lo demás que le cerraría
             invitado = await invitado_por_el_organizador(
-                self._uow, competition.id, user_id, correo, pendiente
+                self._uow,
+                competition.id,
+                user_id,
+                correo,
+                pendiente,
+                quitado_en=existente.removed_at if existente is not None else None,
             )
             # A quien quitó o rechazó el organizador, el enlace no le deja volver; por otra
             # vía (le añade a mano, le invita), sí (Agustín, 10 dic 2026). Con una invitación

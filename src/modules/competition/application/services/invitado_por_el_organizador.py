@@ -1,5 +1,7 @@
 """Si el organizador ya invitó a alguien a su torneo (ADR-066)."""
 
+from datetime import datetime
+
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -16,15 +18,23 @@ async def invitado_por_el_organizador(
     user_id: UserId,
     correo: str | None,
     pendiente: Enrollment | None,
+    quitado_en: datetime | None = None,
 ) -> bool:
     """
     Con el uow abierto: una inscripción INVITED (`pendiente`, la suya sin decidir) o una
     invitación viva a su cuenta o a su correo verificado (`correo`). Eso ya es su
     aprobación: el enlace que pide aprobar cada entrada le deja entrar directo.
+
+    Si el organizador le quitó (`quitado_en`), solo cuenta una invitación de después: la
+    de antes ya la tenía cuando le quitó (decisión del dueño, 11 dic 2026).
     """
     if pendiente is not None and pendiente.status is EnrollmentStatus.INVITED:
         return True
     invitacion = await uow.invitations.pendiente_de(
         user_id, correo, competition_id, ahora_utc_sin_zona()
     )
-    return invitacion is not None
+    if invitacion is None:
+        return False
+    return quitado_en is None or (
+        invitacion.created_at is not None and invitacion.created_at > quitado_en
+    )

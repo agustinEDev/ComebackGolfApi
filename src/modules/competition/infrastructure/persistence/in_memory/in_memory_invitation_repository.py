@@ -127,7 +127,7 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
             if inv.competition_id == competition_id and _suya_y_aceptable(inv, user_id, email, now)
         ]
         inv = max(suyas, key=lambda inv: inv.created_at, default=None)
-        return InvitacionPendiente(inv.id, inv.expires_at) if inv else None
+        return InvitacionPendiente(inv.id, inv.expires_at, inv.created_at) if inv else None
 
     async def la_ultima_esta_retirada(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId

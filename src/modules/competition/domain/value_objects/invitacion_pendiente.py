@@ -8,7 +8,10 @@ from src.modules.competition.domain.value_objects.invitation_id import Invitatio
 
 @dataclass(frozen=True)
 class InvitacionPendiente:
-    """Su id, para responderla, y cuándo caduca (hora del servidor, sin zona)."""
+    """
+    Su id, para responderla, cuándo caduca y cuándo se mandó (hora del servidor, sin zona).
+    """
 
     id: InvitationId
     expires_at: datetime
+    created_at: datetime | None = None

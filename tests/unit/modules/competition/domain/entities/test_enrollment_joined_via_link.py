@@ -205,3 +205,23 @@ def test_request_through_link_marks_only_a_request_without_link():
 
     assert [i.joined_via_link_id for i in todas] == [nuevo, nuevo, nuevo, None]
     assert cambiadas == [True, True, False, False]
+
+
+def test_removing_notes_when_and_readmitting_clears_it():
+    """
+    Given: una inscripción aprobada
+    When: el organizador la quita, y luego la readmite; otra, la rechaza
+    Then: al quitarla o rechazarla queda cuándo; al readmitirla, se borra
+    """
+    quitada = Enrollment.direct_enroll(
+        id=EnrollmentId.generate(), competition_id=CompetitionId(uuid4()), user_id=UserId(uuid4())
+    )
+    rechazada = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
+
+    quitada.quitar_por_el_organizador()
+    rechazada.rechazar_por_el_organizador()
+    cuando = quitada.removed_at
+    quitada.readmitida_por_el_organizador()
+
+    assert cuando is not None and rechazada.removed_at is not None
+    assert quitada.removed_at is None

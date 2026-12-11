@@ -35,6 +35,43 @@ async def _fila(torneo_id, persona):
 
 
 class TestQuitadoYReinvitado:
+    async def test_an_invitation_from_before_the_removal_does_not_open_it(
+        self, client: AsyncClient
+    ):
+        """
+        D3b. Given Bea quitada por Ana con una invitación suya de ANTES de quitarla
+        When: Bea entra con el enlace
+        Then: 409 CLOSED: solo le readmite una invitación de después de quitarla
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        quitar = await client.post(
+            f"/api/v1/enrollments/{(await _fila(torneo['id'], bea)).id}/remove"
+        )
+        assert quitar.status_code == 200, quitar.text
+        set_auth_cookies(client, ana["cookies"])
+        invitada = await client.post(
+            f"/api/v1/competitions/{torneo['id']}/invitations",
+            json={"invitee_user_id": bea["user"]["id"]},
+        )
+        assert invitada.status_code == 201, invitada.text
+        # Que se mandó antes de quitarla
+        await sql_en_la_bd_de_test(
+            "update invitations set created_at = (select removed_at - interval '1 minute' "
+            "from enrollments where competition_id = :c and user_id = :u) where id = :i",
+            c=torneo["id"],
+            u=bea["user"]["id"],
+            i=invitada.json()["id"],
+        )
+
+        vuelve = await _entra(client, bea, enlace["token"])
+
+        assert vuelve.status_code == 409, vuelve.text
+        assert vuelve.json()["reason"] == "CLOSED"
+
     async def test_removed_then_invited_again_enters_with_the_link(self, client: AsyncClient):
         """
         D3. Given Bea entró con el enlace, Ana la quitó y luego la volvió a invitar

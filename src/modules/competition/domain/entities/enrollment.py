@@ -57,6 +57,7 @@ class Enrollment:
         updated_at: datetime | None = None,
         joined_via_link_id: UUID | None = None,
         removed_by_organizer: bool = False,
+        removed_at: datetime | None = None,
     ):
         # Validaciones
         """
@@ -89,6 +90,8 @@ class Enrollment:
         # La cerró el organizador (le quitó o rechazó su solicitud): con el enlace de
         # invitación no vuelve; por otra vía, sí (Agustín, 10 dic 2026)
         self._removed_by_organizer = removed_by_organizer
+        # Cuándo la cerró el organizador: solo le readmite una invitación de después
+        self._removed_at = removed_at
         self._created_at = created_at or ahora_utc_sin_zona()
         self._updated_at = updated_at or ahora_utc_sin_zona()
 
@@ -212,6 +215,11 @@ class Enrollment:
         return self._removed_by_organizer
 
     @property
+    def removed_at(self) -> datetime | None:
+        """Cuándo la cerró el organizador (le quitó o rechazó); None si no, o si le readmitió."""
+        return self._removed_at
+
+    @property
     def joined_via_link_id(self) -> UUID | None:
         """El enlace de invitación por el que entró (ADR-066), o None."""
         return self._joined_via_link_id
@@ -321,11 +329,13 @@ class Enrollment:
         """El organizador le quita (APPROVED → WITHDRAWN): con el enlace ya no vuelve."""
         self.withdraw()
         self._removed_by_organizer = True
+        self._removed_at = ahora_utc_sin_zona()
 
     def rechazar_por_el_organizador(self) -> None:
         """El organizador rechaza su solicitud: con el enlace ya no vuelve."""
         self.reject()
         self._removed_by_organizer = True
+        self._removed_at = ahora_utc_sin_zona()
 
     def readmitida_por_el_organizador(self) -> None:
         """
@@ -333,6 +343,7 @@ class Enrollment:
         de invitación vuelve a valerle (ADR-066).
         """
         self._removed_by_organizer = False
+        self._removed_at = None
 
     def withdraw(self) -> None:
         """Retira la inscripción voluntariamente (APPROVED → WITHDRAWN)."""

@@ -91,4 +91,5 @@ class GetCompetitionInviteCardUseCase:
             user_id,
             await su_correo_verificado(self._usuarios, user_id),
             suya if suya is not None and suya.is_pending() else None,
+            quitado_en=suya.removed_at if suya is not None else None,
         )
