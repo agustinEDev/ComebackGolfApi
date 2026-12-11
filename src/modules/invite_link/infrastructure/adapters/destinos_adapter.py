@@ -34,17 +34,26 @@ from src.modules.invite_link.application.ports.destinos_port import (
     DestinoNoDisponibleError,
     EntradaEnElDestino,
     FichaDelDestino,
+    HuecoNoDisponibleError,
+    HuecoReservado,
     IDestinosDeLosEnlaces,
     PerfilIncompletoParaEntrarError,
 )
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.quick_match.application.dto.quick_match_dto import (
+    ClaimReservedSlotRequestDTO,
     GetQuickMatchInviteCardRequestDTO,
     JoinQuickMatchByLinkRequestDTO,
+    PublishClaimedSlotRequestDTO,
 )
 from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
+    HuecoReservadoNoDisponibleError,
+    PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
+    ClaimReservedSlotUseCase,
 )
 from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
     GetQuickMatchInviteCardUseCase,
@@ -52,7 +61,11 @@ from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_u
 from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
     JoinQuickMatchByInviteLinkUseCase,
 )
+from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
+    PublishClaimedSlotUseCase,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
 class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
@@ -65,12 +78,17 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         ficha_de_la_partida: GetQuickMatchInviteCardUseCase,
         entrar_en_la_partida: JoinQuickMatchByInviteLinkUseCase,
         golf_course_uow: GolfCourseUnitOfWorkInterface,
+        ocupar_hueco: ClaimReservedSlotUseCase,
+        publicar_lo_ocupado: PublishClaimedSlotUseCase,
     ):
         self._ficha_del_torneo = ficha_del_torneo
         self._entrar_en_el_torneo = entrar_en_el_torneo
         self._ficha_de_la_partida = ficha_de_la_partida
         self._entrar_en_la_partida = entrar_en_la_partida
         self._golf_course_uow = golf_course_uow
+        # Ocupar un hueco reservado de una partida (ADR-066)
+        self._ocupar_hueco = ocupar_hueco
+        self._publicar_lo_ocupado = publicar_lo_ocupado
 
     async def _campo(self, golf_course_id: UUID | None) -> str | None:
         if golf_course_id is None:
@@ -114,6 +132,10 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             free_places=partida.free_places,
             state=partida.state,
             players=frozenset(UserId(i) for i in partida.player_ids),
+            reserved_slots=tuple(
+                HuecoReservado(participant_id=h.participant_id, name=h.name)
+                for h in partida.reserved_slots
+            ),
         )
 
     async def entrar(
@@ -141,3 +163,43 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             raise PerfilIncompletoParaEntrarError("HANDICAP_REQUIRED") from e
         except (CompetitionNotFoundError, QuickMatchNotFoundError) as e:
             raise DestinoDesaparecidoError() from e
+
+    async def reclamar(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        participant_id: UUID,
+    ) -> EntradaEnElDestino:
+        if kind is not InviteTargetKind.QUICK_MATCH:
+            # Un torneo no tiene huecos reservados
+            raise DestinoNoDisponibleError(EstadoDeLaEntrada.CLOSED)
+        try:
+            hueco = await self._ocupar_hueco.execute(
+                ClaimReservedSlotRequestDTO(
+                    quick_match_id=target_id,
+                    user_id=user_id.value,
+                    invite_link_id=link_id,
+                    participant_id=participant_id,
+                )
+            )
+        except PartidaNoDisponibleError as e:
+            raise DestinoNoDisponibleError(e.motivo) from e
+        except HuecoReservadoNoDisponibleError as e:
+            raise HuecoNoDisponibleError(e.motivo) from e
+        except PerfilIncompletoParaOcuparError as e:
+            raise PerfilIncompletoParaEntrarError(e.error_code) from e
+        except QuickMatchNotFoundError as e:
+            raise DestinoDesaparecidoError() from e
+        return EntradaEnElDestino(
+            already_in=hueco.already_in, slot_name=hueco.slot_name, finished=hueco.finished
+        )
+
+    async def publica_lo_ocupado(
+        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId
+    ) -> None:
+        # Solo llega con una partida: un torneo no tiene huecos (CLOSED antes de entrar)
+        await self._publicar_lo_ocupado.execute(
+            PublishClaimedSlotRequestDTO(quick_match_id=target_id, user_id=user_id.value)
+        )

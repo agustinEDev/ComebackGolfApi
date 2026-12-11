@@ -70,6 +70,7 @@ SUENAN = frozenset(
         ActivityEventType.TEAMS_UNDONE_BY_ENTRY,
         ActivityEventType.QUICK_MATCH_REOPENED,
         ActivityEventType.INVITE_LINK_JOINED,
+        ActivityEventType.INVITE_LINK_SLOT_CLAIMED,
     }
 )
 
@@ -90,6 +91,12 @@ _DEL_PAYLOAD = (
 )
 
 
+# Los avisos del enlace de invitación (ADR-066): su origen no es la partida
+_DEL_ENLACE = frozenset(
+    {ActivityEventType.INVITE_LINK_JOINED, ActivityEventType.INVITE_LINK_SLOT_CLAIMED}
+)
+
+
 def _datos(evento: ActivityEvent) -> dict[str, Any]:
     payload = evento.payload
     datos: dict[str, Any] = {}
@@ -107,7 +114,7 @@ def _datos(evento: ActivityEvent) -> dict[str, Any]:
         ActivityEventType.QUICK_MATCH_REOPENED,
     ):
         datos["quick_match_id"] = evento.source_match_id
-    if evento.type is ActivityEventType.INVITE_LINK_JOINED and evento.payload.get("quick_match_id"):
+    if evento.type in _DEL_ENLACE and evento.payload.get("quick_match_id"):
         # Su origen no es la partida (es uno por jugador): la partida va en el payload
         datos["quick_match_id"] = str(evento.payload["quick_match_id"])
     return datos

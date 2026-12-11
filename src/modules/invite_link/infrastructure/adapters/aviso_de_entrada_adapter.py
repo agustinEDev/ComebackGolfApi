@@ -21,7 +21,13 @@ class AvisoDeEntradaPorEnlaceAdapter(IAvisoDeEntradaPorEnlace):
     def __init__(self, publica: PublishInviteLinkJoinedUseCase):
         self._publica = publica
 
-    async def entro(self, link: InviteLink, ficha: FichaDelDestino, jugador: UserId) -> None:
+    async def entro(
+        self,
+        link: InviteLink,
+        ficha: FichaDelDestino,
+        jugador: UserId,
+        hueco: str | None = None,
+    ) -> None:
         es_torneo = link.target_kind is InviteTargetKind.COMPETITION
         await self._publica.execute(
             PublishInviteLinkJoinedRequestDTO(
@@ -31,5 +37,6 @@ class AvisoDeEntradaPorEnlaceAdapter(IAvisoDeEntradaPorEnlace):
                 target_id=link.target_id,
                 target_name=ficha.name if es_torneo else None,
                 course_name=ficha.course_name,
+                slot_name=hueco,
             )
         )

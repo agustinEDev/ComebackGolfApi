@@ -74,6 +74,9 @@ class ActivityEventType(StrEnum):
     # «Juan se ha unido a X con tu enlace» (ADR-066): para el creador del torneo o la
     # partida rápida. Uno por jugador y destino; si vuelve a entrar, se renueva
     INVITE_LINK_JOINED = "INVITE_LINK_JOINED"
+    # «Juan ha ocupado su hueco en tu partida en X» (ADR-066): para el creador de la
+    # partida, cuando alguien ocupa con el enlace el hueco que le guardó. Como el de arriba
+    INVITE_LINK_SLOT_CLAIMED = "INVITE_LINK_SLOT_CLAIMED"
 
     @property
     def is_achievement(self) -> bool:

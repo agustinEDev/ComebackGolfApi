@@ -76,6 +76,56 @@ creador saca el suyo otra vez).
   lo espera, y empezar sin todos los equipos da 422 `PARTICIPANTS_WITHOUT_TEAM`.
 - Al borrar la cuenta se anulan todos sus enlaces de invitación, en la misma transacción:
   quien pulse uno ve `REVOKED`, sin su nombre.
+- Huecos reservados de partida rápida (ADR-066), con el mismo enlace. Sin migración: dos
+  claves nuevas en el JSONB de los participantes (`reserved_for_link`, `claimed_slot`).
+  - `POST /api/v1/quick-matches/{id}/participants/guest` acepta `reserved_for_link: true`:
+    el creador guarda el sitio de «Juan» como un invitado (hándicap, barras y equipo con las
+    mismas reglas; basta el nombre: `last_name` es opcional solo en un hueco), y cuenta como
+    plaza. También al crear y empezar de una vez (`POST /api/v1/quick-matches/start`: un
+    `GUEST` con `reserved_for_link: true`), para empezar sin Juan.
+  - La vista previa de una partida lista `reserved_slots` (`participant_id` y `name`, con el
+    nombre y la inicial del apellido: «Juan P.») de los huecos sin ocupar mientras se pueden
+    ocupar: sin empezar, en juego y hasta 7x24 h después de terminar. `state` sigue diciendo
+    solo si hay plaza libre (`OPEN`); los huecos van aparte. La tarjeta de WhatsApp no nombra
+    huecos. Anulado o con el creador desactivado, ninguno.
+  - `POST /api/v1/invite-links/{token}/claim` (`{"participant_id"}`), con sesión, CSRF y sin
+    correo verificado: el invitado pasa a ser su cuenta, en su sitio y con lo anotado (los
+    golpes pasan a él); empezada, juega con el índice fijado al empezar y se anota solo a sí
+    mismo (los demás siguen anotando a quien anotaban, menos a él; también en Foursomes);
+    sin empezar, con el hándicap de su cuenta y, si no tiene, con el del hueco. Ya lo
+    había ocupado, 200 `already_in`. 409 `INVITE_LINK_NOT_AVAILABLE` con `reason`
+    `SLOT_TAKEN` (ocupado por otro, o no es un hueco), `ALREADY_PLAYING` (ya juega en
+    ella), o `CLOSED`, `REVOKED`, `OWN_LINK` como al entrar (también con el enlace de un
+    torneo). Dos a la vez por el mismo hueco: lo ocupa uno.
+  - Ocupado tras terminar: su resultado y sus logros salen en Actividad en su sitio (la
+    fecha con la que salió la partida) y sin alerta al móvil; cuenta en sus estadísticas. Los
+    resultados ya publicados de los demás se reescriben en su sitio (su rival o compañero
+    pasa a ser su cuenta), sin avisos; al liberarlo, vuelven a nombrar al invitado. En una
+    terminada, quien ocupa el hueco no pasa a anotar hasta que se reabra.
+  - Ocupar un hueco sin empezar pide el perfil como entrar en un torneo: 400
+    `HANDICAP_REQUIRED` en un Stableford o un Medal con hándicap si ni el hueco ni la cuenta
+    lo tienen, y 400 `GENDER_REQUIRED` si el hueco no tiene barras y la cuenta no tiene
+    género. Empezada, manda lo fijado.
+  - El creador recibe un aviso propio, `INVITE_LINK_SLOT_CLAIMED` (Actividad y móvil), con
+    `slot_name` en el payload: «Juan ha ocupado su hueco en tu partida en X» (en inglés,
+    «Juan took their spot in your match at X»); agrupados, «Juan y 2 más han ocupado sus
+    huecos en …». Con las reglas de siempre (un bloqueo lo calla; volver a ocuparlo no vuelve
+    a sonar, tampoco si antes entró en una plaza libre: los dos avisos se sustituyen). Suena
+    también con la partida terminada, para que el creador pueda liberar a un impostor; a los
+    demás jugadores, nada.
+  - `POST /api/v1/quick-matches/{id}/participants/{participant_id}/release`, solo el
+    creador: vuelve «Juan» con lo anotado y quien lo ocupó sale, marcado como quitado (el
+    enlace ya no le deja volver); lo que la partida le publicó se retira, también en una
+    reabierta (su «reabierta»). 409
+    `SLOT_NOT_CLAIMED` o `SLOT_CLAIM_WINDOW_CLOSED`.
+  - Si quien ocupó un hueco sale él solo de la partida (sin empezar), o el creador le quita
+    con el botón de siempre (`DELETE .../participants/{id}`), vuelve el hueco libre para él
+    o para otro; solo si le quitó el creador queda marcado y el enlace no le deja volver.
+  - Al liberar o quitar a un participante queda una línea de auditoría en el log (solo ids).
+  - **Vuelta atrás**: una versión anterior de la API no sabe leer un invitado sin apellido
+    (un hueco con solo el nombre); volver a ella tras esta release rompería esas partidas.
+  - En cada participante, `reserved_for_link` (hueco sin ocupar), `claimed` y `slot_name`
+    (el nombre del hueco que ocupó; nunca en la vista de solo lectura de los amigos).
 
 ### Changed
 

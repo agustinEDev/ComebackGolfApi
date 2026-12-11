@@ -61,7 +61,7 @@ class QuickMatchDTOMapper:
             if p.user_id is None:
                 # Un invitado no tiene cuenta, así que tampoco alias: se queda
                 # con el nombre que tecleó quien lo añadió (BE #239)
-                name = f"{p.first_name} {p.last_name}"
+                name = p.guest_name
                 handicap = p.effective_handicap(profile_handicap=None)
             else:
                 user = users_by_id.get(p.user_id)
@@ -91,6 +91,10 @@ class QuickMatchDTOMapper:
                     ),
                     # Pendiente de que el creador le ponga equipo (ADR-066)
                     team_pending=quick_match.uses_teams() and p.team is None,
+                    # Los huecos reservados para el enlace, libres u ocupados (ADR-066)
+                    reserved_for_link=p.is_open_slot,
+                    claimed=p.claimed_slot is not None,
+                    slot_name=p.claimed_slot.name if p.claimed_slot is not None else None,
                 )
             )
 

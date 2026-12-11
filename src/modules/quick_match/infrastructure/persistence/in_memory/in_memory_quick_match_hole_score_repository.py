@@ -60,6 +60,26 @@ class InMemoryQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInterfa
         results.sort(key=lambda x: x.hole_number)
         return results
 
+    async def reassign_participant(
+        self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
+    ) -> None:
+        suyos = [
+            hs
+            for hs in self._hole_scores.values()
+            if hs.quick_match_id == quick_match_id and hs.participant_id == from_id
+        ]
+        for hs in suyos:
+            self._hole_scores[hs.id] = QuickMatchHoleScore.reconstruct(
+                id=hs.id,
+                quick_match_id=hs.quick_match_id,
+                hole_number=hs.hole_number,
+                participant_id=to_id,
+                score=hs.score,
+                recorded_by_participant_id=hs.recorded_by_participant_id,
+                created_at=hs.created_at,
+                updated_at=hs.updated_at,
+            )
+
     async def played_holes(
         self, quick_match_ids: list[QuickMatchId]
     ) -> dict[tuple[QuickMatchId, ParticipantId], int]:

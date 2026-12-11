@@ -1,7 +1,8 @@
 """Activity Event Repository - SQLAlchemy Implementation."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -559,6 +560,15 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> None:
+        for event_id, payload in payloads.items():
+            await self._session.execute(
+                update(activity_events_table)
+                .where(activity_events_table.c.id == event_id)
+                .values(payload=payload)
+                .execution_options(synchronize_session=False)
+            )
 
     async def last_written_at(
         self, competition_id: str, types: Collection[ActivityEventType]

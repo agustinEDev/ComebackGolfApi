@@ -40,6 +40,13 @@ class PreviewInviteLinkRequestDTO(BaseModel):
     token: str
 
 
+class ReservedSlotPreviewDTO(BaseModel):
+    """Un hueco reservado sin ocupar: «¿Eres Juan?» (ADR-066)."""
+
+    participant_id: UUID = Field(..., description="El id del hueco, para ocuparlo.")
+    name: str = Field(..., description="El nombre que le puso el creador.")
+
+
 class InviteLinkPreviewDTO(BaseModel):
     """
     Lo que se ve de un enlace sin sesión: quién invita (como se le ve, su alias) y lo justo del
@@ -65,13 +72,22 @@ class InviteLinkPreviewDTO(BaseModel):
     )
     state: str = Field(..., description="OPEN, CLOSED, FULL o REVOKED.")
     token: str = Field(..., description="El token canónico del enlace, el que firma el servidor.")
+    reserved_slots: list[ReservedSlotPreviewDTO] = Field(
+        default_factory=list,
+        description="Los huecos reservados sin ocupar de una partida, mientras se pueden "
+        "ocupar (`POST /invite-links/{token}/claim`); vacío si el enlace no deja entrar.",
+    )
 
 
 class JoinByInviteLinkRequestDTO(BaseModel):
-    """Alguien con sesión entra con el token del enlace."""
+    """
+    Alguien con sesión entra con el token del enlace; con `participant_id`, ocupando ese
+    hueco reservado de la partida (ADR-066).
+    """
 
     token: str
     user_id: UUID
+    participant_id: UUID | None = None
 
 
 class JoinByInviteLinkResponseDTO(BaseModel):

@@ -32,6 +32,12 @@ def _require_tee_color_for_gender(tee_color: str | None, tee_gender: str | None)
         raise ValueError("tee_color and tee_gender must be provided together.")
 
 
+def require_last_name_unless_reserved(last_name: str | None, reserved_for_link: bool) -> None:
+    """Un invitado lleva nombre y apellidos; un hueco reservado basta con el nombre."""
+    if not reserved_for_link and last_name is None:
+        raise ValueError("last_name is required unless the slot is reserved for the link.")
+
+
 class CreateQuickMatchRequestDTO(BaseModel):
     """DTO para crear una partida rapida. Exactamente uno de match_format/scoring_format."""
 
@@ -95,15 +101,19 @@ class AddGuestParticipantRequestDTO(BaseModel):
     quick_match_id: UUID
     requester_id: UUID
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    # Obligatorio salvo en un hueco reservado, que basta con el nombre (ADR-066)
+    last_name: str | None = Field(None, min_length=1, max_length=100)
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    # Un hueco que esa persona ocupará con su cuenta y el enlace (ADR-066)
+    reserved_for_link: bool = False
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantRequestDTO":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
 
 
@@ -181,15 +191,20 @@ class QuickStartGuestDTO(BaseModel):
 
     kind: Literal["GUEST"] = "GUEST"
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    # Obligatorio salvo en un hueco reservado, que basta con el nombre (ADR-066)
+    last_name: str | None = Field(None, min_length=1, max_length=100)
     handicap: float | None = Field(None, ge=MIN_HANDICAP, le=MAX_HANDICAP)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    # Un hueco que esa persona ocupará con su cuenta y el enlace (ADR-066): se puede
+    # empezar sin ella
+    reserved_for_link: bool = False
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "QuickStartGuestDTO":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
 
 
@@ -296,6 +311,24 @@ class QuickMatchParticipantDTO(BaseModel):
             "True si la partida es por parejas y aún no tiene equipo: entró con el enlace y "
             "el creador se lo pone (PUT .../participants/{id}/team). Sin él no se empieza."
         ),
+    )
+    reserved_for_link: bool = Field(
+        default=False,
+        description=(
+            "True si es un hueco reservado para el enlace (ADR-066) que nadie ha ocupado: "
+            "un invitado que se ocupa con `POST /invite-links/{token}/claim`."
+        ),
+    )
+    claimed: bool = Field(
+        default=False,
+        description=(
+            "True si ocupó con su cuenta un hueco reservado: el creador puede liberarlo "
+            "(`POST .../participants/{id}/release`)."
+        ),
+    )
+    slot_name: str | None = Field(
+        default=None,
+        description="El nombre del hueco que ocupó («Juan Pérez»); null si no ocupó ninguno.",
     )
 
 
@@ -482,6 +515,11 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     team_pending: bool = Field(
         default=False, description="Como en el detalle: sin equipo todavía en una por parejas."
     )
+    reserved_for_link: bool = Field(
+        default=False, description="Como en el detalle: un hueco reservado sin ocupar."
+    )
+    claimed: bool = Field(default=False, description="Como en el detalle: ocupó un hueco.")
+    slot_name: str | None = Field(default=None, description="Como en el detalle.")
 
 
 class SharedScoringAssignmentDTO(BaseModel):
@@ -556,6 +594,48 @@ class JoinQuickMatchByLinkResponseDTO(BaseModel):
     already_in: bool
 
 
+class ClaimReservedSlotRequestDTO(BaseModel):
+    """Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066)."""
+
+    quick_match_id: UUID
+    user_id: UUID
+    invite_link_id: UUID
+    participant_id: UUID
+
+
+class ClaimReservedSlotResponseDTO(BaseModel):
+    """
+    Si ya lo había ocupado, el nombre del hueco, y si estaba terminada (lo suyo se publica
+    después de guardar).
+    """
+
+    already_in: bool
+    slot_name: str | None = None
+    finished: bool = False
+
+
+class PublishClaimedSlotRequestDTO(BaseModel):
+    """La partida terminada y quien acaba de ocupar su hueco, ya confirmado (ADR-066)."""
+
+    quick_match_id: UUID
+    user_id: UUID
+
+
+class ReleaseReservedSlotRequestDTO(BaseModel):
+    """El creador libera el hueco que ocupó un jugador (ADR-066)."""
+
+    quick_match_id: UUID
+    requester_id: UUID
+    target_participant_id: UUID
+
+
+class ReservedSlotDTO(BaseModel):
+    """Un hueco reservado sin ocupar: «¿Eres Juan?» (ADR-066)."""
+
+    participant_id: UUID
+    name: str
+
+
 class GetQuickMatchInviteCardRequestDTO(BaseModel):
     """De qué partida se pide lo que enseña su enlace."""
 
@@ -576,4 +656,8 @@ class QuickMatchInviteCardDTO(BaseModel):
     state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
     player_ids: list[UUID] = Field(
         default_factory=list, description="Los jugadores con cuenta ya dentro (con el creador)."
+    )
+    reserved_slots: list[ReservedSlotDTO] = Field(
+        default_factory=list,
+        description="Los huecos reservados sin ocupar, mientras se pueden ocupar.",
     )

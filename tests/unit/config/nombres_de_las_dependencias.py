@@ -338,6 +338,8 @@ NOMBRES_DE_ANTES = (
     "get_revoke_invite_link_use_case",
     "get_preview_invite_link_use_case",
     "get_join_by_invite_link_use_case",
+    # Liberar un hueco reservado para el enlace (ADR-066)
+    "get_release_reserved_slot_use_case",
     "security",
     "settings",
 )

@@ -72,3 +72,63 @@ def test_store_participant_joined_through_link_keeps_link_id():
 
     assert _ida_y_vuelta(por_enlace).joined_via_link_id == enlace
     assert _ida_y_vuelta(sin_enlace).joined_via_link_id is None
+
+
+def test_old_rows_without_slot_keys_read_as_plain_participants():
+    """
+    Given: un invitado y un registrado guardados antes de los huecos (sin sus claves)
+    When: se leen
+    Then: ni hueco ni ocupado: como siempre (ADR-066)
+    """
+    filas = [
+        {
+            "participant_id": str(uuid4()),
+            "user_id": None,
+            "first_name": "Ana",
+            "last_name": "Gil",
+            "handicap": 12.0,
+        },
+        {"participant_id": str(uuid4()), "user_id": str(uuid4())},
+    ]
+
+    invitado, registrado = TIPO.process_result_value(filas, None)
+
+    assert (invitado.reserved_for_link, invitado.claimed_slot) == (False, None)
+    assert (registrado.reserved_for_link, registrado.claimed_slot) == (False, None)
+
+
+def test_open_and_claimed_slots_survive_the_round_trip():
+    """
+    Given: un hueco «Juan» sin apellido, y el hueco «Luis Gil» ocupado por una cuenta
+    When: se guardan y se leen
+    Then: los dos tal cual (ADR-066)
+    """
+    hueco = QuickMatchParticipant.for_guest("Juan", None, handicap=18.4, reserved_for_link=True)
+    otro = QuickMatchParticipant.for_guest("Luis", "Gil", handicap=9.0, reserved_for_link=True)
+    ocupado = otro.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=False)
+
+    leido_hueco, leido_ocupado = TIPO.process_result_value(
+        TIPO.process_bind_param([hueco, ocupado], None), None
+    )
+
+    assert (leido_hueco.is_open_slot, leido_hueco.last_name) == (True, None)
+    assert leido_ocupado.claimed_slot == ocupado.claimed_slot
+    assert leido_ocupado.claimed_slot.slot_id == otro.participant_id
+
+
+def test_claimed_slot_without_surname_or_handicap_keys_reads_them_as_none():
+    """
+    Given: un hueco ocupado guardado sin las claves opcionales (apellido, hándicap)
+    When: se lee
+    Then: los dos, None; como el resto del mapeo, lo opcional con `.get` (ADR-066)
+    """
+    fila = {
+        "participant_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "claimed_slot": {"slot_id": str(uuid4()), "first_name": "Juan"},
+    }
+
+    (leido,) = TIPO.process_result_value([fila], None)
+
+    assert leido.claimed_slot.name == "Juan"
+    assert (leido.claimed_slot.last_name, leido.claimed_slot.handicap) == (None, None)

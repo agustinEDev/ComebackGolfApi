@@ -14,6 +14,8 @@ from src.config.dependencies.comun import (
     get_competition_uow,
     get_db_session,
     get_golf_course_uow,
+    get_publish_quick_match_result_use_case,
+    get_publish_round_achievements_use_case,
     get_quick_match_uow,
     get_social_uow,
     get_uow,
@@ -82,11 +84,17 @@ from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_u
 from src.modules.invite_link.infrastructure.security.hmac_invite_link_signer import (
     HmacInviteLinkSigner,
 )
+from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
+    ClaimReservedSlotUseCase,
+)
 from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
     GetQuickMatchInviteCardUseCase,
 )
 from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
     JoinQuickMatchByInviteLinkUseCase,
+)
+from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
+    PublishClaimedSlotUseCase,
 )
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
@@ -94,8 +102,17 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
 from src.modules.social.application.use_cases.publish_invite_link_joined_use_case import (
     PublishInviteLinkJoinedUseCase,
 )
+from src.modules.social.application.use_cases.publish_quick_match_result_use_case import (
+    PublishQuickMatchResultUseCase,
+)
+from src.modules.social.application.use_cases.publish_round_achievements_use_case import (
+    PublishRoundAchievementsUseCase,
+)
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
+)
+from src.modules.social.infrastructure.adapters.quick_match_achievements_publisher import (
+    QuickMatchAchievementsPublisher,
 )
 from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
@@ -129,12 +146,17 @@ def get_destinos_de_los_enlaces(
     quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+    logros: PublishRoundAchievementsUseCase = Depends(get_publish_round_achievements_use_case),
+    resultado: PublishQuickMatchResultUseCase = Depends(get_publish_quick_match_result_use_case),
 ) -> IDestinosDeLosEnlaces:
     """
     Los torneos y las partidas rápidas, con sus casos de uso. El plazo de inscripción se
     monta aquí, igual que `get_plazo_de_inscripcion`: este submódulo solo importa de
     `comun` (contrato de import-linter).
     """
+    # Lo de quien ocupa el hueco de una terminada sale con la sesión de Actividad, después
+    # de guardar, como al terminarla (ADR-066)
+    publicador = QuickMatchAchievementsPublisher(logros, resultado)
     plazo = PlazoDeInscripcion(
         CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
     )
@@ -148,6 +170,10 @@ def get_destinos_de_los_enlaces(
             quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow)
         ),
         golf_course_uow,
+        ClaimReservedSlotUseCase(
+            quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow), buzon=buzon
+        ),
+        PublishClaimedSlotUseCase(quick_match_uow, publicador),
     )
 
 

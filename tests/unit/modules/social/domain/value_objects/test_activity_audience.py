@@ -110,6 +110,7 @@ class TestTiposVisibles:
                 ActivityEventType.TOURNAMENT_FINAL_STANDING,
                 ActivityEventType.QUICK_MATCH_REOPENED,
                 ActivityEventType.INVITE_LINK_JOINED,
+                ActivityEventType.INVITE_LINK_SLOT_CLAIMED,
             ]
         )
         assert types_seen_by_friends() == frozenset(

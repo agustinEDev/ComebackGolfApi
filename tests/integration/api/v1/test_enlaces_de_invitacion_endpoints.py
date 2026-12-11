@@ -192,7 +192,10 @@ class TestLaVistaPrevia:
         assert set(vista) == {
             "target_kind", "inviter_name", "target_name", "date",
             "course_name", "format", "free_places", "state", "token",
+            # Los huecos reservados de una partida (ADR-066): en un torneo, ninguno
+            "reserved_slots",
         }  # fmt: skip
+        assert vista["reserved_slots"] == []
 
     async def test_tampered_or_unknown_token_gives_same_404(self, client: AsyncClient):
         """

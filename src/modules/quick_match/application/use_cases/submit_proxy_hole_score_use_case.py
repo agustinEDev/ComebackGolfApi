@@ -82,6 +82,8 @@ class SubmitProxyHoleScoreUseCase:
                 scorer_ids=quick_match.active_scorer_ids(),
                 creator_participant_id=quick_match.creator_participant_id,
                 match_format=quick_match.match_format,
+                # Quien ocupó un hueco solo se anota a sí mismo (ADR-066)
+                self_scorers=quick_match.claimed_slot_ids(),
             )
             if target_participant_id not in assignments.get(scorer_participant_id, []):
                 raise NotAssignedScorerViolation(

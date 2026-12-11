@@ -60,6 +60,7 @@ class PushReason(StrEnum):
     TEAMS_UNDONE_BY_ENTRY = "TEAMS_UNDONE_BY_ENTRY"
     QUICK_MATCH_REOPENED = "QUICK_MATCH_REOPENED"
     INVITE_LINK_JOINED = "INVITE_LINK_JOINED"
+    INVITE_LINK_SLOT_CLAIMED = "INVITE_LINK_SLOT_CLAIMED"
 
 
 # Lo único que puede llevar un aviso: lo que su texto y su ruta necesitan. Una lista
@@ -99,7 +100,14 @@ VENTANA_DE_LAS_PARTIDAS = timedelta(hours=24)
 # Los que se agrupan por su destino (la competición o, quien entra por el enlace, también
 # la partida rápida): el primero sale ya; los que llegan en los 10 minutos siguientes,
 # juntos («3 jugadores se han apuntado», «Juan y 3 más», ADR-066)
-SE_AGRUPAN = frozenset({PushReason.PLAYER_JOINED, PushReason.INVITE_LINK_JOINED})
+SE_AGRUPAN = frozenset(
+    {
+        PushReason.PLAYER_JOINED,
+        PushReason.INVITE_LINK_JOINED,
+        # «Juan y 2 más han ocupado sus huecos» (ADR-066)
+        PushReason.INVITE_LINK_SLOT_CLAIMED,
+    }
+)
 
 
 class PushSource(StrEnum):

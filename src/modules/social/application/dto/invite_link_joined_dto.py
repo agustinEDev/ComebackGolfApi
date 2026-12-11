@@ -9,6 +9,8 @@ class PublishInviteLinkJoinedRequestDTO(BaseModel):
     """
     Quién entró, en qué destino (`COMPETITION` o `QUICK_MATCH`) y de quién es el enlace.
     `target_name`: el nombre del torneo; `course_name`: el campo de la partida.
+    `slot_name`: el hueco reservado que ocupó («Juan Pérez»), si entró en uno. Suena también
+    con la partida terminada: el creador puede liberar a un impostor (decisión del dueño).
     """
 
     creator_id: UUID
@@ -17,3 +19,4 @@ class PublishInviteLinkJoinedRequestDTO(BaseModel):
     target_id: UUID
     target_name: str | None = None
     course_name: str | None = None
+    slot_name: str | None = None

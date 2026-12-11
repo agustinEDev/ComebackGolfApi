@@ -220,3 +220,103 @@ class TestFoursomesScoresCrossed:
             rival_one.participant_id,
             rival_two.participant_id,
         }
+
+
+class TestWhoClaimedASlotScoresOnlyHimself:
+    """
+    Quien ocupa un hueco reservado solo se anota a sí mismo (decisión del dueño, 11 dic
+    2026): los demás anotan a quien ya anotaban, y quien cubría al hueco deja de cubrirle.
+    """
+
+    def setup_method(self):
+        self.service = ScoringCoverageService()
+
+    def _antes_y_despues(self, match_format, equipos):
+        """La partida con el hueco de invitado, y la misma con el hueco ocupado (anotando)."""
+        creador = QuickMatchParticipant.for_user(UserId(uuid4()), team=equipos[0])
+        otro = QuickMatchParticipant.for_user(UserId(uuid4()), team=equipos[1])
+        invitado = QuickMatchParticipant.for_guest("Ana", "Gil", team=equipos[2])
+        hueco = QuickMatchParticipant.for_guest(
+            "Juan", None, team=equipos[3], reserved_for_link=True
+        )
+        ocupado = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=True)
+        anotadores = [creador.participant_id, otro.participant_id]
+        antes = self.service.compute_assignments(
+            participants=[creador, otro, invitado, hueco],
+            scorer_ids=anotadores,
+            creator_participant_id=creador.participant_id,
+            match_format=match_format,
+        )
+        despues = self.service.compute_assignments(
+            participants=[creador, otro, invitado, ocupado],
+            scorer_ids=[*anotadores, ocupado.participant_id],
+            creator_participant_id=creador.participant_id,
+            match_format=match_format,
+            self_scorers=[ocupado.participant_id],
+        )
+        return antes, despues, hueco.participant_id, ocupado.participant_id
+
+    def _sin(self, reparto, quien):
+        return {s: [c for c in cubiertos if c != quien] for s, cubiertos in reparto.items()}
+
+    def test_stroke_play_keeps_the_others_and_he_covers_himself(self):
+        antes, despues, hueco, el = self._antes_y_despues(None, (None, None, None, None))
+
+        assert despues[el] == [el]
+        assert {s: c for s, c in despues.items() if s != el} == self._sin(antes, hueco)
+
+    def test_fourball_keeps_the_others_and_he_covers_himself(self):
+        antes, despues, hueco, el = self._antes_y_despues(
+            MatchFormat.FOURBALL, ("A", "B", "A", "B")
+        )
+
+        assert despues[el] == [el]
+        assert {s: c for s, c in despues.items() if s != el} == self._sin(antes, hueco)
+
+    def test_foursomes_he_covers_only_himself_and_nobody_covers_him(self):
+        antes, despues, hueco, el = self._antes_y_despues(
+            MatchFormat.FOURSOMES, ("A", "B", "A", "B")
+        )
+
+        assert despues[el] == [el]
+        assert {s: c for s, c in despues.items() if s != el} == self._sin(antes, hueco)
+
+    def test_who_claimed_but_does_not_score_changes_nothing(self):
+        """Ocupado con la partida terminada (no anota): el reparto pintado no cambia."""
+        creador = _registered()
+        hueco = QuickMatchParticipant.for_guest("Juan", None, reserved_for_link=True)
+        ocupado = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=True)
+
+        reparto = self.service.compute_assignments(
+            participants=[creador, ocupado],
+            scorer_ids=[creador.participant_id],
+            creator_participant_id=creador.participant_id,
+            self_scorers=[ocupado.participant_id],
+        )
+
+        assert reparto == {creador.participant_id: [creador.participant_id, ocupado.participant_id]}
+
+
+def test_guests_never_end_with_who_claimed_a_slot():
+    """
+    Given: solo anota el creador; dos invitados y Juan, que ocupó su hueco y anota
+    When: se reparte
+    Then: el creador cubre a los dos invitados (como antes de ocuparlo); Juan, a sí mismo
+    """
+    servicio = ScoringCoverageService()
+    creador = _registered()
+    invitados = [_guest(), _guest()]
+    hueco = QuickMatchParticipant.for_guest("Juan", None, reserved_for_link=True)
+    juan = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=True)
+
+    reparto = servicio.compute_assignments(
+        participants=[creador, *invitados, juan],
+        scorer_ids=[creador.participant_id, juan.participant_id],
+        creator_participant_id=creador.participant_id,
+        self_scorers=[juan.participant_id],
+    )
+
+    assert reparto == {
+        creador.participant_id: [creador.participant_id, *(i.participant_id for i in invitados)],
+        juan.participant_id: [juan.participant_id],
+    }

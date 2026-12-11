@@ -25,6 +25,7 @@ from src.config.dependencies import (
     get_hide_quick_match_use_case,
     get_include_quick_match_in_stats_use_case,
     get_list_my_quick_matches_use_case,
+    get_release_reserved_slot_use_case,
     get_remove_quick_match_participant_use_case,
     get_reopen_quick_match_use_case,
     get_set_quick_match_participant_handicap_use_case,
@@ -51,6 +52,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchDetailResponseDTO,
     QuickMatchResponseDTO,
     QuickStartPlayerDTO,
+    ReleaseReservedSlotRequestDTO,
     RemoveParticipantRequestDTO,
     ReopenQuickMatchRequestDTO,
     SetParticipantHandicapRequestDTO,
@@ -59,6 +61,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     StartQuickMatchRequestDTO,
     SubmitHoleScoreRequestDTO,
     SubmitProxyHoleScoreRequestDTO,
+    require_last_name_unless_reserved,
     require_unique,
 )
 from src.modules.quick_match.application.exceptions import (
@@ -99,6 +102,9 @@ from src.modules.quick_match.application.use_cases.include_quick_match_in_stats_
 )
 from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_case import (
     ListMyQuickMatchesUseCase,
+)
+from src.modules.quick_match.application.use_cases.release_reserved_slot_use_case import (
+    ReleaseReservedSlotUseCase,
 )
 from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
     RemoveParticipantUseCase,
@@ -195,15 +201,28 @@ class AddGuestParticipantBody(BaseModel):
     """Body para añadir a mano un jugador invitado (sin cuenta)."""
 
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str | None = Field(
+        None,
+        min_length=1,
+        max_length=100,
+        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`).",
+    )
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    reserved_for_link: bool = Field(
+        False,
+        description=(
+            "Reserva el hueco para alguien que lo ocupará con su cuenta y el enlace de "
+            "invitación (ADR-066): «Juan (por WhatsApp)»."
+        ),
+    )
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
 
 
@@ -397,8 +416,34 @@ async def add_guest_participant(
         team=body.team,
         tee_color=body.tee_color,
         tee_gender=body.tee_gender,
+        reserved_for_link=body.reserved_for_link,
     )
     return await use_case.execute(request_dto)
+
+
+@router.post(
+    "/quick-matches/{quick_match_id}/participants/{target_participant_id}/release",
+    response_model=QuickMatchResponseDTO,
+    summary="Release a claimed reserved slot",
+    description=(
+        "Creator only (ADR-066): the reserved slot goes back to the guest with its scores, and "
+        "whoever claimed it leaves the match, marked as removed by the creator. 409 "
+        "SLOT_NOT_CLAIMED or SLOT_CLAIM_WINDOW_CLOSED (cancelled, or finished over 7 days ago)."
+    ),
+)
+async def release_reserved_slot(
+    quick_match_id: UUID,
+    target_participant_id: UUID,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: ReleaseReservedSlotUseCase = Depends(get_release_reserved_slot_use_case),
+):
+    return await use_case.execute(
+        ReleaseReservedSlotRequestDTO(
+            quick_match_id=quick_match_id,
+            requester_id=current_user.id,
+            target_participant_id=target_participant_id,
+        )
+    )
 
 
 @router.delete(

@@ -113,3 +113,25 @@ class ReopenLimitReachedViolation(BusinessRuleViolation):
     """Ya se reabrió las 3 veces que se puede (decisión del dueño, 8 dic 2026)."""
 
     error_code = "REOPEN_LIMIT_REACHED"
+
+
+class SlotClaimWindowClosedViolation(BusinessRuleViolation):
+    """
+    Ya no se ocupa ni se libera un hueco reservado (ADR-066): cancelada, o terminada hace
+    más de 7x24 h (el plazo de la reapertura, ADR-065).
+    """
+
+    error_code = "SLOT_CLAIM_WINDOW_CLOSED"
+
+
+class SlotNotAvailableViolation(BusinessRuleViolation):
+    """
+    Ese hueco reservado no está libre: ya lo ocupó otro, o no es un hueco (ADR-066). Quien
+    ocupa lo mira antes (y responde SLOT_TAKEN por el enlace): aquí es la invariante.
+    """
+
+
+class SlotNotClaimedViolation(BusinessRuleViolation):
+    """Ese participante no ocupó un hueco reservado: no hay nada que liberar (ADR-066)."""
+
+    error_code = "SLOT_NOT_CLAIMED"

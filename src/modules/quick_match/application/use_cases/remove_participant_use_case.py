@@ -1,5 +1,7 @@
 """Caso de Uso: Eliminar un participante (leave o kick por el creador)."""
 
+import logging
+
 from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchResponseDTO,
     RemoveParticipantRequestDTO,
@@ -18,6 +20,8 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+
+logger = logging.getLogger(__name__)
 
 
 class RemoveParticipantUseCase:
@@ -56,6 +60,14 @@ class RemoveParticipantUseCase:
                 target_participant_id, by_creator=is_creator and not is_self_leave
             )
             await self._uow.quick_matches.update(quick_match)
+            # Auditoría: solo ids (quién quitó a quién, o si se fue él)
+            logger.info(
+                "Quick match %s: participant %s removed by %s (left on own: %s)",
+                quick_match.id.value,
+                target_participant_id.value,
+                requester_id.value,
+                is_self_leave,
+            )
 
         return await QuickMatchDTOMapper.to_response_dto(
             quick_match, self._user_uow, requester_id=requester_id

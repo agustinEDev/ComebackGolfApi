@@ -29,6 +29,9 @@ from src.modules.quick_match.infrastructure.persistence.sqlalchemy.quick_match_u
 from src.modules.social.application.use_cases.forget_quick_match_activity_use_case import (
     ForgetQuickMatchActivityUseCase,
 )
+from src.modules.social.application.use_cases.withdraw_player_quick_match_activity_use_case import (
+    WithdrawPlayerQuickMatchActivityUseCase,
+)
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.social.infrastructure.adapters.quick_match_activity_adapter import (
@@ -40,6 +43,7 @@ from src.modules.social.infrastructure.persistence.sqlalchemy.activity_event_rep
 from src.modules.social.infrastructure.persistence.sqlalchemy.social_unit_of_work import (
     SQLAlchemySocialUnitOfWork,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS
 from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
     SQLAlchemyUnitOfWork,
 )
@@ -67,6 +71,8 @@ def _caso(db_session) -> PurgeTrashedQuickMatchesUseCase:
     actividad = QuickMatchActivityAdapter(
         ForgetQuickMatchActivityUseCase(SQLAlchemySocialUnitOfWork(db_session)),
         _SinCesion(),  # type: ignore[arg-type]
+        # Retirar lo de quien deja un hueco (ADR-066): no se usa al purgar
+        WithdrawPlayerQuickMatchActivityUseCase(SQLAlchemySocialUnitOfWork(db_session), SIN_AVISOS),
     )
     return PurgeTrashedQuickMatchesUseCase(
         SQLAlchemyQuickMatchUnitOfWork(db_session), SQLAlchemyUnitOfWork(db_session), actividad

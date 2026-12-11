@@ -17,6 +17,8 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
 | K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
 |      |                                                            | segundo ve el primero     |
+| K8   | Dos ocupan a la vez el mismo hueco reservado               | Lo ocupa uno; el otro     |
+|      |                                                            | SLOT_TAKEN                |
 """
 
 import asyncio
@@ -134,10 +136,12 @@ async def _rotar(persona, link_id):
         )
 
 
-async def _entrar(persona, token):
+async def _entrar(persona, token, hueco=None):
     async with _sesion() as sesion:
         return await _casos(sesion).entrar.execute(
-            JoinByInviteLinkRequestDTO(token=token, user_id=persona["user"]["id"])
+            JoinByInviteLinkRequestDTO(
+                token=token, user_id=persona["user"]["id"], participant_id=hueco
+            )
         )
 
 
@@ -162,6 +166,49 @@ async def _hasta_que_espere(patron: str, o_si, tope=500) -> bool:
             return False
         await asyncio.sleep(0.02)
     raise AssertionError(f"nadie llegó a esperar en {patron}")
+
+
+# Lo más que se espera a un punto de una carrera: si no llega, el test falla (no se cuelga)
+PLAZO = 30.0
+
+
+async def _al_punto(evento: asyncio.Event, tarea: asyncio.Task, plazo: float = PLAZO) -> None:
+    """
+    Espera a que `tarea` llegue al punto de la carrera (`evento`) o termine antes, con
+    plazo. Si terminó sin llegar, sale su fallo (o se dice que no llegó); si se agota el
+    plazo, falla.
+    """
+    espera = asyncio.ensure_future(evento.wait())
+    try:
+        await asyncio.wait({espera, tarea}, timeout=plazo, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        espera.cancel()
+    if evento.is_set():
+        return
+    if tarea.done():
+        tarea.result()
+        raise AssertionError("la primera terminó sin llegar al punto de la carrera")
+    raise AssertionError(f"la primera no llegó al punto de la carrera en {plazo} s")
+
+
+@contextlib.asynccontextmanager
+async def _tareas():
+    """Las tareas de una carrera: al salir, las que sigan vivas se cancelan y se esperan."""
+    vivas: list[asyncio.Task] = []
+    try:
+        yield vivas
+    finally:
+        for tarea in vivas:
+            if not tarea.done():
+                tarea.cancel()
+        await asyncio.gather(*vivas, return_exceptions=True)
+
+
+async def _junto(*cosas, excepciones: bool = False):
+    """Espera a todas, con plazo."""
+    return await asyncio.wait_for(
+        asyncio.gather(*cosas, return_exceptions=excepciones), timeout=PLAZO
+    )
 
 
 async def _torneo(client, ana, **mas) -> dict:
@@ -289,9 +336,11 @@ async def test_two_players_blocked_with_each_other_cannot_both_enter(client, mon
 
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
-    primera = asyncio.create_task(_entrar(bea, enlace.token))
-    await bea_dentro.wait()
-    resultados = await asyncio.gather(primera, _entrar(carla, enlace.token), return_exceptions=True)
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        resultados = await _junto(primera, _entrar(carla, enlace.token), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
@@ -322,9 +371,11 @@ async def test_two_rotations_from_different_revoked_links_give_two_links(client,
 
     monkeypatch.setattr(SQLAlchemyInviteLinkRepository, "add_unless_one_is_live", alta_a_la_vez)
 
-    primera = asyncio.create_task(_rotar(ana, a.id))
-    await primera_dentro.wait()
-    desde_a, desde_b = await asyncio.gather(primera, _rotar(ana, b.id))
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_rotar(ana, a.id))
+        tareas.append(primera)
+        await _al_punto(primera_dentro, primera)
+        desde_a, desde_b = await _junto(primera, _rotar(ana, b.id))
 
     assert desde_a.id != desde_b.id
     vivos = await sql_en_la_bd_de_test(
@@ -379,9 +430,11 @@ async def test_account_deleted_while_creating_link_leaves_it_revoked(client, mon
         return r
 
     try:
-        creacion = asyncio.create_task(_mio(ana, COMP, torneo["id"]))
-        await creando.wait()
-        enlace, respuesta = await asyncio.gather(creacion, borra())
+        async with _tareas() as tareas:
+            creacion = asyncio.create_task(_mio(ana, COMP, torneo["id"]))
+            tareas.append(creacion)
+            await _al_punto(creando, creacion)
+            enlace, respuesta = await _junto(creacion, borra())
     finally:
         fastapi_app.dependency_overrides.pop(get_buzon_de_la_app, None)
 
@@ -474,11 +527,13 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
     original = SQLAlchemyActivityEventRepository.find_from_source
     lecturas: list[asyncio.Event] = []
     primera_sigue, primera_hecha = asyncio.Event(), asyncio.Event()
+    primera_leyo = asyncio.Event()
 
     async def lee_y_para(self, source_id, types):
         leido = await original(self, source_id, types)
         lecturas.append(asyncio.Event())
         lecturas[-1].set()
+        primera_leyo.set()
         # La primera se queda abierta tras leer; la segunda no sigue hasta que la
         # primera confirme (si leyó antes, borra el aviso ya publicado y suena otra vez)
         await (primera_sigue if len(lecturas) == 1 else primera_hecha).wait()
@@ -494,15 +549,17 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
             )
             await caso.execute(peticion)
 
-    primera = asyncio.create_task(publica())
-    while not lecturas:
-        await asyncio.sleep(0.01)
-    segunda = asyncio.create_task(publica())
-    await _hasta_que_espere("SELECT pg_advisory_xact_lock%", lambda: len(lecturas) > 1)
-    primera_sigue.set()
-    await primera
-    primera_hecha.set()
-    await segunda
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(publica())
+        tareas.append(primera)
+        await _al_punto(primera_leyo, primera)
+        segunda = asyncio.create_task(publica())
+        tareas.append(segunda)
+        await _hasta_que_espere("SELECT pg_advisory_xact_lock%", lambda: len(lecturas) > 1)
+        primera_sigue.set()
+        await _junto(primera)
+        primera_hecha.set()
+        await _junto(segunda)
 
     alertas = await sql_en_la_bd_de_test(
         "select count(*) from push_outbox where user_id = :u and reason = 'INVITE_LINK_JOINED'",
@@ -514,3 +571,64 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
         u=ana["user"]["id"],
     )
     assert eventos.scalar() == 1
+
+
+async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch):
+    """
+    Given: la partida de Ana con el hueco de Juan
+    When: Bea lo ocupa y, con ella ya dentro de la partida bloqueada, Carla también
+    Then: lo ocupa Bea; Carla espera a la fila y ve el hueco ocupado: SLOT_TAKEN (K8)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+
+    ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    r = await client.post(
+        f"/api/v1/quick-matches/{partida}/participants/guest",
+        json={
+            "first_name": "Juan",
+            "last_name": "Pérez",
+            "handicap": 18.0,
+            "reserved_for_link": True,
+        },
+    )
+    hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]
+    enlace = await _mio(ana, QM, partida)
+    original = caso.bloquea_la_cuenta_activa
+    llegadas: list[int] = []
+    bea_dentro = asyncio.Event()
+
+    async def bloquea_a_la_vez(usuarios, user_id, **kwargs):
+        llegadas.append(1)
+        if len(llegadas) == 1:
+            bea_dentro.set()
+            await _hasta_que_espere("SELECT quick_matches.%", lambda: len(llegadas) > 1)
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, enlace.token, hueco))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        resultados = await _junto(primera, _entrar(carla, enlace.token, hueco), excepciones=True)
+
+    assert resultados[0].already_in is False
+    assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
+    assert resultados[1].reason is MotivoNoDisponible.SLOT_TAKEN
+    dentro = await sql_en_la_bd_de_test(
+        "select participants from quick_matches where id = :id", id=partida
+    )
+    usuarios = {p.get("user_id") for p in dentro.scalar()}
+    assert bea["user"]["id"] in usuarios and carla["user"]["id"] not in usuarios

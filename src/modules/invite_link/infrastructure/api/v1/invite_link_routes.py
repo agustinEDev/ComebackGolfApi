@@ -5,11 +5,13 @@ Rutas de los enlaces de invitación por WhatsApp (ADR-066).
 - `POST /invite-links/{link_id}/rotate` y `/revoke`: sacar otro, anularlo.
 - `GET /invite-links/{token}`: la vista previa, sin sesión.
 - `POST /invite-links/{token}/join`: entrar, con sesión y CSRF; sin correo verificado.
+- `POST /invite-links/{token}/claim`: ocupar un hueco reservado de una partida, igual.
 - `GET /invite-links/{token}/card`: la tarjeta HTML de WhatsApp, sin sesión.
 
 Los errores llevan su `error_code` en la raíz y un texto fijo: 404 `INVITE_LINK_NOT_FOUND`
 (el mismo para un token malo, uno de un enlace que no existe y uno ajeno) y 409
-`INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK). Crear y sacar
+`INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK, y al ocupar un
+hueco SLOT_TAKEN o ALREADY_PLAYING). Crear y sacar
 otro comparten 100 enlaces nuevos al día por usuario: 429 `INVITE_LINK_LIMIT_REACHED`.
 """
 
@@ -96,6 +98,12 @@ class GetMyInviteLinkBody(BaseModel):
 
     target_kind: InviteTargetKind
     target_id: UUID
+
+
+class ClaimReservedSlotBody(BaseModel):
+    """El hueco reservado que se ocupa (de la vista previa: `reserved_slots`)."""
+
+    participant_id: UUID
 
 
 def _no_existe():
@@ -193,6 +201,20 @@ async def preview_invite_link(
         return _no_existe()
 
 
+async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLinkRequestDTO):
+    """Entrar o ocupar un hueco: los mismos errores con su código."""
+    try:
+        return await use_case.execute(request)
+    except InviteLinkNotFoundError:
+        return _no_existe()
+    except InviteLinkNotAvailableError as e:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT, TEXTOS, e.error_code, reason=e.reason.value
+        )
+    except PerfilIncompletoParaEntrarError as e:
+        return respuesta_con_codigo(status.HTTP_400_BAD_REQUEST, TEXTOS, e.error_code)
+
+
 @router.post(
     "/{token}/join",
     response_model=JoinByInviteLinkResponseDTO,
@@ -209,18 +231,36 @@ async def join_by_invite_link(
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: JoinByInviteLinkUseCase = Depends(get_join_by_invite_link_use_case),
 ):
-    try:
-        return await use_case.execute(
-            JoinByInviteLinkRequestDTO(token=token, user_id=current_user.id)
-        )
-    except InviteLinkNotFoundError:
-        return _no_existe()
-    except InviteLinkNotAvailableError as e:
-        return respuesta_con_codigo(
-            status.HTTP_409_CONFLICT, TEXTOS, e.error_code, reason=e.reason.value
-        )
-    except PerfilIncompletoParaEntrarError as e:
-        return respuesta_con_codigo(status.HTTP_400_BAD_REQUEST, TEXTOS, e.error_code)
+    return await _responde(
+        use_case, JoinByInviteLinkRequestDTO(token=token, user_id=current_user.id)
+    )
+
+
+@router.post(
+    "/{token}/claim",
+    response_model=JoinByInviteLinkResponseDTO,
+    summary="Ocupar un hueco reservado con un enlace",
+    description=(
+        "Con sesión y CSRF; sin correo verificado. El invitado del hueco pasa a ser quien lo "
+        "ocupa, con lo anotado. Ya lo ocupaba: 200 con `already_in`. 409 "
+        "INVITE_LINK_NOT_AVAILABLE con `reason`: SLOT_TAKEN, ALREADY_PLAYING, CLOSED, "
+        "REVOKED u OWN_LINK."
+    ),
+)
+@limiter.limit(limite_de_lo_publico)
+async def claim_reserved_slot(
+    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
+    token: Token,
+    body: ClaimReservedSlotBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: JoinByInviteLinkUseCase = Depends(get_join_by_invite_link_use_case),
+):
+    return await _responde(
+        use_case,
+        JoinByInviteLinkRequestDTO(
+            token=token, user_id=current_user.id, participant_id=body.participant_id
+        ),
+    )
 
 
 @router.get(

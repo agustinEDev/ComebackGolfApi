@@ -53,3 +53,13 @@ class QuickMatchActivityInterface(ABC):
         Se llama con el borrado ya guardado y NO falla: es un logro, y que no se
         pueda ceder no deshace un borrado hecho.
         """
+
+    @abstractmethod
+    async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
+        """
+        Retira de Actividad lo que esa partida publicó para `player`: el creador le ha
+        liberado el hueco reservado que ocupó (ADR-066). Devuelve si tenía por ella su
+        «campo nuevo» (hay que cedérselo después, `hand_over_new_course`).
+
+        Corre en la transacción de quien llama: no confirma nada y PROPAGA los fallos.
+        """

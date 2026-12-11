@@ -2217,3 +2217,25 @@ class TestMatchName:
 
         assert feed.matches[0].match_name is None
         assert feed.matches[0].tournament_name == "Ryder Cup Test"
+
+
+async def test_a_first_name_only_slot_shows_just_its_name(
+    user_uow, competition_uow, qm_uow, golf_course_uow
+):
+    """
+    Given: una partida contra el hueco reservado «Juan», sin apellido (ADR-066)
+    When: se piden las partidas recientes
+    Then: el rival es «Juan», sin nada detrás
+    """
+    user = await create_user(user_uow, "Host", handicap=0)
+    course = await create_golf_course(golf_course_uow, user.id)
+    await played_quick_match(
+        qm_uow,
+        course,
+        user,
+        others=[QuickMatchParticipant.for_guest("Juan", None, handicap=0, reserved_for_link=True)],
+    )
+
+    feed = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
+
+    assert feed.matches[0].opponents == ["Juan"]

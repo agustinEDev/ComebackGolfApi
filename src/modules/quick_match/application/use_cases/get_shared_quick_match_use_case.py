@@ -152,6 +152,9 @@ class GetSharedQuickMatchUseCase:
             if p.user_id is None or p.user_id in hidden
         }
         for participant in shared.participants:
+            # El nombre del hueco que ocupó es el de un invitado: a quien mira de fuera,
+            # nunca (ADR-066)
+            participant.slot_name = None
             if participant.participant_id in nameless:
                 participant.name = None
                 participant.first_name = None

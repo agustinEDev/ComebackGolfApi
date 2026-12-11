@@ -2,6 +2,8 @@
 
 from enum import StrEnum
 
+from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
+
 
 class InviteLinkNotFoundError(Exception):
     """
@@ -18,6 +20,9 @@ class MotivoNoDisponible(StrEnum):
     REVOKED = "REVOKED"
     # El creador abre su propio enlace: ya es el dueño del destino
     OWN_LINK = "OWN_LINK"
+    # Ocupar un hueco reservado (ADR-066): ya lo ocupó otro, o quien lo pide ya juega
+    SLOT_TAKEN = MotivoDelHueco.SLOT_TAKEN.value
+    ALREADY_PLAYING = MotivoDelHueco.ALREADY_PLAYING.value
 
 
 class InviteLinkNotAvailableError(Exception):
