@@ -605,3 +605,64 @@ async def test_borrar_si_la_aprueban_entre_leerla_y_bloquearla_da_409(
 
     assert r.status_code == 409, r.text
     assert r.json()["blocking"][0]["role"] == "enrolled"
+
+
+async def test_el_repaso_de_borrados_de_apple_retira_y_refresca_el_numero(
+    client: AsyncClient, buzon, monkeypatch
+):
+    """
+    Given: Luis con móvil; Ana, solo de Apple y con su borrado pendiente (lo pidió Apple),
+           con su solicitud pendiente en el torneo de Luis
+    When: El repaso de los borrados pendientes de Apple la borra (fuera de una petición)
+    Then: Ana anonimizada, su solicitud retirada y el número de Luis encolado
+    """
+    import contextlib
+
+    from main import app
+    from src.config.configuracion_de_push import ConfiguracionDePush
+    from src.config.dependencies import borrado_por_apple_en_sesiones_propias, get_db_session
+    from src.config.settings import Settings
+    from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
+        SQLAlchemyUnitOfWork,
+    )
+    from tests.integration.api.v1.test_huecos_reservados_endpoints import _con_token
+
+    monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(apns=True))
+    luis = await create_authenticated_user(
+        client, "borra_apple_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    ana = await create_authenticated_user(
+        client, "borra_apple_ana@example.com", CLAVE, "Ana", "Apple"
+    )
+    await _con_token(client, luis)
+    torneo, _enlace = await _solicitud_de(client, luis, ana)
+    await _sql(
+        "update users set password = null, apple_deletion_requested_at = now() where id = :u",
+        u=ana["user"]["id"],
+    )
+    await _sql("delete from push_outbox where user_id = :u", u=luis["user"]["id"])
+
+    @contextlib.asynccontextmanager
+    async def _sesion():
+        async with contextlib.aclosing(app.dependency_overrides[get_db_session]()) as sesiones:
+            async for sesion in sesiones:
+                yield sesion
+                return
+
+    async with _sesion() as sesion, _sesion() as actividad, _sesion() as revocaciones:
+        borrado = borrado_por_apple_en_sesiones_propias(sesion, actividad, revocaciones)
+        repaso = await borrado.borra_las_pendientes(SQLAlchemyUnitOfWork(sesion))
+
+    assert repaso.borradas == 1
+    assert (await _fila(ana["user"]["id"])).is_active is False
+    estado = await _sql(
+        "select status from enrollments where competition_id = :c and user_id = :u",
+        c=torneo["id"],
+        u=ana["user"]["id"],
+    )
+    assert estado.scalar() == "CANCELLED"
+    numeros = await _sql(
+        "select count(*) from push_outbox where user_id = :u and kind = 'BADGE'",
+        u=luis["user"]["id"],
+    )
+    assert numeros.scalar() == 1
