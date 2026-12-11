@@ -559,3 +559,49 @@ async def test_borrar_con_una_solicitud_refresca_el_numero_del_organizador(
         u=luis["user"]["id"],
     )
     assert numeros.scalar() == 1
+
+
+async def test_borrar_si_la_aprueban_entre_leerla_y_bloquearla_da_409(
+    client: AsyncClient, buzon, monkeypatch
+):
+    """
+    Given: Ana con su solicitud pendiente en el torneo de Luis
+    When: Ana borra su cuenta y Luis la aprueba justo después de leerla y antes de bloquear
+          su fila
+    Then: 409 «enrolled»: la relectura con la fila bloqueada ve la aprobación
+    """
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.enrollment_repository import (
+        SQLAlchemyEnrollmentRepository,
+    )
+
+    luis = await create_authenticated_user(
+        client, "borra_entre_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    ana = await create_authenticated_user(
+        client, "borra_entre_ana@example.com", CLAVE, "Ana", "Pide"
+    )
+    torneo, _enlace = await _solicitud_de(client, luis, ana)
+    original = SQLAlchemyEnrollmentRepository.find_by_user_and_competition
+    llamadas: list = []
+
+    async def y_la_aprueban(self, user_id, competition_id):
+        leida = await original(self, user_id, competition_id)
+        if leida is not None and str(user_id.value) == ana["user"]["id"] and not llamadas:
+            llamadas.append(1)
+            await _sql(
+                "update enrollments set status = 'APPROVED' "
+                "where competition_id = :c and user_id = :u",
+                c=torneo["id"],
+                u=ana["user"]["id"],
+            )
+        return leida
+
+    set_auth_cookies(client, ana["cookies"])
+    monkeypatch.setattr(
+        SQLAlchemyEnrollmentRepository, "find_by_user_and_competition", y_la_aprueban
+    )
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code == 409, r.text
+    assert r.json()["blocking"][0]["role"] == "enrolled"
