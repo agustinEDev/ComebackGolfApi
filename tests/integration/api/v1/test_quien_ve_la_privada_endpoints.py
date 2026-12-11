@@ -188,3 +188,27 @@ class TestLaPuertaDeLaPrivada:
         campos = await _get(client, dora, f"/api/v1/competitions/{torneo['id']}/golf-courses")
 
         assert campos.status_code == 200, campos.text
+
+    async def test_hidden_and_missing_round_and_enrolment_answer_the_same(
+        self, client: AsyncClient
+    ):
+        """
+        P9. Given una ronda y una inscripción de un privado ajeno, y ids que no existen
+        When: Eva pide los sobres de la ronda y las barras de la inscripción
+        Then: el mismo 404 (salvo el id) en las dos: no se distingue oculto de inexistente
+        """
+        _ana, _bea, eva, _t, ronda, _enl, inscripcion = await _montaje(client)
+        falso = str(uuid.uuid4())
+        pares = [
+            ("/api/v1/competitions/rounds/{}/envelopes", ronda),
+            ("/api/v1/enrollments/{}/tees", inscripcion),
+        ]
+
+        for plantilla, oculto_id in pares:
+            oculto = await _get(client, eva, plantilla.format(oculto_id))
+            no_existe = await _get(client, eva, plantilla.format(falso))
+
+            assert (oculto.status_code, no_existe.status_code) == (404, 404), plantilla
+            assert oculto.json()["detail"].replace(oculto_id, "X") == no_existe.json()[
+                "detail"
+            ].replace(falso, "X")

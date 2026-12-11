@@ -127,3 +127,40 @@ class TestTokensDeMas:
         assert r.status_code == 404, r.text
         assert r.json()["error_code"] == "INVITE_LINK_NOT_FOUND"
         assert token not in r.text
+
+
+class _NoSeLlama:
+    async def execute(self, *_args, **_kwargs):
+        raise AssertionError("un token de más de 64 no llega a comprobar su firma")
+
+
+@pytest.mark.parametrize("ruta", ["", "/join", "/claim", "/card"])
+async def test_too_long_token_never_reaches_the_signature(client, ruta):
+    """
+    T3. Given un token de 70 caracteres y los casos de uso que no se deben llamar
+    When: la vista previa, entrar, ocupar o la tarjeta
+    Then: 404 (la tarjeta, la genérica) sin mirar su firma: el largo se mira a mano antes
+    """
+    from main import app
+    from src.config.dependencies import (
+        get_join_by_invite_link_use_case,
+        get_preview_invite_link_use_case,
+    )
+
+    bea = await _persona(client, "Bea")
+    token = "z" * 70
+    app.dependency_overrides[get_preview_invite_link_use_case] = _NoSeLlama
+    app.dependency_overrides[get_join_by_invite_link_use_case] = _NoSeLlama
+    try:
+        set_auth_cookies(client, bea["cookies"])
+        if ruta in ("/join", "/claim"):
+            cuerpo = {"participant_id": str(uuid.uuid4())} if ruta == "/claim" else None
+            r = await client.post(f"{ENLACES}/{token}{ruta}", json=cuerpo)
+        else:
+            r = await client.get(f"{ENLACES}/{token}{ruta}")
+    finally:
+        app.dependency_overrides.pop(get_preview_invite_link_use_case, None)
+        app.dependency_overrides.pop(get_join_by_invite_link_use_case, None)
+
+    assert r.status_code == (200 if ruta == "/card" else 404), r.text
+    assert token not in r.text

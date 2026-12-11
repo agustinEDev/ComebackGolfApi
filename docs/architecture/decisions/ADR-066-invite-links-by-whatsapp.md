@@ -34,7 +34,7 @@ through), no place: `pending_approval`, `already_in` false. The organiser gets
 requests of that link only**, by arrival while they fit (open, approve rules); skipped: no profile,
 a block with him, inactive. Same transaction, link then tournament locked (later joins wait; a
 failure undoes all); audited, `approved_count`; each «accepted», their notice turned
-`INVITE_LINK_JOINED` silently (same date).
+`INVITE_LINK_JOINED` silently (`silent`: never counted as new).
 
 **Valid while the target is open** (`abierta_al_enlace`, preview and join): a competition `ACTIVE`,
 in its deadline, no teams formed nor draft room open (the link never undoes teams); a quick match
@@ -59,12 +59,12 @@ silently (a pending alert takes the new text); the creator's lock makes two ring
 inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLOSED`, `FULL`),
 `reserved_slots` and the canonical token. **Revoked: only `target_kind` and `REVOKED`.** Invalid MAC
 and unknown id: the same 404. **A private tournament by id** (its card, schedule, courses, draft,
-envelopes...) is only for its organiser, an admin, an active enrolment (also a request) or a pending
-invitation; others get the same 404 as a missing one. Played results keep their own rule (403,
-friends' key); the preview, the card and the summary stay public. **WhatsApp's card.** A Worker on
-`www…/i/*` sends crawlers to `GET /invite-links/{token}/card`: Open Graph («Ana te invita a Copa de
-Invierno», «Sáb 20 dic · La Reserva»), escaped, no script, strict CSP, no cache; never by `state`,
-never naming slots. Bad or revoked token: the generic card.
+envelopes...) is only for its organiser, an admin, an approved or invited enrolment (a request
+alone: no) or a pending invitation; others get the same 404 as a missing one, which hides its data,
+not that it exists (the summary is public). Played results keep their rule (403, friends' key).
+**WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`: Open
+Graph («Ana te invita a Copa de Invierno», «Sáb 20 dic · La Reserva»), escaped, no script, strict
+CSP, no cache; never by `state`, never naming slots. Bad or revoked token: the generic card.
 
 **Limits.** Preview, join and claim: the public limiter, per user (per network for visitors,
 **pending BE #466**), across all tokens; rotate and approval: 10/minute and 100/day per user across

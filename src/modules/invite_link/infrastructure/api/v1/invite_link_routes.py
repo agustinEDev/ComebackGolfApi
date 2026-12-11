@@ -101,9 +101,15 @@ TEXTOS = {
     "HANDICAP_REQUIRED": SIN_HANDICAP_PARA_APUNTARSE,
 }
 
-# Sin largo máximo en la validación de la ruta: su 422 devolvería lo enviado en `input`.
-# Uno largo no casa con su firma: el 404 de un token malo (y la tarjeta, la genérica)
+# Un token es corto (45 caracteres). Su largo no va en la validación de la ruta (su 422
+# devolvería lo enviado en `input`): uno de más de 64 se mira a mano, antes de su firma, y
+# es el 404 de un token malo (la tarjeta, la genérica)
 Token = Annotated[str, Path(min_length=1)]
+LARGO_MAXIMO_DEL_TOKEN = 64
+
+
+def _demasiado_largo(token: str) -> bool:
+    return len(token) > LARGO_MAXIMO_DEL_TOKEN
 
 
 # Los límites cuentan por usuario (o red) en toda la ruta, no por cada enlace o token: la
@@ -276,6 +282,8 @@ async def preview_invite_link(
     current_user: UserResponseDTO | None = Depends(get_current_user_optional),
     use_case: PreviewInviteLinkUseCase = Depends(get_preview_invite_link_use_case),
 ):
+    if _demasiado_largo(token):
+        return _no_existe()
     try:
         return await use_case.execute(
             PreviewInviteLinkRequestDTO(
@@ -288,6 +296,8 @@ async def preview_invite_link(
 
 async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLinkRequestDTO):
     """Entrar o ocupar un hueco: los mismos errores con su código."""
+    if _demasiado_largo(request.token):
+        return _no_existe()
     try:
         return await use_case.execute(request)
     except InviteLinkNotFoundError:
@@ -363,7 +373,11 @@ async def invite_link_card(
 ):
     base = sitio.rstrip("/")
     try:
-        vista = await use_case.execute(PreviewInviteLinkRequestDTO(token=token))
+        vista = (
+            None
+            if _demasiado_largo(token)
+            else await use_case.execute(PreviewInviteLinkRequestDTO(token=token))
+        )
     except InviteLinkNotFoundError:
         vista = None
     # Uno anulado da la genérica (M1), como uno que no existe: no dice nada de él

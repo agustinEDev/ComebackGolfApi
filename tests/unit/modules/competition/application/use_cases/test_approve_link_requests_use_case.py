@@ -80,7 +80,7 @@ class _Aprobar(_Escena):
                 invite_link_id=enlace or self.enlace,
             )
         )
-        return respuesta.approved
+        return len(respuesta.user_ids)
 
     async def estados(self, torneo, quienes) -> list[EnrollmentStatus]:
         return [(await self.inscripcion(torneo, q)).status for q in quienes]

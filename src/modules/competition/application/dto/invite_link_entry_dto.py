@@ -73,7 +73,3 @@ class ApproveLinkRequestsResponseDTO(BaseModel):
     """Quiénes entraron solos por el enlace, por orden de llegada."""
 
     user_ids: list[UUID] = []
-
-    @property
-    def approved(self) -> int:
-        return len(self.user_ids)
