@@ -47,17 +47,10 @@ def test_quick_match_name_only_tags_is_no_name():
 
 
 def _invitado(nombre, apellido, hueco=False):
-    return QuickMatchParticipant(
-        participant_id=ParticipantId.generate(),
-        user_id=None,
-        first_name=nombre,
-        last_name=apellido,
-        handicap=None,
-        reserved_for_link=hueco,
-    )
+    return QuickMatchParticipant.for_guest(nombre, apellido, reserved_for_link=hueco)
 
 
-def test_guest_and_slot_names_are_cleaned():
+def test_guest_and_slot_names_are_cleaned_on_entry():
     """Given un invitado y un hueco con HTML / When se crean / Then sus nombres limpios."""
     invitado = _invitado("<script>x</script>Juan", '"><img src=x>Pérez')
     hueco = _invitado(" <b>Ana</b> ", None, hueco=True)
@@ -66,10 +59,34 @@ def test_guest_and_slot_names_are_cleaned():
     assert (hueco.first_name, hueco.last_name, hueco.guest_name) == ("Ana", None, "Ana")
 
 
-def test_guest_whose_name_is_only_tags_is_invalid():
-    """Given un invitado cuyo nombre son solo etiquetas / When se crea / Then no vale."""
-    with pytest.raises(ValueError):
-        _invitado("<b></b>", "Pérez")
+def test_guest_whose_name_is_only_tags_gets_a_clear_error():
+    """Given un invitado «<Ana>» (solo una etiqueta) / When se crea / Then un error claro."""
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+        NOMBRE_VACIO_TRAS_LIMPIAR,
+    )
+
+    with pytest.raises(ValueError, match="etiquetas"):
+        _invitado("<Ana>", "Pérez")
+    assert "etiquetas" in NOMBRE_VACIO_TRAS_LIMPIAR
+
+
+@pytest.mark.parametrize("guardado", ["<Juan>", "<b>", "\u200b", "<i>Ana</i>"])
+def test_names_read_from_the_database_are_kept_as_stored(guardado):
+    """
+    Given: un invitado y un hueco ocupado guardados antes de limpiar los nombres
+    When: se leen de la base (se reconstruyen tal cual)
+    Then: no revientan, y su nombre es el guardado: limpiar es solo al entrar
+    """
+    leido = QuickMatchParticipant(
+        participant_id=ParticipantId.generate(),
+        user_id=None,
+        first_name=guardado,
+        last_name="Pérez",
+        handicap=None,
+    )
+    hueco = ClaimedSlot(slot_id=ParticipantId.generate(), first_name=guardado, last_name=None)
+
+    assert (leido.first_name, hueco.name) == (guardado, guardado)
 
 
 @pytest.mark.parametrize(
@@ -83,10 +100,3 @@ def test_short_name_initial_is_a_letter_or_nothing(apellido, corto):
     Then: la inicial es su primera letra; si no tiene ninguna, sin inicial (nunca «<.»)
     """
     assert _invitado("Juan", apellido, hueco=True).short_guest_name == corto
-
-
-def test_claimed_slot_name_is_cleaned():
-    """Given el hueco ocupado con HTML / When se guarda / Then su nombre limpio."""
-    hueco = ClaimedSlot(slot_id=ParticipantId.generate(), first_name="<i>Ana</i>", last_name=None)
-
-    assert hueco.name == "Ana"

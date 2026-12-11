@@ -190,3 +190,76 @@ class TestNombresLimpios:
         invitado = next(p for p in hueco.json()["participants"] if p["is_guest"])
         assert (invitado["first_name"], invitado["last_name"]) == ("Juan", "<3 Pérez")
         assert [h["name"] for h in vista["reserved_slots"]] == ["Juan P."]
+
+    @pytest.mark.parametrize("guardado", ["<Juan>", "<b>", "\u200b"])
+    async def test_a_match_saved_with_an_old_name_still_loads(self, client, guardado):
+        """
+        D6b. Given una partida con un invitado guardado antes de limpiar los nombres
+             («<Juan>», «<b>», anchura cero)
+        When: se pide la partida
+        Then: 200, con el nombre tal cual: limpiar es al entrar, no al leer
+        """
+        from tests.conftest import create_admin_user
+        from tests.integration.api.v1.test_quick_match_endpoints import (
+            _create_approved_golf_course,
+        )
+
+        ana = await _persona(client, "Ana")
+        admin = await create_admin_user(
+            client, f"viejo_{ana['user']['id'][:6]}@test.com", "P@ssw0rd123!", "Ad", "Min"
+        )
+        campo = await _create_approved_golf_course(client, admin, ana)
+        set_auth_cookies(client, ana["cookies"])
+        partida = (
+            await client.post(
+                "/api/v1/quick-matches",
+                json={"golf_course_id": campo, "scoring_format": "STABLEFORD"},
+            )
+        ).json()["id"]
+        r = await client.post(
+            f"/api/v1/quick-matches/{partida}/participants/guest",
+            json={"first_name": "Juan", "last_name": "Pérez"},
+        )
+        assert r.status_code == 201, r.text
+        await sql_en_la_bd_de_test(
+            "update quick_matches set participants = (select jsonb_agg(case when "
+            "p->>'user_id' is null then jsonb_set(p, '{first_name}', to_jsonb(cast(:n as text))) "
+            "else p end) from jsonb_array_elements(participants) p) where id = :id",
+            n=guardado,
+            id=partida,
+        )
+
+        set_auth_cookies(client, ana["cookies"])
+        leida = await client.get(f"/api/v1/quick-matches/{partida}")
+
+        assert leida.status_code == 200, leida.text
+        invitado = next(p for p in leida.json()["participants"] if p["is_guest"])
+        assert invitado["first_name"] == guardado
+
+    async def test_a_guest_name_that_is_only_tags_gets_a_clear_422(self, client: AsyncClient):
+        """D6c. Given un invitado «<Ana>» / When se añade / Then 422 con un mensaje claro."""
+        from tests.conftest import create_admin_user
+        from tests.integration.api.v1.test_quick_match_endpoints import (
+            _create_approved_golf_course,
+        )
+
+        ana = await _persona(client, "Ana")
+        admin = await create_admin_user(
+            client, f"etiq_{ana['user']['id'][:6]}@test.com", "P@ssw0rd123!", "Ad", "Min"
+        )
+        campo = await _create_approved_golf_course(client, admin, ana)
+        set_auth_cookies(client, ana["cookies"])
+        partida = (
+            await client.post(
+                "/api/v1/quick-matches",
+                json={"golf_course_id": campo, "scoring_format": "STABLEFORD"},
+            )
+        ).json()["id"]
+
+        r = await client.post(
+            f"/api/v1/quick-matches/{partida}/participants/guest",
+            json={"first_name": "<Ana>", "last_name": "Pérez"},
+        )
+
+        assert r.status_code == 422, r.text
+        assert "etiquetas" in r.text

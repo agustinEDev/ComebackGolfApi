@@ -30,15 +30,10 @@ def _nombre(first_name: str | None, last_name: str | None) -> str:
     return " ".join(parte for parte in (first_name, last_name) if parte)
 
 
-def _limpio(texto: str | None) -> str | None:
-    """Como el nombre de un torneo (`limpia_texto`); vacío tras limpiarlo, None."""
-    return (limpia_texto(texto) or None) if texto is not None else None
-
-
-def _limpia_los_nombres(obj: object) -> None:
-    """Los nombres escritos a mano, limpios al guardarse (en un dataclass congelado)."""
-    for campo in ("first_name", "last_name"):
-        object.__setattr__(obj, campo, _limpio(getattr(obj, campo)))
+# Un nombre que solo eran etiquetas: lo que se dice, en vez de «requiere first_name»
+NOMBRE_VACIO_TRAS_LIMPIAR = (
+    "El nombre del invitado se queda vacío sin las etiquetas HTML: escribe un nombre."
+)
 
 
 MIN_HANDICAP = -10.0
@@ -57,9 +52,6 @@ class ClaimedSlot:
     # Un hueco basta con el nombre (decisión del dueño, 10 dic 2026)
     last_name: str | None
     handicap: float | None = None
-
-    def __post_init__(self) -> None:
-        _limpia_los_nombres(self)
 
     @property
     def name(self) -> str:
@@ -106,8 +98,6 @@ class QuickMatchParticipant:
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
-        # Los nombres de un invitado o un hueco, limpios como el de un torneo
-        _limpia_los_nombres(self)
         if self.team is not None and self.team not in VALID_TEAMS:
             raise ValueError(f"team debe ser 'A', 'B' o None, recibido: {self.team!r}")
 
@@ -303,13 +293,24 @@ class QuickMatchParticipant:
         tee_gender: Gender | None = None,
         reserved_for_link: bool = False,
     ) -> "QuickMatchParticipant":
-        """Crea un participante invitado (sin cuenta), o un hueco reservado para el enlace."""
+        """
+        Crea un participante invitado (sin cuenta), o un hueco reservado para el enlace.
+
+        Los nombres, limpios como el de un torneo (`limpia_texto`) al entrar, aquí: no al
+        leerlos de la base, donde un nombre de antes que quedara vacío rompería la partida.
+
+        Raises:
+            ValueError: Si el nombre se queda vacío sin las etiquetas («<Ana>»)
+        """
+        nombre = limpia_texto(first_name)
+        if not nombre and first_name.strip():
+            raise ValueError(NOMBRE_VACIO_TRAS_LIMPIAR)
         return cls(
             participant_id=ParticipantId.generate(),
             user_id=None,
-            first_name=first_name.strip(),
+            first_name=nombre,
             # Un apellido en blanco es no tenerlo (un hueco basta con el nombre)
-            last_name=(last_name or "").strip() or None,
+            last_name=limpia_texto(last_name or "") or None,
             handicap=handicap,
             team=team,
             tee_color=tee_color,
