@@ -565,9 +565,10 @@ def get_quick_match_uow(
 def get_actividad_de_la_cuenta(
     competition_uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> ActividadDeLaCuenta:
     """Lo que impide borrar una cuenta todavía: la regla de los dos borrados (ADR-059)."""
-    return ActividadDeLaCuenta(competition_uow, quick_match_uow)
+    return ActividadDeLaCuenta(competition_uow, quick_match_uow, buzon=buzon)
 
 
 def get_anonimiza_la_cuenta(

@@ -22,6 +22,9 @@ from src.modules.user.application.exceptions import AccountInActiveCompetitionEr
 from src.modules.user.application.ports.datos_personales_port import (
     IBorradorDeDatosPersonales,
 )
+from src.modules.user.application.services.actividad_de_la_cuenta import (
+    SolicitudYaNoPendienteError,
+)
 from src.modules.user.application.services.encola_la_revocacion import encola_la_revocacion
 from src.modules.user.domain.entities.revocacion_pendiente import RevocacionPendiente
 from src.modules.user.domain.entities.user import User
@@ -78,8 +81,14 @@ class AnonimizaLaCuenta:
         retenida = await self._actividad.lo_que_la_retiene(user.id)
         if retenida:
             raise AccountInActiveCompetitionError(retenida)
-        # Sus solicitudes pendientes se retiran solas (decisión del dueño, 11 dic 2026)
-        solicitudes = await self._actividad.retira_sus_solicitudes(user.id)
+        # Sus solicitudes pendientes se retiran solas (decisión del dueño, 11 dic 2026). Si
+        # una dejó de estarlo mientras (la aprobaron), lo que la retiene ya es otro
+        try:
+            solicitudes = await self._actividad.retira_sus_solicitudes(user.id)
+        except SolicitudYaNoPendienteError as e:
+            raise AccountInActiveCompetitionError(
+                await self._actividad.lo_que_la_retiene(user.id)
+            ) from e
 
         # Los tokens de sus vínculos (Apple), a la cola de revocaciones ANTES de que los
         # borradores quiten las filas que los guardan (ADR-060)

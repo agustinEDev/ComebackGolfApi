@@ -502,34 +502,102 @@ async def test_una_solicitud_pendiente_no_retiene_la_cuenta(competicion_en):
     assert await e.retiene() == []
 
 
-async def test_retirar_sus_solicitudes_cancela_solo_las_pendientes_de_los_vivos():
+async def test_retirar_sus_solicitudes_cancela_las_pendientes_de_los_vivos():
     """
-    B7. Given: Solicitudes pendientes en dos torneos vivos y en uno terminado, y una
-        invitación y una inscripción aprobada en vivos
+    B7. Given: Solicitudes pendientes en dos torneos vivos (lo que la retiene ya se miró:
+        nada; las de uno terminado ni salen)
     When: Se retiran sus solicitudes
-    Then: Las dos de los vivos, canceladas; lo demás, igual
+    Then: Las dos, canceladas
     """
     e = _Escenario()
     vivos = [await e.competicion("ACTIVE"), await e.competicion("CLOSED")]
-    terminado = await e.competicion("COMPLETED")
-    for competicion in (*vivos, terminado):
+    for competicion in vivos:
         await e.inscripcion(competicion, "REQUESTED")
-    invitado, inscrito = await e.competicion("ACTIVE"), await e.competicion("ACTIVE")
-    await e.inscripcion(invitado, "INVITED")
-    await e.inscripcion(inscrito, "APPROVED")
-
-    retiradas = await e.actividad.retira_sus_solicitudes(e.yo)
 
     async with e.competiciones:
+        retiradas = await e.actividad.retira_sus_solicitudes(e.yo)
         estados = [
             (await e.competiciones.enrollments.find_by_user_and_competition(e.yo, c.id)).status
-            for c in (*vivos, terminado, invitado, inscrito)
+            for c in vivos
         ]
+
     assert retiradas == 2
-    assert [estado.value for estado in estados] == [
-        "CANCELLED",
-        "CANCELLED",
-        "REQUESTED",
-        "INVITED",
-        "APPROVED",
-    ]
+    assert [estado.value for estado in estados] == ["CANCELLED", "CANCELLED"]
+
+
+@pytest.mark.parametrize("estado", ["APPROVED", "INVITED"])
+async def test_retirar_con_una_inscripcion_que_retiene_lo_dice(estado):
+    """
+    B10. Given: Una inscripción aprobada o invitada en uno vivo, aparecida después de mirar
+         lo que la retiene (la aprobaron o la invitaron a la vez)
+    When: Se retiran sus solicitudes
+    Then: SolicitudYaNoPendienteError: quien borra vuelve a mirar lo que la retiene
+    """
+    from src.modules.user.application.services.actividad_de_la_cuenta import (
+        SolicitudYaNoPendienteError,
+    )
+
+    e = _Escenario()
+    await e.inscripcion(await e.competicion("ACTIVE"), estado)
+
+    with pytest.raises(SolicitudYaNoPendienteError):
+        async with e.competiciones:
+            await e.actividad.retira_sus_solicitudes(e.yo)
+
+
+class _Buzon:
+    def __init__(self):
+        self.avisos: list = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+        return len(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
+async def test_retirar_sus_solicitudes_refresca_el_numero_de_quien_organiza():
+    """
+    B8. Given: Su solicitud pendiente en un torneo vivo de Luis
+    When: Se retiran sus solicitudes
+    Then: El número del icono de Luis, encolado una vez (una solicitud menos por decidir)
+    """
+    e = _Escenario()
+    buzon = _Buzon()
+    e.actividad = ActividadDeLaCuenta(e.competiciones, e.partidas, buzon=buzon)
+    luis = UserId.generate()
+    competicion = await e.competicion("ACTIVE", creador=luis)
+    await e.inscripcion(competicion, "REQUESTED")
+
+    async with e.competiciones:
+        await e.actividad.retira_sus_solicitudes(e.yo)
+
+    assert [(a.user_id, a.kind.value) for a in buzon.avisos] == [(luis, "BADGE")]
+
+
+async def test_retirar_una_solicitud_que_ya_no_esta_pendiente_lo_dice():
+    """
+    B9. Given: Su solicitud pendiente, que se aprueba justo antes de bloquear su fila
+    When: Se retiran sus solicitudes
+    Then: SolicitudYaNoPendienteError: quien borra vuelve a mirar lo que la retiene
+    """
+    from src.modules.user.application.services.actividad_de_la_cuenta import (
+        SolicitudYaNoPendienteError,
+    )
+
+    e = _Escenario()
+    competicion = await e.competicion("ACTIVE")
+    await e.inscripcion(competicion, "REQUESTED")
+    original = e.competiciones.enrollments.find_by_id_for_update
+
+    async def aprobada_mientras(enrollment_id):
+        inscripcion = await original(enrollment_id)
+        inscripcion.approve()
+        return inscripcion
+
+    e.competiciones.enrollments.find_by_id_for_update = aprobada_mientras
+
+    with pytest.raises(SolicitudYaNoPendienteError):
+        async with e.competiciones:
+            await e.actividad.retira_sus_solicitudes(e.yo)

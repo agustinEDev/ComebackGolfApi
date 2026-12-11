@@ -12,6 +12,10 @@ import logging
 from datetime import UTC
 from typing import Protocol
 
+from src.modules.competition.application.services.numero_del_icono import (
+    los_que_organizan,
+    numeros_de,
+)
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -21,6 +25,7 @@ from src.modules.competition.domain.value_objects.enrollment_status import Enrol
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.account_blocker import (
     AccountBlocker,
     BlockerRole,
@@ -29,6 +34,10 @@ from src.modules.user.domain.value_objects.account_blocker import (
 from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
+
+
+class SolicitudYaNoPendienteError(Exception):
+    """Una solicitud que se iba a retirar al borrar la cuenta dejó de estar pendiente."""
 
 
 class QuickMatchPurge(Protocol):
@@ -74,9 +83,12 @@ class ActividadDeLaCuenta:
         self,
         competition_uow: CompetitionUnitOfWorkInterface,
         quick_match_uow: QuickMatchUnitOfWorkInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         self._competition_uow = competition_uow
         self._quick_match_uow = quick_match_uow
+        # El número de quien organiza, al retirarle una solicitud (ADR-063)
+        self._buzon = buzon
 
     async def lo_que_la_retiene(self, user_id: UserId) -> list[AccountBlocker]:
         """
@@ -128,18 +140,35 @@ class ActividadDeLaCuenta:
         """
         Sus solicitudes pendientes (REQUESTED) en torneos sin terminar ni cancelar, retiradas
         (CANCELLED, como si las retirara él): al borrar la cuenta no la retienen. En la
-        transacción abierta de quien llama, sin abrir ni cerrar ninguna. Devuelve cuántas.
+        transacción abierta de quien llama, sin abrir ni cerrar ninguna. Cada una, releída con
+        su fila bloqueada, como al aprobarla: una aprobación a la vez espera o ya se ve. El
+        número de quien organiza, encolado (una solicitud menos). Devuelve cuántas.
+
+        Raises:
+            SolicitudYaNoPendienteError: Si una dejó de estar pendiente mientras tanto (la
+                aprobaron): quien borra vuelve a mirar lo que la retiene
         """
         uow = self._competition_uow
         abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
-        retiradas = 0
-        for competition_id, _estado in abiertas:
-            solicitud = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
+        retiradas, organizan = 0, set()
+        for competition_id, estado in abiertas:
+            # Lo que la retiene ya se miró: una aprobada o invitada aquí es de después
+            if estado is not EnrollmentStatus.REQUESTED:
+                raise SolicitudYaNoPendienteError(competition_id)
+            vista = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
+            solicitud = (
+                await uow.enrollments.find_by_id_for_update(vista.id) if vista is not None else None
+            )
             if solicitud is None or solicitud.status is not EnrollmentStatus.REQUESTED:
-                continue
+                raise SolicitudYaNoPendienteError(competition_id)
             solicitud.cancel()
             await uow.enrollments.update(solicitud)
             retiradas += 1
+            competicion = await uow.competitions.find_by_id(competition_id)
+            if competicion is not None:
+                organizan |= los_que_organizan(competicion)
+        if organizan:
+            await self._buzon.encola(numeros_de(organizan))
         return retiradas
 
     async def _de_partidas_rapidas(self, user_id: UserId) -> list[AccountBlocker]:

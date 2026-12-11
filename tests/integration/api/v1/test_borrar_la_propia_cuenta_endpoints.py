@@ -461,3 +461,101 @@ async def test_borrar_con_una_solicitud_pendiente_la_retira_y_la_borra(client: A
         u=ana["user"]["id"],
     )
     assert estado.scalar() == "CANCELLED"
+
+
+async def _solicitud_de(client, luis, ana) -> tuple[dict, dict]:
+    """El torneo privado de Luis y la solicitud de Ana por su enlace con aprobación."""
+    from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
+        ENLACES,
+        _enlace,
+        _entra,
+        _torneo,
+    )
+
+    torneo = await _torneo(client, luis)
+    enlace = await _enlace(client, luis, "COMPETITION", torneo["id"])
+    set_auth_cookies(client, luis["cookies"])
+    encendida = await client.post(
+        f"{ENLACES}/{enlace['id']}/approval", json={"requires_approval": True}
+    )
+    assert encendida.status_code == 200, encendida.text
+    assert (await _entra(client, ana, enlace["token"])).json()["pending_approval"] is True
+    return torneo, enlace
+
+
+async def test_borrar_mientras_le_aprueban_la_solicitud_da_409_enrolled(
+    client: AsyncClient, buzon, monkeypatch
+):
+    """
+    Given: Ana con su solicitud pendiente en el torneo de Luis
+    When: Ana borra su cuenta y, justo después de mirar lo que la retiene, Luis la aprueba
+    Then: 409 con el torneo y «enrolled»: la solicitud se relee con su fila bloqueada;
+          Ana sigue igual e inscrita
+    """
+    from src.modules.user.application.services.actividad_de_la_cuenta import (
+        ActividadDeLaCuenta,
+    )
+
+    luis = await create_authenticated_user(
+        client, "borra_carr_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    ana = await create_authenticated_user(
+        client, "borra_carr_ana@example.com", CLAVE, "Ana", "Pide"
+    )
+    torneo, _enlace = await _solicitud_de(client, luis, ana)
+    original = ActividadDeLaCuenta.lo_que_la_retiene
+    llamadas: list = []
+
+    async def y_la_aprueban(self, user_id):
+        retiene = await original(self, user_id)
+        if not llamadas:
+            await _sql(
+                "update enrollments set status = 'APPROVED' "
+                "where competition_id = :c and user_id = :u",
+                c=torneo["id"],
+                u=ana["user"]["id"],
+            )
+        llamadas.append(1)
+        return retiene
+
+    monkeypatch.setattr(ActividadDeLaCuenta, "lo_que_la_retiene", y_la_aprueban)
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code == 409, r.text
+    [bloqueo] = r.json()["blocking"]
+    assert (bloqueo["id"], bloqueo["role"]) == (torneo["id"], "enrolled")
+    assert (await _fila(ana["user"]["id"])).is_active is True
+
+
+async def test_borrar_con_una_solicitud_refresca_el_numero_del_organizador(
+    client: AsyncClient, buzon, monkeypatch
+):
+    """
+    Given: Luis con móvil; Ana con su solicitud pendiente en su torneo
+    When: Ana borra su cuenta
+    Then: El número del icono de Luis, encolado (una solicitud menos)
+    """
+    from src.config.configuracion_de_push import ConfiguracionDePush
+    from src.config.settings import Settings
+    from tests.integration.api.v1.test_huecos_reservados_endpoints import _con_token
+
+    monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(apns=True))
+    luis = await create_authenticated_user(
+        client, "borra_num_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    ana = await create_authenticated_user(client, "borra_num_ana@example.com", CLAVE, "Ana", "Pide")
+    await _con_token(client, luis)
+    await _solicitud_de(client, luis, ana)
+    await _sql("delete from push_outbox where user_id = :u", u=luis["user"]["id"])
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code in (200, 204), r.text
+    numeros = await _sql(
+        "select count(*) from push_outbox where user_id = :u and kind = 'BADGE'",
+        u=luis["user"]["id"],
+    )
+    assert numeros.scalar() == 1
