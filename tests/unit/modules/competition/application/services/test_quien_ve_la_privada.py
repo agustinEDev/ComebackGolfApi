@@ -5,7 +5,8 @@ Quién ve un torneo privado por su id (decisión del dueño, 11 dic 2026; ADR-06
 |------|-------------------------------------------------------------|-------|
 | V1   | cualquiera, en uno público                                  | sí    |
 | V2   | el organizador; un admin                                    | sí    |
-| V3   | con su inscripción aprobada, pedida o invitada              | sí    |
+| V3   | con su inscripción aprobada o invitada                      | sí    |
+| V3b  | con solo su solicitud pendiente (REQUESTED)                 | no    |
 | V4   | con una invitación pendiente a su cuenta o a su correo      | sí    |
 | V5   | quitado, rechazado, retirado o cancelado; sin nada          | no    |
 | V6   | con la invitación a un correo sin verificar (no es el suyo) | no    |
@@ -97,9 +98,9 @@ async def test_private_is_seen_by_its_organiser_and_an_admin():
     assert await _ve(uow, competicion, es_admin=True) is True
 
 
-@pytest.mark.parametrize("estado", ["APPROVED", "REQUESTED", "INVITED"])
+@pytest.mark.parametrize("estado", ["APPROVED", "INVITED"])
 async def test_private_is_seen_with_an_active_enrolment(estado):
-    """V3. Given su inscripción aprobada, pedida o invitada / When lo mira / Then lo ve."""
+    """V3. Given su inscripción aprobada o invitada / When lo mira / Then lo ve."""
     uow = InMemoryUnitOfWork()
     competicion = await _torneo(uow)
     await _con(uow, competicion, estado)
@@ -126,9 +127,14 @@ async def test_private_is_seen_with_a_pending_invitation(a_su_correo):
     assert await _ve(uow, competicion, email="yo@test.com" if a_su_correo else None) is True
 
 
-@pytest.mark.parametrize("estado", ["REJECTED", "CANCELLED", "WITHDRAWN", "QUITADO", None])
+@pytest.mark.parametrize(
+    "estado", ["REQUESTED", "REJECTED", "CANCELLED", "WITHDRAWN", "QUITADO", None]
+)
 async def test_private_is_not_seen_without_an_active_enrolment(estado):
-    """V5. Given quitado, rechazado, retirado, cancelado o sin nada / Then no lo ve."""
+    """
+    V3b, V5. Given solo su solicitud pendiente (ve lo del enlace y su «Solicitud enviada»),
+             quitado, rechazado, retirado, cancelado o sin nada / Then no lo ve
+    """
     uow = InMemoryUnitOfWork()
     competicion = await _torneo(uow)
     if estado is not None:
@@ -154,25 +160,29 @@ async def test_private_is_not_seen_with_an_invitation_to_an_unverified_email():
     assert await _ve(uow, competicion, email=None) is False
 
 
-async def test_with_what_was_read_only_an_admin_or_an_active_enrolment_sees_it():
+async def test_what_the_caller_already_read_is_not_read_again():
     """
-    V7. Given un privado / When la regla con lo ya leído / Then un admin y una solicitud lo
-        ven; sin nada, todavía no (faltan sus invitaciones)
+    V7. Given su inscripción ya leída (INVITED) o su invitación pendiente ya leída
+    When: se aplica la regla con eso
+    Then: lo ve sin volver a leer su inscripción ni sus invitaciones
     """
-    from src.modules.competition.application.services.quien_ve_la_privada import (
-        la_ve_con_lo_leido,
-    )
+    from unittest.mock import AsyncMock
+
     from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 
-    competicion = await _torneo(InMemoryUnitOfWork())
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    uow.enrollments.find_by_user_and_competition = AsyncMock(side_effect=AssertionError)
+    uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(side_effect=AssertionError)
 
-    def ve(**kwargs):
-        return la_ve_con_lo_leido(
-            competicion, YO, **{"es_admin": False, "su_inscripcion": None, **kwargs}
+    async with uow:
+        invitada = await la_ve(
+            uow,
+            competicion,
+            YO,
+            su_inscripcion=EnrollmentStatus.INVITED,
+            inscripcion_leida=True,
         )
+        con_invitacion = await la_ve(uow, competicion, YO, inscripcion_leida=True, invitado=True)
 
-    assert (ve(es_admin=True), ve(su_inscripcion=EnrollmentStatus.REQUESTED), ve()) == (
-        True,
-        True,
-        False,
-    )
+    assert (invitada, con_invitacion) == (True, True)

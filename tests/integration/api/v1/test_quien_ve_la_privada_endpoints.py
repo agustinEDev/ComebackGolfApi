@@ -6,7 +6,7 @@ el mismo 404 que si no existiera (decisión del dueño, 11 dic 2026; ADR-066).
 |------|----------------------------------------------------|-------------------------------|
 | P1   | ajeno (sin nada), en cada ruta                     | 404, como si no existiera     |
 | P2   | el organizador, en cada ruta                       | no es la puerta (no 404)      |
-| P3   | con su solicitud pendiente; invitado sin responder | 200 la ficha                  |
+| P3   | invitado sin responder; solo con su solicitud       | 200; 404 (ve lo del enlace)   |
 | P4   | quitado por el organizador                         | 404 la ficha                  |
 | P5   | ajeno, en uno público                              | 200 la ficha                  |
 | P6   | un torneo que no existe                            | el mismo 404 que P1           |
@@ -102,7 +102,7 @@ class TestLaPuertaDeLaPrivada:
         P3, P4. Given Carla con su solicitud pendiente (aprobación encendida), Dora invitada
             sin responder, y Bea quitada por Ana
         When: piden la ficha
-        Then: Carla y Dora, 200; Bea, 404
+        Then: Dora, 200; Carla (solo su solicitud: ve lo del enlace) y Bea, 404
         """
         ana, bea, _eva, torneo, _ronda, enlace, inscripcion = await _montaje(client)
         carla, dora = await _persona(client, "Carla"), await _persona(client, "Dora")
@@ -121,7 +121,7 @@ class TestLaPuertaDeLaPrivada:
         ficha = f"/api/v1/competitions/{torneo['id']}"
         codigos = [(await _get(client, p, ficha)).status_code for p in (carla, dora, bea)]
 
-        assert codigos == [200, 200, 404]
+        assert codigos == [404, 200, 404]
 
     async def test_public_tournament_is_seen_by_anyone(self, client: AsyncClient):
         """P5. Given un torneo público / When un ajeno pide la ficha / Then 200."""

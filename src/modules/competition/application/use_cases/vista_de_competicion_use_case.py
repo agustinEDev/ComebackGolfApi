@@ -17,9 +17,7 @@ from src.modules.competition.application.services.invitacion_de_la_ficha import 
     invitacion_pendiente,
     se_le_ofrece_aceptar,
 )
-from src.modules.competition.application.services.quien_ve_la_privada import (
-    la_ve_con_lo_leido,
-)
+from src.modules.competition.application.services.quien_ve_la_privada import la_ve
 from src.modules.competition.application.services.quien_ve_los_inscritos import (
     VISIBILIDAD_DE_LOS_INSCRITOS,
     alcance_de,
@@ -96,7 +94,20 @@ class VistaDeCompeticionUseCase:
             )
             # Un privado, solo para quien está o está invitado; al resto, como si no
             # existiera (11 dic 2026). Con lo ya leído: su inscripción y su invitación
-            if not await self._la_ve(competition, quien, es_admin, email, dto):
+            if not await la_ve(
+                self._uow,
+                competition,
+                quien,
+                es_admin=es_admin,
+                email=email,
+                su_inscripcion=(
+                    EnrollmentStatus(dto.user_enrollment_status)
+                    if dto.user_enrollment_status
+                    else None
+                ),
+                inscripcion_leida=True,
+                invitado=pendiente is not None,
+            ):
                 raise CompetitionNotFoundError(
                     f"No existe competición con ID {competition_id.value}"
                 )
@@ -116,31 +127,6 @@ class VistaDeCompeticionUseCase:
             )
             dto.enrolled_visibility = VISIBILIDAD_DE_LOS_INSCRITOS[alcance]
             return dto
-
-    async def _la_ve(
-        self,
-        competition: Competition,
-        quien: UserId,
-        es_admin: bool,
-        email: str | None,
-        dto: CompetitionResponseDTO,
-    ) -> bool:
-        """`quien_ve_la_privada`, sin volver a leer su inscripción: sus invitaciones, si falta."""
-        su_inscripcion = (
-            EnrollmentStatus(dto.user_enrollment_status) if dto.user_enrollment_status else None
-        )
-        if la_ve_con_lo_leido(
-            competition,
-            quien,
-            es_admin=es_admin,
-            su_inscripcion=su_inscripcion,
-        ):
-            return True
-        # Una invitación viva, también en espera (ON_HOLD) de que se reabra, le deja verlo
-        en_espera = await self._uow.invitations.competiciones_con_invitacion_pendiente(
-            quien, email, ahora_utc_sin_zona()
-        )
-        return competition.id in en_espera
 
     async def de_varias(
         self, competiciones: list[Competition], quien: UserId, *, es_admin: bool = False

@@ -233,3 +233,17 @@ class TestFichaDeUnaPrivada:
         dto = await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
 
         assert dto.id == comp.id
+
+    async def test_a_pending_invitation_already_read_is_not_read_again(self, mapper):
+        """
+        Given: un privado y la invitación pendiente de quien mira (la ficha ya la lee)
+        When: mira la ficha
+        Then: la ve sin volver a pedir sus invitaciones vivas y en espera
+        """
+        comp = _competicion()
+        comp.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(comp, pendiente=PENDIENTE)
+
+        await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+
+        uow.invitations.competiciones_con_invitacion_pendiente.assert_not_awaited()
