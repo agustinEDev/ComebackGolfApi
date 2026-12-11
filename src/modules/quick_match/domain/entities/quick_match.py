@@ -656,6 +656,10 @@ class QuickMatch:
     # HUECOS RESERVADOS PARA EL ENLACE (ADR-066)
     # ===========================================
 
+    def claimed_slot_ids(self) -> list[ParticipantId]:
+        """Quienes ocuparon un hueco reservado: si anotan, solo se anotan a sí mismos."""
+        return [p.participant_id for p in self._participants if p.claimed_slot is not None]
+
     def open_slots(self) -> list[QuickMatchParticipant]:
         """Los huecos reservados que nadie ha ocupado, en su orden."""
         return [p for p in self._participants if p.is_open_slot]

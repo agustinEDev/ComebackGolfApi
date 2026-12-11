@@ -201,7 +201,7 @@ async def preview_invite_link(
         return _no_existe()
 
 
-async def _entra(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLinkRequestDTO):
+async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLinkRequestDTO):
     """Entrar o ocupar un hueco: los mismos errores con su código."""
     try:
         return await use_case.execute(request)
@@ -231,7 +231,9 @@ async def join_by_invite_link(
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: JoinByInviteLinkUseCase = Depends(get_join_by_invite_link_use_case),
 ):
-    return await _entra(use_case, JoinByInviteLinkRequestDTO(token=token, user_id=current_user.id))
+    return await _responde(
+        use_case, JoinByInviteLinkRequestDTO(token=token, user_id=current_user.id)
+    )
 
 
 @router.post(
@@ -253,7 +255,7 @@ async def claim_reserved_slot(
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: JoinByInviteLinkUseCase = Depends(get_join_by_invite_link_use_case),
 ):
-    return await _entra(
+    return await _responde(
         use_case,
         JoinByInviteLinkRequestDTO(
             token=token, user_id=current_user.id, participant_id=body.participant_id

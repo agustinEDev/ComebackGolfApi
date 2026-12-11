@@ -62,7 +62,7 @@ class InMemoryQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInterfa
 
     async def reassign_participant(
         self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
-    ) -> int:
+    ) -> None:
         suyos = [
             hs
             for hs in self._hole_scores.values()
@@ -79,7 +79,6 @@ class InMemoryQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInterfa
                 created_at=hs.created_at,
                 updated_at=hs.updated_at,
             )
-        return len(suyos)
 
     async def played_holes(
         self, quick_match_ids: list[QuickMatchId]

@@ -97,8 +97,7 @@ class PublishInviteLinkJoinedUseCase:
                 e for e in await repo.find_from_source(origen, _LOS_DOS) if e.user_id == creador
             ]
             await repo.delete_from_source(origen, _LOS_DOS, creador)
-            # Ocupado tras terminar: sin alerta, solo el número (ADR-066)
-            repetidos = [e.id for e in eventos] if previos or request.quiet else []
+            repetidos = [e.id for e in eventos] if previos else []
             nuevos = await publica_y_avisa(
                 self._social_uow, self._buzon, eventos, repetidos=repetidos
             )

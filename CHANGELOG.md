@@ -90,8 +90,9 @@ creador saca el suyo otra vez).
     huecos. Anulado o con el creador desactivado, ninguno.
   - `POST /api/v1/invite-links/{token}/claim` (`{"participant_id"}`), con sesión, CSRF y sin
     correo verificado: el invitado pasa a ser su cuenta, en su sitio y con lo anotado (los
-    golpes pasan a él); empezada, juega con el índice fijado al empezar y anota él; sin
-    empezar, con el de su cuenta y, si no tiene, con el del hueco. Ya lo
+    golpes pasan a él); empezada, juega con el índice fijado al empezar y se anota solo a sí
+    mismo (los demás siguen anotando a quien anotaban, menos a él; también en Foursomes);
+    sin empezar, con el hándicap de su cuenta y, si no tiene, con el del hueco. Ya lo
     había ocupado, 200 `already_in`. 409 `INVITE_LINK_NOT_AVAILABLE` con `reason`
     `SLOT_TAKEN` (ocupado por otro, o no es un hueco), `ALREADY_PLAYING` (ya juega en
     ella), o `CLOSED`, `REVOKED`, `OWN_LINK` como al entrar (también con el enlace de un
@@ -109,8 +110,9 @@ creador saca el suyo otra vez).
     `slot_name` en el payload: «Juan ha ocupado su hueco en tu partida en X» (en inglés,
     «Juan took their spot in your match at X»); agrupados, «Juan y 2 más han ocupado sus
     huecos en …». Con las reglas de siempre (un bloqueo lo calla; volver a ocuparlo no vuelve
-    a sonar, tampoco si antes entró en una plaza libre: los dos avisos se sustituyen) y sin
-    alerta si ya estaba terminada.
+    a sonar, tampoco si antes entró en una plaza libre: los dos avisos se sustituyen). Suena
+    también con la partida terminada, para que el creador pueda liberar a un impostor; a los
+    demás jugadores, nada.
   - `POST /api/v1/quick-matches/{id}/participants/{participant_id}/release`, solo el
     creador: vuelve «Juan» con lo anotado y quien lo ocupó sale, marcado como quitado (el
     enlace ya no le deja volver); lo que la partida le publicó se retira, también en una
@@ -119,6 +121,9 @@ creador saca el suyo otra vez).
   - Si quien ocupó un hueco sale él solo de la partida (sin empezar), o el creador le quita
     con el botón de siempre (`DELETE .../participants/{id}`), vuelve el hueco libre para él
     o para otro; solo si le quitó el creador queda marcado y el enlace no le deja volver.
+  - Al liberar o quitar a un participante queda una línea de auditoría en el log (solo ids).
+  - **Vuelta atrás**: una versión anterior de la API no sabe leer un invitado sin apellido
+    (un hueco con solo el nombre); volver a ella tras esta release rompería esas partidas.
   - En cada participante, `reserved_for_link` (hueco sin ocupar), `claimed` y `slot_name`
     (el nombre del hueco que ocupó; nunca en la vista de solo lectura de los amigos).
 

@@ -39,7 +39,7 @@ class QuickMatchActivityAdapter(QuickMatchActivityInterface):
         self,
         forget_use_case: ForgetQuickMatchActivityUseCase,
         hand_over_use_case: HandOverNewCourseUseCase,
-        withdraw_use_case: WithdrawPlayerQuickMatchActivityUseCase | None = None,
+        withdraw_use_case: WithdrawPlayerQuickMatchActivityUseCase,
     ):
         self._forget = forget_use_case
         self._hand_over = hand_over_use_case
@@ -51,8 +51,6 @@ class QuickMatchActivityAdapter(QuickMatchActivityInterface):
         return ForgottenActivity(events=borrados, new_course_holders=tuple(con_campo_nuevo))
 
     async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
-        if self._withdraw is None:
-            raise RuntimeError("Withdrawing a player's activity is not wired")
         retirado = await self._withdraw.execute(
             WithdrawPlayerActivityRequestDTO(quick_match_id=quick_match_id, player_id=player.value)
         )

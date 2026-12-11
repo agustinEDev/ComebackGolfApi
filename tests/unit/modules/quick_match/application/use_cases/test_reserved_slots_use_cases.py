@@ -206,7 +206,7 @@ def _ocupar(qm_uow, buzon=None, bloqueos=None, ahora=AHORA, lecturas=None, cuent
     return ClaimReservedSlotUseCase(
         qm_uow,
         SimpleNamespace(users=cuentas or _Cuentas()),
-        bloqueos=bloqueos,
+        bloqueos=bloqueos or _Bloqueos(),
         buzon=buzon or _Buzon(),
         reloj=reloj,
     )
@@ -260,7 +260,7 @@ async def test_claim_pending_slot_makes_him_the_player(qm_uow, golf_course_uow, 
 
     assert respuesta.already_in is False
     assert respuesta.slot_name == "Juan Pérez"
-    assert respuesta.quiet is False
+    assert respuesta.finished is False
     assert (await _leer(qm_uow, partida)).is_participant(ParticipantId(juan.value))
 
 
@@ -295,8 +295,8 @@ async def test_claim_completed_publishes_for_him_quietly(qm_uow, golf_course_uow
     """
     Given: la partida terminada hace 2 días
     When: Juan ocupa su hueco
-    Then: la respuesta pide el aviso sin alerta; nada en la cola (la publicación va después
-          de guardar, aparte: P1) (C3)
+    Then: la respuesta dice que estaba terminada (lo suyo se publica después de guardar,
+          aparte: P1); nada en la cola (C3)
     """
     creador = await create_user(user_uow, "c3@test.com")
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
@@ -308,7 +308,7 @@ async def test_claim_completed_publishes_for_him_quietly(qm_uow, golf_course_uow
 
     respuesta = await _ocupar(qm_uow, buzon).execute(_pide(partida, juan, hueco))
 
-    assert respuesta.quiet is True
+    assert respuesta.finished is True
     assert buzon.avisos == []
 
 
@@ -613,7 +613,7 @@ async def test_claim_with_inactive_own_account_is_refused(qm_uow, golf_course_uo
 
     creador = await create_user(user_uow, "c10@test.com")
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
-    caso = ClaimReservedSlotUseCase(qm_uow, SimpleNamespace(users=_Inactivas()))
+    caso = ClaimReservedSlotUseCase(qm_uow, SimpleNamespace(users=_Inactivas()), _Bloqueos())
 
     with pytest.raises(AccountNoLongerActiveError):
         await caso.execute(_pide(partida, UserId(uuid4()), hueco))
@@ -772,18 +772,12 @@ async def test_publish_claimed_slot_only_for_a_finished_claimed_one(
         await caso.execute(
             PublishClaimedSlotRequestDTO(quick_match_id=partida.id.value, user_id=quien.value)
         )
-    fallo = await PublishClaimedSlotUseCase(qm_uow, _Publicador(falla=True)).execute(
+    await PublishClaimedSlotUseCase(qm_uow, _Publicador(falla=True)).execute(
         PublishClaimedSlotRequestDTO(quick_match_id=terminada.id.value, user_id=juan.value)
     )
-    nada = await caso.execute(
-        PublishClaimedSlotRequestDTO(quick_match_id=uuid4(), user_id=juan.value)
-    )
-    otra_vez = await caso.execute(
-        PublishClaimedSlotRequestDTO(quick_match_id=terminada.id.value, user_id=juan.value)
-    )
-    assert (fallo.published, nada.published, otra_vez.published) == (False, False, True)
+    await caso.execute(PublishClaimedSlotRequestDTO(quick_match_id=uuid4(), user_id=juan.value))
 
-    assert publicador.reclamadas == [(str(terminada.id.value), juan, fin)] * 2
+    assert publicador.reclamadas == [(str(terminada.id.value), juan, fin)]
 
 
 async def test_create_and_start_with_a_reserved_slot(qm_uow, golf_course_uow, user_uow):
@@ -976,3 +970,42 @@ async def test_release_in_a_reopened_match_withdraws_his_activity(
     await _liberar(qm_uow, user_uow, actividad).execute(_suelta(partida, creador.id, juan))
 
     assert actividad.retiradas == [(str(partida.id.value), juan)]
+
+
+async def test_release_and_removal_leave_an_audit_line_with_ids_only(
+    qm_uow, golf_course_uow, user_uow, caplog
+):
+    """
+    Given: Juan en su hueco
+    When: el creador lo libera; y luego, ocupado otra vez por Bea, la quita
+    Then: una línea de auditoría por cada una, solo con ids (AU1)
+    """
+    import logging
+
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        RemoveParticipantRequestDTO,
+    )
+    from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
+        RemoveParticipantUseCase,
+    )
+
+    creador = await create_user(user_uow, "au1@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    juan, bea = UserId(uuid4()), UserId(uuid4())
+    await _ocupar(qm_uow).execute(_pide(partida, juan, hueco))
+    caplog.set_level(logging.INFO)
+
+    await _liberar(qm_uow, user_uow).execute(_suelta(partida, creador.id, juan))
+    await _ocupar(qm_uow).execute(_pide(partida, bea, hueco))
+    await RemoveParticipantUseCase(qm_uow, user_uow).execute(
+        RemoveParticipantRequestDTO(
+            quick_match_id=partida.id.value,
+            requester_id=creador.id.value,
+            target_participant_id=bea.value,
+        )
+    )
+
+    lineas = [r.getMessage() for r in caplog.records if str(partida.id.value) in r.getMessage()]
+    assert any("released" in x and str(juan.value) in x for x in lineas), lineas
+    assert any("removed" in x and str(bea.value) in x for x in lineas), lineas
+    assert all("Juan" not in x and "Pérez" not in x for x in lineas)

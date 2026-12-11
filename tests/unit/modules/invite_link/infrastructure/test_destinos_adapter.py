@@ -66,7 +66,9 @@ class _Campos(SimpleNamespace):
         return None
 
 
-def _adaptador(torneo=None, entrar_torneo=None, partida=None, entrar_partida=None):
+def _adaptador(
+    torneo=None, entrar_torneo=None, partida=None, entrar_partida=None, ocupar=None, publicar=None
+):
     class _Repo:
         async def find_by_id(self, _id):
             return SimpleNamespace(name="La Reserva")
@@ -77,6 +79,8 @@ def _adaptador(torneo=None, entrar_torneo=None, partida=None, entrar_partida=Non
         partida or _Caso(),
         entrar_partida or _Caso(),
         _Campos(golf_courses=_Repo()),
+        ocupar or _Caso(),
+        publicar or _Caso(),
     )
 
 
@@ -202,3 +206,100 @@ async def test_card_of_quick_match_carries_its_players():
     resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
 
     assert resultado.players == frozenset({UserId(ana), UserId(bea)})
+
+
+async def test_claim_with_a_tournament_is_closed_without_touching_anything():
+    """Un torneo no tiene huecos: CLOSED, sin llamar a ocupar (ADR-066)."""
+    from src.modules.invite_link.application.ports.destinos_port import DestinoNoDisponibleError
+
+    ocupar = _Caso(error=AssertionError("no se llama"))
+
+    with pytest.raises(DestinoNoDisponibleError) as error:
+        await _adaptador(ocupar=ocupar).reclamar(COMP, uuid4(), UserId(uuid4()), uuid4(), uuid4())
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+@pytest.mark.parametrize(
+    ("error", "esperado"),
+    [
+        ("hueco", "SLOT_TAKEN"),
+        ("perfil", "HANDICAP_REQUIRED"),
+        ("cerrada", "CLOSED"),
+        ("no_existe", "GONE"),
+    ],
+)
+async def test_claim_translates_each_error_of_the_match(error, esperado):
+    """Cada error de ocupar, al del puerto (ADR-066)."""
+    from src.modules.invite_link.application.ports.destinos_port import (
+        DestinoDesaparecidoError,
+        DestinoNoDisponibleError,
+        HuecoNoDisponibleError,
+        PerfilIncompletoParaEntrarError,
+    )
+    from src.modules.quick_match.application.exceptions import (
+        EntradaPorEnlaceNoDisponibleError,
+        HuecoReservadoNoDisponibleError,
+        PerfilIncompletoParaOcuparError,
+        QuickMatchNotFoundError,
+    )
+    from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
+
+    errores = {
+        "hueco": HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN),
+        "perfil": PerfilIncompletoParaOcuparError("HANDICAP_REQUIRED"),
+        "cerrada": EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED),
+        "no_existe": QuickMatchNotFoundError("x"),
+    }
+    adaptador = _adaptador(ocupar=_Caso(error=errores[error]))
+
+    with pytest.raises(
+        (
+            HuecoNoDisponibleError,
+            PerfilIncompletoParaEntrarError,
+            DestinoNoDisponibleError,
+            DestinoDesaparecidoError,
+        )
+    ) as capturado:
+        await adaptador.reclamar(QM, uuid4(), UserId(uuid4()), uuid4(), uuid4())
+
+    dicho = {
+        HuecoNoDisponibleError: lambda e: e.motivo.value,
+        PerfilIncompletoParaEntrarError: lambda e: e.error_code,
+        DestinoNoDisponibleError: lambda e: e.motivo.value,
+        DestinoDesaparecidoError: lambda e: "GONE",
+    }[type(capturado.value)](capturado.value)
+    assert dicho == esperado
+
+
+async def test_claim_and_publish_reach_the_match_use_cases():
+    """Ocupar devuelve lo de la partida; publicar le pasa la partida y quien ocupó."""
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        ClaimReservedSlotResponseDTO,
+    )
+
+    class _Apunta(_Caso):
+        def __init__(self, resultado=None):
+            super().__init__(resultado)
+            self.pedidos: list = []
+
+        async def execute(self, request):
+            self.pedidos.append(request)
+            return self.resultado
+
+    ocupar = _Apunta(
+        ClaimReservedSlotResponseDTO(already_in=False, slot_name="Juan", finished=True)
+    )
+    publicar = _Apunta()
+    adaptador = _adaptador(ocupar=ocupar, publicar=publicar)
+    partida, juan, hueco = uuid4(), UserId(uuid4()), uuid4()
+
+    entrada = await adaptador.reclamar(QM, partida, juan, uuid4(), hueco)
+    await adaptador.publica_lo_ocupado(QM, partida, juan)
+
+    assert (entrada.already_in, entrada.slot_name, entrada.finished) == (False, "Juan", True)
+    assert ocupar.pedidos[0].participant_id == hueco
+    assert (publicar.pedidos[0].quick_match_id, publicar.pedidos[0].user_id) == (
+        partida,
+        juan.value,
+    )

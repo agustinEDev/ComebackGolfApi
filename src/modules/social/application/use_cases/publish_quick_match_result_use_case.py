@@ -209,39 +209,39 @@ class PublishQuickMatchResultUseCase:
             await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)
         return len(eventos)
 
-    async def rewrite(self, quick_match_id_raw: str) -> int:
+    async def rewrite(self, quick_match_id_raw: str) -> None:
         """
         Reescribe en su sitio los resultados ya publicados de la partida: alguien ocupó o
         liberó un hueco reservado y su rival o compañero ya no es el mismo (ADR-066). Solo
-        el payload de los que ya estaban y cambian (ni fecha, ni quién lo ve, ni avisos);
-        nada nuevo para nadie. Con la partida bloqueada y terminada con el mismo fin que se
-        leyó. Devuelve cuántos cambió.
+        el payload de los que ya estaban (ni fecha, ni quién lo ve, ni avisos);
+        nada nuevo para nadie. Se calcula con la partida releída BAJO su bloqueo: una
+        reescritura que leyó antes de que alguien ocupara o liberara no pisa a la buena.
         """
-        lectura = await self._leer(quick_match_id_raw)
-        if lectura is None:
-            return 0
-        if lectura.match.match_format is None:
-            calculados = self._clasificacion(lectura)
-        else:
-            calculados = self._match_play_de(lectura)
-        nuevos = {e.user_id: e.payload for e in calculados}
         async with self._social_uow:
-            sigue = await self._quick_match_uow.quick_matches.find_by_id_for_update(
+            # Sin abrir su unidad de trabajo, que comparte sesión con esta
+            partida = await self._quick_match_uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(quick_match_id_raw)
             )
-            if sigue is None or not sigue.is_still_finished_as(lectura.finished_at):
-                return 0
+            if partida is None or partida.status != QuickMatchStatus.COMPLETED:
+                return
+            lectura = await self._lectura_de(partida)
+            if lectura is None:
+                return
+            if partida.match_format is None:
+                calculados = self._clasificacion(lectura)
+            else:
+                calculados = self._match_play_de(lectura)
+            nuevos = {e.user_id: e.payload for e in calculados}
             repo = self._social_uow.activity_events
             cambios = {
                 e.id: nuevos[e.user_id]
                 for e in await repo.find_from_source(
                     quick_match_id_raw, [ActivityEventType.QUICK_MATCH_FINISHED]
                 )
-                if e.user_id in nuevos and e.payload != nuevos[e.user_id]
+                if e.user_id in nuevos
             }
-            if not cambios:
-                return 0
-            return await repo.update_payloads(cambios)
+            if cambios:
+                await repo.update_payloads(cambios)
 
     async def published_at_of(self, quick_match_id_raw: str) -> datetime | None:
         """
@@ -264,12 +264,19 @@ class PublishQuickMatchResultUseCase:
             )
             if match is None or match.status != QuickMatchStatus.COMPLETED:
                 return None
-            course = await self._golf_course_uow.golf_courses.find_by_id(match.golf_course_id)
-            if course is None:
-                return None
-            anotados = await self._quick_match_uow.quick_match_hole_scores.find_by_match(match.id)
-            registrados = [p.user_id for p in match.participants if p.user_id is not None]
-            users = {u.id: u for u in await self._user_uow.users.find_by_ids(registrados)}
+            return await self._lectura_de(match)
+
+    async def _lectura_de(self, match: QuickMatch) -> _Lectura | None:
+        """
+        Lo que hace falta para calcular cómo acabó cada uno, de esa partida y sin abrir
+        ninguna unidad de trabajo: quien llama decide la transacción (y el bloqueo).
+        """
+        course = await self._golf_course_uow.golf_courses.find_by_id(match.golf_course_id)
+        if course is None:
+            return None
+        anotados = await self._quick_match_uow.quick_match_hole_scores.find_by_match(match.id)
+        registrados = [p.user_id for p in match.participants if p.user_id is not None]
+        users = {u.id: u for u in await self._user_uow.users.find_by_ids(registrados)}
 
         scores: dict[ParticipantId, dict[int, int | None]] = {}
         for anotado in anotados:

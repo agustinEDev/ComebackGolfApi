@@ -10,6 +10,7 @@ ya empezó y anota él. Se puede sin empezar, en juego y hasta 7x24 h después d
 
 from collections.abc import Callable
 from datetime import datetime
+from typing import cast
 
 from src.modules.quick_match.application.dto.quick_match_dto import (
     ClaimReservedSlotRequestDTO,
@@ -36,6 +37,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
+from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -56,15 +58,14 @@ class ClaimReservedSlotUseCase:
     - Ocupado por otro, o no es un hueco: SLOT_TAKEN.
 
     En juego, el número del icono de quien entra (una partida más en juego). Terminada,
-    `quiet`: el aviso al creador sin alerta, y lo suyo lo publica quien llama después de
-    guardar (PublishClaimedSlotUseCase).
+    `finished`: lo suyo lo publica quien llama después de guardar (PublishClaimedSlotUseCase).
     """
 
     def __init__(
         self,
         uow: QuickMatchUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
-        bloqueos: IBloqueosConLosJugadores | None = None,
+        bloqueos: IBloqueosConLosJugadores,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
     ):
@@ -120,7 +121,7 @@ class ClaimReservedSlotUseCase:
         # Lo suyo de una terminada lo publica quien llama, después de guardar
         # (PublishClaimedSlotUseCase): aquí no se toca Actividad
         return ClaimReservedSlotResponseDTO(
-            already_in=False, slot_name=hueco.guest_name, quiet=terminada
+            already_in=False, slot_name=hueco.guest_name, finished=terminada
         )
 
     async def _exige_el_perfil(
@@ -131,9 +132,8 @@ class ClaimReservedSlotUseCase:
         un Stableford o un Medal con hándicap (vale el del hueco), y género si el hueco no
         tiene barras. Empezada, lo fijado manda (R6).
         """
-        cuenta = await self._user_uow.users.find_by_id(user_id)
-        if cuenta is None:
-            return
+        # Existe: se acaba de bloquear activa
+        cuenta = cast(User, await self._user_uow.users.find_by_id(user_id))
         juega_por_puntos = partida.scoring_format is not None and partida.uses_handicap()
         if juega_por_puntos and hueco.handicap is None and cuenta.handicap is None:
             raise PerfilIncompletoParaOcuparError("HANDICAP_REQUIRED")
@@ -146,6 +146,6 @@ class ClaimReservedSlotUseCase:
         if (
             partida.was_removed_by_creator(ParticipantId(user_id.value))
             or not partida.slots_claimable_at(ahora)
-            or (self._bloqueos is not None and await self._bloqueos.hay_bloqueo(user_id, jugadores))
+            or await self._bloqueos.hay_bloqueo(user_id, jugadores)
         ):
             raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)

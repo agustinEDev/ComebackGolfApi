@@ -93,6 +93,14 @@ class ReleaseReservedSlotUseCase:
             hueco_id = ocupado.claimed_slot.slot_id
 
             jugador = partida.release_slot(objetivo, self._reloj())
+            # Auditoría: solo ids
+            logger.info(
+                "Quick match %s: reserved slot %s released by creator %s (was user %s)",
+                partida.id.value,
+                hueco_id.value,
+                requester_id.value,
+                jugador.value,
+            )
             # Lo anotado vuelve al invitado. Quién apuntó cada golpe no cambia: si lo
             # apuntó él, se queda su id, aunque ya no esté en la partida (es historia)
             await self._uow.quick_match_hole_scores.reassign_participant(

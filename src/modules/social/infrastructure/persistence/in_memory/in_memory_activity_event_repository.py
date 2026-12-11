@@ -286,8 +286,7 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
         """En memoria no hay nada a la vez: no hay nada que bloquear."""
         return
 
-    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> int:
-        cambiados = 0
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> None:
         for i, e in enumerate(self._events):
             if e.id in payloads:
                 self._events[i] = ActivityEvent.reconstruct(
@@ -300,8 +299,6 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                     published_at=e.published_at,
                     visible_to_friends=e.visible_to_friends,
                 )
-                cambiados += 1
-        return cambiados
 
     async def find_from_source(
         self, source_id: str, types: Collection[ActivityEventType]

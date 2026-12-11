@@ -154,7 +154,8 @@ def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
     return ClaimedSlot(
         slot_id=ParticipantId(hueco["slot_id"]),
         first_name=hueco["first_name"],
-        last_name=hueco["last_name"],
+        # Opcionales, como en el participante: un hueco basta con el nombre
+        last_name=hueco.get("last_name"),
         handicap=hueco.get("handicap"),
     )
 

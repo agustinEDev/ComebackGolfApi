@@ -125,9 +125,10 @@ class SlotClaimWindowClosedViolation(BusinessRuleViolation):
 
 
 class SlotNotAvailableViolation(BusinessRuleViolation):
-    """Ese hueco reservado no está libre: ya lo ocupó otro, o no es un hueco (ADR-066)."""
-
-    error_code = "SLOT_TAKEN"
+    """
+    Ese hueco reservado no está libre: ya lo ocupó otro, o no es un hueco (ADR-066). Quien
+    ocupa lo mira antes (y responde SLOT_TAKEN por el enlace): aquí es la invariante.
+    """
 
 
 class SlotNotClaimedViolation(BusinessRuleViolation):

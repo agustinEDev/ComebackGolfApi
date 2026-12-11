@@ -561,18 +561,14 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> int:
-        cambiados = 0
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> None:
         for event_id, payload in payloads.items():
-            cambiados += filas_afectadas(
-                await self._session.execute(
-                    update(activity_events_table)
-                    .where(activity_events_table.c.id == event_id)
-                    .values(payload=payload)
-                    .execution_options(synchronize_session=False)
-                )
+            await self._session.execute(
+                update(activity_events_table)
+                .where(activity_events_table.c.id == event_id)
+                .values(payload=payload)
+                .execution_options(synchronize_session=False)
             )
-        return cambiados
 
     async def last_written_at(
         self, competition_id: str, types: Collection[ActivityEventType]

@@ -246,11 +246,11 @@ class ActivityEventRepositoryInterface(ABC):
         """Lo publicado desde ese origen de esos tipos, de todos los jugadores."""
 
     @abstractmethod
-    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> int:
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> None:
         """
         Cambia el payload de esos eventos, por su id, sin tocar nada más (ni la fecha, ni
         quién lo ve, ni avisos): un resultado que se reescribe en su sitio porque alguien
-        ocupó o liberó un hueco reservado (ADR-066). Devuelve cuántos cambió.
+        ocupó o liberó un hueco reservado (ADR-066).
         """
 
     @abstractmethod

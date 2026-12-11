@@ -72,7 +72,7 @@ class JoinByInviteLinkUseCase:
 
     Con `participant_id` ocupa ese hueco reservado de la partida (ADR-066), con las mismas
     puertas: en un torneo, CLOSED; ocupado, SLOT_TAKEN; si ya juega en ella,
-    ALREADY_PLAYING. El aviso dice el hueco, y sin alerta si ya estaba terminada.
+    ALREADY_PLAYING. El aviso dice el hueco (y suena también con la partida terminada).
     """
 
     def __init__(
@@ -164,16 +164,14 @@ class JoinByInviteLinkUseCase:
         Con la entrada ya confirmada, lo accesorio (si falla, ha entrado igual): lo suyo en
         Actividad si ocupó el hueco de una terminada, y el aviso al creador.
         """
-        # `quiet` solo lo da ocupar el hueco de una terminada
-        if entrada.quiet:
+        # `finished` solo lo da ocupar el hueco de una terminada
+        if entrada.finished:
             try:
                 await self._destinos.publica_lo_ocupado(link.target_kind, link.target_id, user_id)
             except Exception:
                 logger.warning("Could not publish a claimed slot", exc_info=True)
         try:
-            await self._aviso.entro(
-                link, ficha, user_id, hueco=entrada.slot_name, sin_alerta=entrada.quiet
-            )
+            await self._aviso.entro(link, ficha, user_id, hueco=entrada.slot_name)
         except Exception:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)

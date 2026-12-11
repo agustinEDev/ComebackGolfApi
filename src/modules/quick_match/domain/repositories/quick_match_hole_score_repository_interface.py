@@ -47,11 +47,11 @@ class QuickMatchHoleScoreRepositoryInterface(ABC):
     @abstractmethod
     async def reassign_participant(
         self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
-    ) -> int:
+    ) -> None:
         """
         Pasa todos los golpes de un participante a otro en esa partida, en una sola
         escritura: el hueco reservado que ocupa una cuenta, o al revés al liberarlo
-        (ADR-066). Quién los apuntó no cambia. Devuelve cuántos pasó.
+        (ADR-066). Quién los apuntó no cambia.
         """
         pass
 

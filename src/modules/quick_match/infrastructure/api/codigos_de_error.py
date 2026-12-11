@@ -42,7 +42,6 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     ReopenLimitReachedViolation,
     ReopenWindowClosedViolation,
     SlotClaimWindowClosedViolation,
-    SlotNotAvailableViolation,
     SlotNotClaimedViolation,
 )
 
@@ -75,7 +74,6 @@ CODIGOS: dict[type[Exception], int] = {
     ReopenLimitReachedViolation: status.HTTP_409_CONFLICT,
     # Huecos reservados para el enlace (ADR-066): con su código en la raíz
     SlotClaimWindowClosedViolation: status.HTTP_409_CONFLICT,
-    SlotNotAvailableViolation: status.HTTP_409_CONFLICT,
     SlotNotClaimedViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
     IncompleteRosterViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -101,7 +99,6 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         ParticipantsWithoutTeamViolation,
         # Liberar un hueco reservado (ADR-066)
         SlotClaimWindowClosedViolation,
-        SlotNotAvailableViolation,
         SlotNotClaimedViolation,
     }
 )

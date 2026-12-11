@@ -64,11 +64,12 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
 
     async def publish_claimed(
         self, quick_match_id: str, player: UserId, finished_at: datetime | None
-    ) -> int:
+    ) -> None:
         """
         Lo de quien ocupa el hueco reservado de una terminada (ADR-066): en su sitio (la
         fecha con la que salió la partida, o su fin si no salió nada) y solo para él. Como
-        si él la hubiera terminado: su resultado sin alerta, solo el número.
+        si él la hubiera terminado: su resultado sin alerta, solo el número. Después, los
+        resultados de los demás, que ya le tienen de rival o compañero con su cuenta.
         """
         fecha: datetime | None = None
         if self._result is not None:
@@ -81,11 +82,8 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
                     exc_info=True,
                 )
         fecha = fecha or finished_at
-        publicados = 0
         try:
-            publicados += await self._publish.execute(
-                quick_match_id, published_at=fecha, only_for=[player]
-            )
+            await self._publish.execute(quick_match_id, published_at=fecha, only_for=[player])
         except Exception:
             logger.warning(
                 "Could not publish claimed achievements of quick match %s",
@@ -94,7 +92,7 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
             )
         if self._result is not None:
             try:
-                publicados += await self._result.execute(
+                await self._result.execute(
                     quick_match_id, published_at=fecha, finished_by=player, only_for=[player]
                 )
             except Exception:
@@ -103,21 +101,15 @@ class QuickMatchAchievementsPublisher(RoundAchievementsPublisherInterface):
                     quick_match_id,
                     exc_info=True,
                 )
-        # Los demás ya le tienen de rival o compañero con su cuenta, no como invitado
-        await self._reescribe(quick_match_id)
-        return publicados
+        await self.rewrite_results(quick_match_id)
 
-    async def rewrite_results(self, quick_match_id: str) -> int:
-        return await self._reescribe(quick_match_id)
-
-    async def _reescribe(self, quick_match_id: str) -> int:
+    async def rewrite_results(self, quick_match_id: str) -> None:
         """Los resultados ya publicados, en su sitio; si falla, no sale de aquí."""
         if self._result is None:
-            return 0
+            return
         try:
-            return await self._result.rewrite(quick_match_id)
+            await self._result.rewrite(quick_match_id)
         except Exception:
             logger.warning(
                 "Could not rewrite the results of quick match %s", quick_match_id, exc_info=True
             )
-            return 0

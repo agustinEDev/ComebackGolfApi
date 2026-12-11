@@ -17,9 +17,8 @@ class IAvisoDeEntradaPorEnlace(ABC):
         ficha: FichaDelDestino,
         jugador: UserId,
         hueco: str | None = None,
-        sin_alerta: bool = False,
     ) -> None:
         """
         Avisa al creador del enlace de que `jugador` entró en su destino; con `hueco`, que
-        ocupó ese hueco reservado. `sin_alerta`: solo el número (ocupado tras terminar).
+        ocupó ese hueco reservado (también con la partida terminada: suena).
         """

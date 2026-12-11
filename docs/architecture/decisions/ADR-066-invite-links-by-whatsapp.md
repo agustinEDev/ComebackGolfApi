@@ -58,10 +58,9 @@ inactive), target name, date (a match's in the inviter's zone), course, format, 
 (`OPEN` = a free place to join, `CLOSED`, `FULL`), a match's `reserved_slots` and the canonical
 token. **Revoked: only `target_kind` and `REVOKED`.** Invalid MAC and unknown id: the same 404.
 
-**WhatsApp's card.** A Cloudflare Worker on `www…/i/*` (web repo) sends crawlers to `GET
-/invite-links/{token}/card`: Open Graph tags («Ana te invita a Copa de Invierno», «Sáb 20 dic · La
-Reserva»), escaped, no script, strict CSP, no cache; it never depends on `state` (an invite, open
-or not) and never names slots. Bad or revoked token: the generic card.
+**WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`: Open
+Graph («Ana te invita a Copa de Invierno», «Sáb 20 dic · La Reserva»), escaped, no script, strict CSP,
+no cache; never by `state`, never naming slots. Bad or revoked token: the generic card.
 
 **Limits.** Preview and card: the public limiter, per network for visitors (**pending BE #466**,
 real client IP). Join and claim: per user. Rotate: 10/minute and 100/day per user. Revoked rows are
@@ -80,12 +79,12 @@ progress or up to 7x24 h after finishing (ADR-065), one clock read per request. 
 400 `HANDICAP_REQUIRED` in a handicap stroke play if neither slot nor account has one, and
 `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under the match's row
 lock: same place, team and tees, its scores move in one UPDATE, a started match keeps its frozen
-index (pending: his own, else the slot's) and he scores himself (in a finished one, from its
-reopening). 409 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and
+index (pending: his own, else the slot's) and he scores only himself (in a finished one, from
+its reopening): the others keep whom they scored, minus him. 409 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and
 achievements only for him, dated as the match's publication, no ALERT, written only if he still
 holds the slot under the lock; the others' results are rewritten in place (same event, no notice).
-The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped, silent after finishing; it and
-`INVITE_LINK_JOINED` replace each other for the same player and target). The creator **releases**
+The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; it rings also after finishing, to release an
+impostor; it and `INVITE_LINK_JOINED` replace each other for the same player and target). The creator **releases**
 it (`.../participants/{id}/release`, same window): the guest returns with the scores (who typed them
 is kept), the claimer is `removed_by_creator`, everything the match published for him is withdrawn
 (also in a reopened one) and the others' results rewritten. Leaving or a removal brings the slot
@@ -97,3 +96,4 @@ back; only a removal marks him.
 
 - Sign-up keeps ADR-048 (token in `sessionStorage`). A leaked link lets strangers in until revoked
   (accepted by the owner: the creator removes or releases them). The app (phase 3) claims `/i/*`.
+- **Rollback**: an older API cannot read a guest without `last_name` (a slot with first name only).

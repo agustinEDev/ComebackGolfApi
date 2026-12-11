@@ -50,12 +50,13 @@ class FichaDelDestino:
 class EntradaEnElDestino:
     """
     Si ya estaba dentro antes de entrar (entrar dos veces no cambia nada). Al ocupar un
-    hueco reservado, su nombre, y si el aviso al creador va sin alerta (ya terminada).
+    hueco reservado, su nombre, y si la partida estaba terminada (hay que publicar lo suyo
+    después de guardar).
     """
 
     already_in: bool
     slot_name: str | None = None
-    quiet: bool = False
+    finished: bool = False
 
 
 class DestinoNoDisponibleError(Exception):

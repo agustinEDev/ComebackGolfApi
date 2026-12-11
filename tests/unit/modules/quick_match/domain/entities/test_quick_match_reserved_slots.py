@@ -531,3 +531,18 @@ def test_reopening_does_not_repeat_who_already_scored():
     partida.reopen(ahora_utc_sin_zona())
 
     assert partida.scorer_ids == [partida.creator_participant_id, ParticipantId(juan.value)]
+
+
+def test_claimed_slot_ids_are_who_claimed_one():
+    """
+    Given: el creador, un hueco libre y otro ocupado por Juan
+    When: se pide quiénes ocuparon un hueco
+    Then: solo Juan (se anota solo a sí mismo, ADR-066)
+    """
+    partida, hueco = _partida()
+    otro = QuickMatchParticipant.for_guest("Luis", None, reserved_for_link=True)
+    partida.add_participant(otro)
+    juan = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+
+    assert partida.claimed_slot_ids() == [ParticipantId(juan.value)]

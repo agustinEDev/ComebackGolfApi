@@ -114,3 +114,21 @@ def test_open_and_claimed_slots_survive_the_round_trip():
     assert (leido_hueco.is_open_slot, leido_hueco.last_name) == (True, None)
     assert leido_ocupado.claimed_slot == ocupado.claimed_slot
     assert leido_ocupado.claimed_slot.slot_id == otro.participant_id
+
+
+def test_claimed_slot_without_surname_or_handicap_keys_reads_them_as_none():
+    """
+    Given: un hueco ocupado guardado sin las claves opcionales (apellido, hándicap)
+    When: se lee
+    Then: los dos, None; como el resto del mapeo, lo opcional con `.get` (ADR-066)
+    """
+    fila = {
+        "participant_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "claimed_slot": {"slot_id": str(uuid4()), "first_name": "Juan"},
+    }
+
+    (leido,) = TIPO.process_result_value([fila], None)
+
+    assert leido.claimed_slot.name == "Juan"
+    assert (leido.claimed_slot.last_name, leido.claimed_slot.handicap) == (None, None)

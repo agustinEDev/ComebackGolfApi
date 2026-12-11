@@ -7,7 +7,6 @@ import logging
 
 from src.modules.quick_match.application.dto.quick_match_dto import (
     PublishClaimedSlotRequestDTO,
-    PublishClaimedSlotResponseDTO,
 )
 from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
     RoundAchievementsPublisherInterface,
@@ -39,16 +38,16 @@ class PublishClaimedSlotUseCase:
         self._uow = uow
         self._achievements = achievements
 
-    async def execute(self, request: PublishClaimedSlotRequestDTO) -> PublishClaimedSlotResponseDTO:
+    async def execute(self, request: PublishClaimedSlotRequestDTO) -> None:
         quick_match_id = request.quick_match_id
         jugador = UserId(request.user_id)
         async with self._uow:
             partida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
         if partida is None or partida.status != QuickMatchStatus.COMPLETED:
-            return PublishClaimedSlotResponseDTO(published=False)
+            return
         suyo = partida.find_participant(ParticipantId(jugador.value))
         if suyo is None or suyo.claimed_slot is None:
-            return PublishClaimedSlotResponseDTO(published=False)
+            return
         try:
             await self._achievements.publish_claimed(
                 str(partida.id.value), jugador, partida.finished_at
@@ -57,5 +56,3 @@ class PublishClaimedSlotUseCase:
             logger.warning(
                 "Could not publish a claimed slot of quick match %s", quick_match_id, exc_info=True
             )
-            return PublishClaimedSlotResponseDTO(published=False)
-        return PublishClaimedSlotResponseDTO(published=True)

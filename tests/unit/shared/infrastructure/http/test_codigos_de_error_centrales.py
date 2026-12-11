@@ -145,7 +145,6 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.quick_match.domain.exceptions.quick_match_violations.ParticipantsWithoutTeamViolation": 422,
     # Liberar un hueco reservado para el enlace (ADR-066)
     "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotClaimWindowClosedViolation": 409,
-    "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotAvailableViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotQuickMatchParticipantViolation": 404,
@@ -451,11 +450,9 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         # PARTICIPANTS_WITHOUT_TEAM (ADR-066)
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "ParticipantsWithoutTeamViolation",
-        # SLOT_CLAIM_WINDOW_CLOSED, SLOT_TAKEN y SLOT_NOT_CLAIMED (ADR-066)
+        # SLOT_CLAIM_WINDOW_CLOSED y SLOT_NOT_CLAIMED (ADR-066)
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "SlotClaimWindowClosedViolation",
-        "src.modules.quick_match.domain.exceptions.quick_match_violations."
-        "SlotNotAvailableViolation",
         "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()

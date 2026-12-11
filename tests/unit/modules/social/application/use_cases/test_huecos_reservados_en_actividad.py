@@ -9,7 +9,6 @@ Actividad de los huecos reservados de una partida rápida (ADR-066).
 | A4   | Publicar lo de quien ocupó el hueco de una terminada   | En su sitio, solo él, sin alerta  |
 | A5   | Retirar lo de quien se libera                          | Solo lo suyo; dice su campo nuevo |
 | A6   | Aviso al creador de quien ocupa un hueco               | Con el nombre del hueco           |
-| A7   | El mismo aviso, ocupado tras terminar                  | Sin alerta: solo el número        |
 """
 
 from datetime import datetime
@@ -315,7 +314,7 @@ async def test_withdraw_player_without_new_course_says_so(
     assert campo_nuevo is False
 
 
-def _aviso(creador, jugador, quiet=False):
+def _aviso(creador, jugador):
     return PublishInviteLinkJoinedRequestDTO(
         creator_id=creador.id.value,
         player_id=jugador.id.value,
@@ -323,7 +322,6 @@ def _aviso(creador, jugador, quiet=False):
         target_id=uuid4(),
         course_name="La Reserva",
         slot_name="Juan Pérez",
-        quiet=quiet,
     )
 
 
@@ -344,22 +342,6 @@ async def test_claim_notice_carries_the_slot_name(social_uow, user_uow):
         (PushKind.ALERT, PushReason.INVITE_LINK_SLOT_CLAIMED)
     ]
     assert buzon.avisos[0].actor_id == juan.id
-
-
-async def test_claim_notice_after_finish_does_not_ring(social_uow, user_uow):
-    """
-    Given: Juan ocupa su hueco en una partida ya terminada
-    When: se avisa a Ana
-    Then: el aviso está, pero sin alerta: solo el número (A7)
-    """
-    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
-
-    await PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon).execute(
-        _aviso(ana, juan, quiet=True)
-    )
-
-    assert len(await _todos(social_uow, ana)) == 1
-    assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
 
 
 async def test_published_at_of_takes_the_oldest(social_uow, qm_uow, golf_course_uow, user_uow):
@@ -561,10 +543,9 @@ async def test_rewrite_after_claim_names_his_account_in_place_without_notices(
     await _ocupa(qm_uow, partida, hueco, juan)
     buzon.avisos.clear()
 
-    cambiados = await caso.rewrite(str(partida.id.value))
+    await caso.rewrite(str(partida.id.value))
 
     (despues,) = await _todos(social_uow, ana)
-    assert cambiados == 1
     assert (despues.id, despues.published_at) == (antes.id, antes.published_at)
     assert antes.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
     assert despues.payload["opponents"] == [{"user_id": str(juan.id.value), "name": None}]
@@ -578,7 +559,7 @@ async def test_rewrite_after_release_names_the_guest_again(
     """
     Given: Juan ocupó el hueco y el resultado de Ana ya le nombra por su cuenta
     When: Ana lo libera y se reescriben los resultados
-    Then: el de Ana vuelve a decir «Juan Pérez», el invitado; nada sin cambios se toca (R2)
+    Then: el de Ana vuelve a decir «Juan Pérez», el invitado (R2)
     """
     from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
     from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -597,11 +578,9 @@ async def test_rewrite_after_release_names_the_guest_again(
         )
         await qm_uow.quick_matches.update(leida)
 
-    cambiados = await caso.rewrite(str(partida.id.value))
-    otra_vez = await caso.rewrite(str(partida.id.value))
+    await caso.rewrite(str(partida.id.value))
 
     (despues,) = await _todos(social_uow, ana)
-    assert (cambiados, otra_vez) == (1, 0)
     assert despues.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
 
 
@@ -623,7 +602,6 @@ async def test_publish_claimed_also_rewrites_the_others(
     )
 
     await publicador.publish_claimed(str(partida.id.value), juan.id, FECHA)
-    reescritos = await publicador.rewrite_results(str(partida.id.value))
 
     (de_ana,) = await _todos(social_uow, ana)
     assert de_ana.payload["opponents"] == [{"user_id": str(juan.id.value), "name": None}]
@@ -637,7 +615,6 @@ async def test_publish_claimed_also_rewrites_the_others(
         )
         == 1
     )
-    assert reescritos == 0
 
 
 async def test_rewrite_of_a_reopened_match_changes_nothing(
@@ -659,37 +636,7 @@ async def test_rewrite_of_a_reopened_match_changes_nothing(
         leida.reopen(ahora_utc_sin_zona())
         await qm_uow.quick_matches.update(leida)
 
-    assert await caso.rewrite(str(partida.id.value)) == 0
-    (despues,) = await _todos(social_uow, ana)
-    assert despues.payload == antes.payload
-
-
-async def test_rewrite_checks_again_under_lock_that_it_is_still_finished(
-    social_uow, qm_uow, golf_course_uow, user_uow
-):
-    """
-    Given: el resultado de Ana publicado y Juan en el hueco; la partida leída terminada
-    When: se reabre entre leerla y escribir
-    Then: no se reescribe nada: se mira otra vez con la partida bloqueada (R2)
-    """
-    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-
-    ana, partida, hueco, caso, antes = await _individual_contra_el_hueco(
-        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
-    )
-    juan = await _user(user_uow, "Juan")
-    leida = await _ocupa(qm_uow, partida, hueco, juan)
-    lectura = await caso._leer(str(partida.id.value))
-    async with qm_uow:
-        leida.reopen(ahora_utc_sin_zona())
-        await qm_uow.quick_matches.update(leida)
-
-    async def _leida_antes(_):
-        return lectura
-
-    caso._leer = _leida_antes  # type: ignore[method-assign]
-
-    assert await caso.rewrite(str(partida.id.value)) == 0
+    await caso.rewrite(str(partida.id.value))
     (despues,) = await _todos(social_uow, ana)
     assert despues.payload == antes.payload
 
@@ -794,3 +741,66 @@ async def test_achievements_of_who_was_released_meanwhile_are_not_written(
     )
 
     assert publicados == 0 and await _todos(social_uow, juan) == []
+
+
+async def test_stale_rewrite_does_not_overwrite_the_right_one(
+    social_uow, qm_uow, golf_course_uow, user_uow, monkeypatch
+):
+    """
+    Given: Juan en el hueco y una reescritura en marcha (con la partida ya leída, o no)
+    When: Ana lo libera (y reescribe) justo antes de que esa reescritura tome el bloqueo
+    Then: al final el resultado de Ana nombra al invitado: lo que se escribe se calcula
+          con la partida releída bajo el bloqueo (R4)
+    """
+    ana, partida, hueco, caso, _ = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    await caso.rewrite(str(partida.id.value))
+    repo = qm_uow.quick_matches
+    original = repo.find_by_id_for_update
+    liberado: list[int] = []
+
+    async def _y_justo_antes_la_liberan(quick_match_id):
+        if not liberado:
+            liberado.append(1)
+            await _libera(qm_uow, partida, hueco, juan)
+        return await original(quick_match_id)
+
+    monkeypatch.setattr(repo, "find_by_id_for_update", _y_justo_antes_la_liberan)
+
+    await caso.rewrite(str(partida.id.value))
+
+    (de_ana,) = await _todos(social_uow, ana)
+    assert liberado == [1]
+    assert de_ana.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
+
+
+async def test_rewrite_opens_no_unit_of_work_inside_its_transaction(
+    social_uow, qm_uow, golf_course_uow, user_uow, monkeypatch
+):
+    """
+    Given: Juan en el hueco de una terminada publicada
+    When: se reescriben los resultados
+    Then: no abre ninguna unidad de trabajo de partidas dentro de la suya: al cerrarse
+          confirmaría y soltaría el bloqueo antes de escribir (R4)
+    """
+    _, partida, hueco, caso, _ = await _individual_contra_el_hueco(
+        social_uow, qm_uow, golf_course_uow, user_uow, _Buzon()
+    )
+    juan = await _user(user_uow, "Juan")
+    await _ocupa(qm_uow, partida, hueco, juan)
+    clase = type(qm_uow)
+    original = clase.__aenter__
+    abiertas: list[int] = []
+
+    async def _apunta(self):
+        abiertas.append(1)
+        return await original(self)
+
+    monkeypatch.setattr(clase, "__aenter__", _apunta)
+
+    await caso.rewrite(str(partida.id.value))
+
+    assert abiertas == []

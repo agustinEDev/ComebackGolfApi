@@ -161,7 +161,7 @@ class _Destinos(IDestinosDeLosEnlaces):
         ya = user_id in self.dentro
         self.dentro.add(user_id)
         self.reclamados.append((kind, target_id, user_id, link_id, participant_id))
-        return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", quiet=self.terminada)
+        return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", finished=self.terminada)
 
     async def publica_lo_ocupado(self, kind, target_id, user_id):
         if self.falla_al_publicar:
@@ -183,11 +183,11 @@ class _Aviso:
         self.huecos: list = []
         self.falla = falla
 
-    async def entro(self, link, ficha, jugador, hueco=None, sin_alerta=False):
+    async def entro(self, link, ficha, jugador, hueco=None):
         if self.falla:
             raise RuntimeError("Actividad caída")
         self.avisados.append((link.id, jugador))
-        self.huecos.append((hueco, sin_alerta))
+        self.huecos.append(hueco)
 
 
 class _Usuarios(SimpleNamespace):
@@ -779,7 +779,7 @@ async def test_claim_slot_enters_it_and_notifies_with_slot_name(escena):
     assert respuesta.target_id == partida
     assert escena.destinos.reclamados == [(QM, partida, juan, enlace.id, hueco)]
     assert escena.destinos.entradas == []
-    assert escena.aviso.huecos == [("Juan Pérez", False)]
+    assert escena.aviso.huecos == ["Juan Pérez"]
 
 
 async def test_claim_slot_of_finished_match_notifies_without_alert(escena):
@@ -795,7 +795,8 @@ async def test_claim_slot_of_finished_match_notifies_without_alert(escena):
 
     await escena.entrar(enlace.token, juan, hueco)
 
-    assert escena.aviso.huecos == [("Juan Pérez", True)]
+    # También suena: el creador puede liberar a un impostor (decisión del dueño)
+    assert escena.aviso.huecos == ["Juan Pérez"]
     # Lo suyo se publica después de guardar, aparte
     assert escena.destinos.publicadas == [(QM, partida, juan)]
 

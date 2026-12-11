@@ -69,16 +69,15 @@ class SQLAlchemyQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInter
 
     async def reassign_participant(
         self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
-    ) -> int:
+    ) -> None:
         tabla = quick_match_hole_scores_table.c
-        resultado = await self._session.execute(
+        await self._session.execute(
             update(quick_match_hole_scores_table)
             .where(tabla.quick_match_id == quick_match_id, tabla.participant_id == from_id)
             .values(participant_id=to_id)
             # Sin sincronizar la sesión: quien llama no tiene cargados esos golpes
             .execution_options(synchronize_session=False)
         )
-        return int(getattr(resultado, "rowcount", 0) or 0)
 
     async def played_holes(
         self, quick_match_ids: list[QuickMatchId]

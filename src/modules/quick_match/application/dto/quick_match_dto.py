@@ -605,13 +605,13 @@ class ClaimReservedSlotRequestDTO(BaseModel):
 
 class ClaimReservedSlotResponseDTO(BaseModel):
     """
-    Si ya lo había ocupado, el nombre del hueco, y si el aviso al creador va sin alerta
-    (terminada: se publica en su sitio, sin sonar).
+    Si ya lo había ocupado, el nombre del hueco, y si estaba terminada (lo suyo se publica
+    después de guardar).
     """
 
     already_in: bool
     slot_name: str | None = None
-    quiet: bool = False
+    finished: bool = False
 
 
 class PublishClaimedSlotRequestDTO(BaseModel):
@@ -619,12 +619,6 @@ class PublishClaimedSlotRequestDTO(BaseModel):
 
     quick_match_id: UUID
     user_id: UUID
-
-
-class PublishClaimedSlotResponseDTO(BaseModel):
-    """Si se publicó (sigue terminada y él sigue en el hueco)."""
-
-    published: bool
 
 
 class ReleaseReservedSlotRequestDTO(BaseModel):

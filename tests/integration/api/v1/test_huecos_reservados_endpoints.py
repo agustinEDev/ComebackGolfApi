@@ -246,8 +246,8 @@ class TestOcuparUnHueco:
         Given: la partida terminada, con los 18 hoyos de Juan anotados por Ana, y su
               resultado ya publicado para Ana
         When: Juan ocupa su hueco
-        Then: su resultado sale con la fecha del de Ana, sin alerta para él ni para Ana;
-              la partida cuenta en sus estadísticas (H3)
+        Then: su resultado sale con la fecha del de Ana, sin alerta para él; a Ana solo le
+              suena que ocupó su hueco; la partida cuenta en sus estadísticas (H3)
         """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         partida, hueco, token = await _partida_con_hueco(client, ana)
@@ -274,9 +274,11 @@ class TestOcuparUnHueco:
         fechas = {str(f.user_id): f.published_at for f in publicados}
         assert set(fechas) == {ana["user"]["id"], juan["user"]["id"]}
         assert fechas[juan["user"]["id"]] == fechas[ana["user"]["id"]]
-        # Con móvil y sin alertas: solo el número, de los dos
+        # A Juan, solo el número; a Ana le suena que alguien ocupó el hueco (por si es un
+        # impostor), nada más (decisión del dueño)
         assert await _alertas(juan) == 0
-        assert await _alertas(ana) == alertas_antes
+        assert await _alertas(ana) == alertas_antes + 1
+        assert await _motivos_de_alertas(ana) == ["INVITE_LINK_SLOT_CLAIMED"]
         assert await _numeros(juan) > 0
         assert await _numeros(ana) > 0
         set_auth_cookies(client, juan["cookies"])
@@ -324,6 +326,14 @@ async def _numeros(persona) -> int:
         u=persona["user"]["id"],
     )
     return int(fila.scalar())
+
+
+async def _motivos_de_alertas(persona) -> list[str]:
+    filas = await sql_en_la_bd_de_test(
+        "select reason from push_outbox where user_id = :u and kind = 'ALERT'",
+        u=persona["user"]["id"],
+    )
+    return [f.reason for f in filas.all()]
 
 
 async def _alertas(persona) -> int:
@@ -500,7 +510,7 @@ class TestRevisionDeLaRama:
         Given: un individual de Ana contra el hueco «Juan Pérez», terminado y publicado
         When: Juan lo ocupa, y después Ana lo libera
         Then: el resultado de Ana nombra su cuenta y luego otra vez al invitado, con el
-              mismo evento y la misma fecha; a Ana no le suena nada (N3)
+              mismo evento y la misma fecha; a Ana solo le suena que lo ocuparon (N3)
         """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         admin = await create_admin_user(
@@ -542,7 +552,8 @@ class TestRevisionDeLaRama:
         assert {(e.id, e.published_at) for e in (antes, ocupado, liberado)} == {
             (antes.id, antes.published_at)
         }
-        assert await _alertas(ana) == alertas
+        # Solo le suena que ocuparon su hueco; reescribir su resultado no suena
+        assert await _alertas(ana) == alertas + 1
 
     async def test_release_in_play_of_a_scorer_keeps_scoring_going(self, client: AsyncClient):
         """
@@ -763,3 +774,50 @@ class TestCodeReview:
             u=juan["user"]["id"],
         )
         assert suyos.scalar() == 0
+
+
+class TestSoloSeAnotaASiMismo:
+    async def test_who_claims_in_play_scores_only_himself(self, client: AsyncClient):
+        """
+        Given: la partida de Ana en juego con dos invitados y el hueco de Juan; anota Ana
+        When: Juan ocupa su hueco
+        Then: Ana sigue cubriendo a los dos invitados, Juan solo a sí mismo, y no puede
+              anotar a un invitado (403) (S1)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida, hueco, token = await _partida_con_hueco(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+        invitados = []
+        for nombre in ("Eva", "Luz"):
+            r = await client.post(
+                f"{PARTIDAS}/{partida}/participants/guest",
+                json={"first_name": nombre, "last_name": "Gil"},
+            )
+            invitados.append(
+                next(p for p in r.json()["participants"] if p["name"] == f"{nombre} Gil")[
+                    "participant_id"
+                ]
+            )
+        await _empieza(client, ana, partida)
+
+        assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+        detalle = (await _detalle(client, ana, partida)).json()
+        ajenos = []
+        for invitado in invitados:
+            set_auth_cookies(client, juan["cookies"])
+            ajenos.append(
+                await client.post(
+                    f"{PARTIDAS}/{partida}/participants/{invitado}/holes/1/score",
+                    json={"score": 5},
+                )
+            )
+
+        reparto = {
+            a["scorer_participant_id"]: sorted(a["covered_participant_ids"])
+            for a in detalle["scoring_assignments"]
+        }
+        assert reparto == {
+            ana["user"]["id"]: sorted([ana["user"]["id"], *invitados]),
+            juan["user"]["id"]: [juan["user"]["id"]],
+        }
+        assert [r.status_code for r in ajenos] == [403, 403]

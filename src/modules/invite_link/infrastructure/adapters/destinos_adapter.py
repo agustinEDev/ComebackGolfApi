@@ -78,8 +78,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         ficha_de_la_partida: GetQuickMatchInviteCardUseCase,
         entrar_en_la_partida: JoinQuickMatchByInviteLinkUseCase,
         golf_course_uow: GolfCourseUnitOfWorkInterface,
-        ocupar_hueco: ClaimReservedSlotUseCase | None = None,
-        publicar_lo_ocupado: PublishClaimedSlotUseCase | None = None,
+        ocupar_hueco: ClaimReservedSlotUseCase,
+        publicar_lo_ocupado: PublishClaimedSlotUseCase,
     ):
         self._ficha_del_torneo = ficha_del_torneo
         self._entrar_en_el_torneo = entrar_en_el_torneo
@@ -172,7 +172,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         link_id: UUID,
         participant_id: UUID,
     ) -> EntradaEnElDestino:
-        if kind is not InviteTargetKind.QUICK_MATCH or self._ocupar_hueco is None:
+        if kind is not InviteTargetKind.QUICK_MATCH:
             # Un torneo no tiene huecos reservados
             raise DestinoNoDisponibleError(EstadoDeLaEntrada.CLOSED)
         try:
@@ -193,14 +193,13 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         except QuickMatchNotFoundError as e:
             raise DestinoDesaparecidoError() from e
         return EntradaEnElDestino(
-            already_in=hueco.already_in, slot_name=hueco.slot_name, quiet=hueco.quiet
+            already_in=hueco.already_in, slot_name=hueco.slot_name, finished=hueco.finished
         )
 
     async def publica_lo_ocupado(
         self, kind: InviteTargetKind, target_id: UUID, user_id: UserId
     ) -> None:
         # Solo llega con una partida: un torneo no tiene huecos (CLOSED antes de entrar)
-        if self._publicar_lo_ocupado is not None:
-            await self._publicar_lo_ocupado.execute(
-                PublishClaimedSlotRequestDTO(quick_match_id=target_id, user_id=user_id.value)
-            )
+        await self._publicar_lo_ocupado.execute(
+            PublishClaimedSlotRequestDTO(quick_match_id=target_id, user_id=user_id.value)
+        )
