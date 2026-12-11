@@ -71,6 +71,9 @@ class PublishInviteLinkJoinedUseCase:
             "player_name": cuenta.display_name if cuenta is not None else None,
             # «Juan ha ocupado su hueco» (ADR-066)
             "slot_name": request.slot_name,
+            # Entró al apagar la aprobación: se resolvió, cuenta como visto en el número
+            # (decisión del dueño, 11 dic 2026)
+            "silent": True if request.silent else None,
         }
         origen = origen_de_la_entrada(destino, str(jugador.value))
         # Ocupar un hueco reservado tiene su propio aviso y su texto (ADR-066)

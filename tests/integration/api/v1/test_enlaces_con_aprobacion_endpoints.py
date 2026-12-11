@@ -470,25 +470,24 @@ class TestApagarYVer:
 
     async def test_bulk_approval_takes_them_off_the_number_too(self, client: AsyncClient):
         """
-        Given: la solicitud de Bea por el enlace, que suma uno al número de Ana, y Ana ya ha
-               visto su Actividad
+        Given: la solicitud de Bea por el enlace, que suma uno al número de Ana, sin que Ana
+               haya abierto su Actividad
         When: Ana apaga la aprobación y Bea entra sola
         Then: el número vuelve a lo de antes: la solicitud ya no está y su aviso pasa a «se ha
-              unido» con la fecha de la solicitud, ya vista (B7, D5)
+              unido» en silencio, que cuenta como visto (B7, D5; decisión del dueño)
         """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         torneo = await _torneo(client, ana)
         enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
         await _aprobacion(client, ana, enlace["id"], True)
+        antes = await _numero(client, ana)
         await _entra(client, bea, enlace["token"])
-        set_auth_cookies(client, ana["cookies"])
-        assert (await client.put("/api/v1/users/me/feed/seen")).status_code in (200, 204)
         con_la_solicitud = await _numero(client, ana)
 
         apagada = await _aprobacion(client, ana, enlace["id"], False)
 
         assert apagada.json()["approved_count"] == 1
-        assert await _numero(client, ana) == con_la_solicitud - 1
+        assert (con_la_solicitud, await _numero(client, ana)) == (antes + 1, antes)
         avisos = (
             (
                 await sql_en_la_bd_de_test(

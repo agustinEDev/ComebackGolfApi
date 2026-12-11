@@ -247,6 +247,8 @@ async def test_silent_replacement_of_a_request_does_not_ring_nor_move_its_alert(
 
     (entro,) = await _del_creador(social)
     assert entro.published_at == pidio.published_at
+    # Marcado en silencio: no cuenta como novedad en el número (11 dic 2026)
+    assert entro.payload["silent"] is True
     assert [a for a in buzon.avisos if a.kind is PushKind.ALERT] == []
     assert (buzon.traslados, buzon.sustituidas) == ({}, {})
 
@@ -261,5 +263,6 @@ async def test_silent_notice_without_a_previous_one_does_not_ring_either():
 
     await _caso(social, buzon).execute(_torneo().model_copy(update={"silent": True}))
 
-    assert len(await _del_creador(social)) == 1
+    (evento,) = await _del_creador(social)
+    assert evento.payload["silent"] is True
     assert [a for a in buzon.avisos if a.kind is PushKind.ALERT] == []

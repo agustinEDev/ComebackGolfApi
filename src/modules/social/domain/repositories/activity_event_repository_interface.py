@@ -45,6 +45,8 @@ class OwnNotices:
     notices: frozenset[tuple[ActivityEventType, str]]
     # Los de esos tipos, sea cual sea su origen: los que nunca cuentan por su cuenta
     types: frozenset[ActivityEventType] = frozenset()
+    # Los publicados en silencio (`payload.silent`): ya resueltos, cuentan como vistos
+    silent: bool = False
 
 
 @dataclass(frozen=True)
