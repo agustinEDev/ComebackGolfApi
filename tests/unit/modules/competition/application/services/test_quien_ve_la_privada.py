@@ -152,3 +152,27 @@ async def test_private_is_not_seen_with_an_invitation_to_an_unverified_email():
         )
 
     assert await _ve(uow, competicion, email=None) is False
+
+
+async def test_with_what_was_read_only_an_admin_or_an_active_enrolment_sees_it():
+    """
+    V7. Given un privado / When la regla con lo ya leído / Then un admin y una solicitud lo
+        ven; sin nada, todavía no (faltan sus invitaciones)
+    """
+    from src.modules.competition.application.services.quien_ve_la_privada import (
+        la_ve_con_lo_leido,
+    )
+    from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+
+    competicion = await _torneo(InMemoryUnitOfWork())
+
+    def ve(**kwargs):
+        return la_ve_con_lo_leido(
+            competicion, YO, **{"es_admin": False, "su_inscripcion": None, **kwargs}
+        )
+
+    assert (ve(es_admin=True), ve(su_inscripcion=EnrollmentStatus.REQUESTED), ve()) == (
+        True,
+        True,
+        False,
+    )

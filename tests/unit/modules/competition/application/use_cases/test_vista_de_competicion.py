@@ -212,3 +212,24 @@ class TestDeVarias:
         assert llamadas == [(comps, YO, uow, user_uow, es_admin)]
         uow.__aenter__.assert_awaited()
         user_uow.__aenter__.assert_awaited()
+
+
+class TestFichaDeUnaPrivada:
+    async def test_outsider_gets_not_found_and_an_on_hold_invitee_sees_it(self, mapper):
+        """
+        Given: un privado; un ajeno sin nada y otro con una invitación en espera (ON_HOLD)
+        When: miran la ficha
+        Then: al ajeno, CompetitionNotFoundError; al de la invitación en espera, la ficha
+        """
+        from src.modules.competition.application.exceptions import CompetitionNotFoundError
+
+        comp = _competicion()
+        comp.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(comp)
+
+        with pytest.raises(CompetitionNotFoundError):
+            await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+        uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(return_value={comp.id})
+        dto = await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+
+        assert dto.id == comp.id

@@ -96,7 +96,7 @@ class VistaDeCompeticionUseCase:
             )
             # Un privado, solo para quien está o está invitado; al resto, como si no
             # existiera (11 dic 2026). Con lo ya leído: su inscripción y su invitación
-            if not await self._la_ve(competition, quien, es_admin, email, dto, pendiente):
+            if not await self._la_ve(competition, quien, es_admin, email, dto):
                 raise CompetitionNotFoundError(
                     f"No existe competición con ID {competition_id.value}"
                 )
@@ -124,9 +124,8 @@ class VistaDeCompeticionUseCase:
         es_admin: bool,
         email: str | None,
         dto: CompetitionResponseDTO,
-        pendiente: object | None,
     ) -> bool:
-        """`quien_ve_la_privada`, sin volver a leer: la invitación en espera, solo si falta."""
+        """`quien_ve_la_privada`, sin volver a leer su inscripción: sus invitaciones, si falta."""
         su_inscripcion = (
             EnrollmentStatus(dto.user_enrollment_status) if dto.user_enrollment_status else None
         )
@@ -135,10 +134,9 @@ class VistaDeCompeticionUseCase:
             quien,
             es_admin=es_admin,
             su_inscripcion=su_inscripcion,
-            invitado=pendiente is not None,
         ):
             return True
-        # Una invitación en espera (ON_HOLD) de que se reabra también le deja verlo
+        # Una invitación viva, también en espera (ON_HOLD) de que se reabra, le deja verlo
         en_espera = await self._uow.invitations.competiciones_con_invitacion_pendiente(
             quien, email, ahora_utc_sin_zona()
         )

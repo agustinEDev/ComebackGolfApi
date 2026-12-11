@@ -133,9 +133,7 @@ class ActividadDeLaCuenta:
         uow = self._competition_uow
         abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
         retiradas = 0
-        for competition_id, estado in abiertas:
-            if estado is not EnrollmentStatus.REQUESTED:
-                continue
+        for competition_id, _estado in abiertas:
             solicitud = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
             if solicitud is None or solicitud.status is not EnrollmentStatus.REQUESTED:
                 continue

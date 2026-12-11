@@ -138,7 +138,14 @@ class TestLaPuertaDeLaPrivada:
         oculto = await _get(client, eva, f"/api/v1/competitions/{torneo['id']}")
         no_existe = await _get(client, eva, f"/api/v1/competitions/{falso}")
 
-        assert (oculto.status_code, no_existe.status_code) == (404, 404)
+        ronda_falsa = await _get(client, eva, f"/api/v1/competitions/rounds/{falso}/envelopes")
+
+        assert (oculto.status_code, no_existe.status_code, ronda_falsa.status_code) == (
+            404,
+            404,
+            404,
+        )
+        assert ronda_falsa.json()["detail"] == f"Round {falso} not found"
         assert oculto.json()["detail"].replace(torneo["id"], "X") == no_existe.json()[
             "detail"
         ].replace(falso, "X")
@@ -155,3 +162,29 @@ class TestLaPuertaDeLaPrivada:
 
         # El resumen sigue sin sesión: con él la clasificación pública sabe si es privada
         assert (vista.status_code, tarjeta.status_code, resumen.status_code) == (200, 200, 200)
+
+    async def test_invited_by_verified_email_passes_the_door(self, client: AsyncClient):
+        """
+        P8. Given Dora invitada a su correo antes de darse de alta, luego con cuenta y el
+            correo verificado (la invitación no lleva su cuenta)
+        When: pide los campos del torneo (una ruta con la puerta)
+        Then: pasa la puerta: 200
+        """
+        from tests.conftest import create_authenticated_user
+
+        ana, _bea, _eva, torneo, _ronda, _enl, _ins = await _montaje(client)
+        correo = f"qvp_dora_{uuid.uuid4().hex[:6]}@test.com"
+        set_auth_cookies(client, ana["cookies"])
+        invitada = await client.post(
+            f"/api/v1/competitions/{torneo['id']}/invitations/by-email",
+            json={"invitee_email": correo},
+        )
+        assert invitada.status_code == 201, invitada.text
+        dora = await create_authenticated_user(client, correo, "P@ssw0rd123!", "Dora", "Correo")
+        await sql_en_la_bd_de_test(
+            "update users set email_verified = true where email = :e", e=correo
+        )
+
+        campos = await _get(client, dora, f"/api/v1/competitions/{torneo['id']}/golf-courses")
+
+        assert campos.status_code == 200, campos.text

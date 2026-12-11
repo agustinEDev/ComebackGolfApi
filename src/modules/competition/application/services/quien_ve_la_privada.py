@@ -29,12 +29,14 @@ def la_ve_con_lo_leido(
     *,
     es_admin: bool,
     su_inscripcion: EnrollmentStatus | None,
-    invitado: bool,
 ) -> bool:
-    """La regla con lo que quien llama ya ha leído: su inscripción y si tiene invitación."""
+    """
+    La regla con lo que quien llama ya ha leído (su inscripción); si da que no, aún falta
+    mirar sus invitaciones (`la_ve`).
+    """
     if competition.visibility is Visibility.PUBLIC or es_admin or competition.is_creator(quien):
         return True
-    return su_inscripcion in _VIVAS or invitado
+    return su_inscripcion in _VIVAS
 
 
 async def la_ve(
@@ -49,16 +51,10 @@ async def la_ve(
     Con el `uow` abierto y la competición ya leída. `email`, su correo solo si lo ha
     verificado: sin verificar, una invitación a esa dirección no es suya (F-07).
     """
-    if competition.visibility is Visibility.PUBLIC or es_admin or competition.is_creator(quien):
+    if la_ve_con_lo_leido(competition, quien, es_admin=es_admin, su_inscripcion=None):
         return True
     suya = await uow.enrollments.find_by_user_and_competition(quien, competition.id)
-    if la_ve_con_lo_leido(
-        competition,
-        quien,
-        es_admin=es_admin,
-        su_inscripcion=suya.status if suya is not None else None,
-        invitado=False,
-    ):
+    if suya is not None and suya.status in _VIVAS:
         return True
     invitadas = await uow.invitations.competiciones_con_invitacion_pendiente(
         quien, email, ahora_utc_sin_zona()
