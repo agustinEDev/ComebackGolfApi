@@ -146,3 +146,47 @@ class TestAvisoTrasAprobarEnBloque:
             u=ana["user"]["id"],
         )
         assert alertas.scalar() == 0
+
+
+class TestNombresLimpios:
+    async def test_quick_match_and_slot_names_are_cleaned_on_saving(self, client: AsyncClient):
+        """
+        D6. Given Ana crea una partida «<script>Sábado</script>» con un hueco «<b>Juan</b>
+            <3 Pérez»
+        When: se guardan y se ve el enlace
+        Then: los nombres, limpios como el de un torneo; en la vista previa, «Juan P.»
+        """
+        from tests.conftest import create_admin_user
+        from tests.integration.api.v1.test_quick_match_endpoints import (
+            _create_approved_golf_course,
+        )
+
+        ana = await _persona(client, "Ana")
+        admin = await create_admin_user(
+            client, f"limpio_{ana['user']['id'][:6]}@test.com", "P@ssw0rd123!", "Ad", "Min"
+        )
+        campo = await _create_approved_golf_course(client, admin, ana)
+        set_auth_cookies(client, ana["cookies"])
+        partida = await client.post(
+            "/api/v1/quick-matches",
+            json={
+                "golf_course_id": campo,
+                "scoring_format": "STABLEFORD",
+                "name": "<script>Sábado</script>",
+            },
+        )
+        assert partida.status_code == 201, partida.text
+        hueco = await client.post(
+            f"/api/v1/quick-matches/{partida.json()['id']}/participants/guest",
+            json={"first_name": "<b>Juan</b>", "last_name": "<3 Pérez", "reserved_for_link": True},
+        )
+        assert hueco.status_code == 201, hueco.text
+        enlace = await _enlace(client, ana, "QUICK_MATCH", partida.json()["id"])
+
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+
+        assert partida.json()["name"] == "Sábado"
+        invitado = next(p for p in hueco.json()["participants"] if p["is_guest"])
+        assert (invitado["first_name"], invitado["last_name"]) == ("Juan", "<3 Pérez")
+        assert [h["name"] for h in vista["reserved_slots"]] == ["Juan P."]

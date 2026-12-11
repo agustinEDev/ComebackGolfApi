@@ -17,6 +17,7 @@ from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.value_objects.gender import Gender
 
 from .participant_id import ParticipantId
@@ -27,6 +28,17 @@ VALID_TEAMS = {"A", "B"}
 def _nombre(first_name: str | None, last_name: str | None) -> str:
     """«Juan Pérez», o «Juan» sin apellido."""
     return " ".join(parte for parte in (first_name, last_name) if parte)
+
+
+def _limpio(texto: str | None) -> str | None:
+    """Como el nombre de un torneo (`limpia_texto`); vacío tras limpiarlo, None."""
+    return (limpia_texto(texto) or None) if texto is not None else None
+
+
+def _limpia_los_nombres(obj: object) -> None:
+    """Los nombres escritos a mano, limpios al guardarse (en un dataclass congelado)."""
+    for campo in ("first_name", "last_name"):
+        object.__setattr__(obj, campo, _limpio(getattr(obj, campo)))
 
 
 MIN_HANDICAP = -10.0
@@ -45,6 +57,9 @@ class ClaimedSlot:
     # Un hueco basta con el nombre (decisión del dueño, 10 dic 2026)
     last_name: str | None
     handicap: float | None = None
+
+    def __post_init__(self) -> None:
+        _limpia_los_nombres(self)
 
     @property
     def name(self) -> str:
@@ -91,6 +106,8 @@ class QuickMatchParticipant:
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
+        # Los nombres de un invitado o un hueco, limpios como el de un torneo
+        _limpia_los_nombres(self)
         if self.team is not None and self.team not in VALID_TEAMS:
             raise ValueError(f"team debe ser 'A', 'B' o None, recibido: {self.team!r}")
 
@@ -151,8 +168,9 @@ class QuickMatchParticipant:
         El nombre con la inicial del apellido («Juan P.»): el que ve quien abre el enlace,
         sin sesión (decisión del dueño, 10 dic 2026).
         """
-        inicial = f"{self.last_name[0]}." if self.last_name else None
-        return _nombre(self.first_name, inicial)
+        # Su primera letra («<3 Pérez» → «P.»); sin ninguna, sin inicial (nunca «<.»)
+        letra = next((c for c in self.last_name or "" if c.isalpha()), None)
+        return _nombre(self.first_name, f"{letra}." if letra else None)
 
     @property
     def is_open_slot(self) -> bool:
