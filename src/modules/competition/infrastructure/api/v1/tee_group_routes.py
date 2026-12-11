@@ -66,6 +66,9 @@ from src.modules.competition.infrastructure.api.v1.competition_state_routes impo
     respuesta_con_jugadores,
 )
 from src.modules.competition.infrastructure.api.v1.correo_de_quien_mira import correo_de_quien_mira
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+)
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
@@ -322,6 +325,7 @@ async def get_tee_groups(
 
 @router.get(
     "/{competition_id}/groups/me",
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=MyTeeGroupsResponseDTO,
     summary="Mis partidas en una competición",
     description="Las partidas de quien pregunta, por día y hora de salida, con sus compañeros.",

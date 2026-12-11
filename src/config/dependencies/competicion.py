@@ -114,6 +114,9 @@ from src.modules.competition.application.use_cases.programar_actualizacion_use_c
     AnularProgramacionUseCase,
     ProgramarActualizacionUseCase,
 )
+from src.modules.competition.application.use_cases.puerta_de_la_privada_use_case import (
+    PuertaDeLaPrivadaUseCase,
+)
 from src.modules.competition.application.use_cases.remove_custom_handicap_use_case import (
     RemoveCustomHandicapUseCase,
 )
@@ -275,6 +278,13 @@ def get_vista_de_competicion_use_case(
 ) -> VistaDeCompeticionUseCase:
     """La vista de una competición: la respuesta tras escribir y la ficha (fase 5)."""
     return VistaDeCompeticionUseCase(uow, user_uow)
+
+
+def get_puerta_de_la_privada_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+) -> PuertaDeLaPrivadaUseCase:
+    """Si quien mira ve un torneo privado por su id (11 dic 2026)."""
+    return PuertaDeLaPrivadaUseCase(uow)
 
 
 def get_update_competition_use_case(

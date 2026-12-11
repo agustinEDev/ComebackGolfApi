@@ -134,7 +134,7 @@ class TestFicha:
 
         async def _inscrito(*args, **kwargs):
             dto = await original(*args, **kwargs)
-            dto.user_enrollment_status = "PENDING"
+            dto.user_enrollment_status = "REQUESTED"
             return dto
 
         monkeypatch.setattr(CompetitionDTOMapper, "to_response_dto", staticmethod(_inscrito))

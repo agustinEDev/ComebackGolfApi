@@ -109,6 +109,9 @@ from src.modules.competition.infrastructure.api.v1.errores_de_barras import (
     ERRORES_DE_BARRAS,
     respuesta_de_barras,
 )
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_inscripcion_se_ve,
+)
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.entities.user import User
@@ -727,6 +730,7 @@ async def change_enrollment_tee(
 
 @router.get(
     "/enrollments/{enrollment_id}/tees",
+    dependencies=[Depends(la_inscripcion_se_ve)],
     response_model=EnrollmentTeesResponseDTO,
     summary="Barras de una inscripción, campo a campo",
     description=(

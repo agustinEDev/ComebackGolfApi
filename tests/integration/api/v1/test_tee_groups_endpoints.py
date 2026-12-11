@@ -472,7 +472,8 @@ async def test_my_groups(client: AsyncClient):
 
     assert mia["golf_course_id"] == await _campo_de_la_franja(franja)
     assert mia["golf_course_name"] == await _nombre_del_campo(mia["golf_course_id"])
-    assert ningunas.json() == {"groups": []}
+    # Quien está fuera de una privada no la ve: como si no existiera (11 dic 2026)
+    assert ningunas.status_code == 404, ningunas.text
 
 
 async def test_the_competition_card_has_courses_days_and_my_next_tee_time(client: AsyncClient):
@@ -499,9 +500,8 @@ async def test_the_competition_card_has_courses_days_and_my_next_tee_time(client
             "session_type": "MORNING",
             "tee_time": "09:00",
         }
-    # Quien no juega ve los campos y las jornadas, pero no tiene salida
-    assert de_otro.json()["my_next_session"] is None
-    assert de_otro.json()["playing_days"] == 1
+    # Quien no está en una privada no ve su ficha: como si no existiera (11 dic 2026)
+    assert de_otro.status_code == 404, de_otro.text
 
 
 async def test_with_a_place_and_no_groups_yet_the_next_session_has_no_time(client: AsyncClient):

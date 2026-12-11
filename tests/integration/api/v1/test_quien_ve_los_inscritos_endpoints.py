@@ -165,20 +165,39 @@ class _BastaError(Exception):
     pass
 
 
+class _PuertaAbierta:
+    """La puerta de la privada, que deja pasar a todos (11 dic 2026)."""
+
+    async def de_la_competicion(self, *_args, **_kwargs) -> bool:
+        return True
+
+    async def de_la_ronda(self, *_args, **_kwargs) -> bool:
+        return True
+
+    async def de_la_inscripcion(self, *_args, **_kwargs) -> bool:
+        return True
+
+
 async def test_14_la_agenda_sabe_quien_mira(client: AsyncClient):
     """La agenda recibe quién mira y su correo verificado."""
     from main import app
-    from src.config.dependencies import get_get_schedule_use_case
+    from src.config.dependencies import (
+        get_get_schedule_use_case,
+        get_puerta_de_la_privada_use_case,
+    )
 
     yo = await _verificado(client, "Mira")
     set_auth_cookies(client, yo["cookies"])
     app.dependency_overrides[get_get_schedule_use_case] = _Apunta
+    # La puerta de la privada, abierta: aquí solo importa con qué se llama a la agenda
+    app.dependency_overrides[get_puerta_de_la_privada_use_case] = _PuertaAbierta
     try:
         # Al caso de uso solo se le pregunta con qué le llaman: lo que lanza acaba en 500
         r = await client.get(f"/api/v1/competitions/{uuid.uuid4()}/schedule")
         assert r.status_code == 500
     finally:
         app.dependency_overrides.pop(get_get_schedule_use_case, None)
+        app.dependency_overrides.pop(get_puerta_de_la_privada_use_case, None)
 
     (llamada,) = _Apunta.llamadas
     assert str(llamada["viewer_id"].value) == yo["user"]["id"]
@@ -229,6 +248,9 @@ async def test_las_partidas_saben_el_correo_de_quien_mira(client: AsyncClient):
 async def _visibilidad(client: AsyncClient, jugador: dict, comp: dict) -> str:
     set_auth_cookies(client, jugador["cookies"])
     r = await client.get(f"/api/v1/competitions/{comp['id']}")
+    # La ficha de una privada no existe para quien está fuera (11 dic 2026)
+    if r.status_code == 404:
+        return "NO_LA_VE"
     assert r.status_code == 200, r.text
     return r.json()["enrolled_visibility"]
 
@@ -248,7 +270,7 @@ async def test_la_ficha_dice_que_ve_cada_uno(client: AsyncClient):
 
     assert await _visibilidad(client, creador, privada) == "ALL"
     assert await _visibilidad(client, invitado, privada) == "FRIENDS"
-    assert await _visibilidad(client, curioso, privada) == "NONE"
+    assert await _visibilidad(client, curioso, privada) == "NO_LA_VE"
     assert await _visibilidad(client, curioso, publica) == "FRIENDS"
 
 
@@ -257,6 +279,10 @@ async def test_la_ficha_dice_que_ve_cada_uno(client: AsyncClient):
 async def _pendiente(client: AsyncClient, jugador: dict, comp: dict):
     set_auth_cookies(client, jugador["cookies"])
     r = await client.get(f"/api/v1/competitions/{comp['id']}")
+    # Sin invitación viva ni inscripción, la ficha de una privada no existe para él
+    # (11 dic 2026): tampoco hay nada que aceptar
+    if r.status_code == 404:
+        return None
     assert r.status_code == 200, r.text
     return r.json()["my_pending_invitation"]
 

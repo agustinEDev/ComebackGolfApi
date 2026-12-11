@@ -23,6 +23,36 @@ concurrente sobre `enrollments.joined_via_link_id`. Sin variables nuevas: la cla
 tokens se deriva de `SECRET_KEY`, y **cambiar `SECRET_KEY` invalida todos los enlaces** (cada
 creador saca el suyo otra vez).
 
+### Fixed (tras la pasada en el Kind del 11 dic 2026)
+
+- Los límites de los enlaces cuentan por usuario y no por enlace ni por token: encadenando
+  ids se saltaba el de «sacar otro» (10/minuto y 100/día) y el de la aprobación. Vista
+  previa, entrar y ocupar, 30/minuto por usuario (o por red sin sesión) en todos los tokens;
+  la tarjeta sigue por token (la piden los rastreadores).
+- Un token de más de 64 caracteres ya no da 422 con el token en `input`: la tarjeta da la
+  genérica (200) y la vista previa, entrar y ocupar, 404 `INVITE_LINK_NOT_FOUND`.
+- Decisiones del dueño:
+  - Quitado por el organizador y luego invitado otra vez (invitación pendiente): el enlace
+    le deja entrar como a cualquier invitado; queda readmitido y su invitación, aceptada.
+  - Una solicitud por el enlace A que se vuelve a pedir por el B (tras sacar otro) pasa a B
+    y entra al apagar la aprobación en B.
+  - Al apagar la aprobación, el aviso «pide entrar» de quien entra solo pasa a
+    `INVITE_LINK_JOINED` («X se ha unido con tu enlace») sin sonar y con la fecha de la
+    solicitud.
+  - El nombre de la partida rápida y los de sus invitados y huecos se limpian al guardar
+    como el del torneo (sin etiquetas ni invisibles); la inicial del hueco es su primera
+    letra («<3 Pérez» → «Juan P.»), y sin letra, sin inicial.
+  - **La ficha de un torneo privado y lo que cuelga de ella por su id** (agenda, campos,
+    barras, draft, mis partidas, invitaciones, sobres de una sesión, barras de una
+    inscripción) solo la ven el organizador, un admin, quien tiene una inscripción viva
+    (aprobada, pedida o invitada) y quien tiene una invitación pendiente o en espera; al
+    resto, el mismo 404 que si no existiera. Lo jugado (clasificaciones y partidas) sigue
+    con su regla (403 `PRIVATE_COMPETITION` y la llave de la Actividad); la lista de
+    inscritos ya no enseñaba a nadie a quien está fuera; la vista previa, la tarjeta y el
+    resumen público no cambian.
+  - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
+    no trae `requested`); se retiran solas (CANCELLED) en la misma transacción.
+
 ### Added
 
 - Aprobar cada entrada del enlace de un torneo **privado** (ADR-066). Migración aditiva

@@ -64,6 +64,9 @@ from src.modules.competition.infrastructure.api.v1.errores_de_barras import (
     ERRORES_DE_BARRAS,
     respuesta_de_barras,
 )
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+)
 from src.modules.golf_course.domain.entities.golf_course import GolfCourse
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.application.dto.user_dto import UserResponseDTO
@@ -184,6 +187,7 @@ async def reorder_golf_courses(
 
 @router.get(
     "/{competition_id}/golf-courses",
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=list[CompetitionGolfCourseResponseDTO],
     status_code=status.HTTP_200_OK,
     summary="Listar campos de golf de una competición",
@@ -317,6 +321,7 @@ async def set_competition_course_tee(
 
 @router.get(
     "/{competition_id}/course-tees",
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=list[CourseTeeForGenderDTO],
     summary="La barra fijada en cada campo para cada género",
     description=(
