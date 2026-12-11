@@ -1340,3 +1340,34 @@ async def test_turning_off_someone_elses_match_link_is_not_found(escena):
 
     with pytest.raises(InviteLinkNotFoundError):
         await escena.aprobacion(partida.id, False, quien=UserId.generate())
+
+
+async def test_rotating_takes_the_time_after_locking_the_target(escena, monkeypatch):
+    """
+    Given: el enlace de un torneo
+    When: se saca otro
+    Then: la hora del nuevo se toma con el destino ya bloqueado: su `created_at` sigue el
+          orden de los commits y el último hereda bien la aprobación (R8)
+    """
+    from src.modules.invite_link.application.use_cases import rotate_invite_link_use_case as caso
+
+    enlace = await escena.mio(escena.destinos.alta())
+    pasos: list[str] = []
+    bloquea = escena.uow.invite_links.lock_target
+
+    async def bloqueado(kind, target_id):
+        pasos.append("bloquea")
+        return await bloquea(kind, target_id)
+
+    reloj = caso.ahora_utc_sin_zona
+
+    def hora():
+        pasos.append("hora")
+        return reloj()
+
+    monkeypatch.setattr(escena.uow.invite_links, "lock_target", bloqueado)
+    monkeypatch.setattr(caso, "ahora_utc_sin_zona", hora)
+
+    await escena.otro(enlace.id)
+
+    assert pasos == ["bloquea", "hora"]

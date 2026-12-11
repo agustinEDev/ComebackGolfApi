@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
+from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_repository import (
     SQLAlchemyInviteLinkRepository,
@@ -189,21 +190,25 @@ async def test_last_for_target_ties_on_the_same_instant_by_id(db_session):
 
 
 async def test_last_for_target_takes_the_latest_even_with_lower_id(db_session):
-    """Given dos del torneo a horas distintas / When el último / Then el más reciente (R5)."""
+    """
+    Given: dos del torneo a horas distintas, el más viejo con el id MAYOR (fijos)
+    When: el último
+    Then: el más reciente, aunque su id sea menor: manda la fecha (R5)
+    """
     ana = await _creador(db_session)
     torneo = uuid4()
     repo = SQLAlchemyInviteLinkRepository(db_session)
-    enlaces = []
-    for minutos in (0, 5):
+    viejo_id = InviteLinkId("ffffffff-ffff-4fff-bfff-ffffffffffff")
+    reciente_id = InviteLinkId("00000000-0000-4000-8000-000000000001")
+    for link_id, minutos in ((viejo_id, 0), (reciente_id, 5)):
         enlace = await repo.add_unless_one_is_live(
-            InviteLink.create(COMP, torneo, ana.id, AHORA + timedelta(minutes=minutos))
+            InviteLink(link_id, COMP, torneo, ana.id, AHORA + timedelta(minutes=minutos))
         )
         enlace.revoke(AHORA + timedelta(minutes=minutos))
         await repo.update(enlace)
-        enlaces.append(enlace)
     await db_session.commit()
 
-    assert (await repo.last_for_target(COMP, torneo)).id == enlaces[1].id
+    assert (await repo.last_for_target(COMP, torneo)).id == reciente_id
 
 
 async def test_last_for_target_has_its_index(db_session):

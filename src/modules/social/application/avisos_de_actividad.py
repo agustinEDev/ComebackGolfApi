@@ -133,6 +133,17 @@ def _actor(evento: ActivityEvent) -> UserId | None:
         return None
 
 
+def alerta_del_evento(evento: ActivityEvent) -> AvisoPush:
+    """La alerta de un evento que suena: su motivo, sus datos, su actor y su origen."""
+    return AvisoPush.alerta(
+        evento.user_id,
+        PushReason(evento.type.value),
+        _datos(evento),
+        actor_id=_actor(evento),
+        source=(PushSource.ACTIVITY_EVENT, str(evento.id)),
+    )
+
+
 async def avisos_de_los_eventos(
     uow: SocialUnitOfWorkInterface,
     eventos: Sequence[ActivityEvent],
@@ -157,15 +168,7 @@ async def avisos_de_los_eventos(
             and evento.id not in repetidos
             and evento.user_id not in silenciados
         ):
-            avisos.append(
-                AvisoPush.alerta(
-                    evento.user_id,
-                    PushReason(evento.type.value),
-                    _datos(evento),
-                    actor_id=_actor(evento),
-                    source=(PushSource.ACTIVITY_EVENT, str(evento.id)),
-                )
-            )
+            avisos.append(alerta_del_evento(evento))
         elif publico.seen_by_author:
             avisos.append(AvisoPush.numero(evento.user_id))
         if publico.seen_by_friends and evento.visible_to_friends:

@@ -39,6 +39,7 @@ class _Buzon:
     def __init__(self):
         self.avisos: list = []
         self.traslados: dict[str, str] = {}
+        self.sustituidas: dict = {}
 
     async def encola(self, avisos):
         self.avisos.extend(avisos)
@@ -46,6 +47,9 @@ class _Buzon:
 
     async def traslada_origenes(self, de_a):
         self.traslados.update(de_a)
+
+    async def sustituye_alertas(self, de_a):
+        self.sustituidas.update(de_a)
 
 
 class _Usuarios:
@@ -197,3 +201,30 @@ async def test_first_notice_moves_nothing():
     await _caso(social, buzon).execute(_torneo())
 
     assert buzon.traslados == {}
+
+
+async def test_replacing_with_another_type_rewrites_the_pending_alert():
+    """
+    Given: Juan pidió entrar (aviso y alerta «pide entrar», aún por salir)
+    When: luego entra de verdad (otro tipo: «se ha unido»)
+    Then: la alerta pendiente pasa a ser la del aviso nuevo (motivo, datos, grupo y
+          origen), sin sonar otra vez: la del mismo tipo solo se traslada
+    """
+    social, buzon = InMemorySocialUnitOfWork(), _Buzon()
+    await _caso(social, buzon).execute(_torneo().model_copy(update={"pending_approval": True}))
+    async with social:
+        (pidio,) = [e for e in social.activity_events._events if e.user_id == CREADOR]
+
+    await _caso(social, buzon).execute(_torneo())
+
+    (entro,) = await _del_creador(social)
+    nueva = buzon.sustituidas[str(pidio.id)]
+    assert buzon.traslados == {}
+    assert (nueva.reason, nueva.source_id, nueva.actor_id) == (
+        PushReason.INVITE_LINK_JOINED,
+        str(entro.id),
+        JUAN,
+    )
+    assert nueva.group_key == f"INVITE_LINK_JOINED:{TORNEO}"
+    assert nueva.params["competition_id"] == str(TORNEO)
+    assert len([a for a in buzon.avisos if a.kind is PushKind.ALERT]) == 1

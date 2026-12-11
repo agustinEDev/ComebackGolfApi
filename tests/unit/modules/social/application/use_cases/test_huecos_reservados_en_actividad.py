@@ -97,12 +97,16 @@ FECHA = datetime(2026, 12, 6, 18, 0)
 class _Buzon:
     def __init__(self):
         self.avisos: list = []
+        self.sustituidas: dict = {}
 
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
     async def traslada_origenes(self, traslados):
         return None
+
+    async def sustituye_alertas(self, sustituidas):
+        self.sustituidas.update(sustituidas)
 
 
 async def _todos(social_uow, *users):

@@ -54,7 +54,7 @@ organiser removed or rejected**, whose invitation he withdrew, or whom the match
 (leaving on one's own does not count; only being readmitted clears it). The enrolment or participant
 stores `joined_via_link_id`; the creator sees `joined_via_link`. **Notice to the creator.**
 `INVITE_LINK_JOINED` + ALERT (player as actor), grouped («Juan y 3 más»); coming back replaces it
-silently; the creator's lock makes two ring once.
+silently (a pending alert takes the new text); the creator's lock makes two ring once.
 
 **Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
 inactive), target name, date (a match's in the inviter's zone), course, format, free places, `state`

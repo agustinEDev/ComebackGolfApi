@@ -106,6 +106,16 @@ class InMemoryPushOutboxRepository(PushOutboxRepositoryInterface):
             if fila.status is OutboxStatus.PENDING and origen is not None and origen in de_a:
                 fila.source_id = de_a[origen]
 
+    async def sustituye_alertas(self, de_a: Mapping[str, AvisoPush]) -> None:
+        for fila in self.filas.values():
+            nueva = de_a.get(fila.source_id) if fila.source_id is not None else None
+            if fila.status is OutboxStatus.PENDING and nueva is not None:
+                fila.reason = nueva.reason
+                fila.params = dict(nueva.params)
+                fila.actor_id = nueva.actor_id
+                fila.group_key = nueva.group_key
+                fila.source_id = nueva.source_id
+
     async def reclama(
         self, ahora: datetime, hasta: datetime, limite: int
     ) -> tuple[UUID, list[AvisoEnCola]]:
