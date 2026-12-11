@@ -212,3 +212,36 @@ class TestLaPuertaDeLaPrivada:
             assert oculto.json()["detail"].replace(oculto_id, "X") == no_existe.json()[
                 "detail"
             ].replace(falso, "X")
+
+    async def test_an_invitation_to_another_tournament_does_not_open_this_one(
+        self, client: AsyncClient
+    ):
+        """
+        P10. Given Dora invitada a otro privado de Ana, no a este
+        When: pide los campos de este
+        Then: 404: la invitación es de ese torneo, no de cualquiera
+        """
+        ana, _bea, _eva, torneo, _ronda, _enl, _ins = await _montaje(client)
+        dora = await _persona(client, "Dora")
+        otro = await create_competition(
+            client,
+            ana["cookies"],
+            {
+                "name": "Copa Otra",
+                "start_date": torneo["start_date"],
+                "end_date": torneo["end_date"],
+                "main_country": "ES",
+                "play_mode": "HANDICAP",
+                "visibility": "PRIVATE",
+            },
+        )
+        set_auth_cookies(client, ana["cookies"])
+        invitada = await client.post(
+            f"/api/v1/competitions/{otro['id']}/invitations",
+            json={"invitee_user_id": dora["user"]["id"]},
+        )
+        assert invitada.status_code == 201, invitada.text
+
+        campos = await _get(client, dora, f"/api/v1/competitions/{torneo['id']}/golf-courses")
+
+        assert campos.status_code == 404, campos.text

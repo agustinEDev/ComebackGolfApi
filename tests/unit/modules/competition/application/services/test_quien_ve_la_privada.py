@@ -211,3 +211,21 @@ async def test_the_invitation_is_asked_for_that_tournament_only():
     uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(side_effect=AssertionError)
 
     assert await _ve(uow, competicion) is True
+
+
+async def test_an_invitation_to_another_tournament_does_not_open_this_one():
+    """V9. Given su invitación pendiente a otro privado / When mira este / Then no lo ve."""
+    uow = InMemoryUnitOfWork()
+    competicion, otra = await _torneo(uow), await _torneo(uow)
+    async with uow:
+        await uow.invitations.add(
+            Invitation.create(
+                id=InvitationId.generate(),
+                competition_id=otra.id,
+                inviter_id=ORGANIZADOR,
+                invitee_email="yo@test.com",
+                invitee_user_id=YO,
+            )
+        )
+
+    assert (await _ve(uow, competicion), await _ve(uow, otra)) == (False, True)
