@@ -280,13 +280,10 @@ async def get_competition(
         current_user_id = UserId(str(current_user.id))
         competition_vo_id = CompetitionId(competition_id)
 
-        # Por el caso de uso y no por el repositorio: mirar una competicion
-        # programada despues de su hora es lo que abre sus inscripciones, y no
-        # hay ningun proceso de fondo que lo haga por su cuenta (BE #319)
+        # La ficha decide primero si la ve (un privado), y solo entonces la abre si le
+        # tocaba (mirarla es lo que abre sus inscripciones: BE #319) y la monta, con
+        # la invitación pendiente de quien mira y lo que ve de los inscritos
         try:
-            await get_competition_uc.execute(competition_vo_id)
-            # Con la invitación pendiente de quien mira (para aceptarla desde la
-            # ficha) y lo que ve de los inscritos
             dto = await vista.ficha(
                 competition_vo_id,
                 current_user_id,

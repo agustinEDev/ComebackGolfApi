@@ -13,6 +13,8 @@ from src.modules.competition.application.dto.competition_dto import (
 )
 from src.modules.competition.application.exceptions import CompetitionNotFoundError
 from src.modules.competition.application.mappers.competition_mapper import CompetitionDTOMapper
+from src.modules.competition.application.ports.competition_timezone import ICompetitionTimezone
+from src.modules.competition.application.services.enrollment_opener import EnrollmentOpener
 from src.modules.competition.application.services.invitacion_de_la_ficha import (
     invitacion_pendiente,
     se_le_ofrece_aceptar,
@@ -27,7 +29,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
-from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.competition.domain.value_objects.visibility import Visibility
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -39,15 +41,21 @@ class VistaDeCompeticionUseCase:
     """La competición como la ve quien la pide, leída en el momento."""
 
     def __init__(
-        self, uow: CompetitionUnitOfWorkInterface, user_uow: UserUnitOfWorkInterface
+        self,
+        uow: CompetitionUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        zona_del_campo: ICompetitionTimezone | None = None,
     ) -> None:
         """
         Args:
             uow: Unidad de trabajo de competiciones.
             user_uow: La de usuarios, para los datos del creador.
+            zona_del_campo: Para abrir las inscripciones a su hora al mirar la ficha; sin
+                ella, la apertura programada no se dispara (BE #319)
         """
         self._uow = uow
         self._user_uow = user_uow
+        self._zona_del_campo = zona_del_campo
 
     async def de(
         self, competition_id: CompetitionId, quien: UserId, *, es_admin: bool = False
@@ -86,31 +94,47 @@ class VistaDeCompeticionUseCase:
         """
         async with self._uow, self._user_uow:
             competition = await self._lee(competition_id)
-            dto = await CompetitionDTOMapper.to_response_dto(
-                competition, quien, self._uow, self._user_uow, is_admin=es_admin
+            # La regla antes que nada (11 dic 2026): a quien no la ve, ni se le abren las
+            # inscripciones ni se le monta la ficha. Con lo que lee, que luego no se repite
+            leida = not (
+                competition.visibility is Visibility.PUBLIC
+                or es_admin
+                or competition.is_creator(quien)
+            )
+            suya = (
+                await self._uow.enrollments.find_by_user_and_competition(quien, competition.id)
+                if leida
+                else None
             )
             pendiente = await invitacion_pendiente(
                 self._uow, competition, quien, email, ahora_utc_sin_zona()
             )
-            # Un privado, solo para quien está o está invitado; al resto, como si no
-            # existiera (11 dic 2026). Con lo ya leído: su inscripción y su invitación
             if not await la_ve(
                 self._uow,
                 competition,
                 quien,
                 es_admin=es_admin,
                 email=email,
-                su_inscripcion=(
-                    EnrollmentStatus(dto.user_enrollment_status)
-                    if dto.user_enrollment_status
-                    else None
-                ),
-                inscripcion_leida=True,
+                su_inscripcion=suya.status if suya is not None else None,
+                inscripcion_leida=leida,
                 invitado=pendiente is not None,
             ):
                 raise CompetitionNotFoundError(
                     f"No existe competición con ID {competition_id.value}"
                 )
+            # Mirarla puede abrirla, si ya le tocaba (BE #319)
+            await EnrollmentOpener.abrir_las_que_toquen(
+                [competition], self._uow, self._zona_del_campo
+            )
+            dto = await CompetitionDTOMapper.to_response_dto(
+                competition,
+                quien,
+                self._uow,
+                self._user_uow,
+                is_admin=es_admin,
+                su_inscripcion=suya,
+                inscripcion_leida=leida,
+            )
             if pendiente is not None and se_le_ofrece_aceptar(
                 competition, pendiente, inscrito=dto.user_enrollment_status is not None
             ):
