@@ -27,6 +27,17 @@ class InMemoryInviteLinkRepository(InviteLinkRepositoryInterface):
     async def find_by_id_for_share(self, link_id: InviteLinkId) -> InviteLink | None:
         return self._links.get(link_id)
 
+    async def last_for_target(
+        self, target_kind: InviteTargetKind, target_id: UUID
+    ) -> InviteLink | None:
+        suyos = [
+            link
+            for link in self._links.values()
+            if link.target_kind is target_kind and link.target_id == target_id
+        ]
+        # Como el SQL: en el mismo instante, el de id mayor
+        return max(suyos, key=lambda link: (link.created_at, link.id.value), default=None)
+
     async def find_live_for_target(
         self, target_kind: InviteTargetKind, target_id: UUID
     ) -> InviteLink | None:

@@ -1,17 +1,27 @@
 """Caso de Uso: lo que enseña de un torneo su enlace de invitación (ADR-066)."""
 
+from uuid import UUID
+
 from src.modules.competition.application.dto.invite_link_entry_dto import (
     CompetitionInviteCardDTO,
     GetCompetitionInviteCardRequestDTO,
 )
 from src.modules.competition.application.exceptions import CompetitionNotFoundError
 from src.modules.competition.application.services.cupo_de_la_competicion import manda_el_maximo
+from src.modules.competition.application.services.entrada_aprobada import su_correo_verificado
+from src.modules.competition.application.services.invitado_por_el_organizador import (
+    invitado_por_el_organizador,
+)
 from src.modules.competition.application.services.plazo_de_inscripcion import PlazoDeInscripcion
 from src.modules.competition.application.services.puerta_del_enlace import abierta_al_enlace
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import estado_de_la_entrada
 
 
@@ -24,11 +34,17 @@ class GetCompetitionInviteCardUseCase:
     """
 
     def __init__(
-        self, uow: CompetitionUnitOfWorkInterface, plazo: PlazoDeInscripcion | None = None
+        self,
+        uow: CompetitionUnitOfWorkInterface,
+        plazo: PlazoDeInscripcion | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
     ):
         self._uow = uow
         # Pasado el plazo de inscripción, aunque siga abierta, está cerrada (C2)
         self._plazo = plazo
+        # Su correo verificado, para saber si quien mira ya está invitado
+        self._usuarios = usuarios
 
     async def execute(
         self, request: GetCompetitionInviteCardRequestDTO
@@ -49,6 +65,7 @@ class GetCompetitionInviteCardUseCase:
                 else None
             )
             abierta = await abierta_al_enlace(self._uow, self._plazo, competicion)
+            invitado = await self._invitado(competicion.id, request.viewer_id)
         campos = competicion.golf_courses
         return CompetitionInviteCardDTO(
             creator_id=competicion.creator_id.value,
@@ -58,4 +75,20 @@ class GetCompetitionInviteCardUseCase:
             tournament_type=competicion.tournament_type.value,
             free_places=libres,
             state=estado_de_la_entrada(abierta=abierta, libres=libres),
+            is_private=not competicion.accepts_enrollment_requests(),
+            viewer_invited=invitado,
+        )
+
+    async def _invitado(self, competition_id: CompetitionId, viewer_id: UUID | None) -> bool:
+        """Si quien mira, con sesión, ya está invitado (la misma regla que al entrar)."""
+        if viewer_id is None:
+            return False
+        user_id = UserId(viewer_id)
+        suya = await self._uow.enrollments.find_by_user_and_competition(user_id, competition_id)
+        return await invitado_por_el_organizador(
+            self._uow,
+            competition_id,
+            user_id,
+            await su_correo_verificado(self._usuarios, user_id),
+            suya if suya is not None and suya.is_pending() else None,
         )

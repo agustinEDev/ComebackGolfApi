@@ -125,9 +125,8 @@ class JoinByInviteLinkUseCase:
             if bloqueado is None or not bloqueado.is_live:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible.REVOKED)
             try:
-                entrada = await self._entra(
-                    link.target_kind, link.target_id, user_id, link.id.value, hueco
-                )
+                # Si pide aprobar cada entrada, lo dice la fila bloqueada (la de ahora)
+                entrada = await self._entra(bloqueado, user_id, hueco)
             except DestinoNoDisponibleError as e:
                 # Lo que no se espera (OPEN no puede llegar), cerrado: nunca un 500
                 motivo = _POR_ESTADO.get(e.motivo, MotivoNoDisponible.CLOSED)
@@ -146,10 +145,15 @@ class JoinByInviteLinkUseCase:
             entrada.already_in,
             hueco,
         )
-        if not entrada.already_in:
+        # También una solicitud: el organizador recibe que alguien pide entrar (ADR-066);
+        # pedirlo otra vez no cambia nada, ni se le vuelve a avisar
+        if not entrada.already_in and not entrada.repeated_request:
             await self._despues_de_entrar(link, ficha, user_id, hueco, entrada)
         return JoinByInviteLinkResponseDTO(
-            target_kind=link.target_kind, target_id=link.target_id, already_in=entrada.already_in
+            target_kind=link.target_kind,
+            target_id=link.target_id,
+            already_in=entrada.already_in,
+            pending_approval=entrada.pending_approval,
         )
 
     async def _despues_de_entrar(
@@ -171,20 +175,32 @@ class JoinByInviteLinkUseCase:
             except Exception:
                 logger.warning("Could not publish a claimed slot", exc_info=True)
         try:
-            await self._aviso.entro(link, ficha, user_id, hueco=entrada.slot_name)
+            await self._aviso.entro(
+                link,
+                ficha,
+                user_id,
+                hueco=entrada.slot_name,
+                pendiente=entrada.pending_approval,
+            )
         except Exception:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)
 
     async def _entra(
-        self,
-        kind: InviteTargetKind,
-        target_id: UUID,
-        user_id: UserId,
-        link_id: UUID,
-        hueco: UUID | None,
+        self, link: InviteLink, user_id: UserId, hueco: UUID | None
     ) -> EntradaEnElDestino:
-        """Entra en una plaza libre, o en el hueco reservado `hueco` si lo pide."""
+        """
+        Entra en una plaza libre (o deja su solicitud, si el enlace pide aprobar cada
+        entrada), o en el hueco reservado `hueco` si lo pide.
+        """
         if hueco is None:
-            return await self._destinos.entrar(kind, target_id, user_id, link_id)
-        return await self._destinos.reclamar(kind, target_id, user_id, link_id, hueco)
+            return await self._destinos.entrar(
+                link.target_kind,
+                link.target_id,
+                user_id,
+                link.id.value,
+                requires_approval=link.requires_approval,
+            )
+        return await self._destinos.reclamar(
+            link.target_kind, link.target_id, user_id, link.id.value, hueco
+        )

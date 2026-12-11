@@ -336,6 +336,8 @@ NOMBRES_DE_ANTES = (
     "get_get_my_invite_link_use_case",
     "get_rotate_invite_link_use_case",
     "get_revoke_invite_link_use_case",
+    # Aprobar cada entrada del enlace de un torneo (ADR-066)
+    "get_set_invite_link_approval_use_case",
     "get_preview_invite_link_use_case",
     "get_join_by_invite_link_use_case",
     # Liberar un hueco reservado para el enlace (ADR-066)

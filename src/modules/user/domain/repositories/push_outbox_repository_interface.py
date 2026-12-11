@@ -34,6 +34,13 @@ class PushOutboxRepositoryInterface(ABC):
         """Las alertas pendientes de un evento de Actividad pasan al que lo sustituye."""
 
     @abstractmethod
+    async def sustituye_alertas(self, de_a: Mapping[str, AvisoPush]) -> None:
+        """
+        Las alertas pendientes de un evento de Actividad pasan a ser la del que lo
+        sustituye con otro tipo (motivo, datos, actor, grupo y origen).
+        """
+
+    @abstractmethod
     async def reclama(
         self, ahora: datetime, hasta: datetime, limite: int
     ) -> tuple[UUID, list[AvisoEnCola]]:

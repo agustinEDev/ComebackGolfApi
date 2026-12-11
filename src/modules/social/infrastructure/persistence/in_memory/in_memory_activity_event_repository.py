@@ -151,7 +151,10 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
                 and not (
                     skip_own_notices is not None
                     and e.user_id == skip_own_notices.user_id
-                    and (e.type, e.source_match_id) in skip_own_notices.notices
+                    and (
+                        (e.type, e.source_match_id) in skip_own_notices.notices
+                        or e.type in skip_own_notices.types
+                    )
                 )
                 and not (open_invitations_at is not None and self._invitacion_cerrada(e))
                 and not (

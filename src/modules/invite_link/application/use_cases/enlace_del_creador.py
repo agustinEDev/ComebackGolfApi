@@ -23,7 +23,24 @@ def como_dto(link: InviteLink, firma: IInviteLinkSigner, sitio: str) -> InviteLi
         token=token,
         url=f"{sitio.rstrip('/')}/i/{token}",
         created_at=link.created_at,
+        requires_approval=link.requires_approval,
     )
+
+
+async def lee_el_suyo(
+    repo: InviteLinkRepositoryInterface, link_id: UUID, user_id: UserId
+) -> InviteLink:
+    """
+    El enlace si es de ese usuario, sin bloquear su fila: solo para leer qué es antes de
+    bloquear lo que toque.
+
+    Raises:
+        InviteLinkNotFoundError: Si no existe o es de otro (el mismo 404)
+    """
+    link = await repo.find_by_id(InviteLinkId(link_id))
+    if link is None or not link.is_created_by(user_id):
+        raise InviteLinkNotFoundError("Invite link not found")
+    return link
 
 
 async def el_suyo(

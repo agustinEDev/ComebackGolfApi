@@ -39,6 +39,12 @@ class InviteLinkRepositoryInterface(ABC):
         """El enlace vivo de ese destino, si lo hay (como mucho uno)."""
 
     @abstractmethod
+    async def last_for_target(
+        self, target_kind: InviteTargetKind, target_id: UUID
+    ) -> InviteLink | None:
+        """El último enlace de ese destino (vivo o anulado), si tuvo alguno."""
+
+    @abstractmethod
     async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
         """
         Bloquea el destino hasta el final de la transacción: crear y sacar otro de un mismo

@@ -64,7 +64,6 @@ class RotateInviteLinkUseCase:
         ficha = await self._destinos.ficha(kind, target_id)
         if ficha is None or ficha.creator_id != user_id:
             raise InviteLinkNotFoundError("Invite link not found")
-        ahora = ahora_utc_sin_zona()
         async with self._uow:
             repo = self._uow.invite_links
             # Su cuenta lo primero, como en el borrado (ADR-059), y luego el destino: dos
@@ -72,6 +71,9 @@ class RotateInviteLinkUseCase:
             # cada uno anula el que dejó el otro
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
             await repo.lock_target(kind, target_id)
+            # La hora, con el destino ya bloqueado (como al crearlo): el `created_at` del
+            # nuevo sigue el orden de los commits y el último hereda bien la aprobación
+            ahora = ahora_utc_sin_zona()
             viejo = await el_suyo(repo, request.link_id, user_id)
             # Antes de anular nada: sin presupuesto, el de antes sigue valiendo
             await comprueba_el_presupuesto(repo, user_id, ahora)
@@ -82,8 +84,10 @@ class RotateInviteLinkUseCase:
                 if anulado is not None and anulado.is_live:
                     anulado.revoke(ahora)
                     await repo.update(anulado)
+            # Si el organizador aprueba cada entrada, el nuevo también (ADR-066)
+            aprobar = (vivo or viejo).requires_approval
             nuevo = await repo.add_unless_one_is_live(
-                InviteLink.create(kind, target_id, user_id, ahora)
+                InviteLink.create(kind, target_id, user_id, ahora, requires_approval=aprobar)
             )
         logger.info(
             "Invite link %s rotated to %s: %s %s by user %s",

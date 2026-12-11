@@ -220,6 +220,7 @@ from src.config.dependencies.enlaces import (
     get_preview_invite_link_use_case,
     get_revoke_invite_link_use_case,
     get_rotate_invite_link_use_case,
+    get_set_invite_link_approval_use_case,
     get_sitio_de_los_enlaces,
 )
 from src.config.dependencies.identidad_externa import (
@@ -617,6 +618,7 @@ __all__ = [
     "get_set_avatar_preset_use_case",
     "get_set_competition_course_tee_use_case",
     "get_set_custom_handicap_use_case",
+    "get_set_invite_link_approval_use_case",
     "get_set_name_preference_use_case",
     "get_set_quick_match_participant_handicap_use_case",
     "get_set_quick_match_participant_team_use_case",

@@ -17,8 +17,10 @@ class IAvisoDeEntradaPorEnlace(ABC):
         ficha: FichaDelDestino,
         jugador: UserId,
         hueco: str | None = None,
+        pendiente: bool = False,
     ) -> None:
         """
+        Con `pendiente`, solo pidió entrar: el organizador aprueba cada entrada (ADR-066).
         Avisa al creador del enlace de que `jugador` entró en su destino; con `hueco`, que
         ocupó ese hueco reservado (también con la partida terminada: suena).
         """

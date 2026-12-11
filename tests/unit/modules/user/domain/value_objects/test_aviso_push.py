@@ -162,3 +162,8 @@ class TestAvisoPush:
         # Ocupar un hueco reservado se agrupa aparte, por la partida
         hueco = AvisoPush.alerta(YO, PushReason.INVITE_LINK_SLOT_CLAIMED, {"quick_match_id": "q1"})
         assert hueco.group_key == "INVITE_LINK_SLOT_CLAIMED:q1"
+        # Las solicitudes por el enlace, por el torneo
+        pide = AvisoPush.alerta(
+            YO, PushReason.INVITE_LINK_ENTRY_REQUESTED, {"competition_id": "c1"}
+        )
+        assert pide.group_key == "INVITE_LINK_ENTRY_REQUESTED:c1"

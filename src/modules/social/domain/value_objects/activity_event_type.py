@@ -77,6 +77,10 @@ class ActivityEventType(StrEnum):
     # «Juan ha ocupado su hueco en tu partida en X» (ADR-066): para el creador de la
     # partida, cuando alguien ocupa con el enlace el hueco que le guardó. Como el de arriba
     INVITE_LINK_SLOT_CLAIMED = "INVITE_LINK_SLOT_CLAIMED"
+    # «Juan pide entrar en X con tu enlace» (ADR-066): para el organizador de un torneo
+    # cuyo enlace pide aprobar cada entrada. Mientras la solicitud está por aprobar, cuenta
+    # como ella en el número del icono
+    INVITE_LINK_ENTRY_REQUESTED = "INVITE_LINK_ENTRY_REQUESTED"
 
     @property
     def is_achievement(self) -> bool:

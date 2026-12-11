@@ -80,6 +80,7 @@ AUDIENCE_BY_TYPE: dict[ActivityEventType, ActivityAudience] = {
     # «Juan se ha unido con tu enlace» (ADR-066): del creador, que es quien lo recibe
     ActivityEventType.INVITE_LINK_JOINED: ActivityAudience.SELF,
     ActivityEventType.INVITE_LINK_SLOT_CLAIMED: ActivityAudience.SELF,
+    ActivityEventType.INVITE_LINK_ENTRY_REQUESTED: ActivityAudience.SELF,
 }
 
 

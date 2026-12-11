@@ -14,18 +14,27 @@ class JoinCompetitionByLinkRequestDTO(BaseModel):
     competition_id: UUID
     user_id: UUID
     invite_link_id: UUID
+    # El enlace pide que el organizador apruebe cada entrada (ADR-066)
+    requires_approval: bool = False
 
 
 class JoinCompetitionByLinkResponseDTO(BaseModel):
-    """Si ya estaba dentro (entrar dos veces no cambia nada)."""
+    """
+    `already_in`: si ya estaba dentro (aprobado; entrar dos veces no cambia nada). Una
+    solicitud no está dentro: `pending_approval`, la tenga de antes o no.
+    """
 
     already_in: bool
+    pending_approval: bool = False
+    # Ya la tenía: la misma solicitud, sin nada nuevo que avisar
+    repeated_request: bool = False
 
 
 class GetCompetitionInviteCardRequestDTO(BaseModel):
-    """De qué torneo se pide lo que enseña su enlace."""
+    """De qué torneo se pide lo que enseña su enlace, y quién mira, si tiene sesión."""
 
     competition_id: UUID
+    viewer_id: UUID | None = None
 
 
 class CompetitionInviteCardDTO(BaseModel):
@@ -40,3 +49,27 @@ class CompetitionInviteCardDTO(BaseModel):
         None, description="Las plazas libres; null con franjas (el cupo es de las franjas)."
     )
     state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
+    is_private: bool = Field(
+        ..., description="Si es privado: solo ahí se puede aprobar cada entrada (ADR-066)."
+    )
+    viewer_invited: bool = Field(
+        False,
+        description="Si quien mira (con sesión) ya está invitado: entraría directo aunque el "
+        "enlace pida aprobar cada entrada.",
+    )
+
+
+class ApproveLinkRequestsRequestDTO(BaseModel):
+    """El organizador apagó «aprobar cada entrada» en el enlace de su torneo (ADR-066)."""
+
+    competition_id: UUID
+    organizer_id: UUID
+    # Solo las que entraron por ese enlace: las de otros (uno filtrado y anulado) siguen
+    # pendientes hasta que se apague en el suyo (decisión del dueño, M2)
+    invite_link_id: UUID
+
+
+class ApproveLinkRequestsResponseDTO(BaseModel):
+    """Cuántas solicitudes por el enlace entraron solas."""
+
+    approved: int

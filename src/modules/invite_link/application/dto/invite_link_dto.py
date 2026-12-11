@@ -32,12 +32,36 @@ class InviteLinkResponseDTO(BaseModel):
     token: str = Field(..., description="El token del enlace, el final de su dirección.")
     url: str = Field(..., description="La dirección para compartir: <sitio>/i/<token>.")
     created_at: dt.datetime
+    requires_approval: bool = Field(
+        False,
+        description="Si el organizador aprueba cada entrada (solo torneos): quien entra con "
+        "él deja su solicitud.",
+    )
+
+
+class InviteLinkApprovalResponseDTO(InviteLinkResponseDTO):
+    """El enlace tras cambiar la aprobación, y cuántas solicitudes entraron al apagarla."""
+
+    approved_count: int = Field(
+        0,
+        description="Las solicitudes por este enlace que entraron al apagarla (solo al "
+        "pasar de encendida a apagada); 0 en lo demás.",
+    )
+
+
+class SetInviteLinkApprovalRequestDTO(BaseModel):
+    """El organizador enciende o apaga la aprobación de cada entrada de su enlace."""
+
+    user_id: UUID
+    link_id: UUID
+    requires_approval: bool
 
 
 class PreviewInviteLinkRequestDTO(BaseModel):
-    """El token del enlace que se quiere ver."""
+    """El token del enlace que se quiere ver, y quién lo mira, si tiene sesión."""
 
     token: str
+    viewer_id: UUID | None = None
 
 
 class ReservedSlotPreviewDTO(BaseModel):
@@ -72,6 +96,11 @@ class InviteLinkPreviewDTO(BaseModel):
     )
     state: str = Field(..., description="OPEN, CLOSED, FULL o REVOKED.")
     token: str = Field(..., description="El token canónico del enlace, el que firma el servidor.")
+    requires_approval: bool = Field(
+        False,
+        description="Si el organizador revisará la entrada (solo torneos): entrar deja una "
+        "solicitud.",
+    )
     reserved_slots: list[ReservedSlotPreviewDTO] = Field(
         default_factory=list,
         description="Los huecos reservados sin ocupar de una partida, mientras se pueden "
@@ -95,4 +124,14 @@ class JoinByInviteLinkResponseDTO(BaseModel):
 
     target_kind: InviteTargetKind
     target_id: UUID
-    already_in: bool = Field(..., description="True si ya estaba dentro: no ha cambiado nada.")
+    already_in: bool = Field(
+        ...,
+        description="True solo si ya estaba dentro (aprobado): no ha cambiado nada. Con una "
+        "solicitud, también repetida, es False: no está dentro.",
+    )
+    pending_approval: bool = Field(
+        False,
+        description="True si lo que tiene es una solicitud que el organizador aprobará o "
+        "rechazará (el enlace de un torneo privado pide aprobar cada entrada), nueva o la "
+        "que ya tenía.",
+    )

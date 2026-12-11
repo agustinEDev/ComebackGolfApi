@@ -29,9 +29,15 @@ from src.modules.competition.application.services.entrada_aprobada import (
 )
 from src.modules.competition.application.services.genero_obligatorio import exigir_genero
 from src.modules.competition.application.services.handicap_obligatorio import exigir_handicap
+from src.modules.competition.application.services.inscripcion_que_vuelve import (
+    guardar_la_inscripcion,
+)
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     AlLlenarse,
     avisar_al_llenarse,
+)
+from src.modules.competition.application.services.invitado_por_el_organizador import (
+    invitado_por_el_organizador,
 )
 from src.modules.competition.application.services.numero_de_los_invitados import (
     las_que_contaban,
@@ -56,6 +62,7 @@ from src.modules.user.application.services.cuenta_activa import bloquea_la_cuent
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
@@ -71,6 +78,9 @@ class JoinCompetitionByInviteLinkUseCase:
     - Cerrado, fuera de plazo, con draft o partidos: `CLOSED`; lleno: `FULL`.
     - Sin género, o sin hándicap en un Stableford o un Medal: su error de perfil, para
       que lo rellene y lo vuelva a intentar.
+    - Si el enlace pide aprobar cada entrada (ADR-066): con las mismas puertas, una
+      solicitud REQUESTED con el enlace, que no ocupa plaza (`pending_approval`); pulsar
+      otra vez da la misma. Si ya le invitó el organizador, entra directo.
 
     La cuenta se bloquea antes que la competición, como al aceptar (ADR-059); dos a la vez
     por la última plaza se esperan en la fila de la competición y entra uno.
@@ -139,6 +149,35 @@ class JoinCompetitionByInviteLinkUseCase:
                 aprobadas = await exigir_sitio(self._uow, competition)
             except CompetitionFullViolation as e:
                 raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.FULL) from e
+
+            # Pide aprobar cada entrada (solo en un privado: en un público se entra como
+            # siempre, decisión del dueño): su solicitud, que no ocupa plaza hasta aprobarla
+            # (con la plaza mirada otra vez al aprobar). Si el organizador ya le invitó
+            # (inscripción INVITED o invitación pendiente), eso ya es su aprobación
+            aprobar = request.requires_approval and not competition.accepts_enrollment_requests()
+            if aprobar and not await invitado_por_el_organizador(
+                self._uow, competition.id, user_id, correo, pendiente
+            ):
+                # Ya la tenía: la misma, después de las puertas (cerrado o lleno se dice).
+                # No está dentro: `already_in` es solo eso. Si la pidió sin enlace, se
+                # queda con este: apagar la aprobación la incluye
+                if existente is not None and existente.status is EnrollmentStatus.REQUESTED:
+                    if existente.pedida_por_el_enlace(request.invite_link_id):
+                        await self._uow.enrollments.update(existente)
+                    return JoinCompetitionByLinkResponseDTO(
+                        already_in=False, pending_approval=True, repeated_request=True
+                    )
+                await guardar_la_inscripcion(
+                    self._uow,
+                    existente,
+                    aprobada=False,
+                    competition_id=competition.id,
+                    user_id=user_id,
+                    joined_via_link_id=request.invite_link_id,
+                )
+                # Una solicitud más por aprobar: el número del organizador (ADR-063)
+                await self._buzon.encola([AvisoPush.numero(competition.creator_id)])
+                return JoinCompetitionByLinkResponseDTO(already_in=False, pending_approval=True)
 
             enrollment = await inscribir_aprobado(
                 self._uow,

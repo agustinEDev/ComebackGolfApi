@@ -35,6 +35,19 @@ class InviteLinkNotAvailableError(Exception):
         super().__init__(f"Invite link not available: {reason}")
 
 
+class InviteLinkApprovalNotSupportedError(Exception):
+    """
+    Aprobar cada entrada solo existe en el enlace de un torneo privado: `reason`
+    `QUICK_MATCH` (una partida) o `PUBLIC_TOURNAMENT` (uno público).
+    """
+
+    error_code = "INVITE_LINK_APPROVAL_NOT_SUPPORTED"
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(f"Approval not supported: {reason}")
+
+
 class InviteLinkLimitReachedError(Exception):
     """
     Ya creó (o sacó) los enlaces nuevos que caben en un día: cada uno es una fila que se

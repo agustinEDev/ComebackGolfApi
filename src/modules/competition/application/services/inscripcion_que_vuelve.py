@@ -93,6 +93,7 @@ async def guardar_la_inscripcion(
             competition_id=competition_id,
             user_id=user_id,
             tee_color=tee_color,
+            joined_via_link_id=joined_via_link_id,
         )
     await uow.enrollments.add(nueva)
     return nueva

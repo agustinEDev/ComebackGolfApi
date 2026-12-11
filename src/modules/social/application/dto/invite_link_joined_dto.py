@@ -20,3 +20,5 @@ class PublishInviteLinkJoinedRequestDTO(BaseModel):
     target_name: str | None = None
     course_name: str | None = None
     slot_name: str | None = None
+    # Solo pide entrar: el enlace del torneo pide aprobar cada entrada (ADR-066)
+    pending_approval: bool = False

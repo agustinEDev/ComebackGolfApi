@@ -308,3 +308,22 @@ class TestPartidaReabierta:
         await e.avisos(ana, (ActivityEventType.QUICK_MATCH_REOPENED, "m2"))
 
         assert await e.numero(ana) == 2
+
+
+async def test_badge_entry_request_notice_never_counts_on_its_own(e):
+    """
+    B14. Given los avisos nuevos de dos que piden entrar por el enlace (ADR-066): uno con
+         su solicitud por aprobar (cuenta como pendiente), otro ya aprobado o rechazado
+    When: Se pide el número
+    Then: solo lo pendiente: el aviso no cuenta por su cuenta (se da por visto al
+          aprobar o rechazar; mientras tanto cuenta la solicitud)
+    """
+    yo = await e.persona()
+    e.competiciones.cuantas = 1
+    await e.eventos(
+        yo,
+        ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+        ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+    )
+
+    assert await e.numero(yo) == 1

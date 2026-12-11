@@ -99,14 +99,19 @@ class Enrollment:
         competition_id: CompetitionId,
         user_id: UserId,
         tee_color: TeeColor | None = None,
+        joined_via_link_id: UUID | None = None,
     ) -> "Enrollment":
-        """Factory method para crear una solicitud de inscripción."""
+        """
+        Factory method para crear una solicitud de inscripción; con `joined_via_link_id`,
+        la pide con el enlace de invitación (ADR-066).
+        """
         enrollment = cls(
             id=id,
             competition_id=competition_id,
             user_id=user_id,
             status=EnrollmentStatus.REQUESTED,
             tee_color=tee_color,
+            joined_via_link_id=joined_via_link_id,
         )
 
         return enrollment
@@ -288,6 +293,18 @@ class Enrollment:
         if via_link is not None:
             self._joined_via_link_id = via_link
         self._updated_at = ahora_utc_sin_zona()
+
+    def pedida_por_el_enlace(self, link_id: UUID) -> bool:
+        """
+        Una solicitud sin enlace que se vuelve a pedir con uno (ADR-066): se queda con él,
+        para que apagar «aprobar cada entrada» la incluya. Con enlace o no siendo una
+        solicitud, nada. Devuelve si ha cambiado.
+        """
+        if self._status is not EnrollmentStatus.REQUESTED or self._joined_via_link_id:
+            return False
+        self._joined_via_link_id = link_id
+        self._updated_at = ahora_utc_sin_zona()
+        return True
 
     def reject(self) -> None:
         """Rechaza la inscripción (REQUESTED/INVITED → REJECTED)."""

@@ -250,4 +250,6 @@ class TestTipos:
             "INVITE_LINK_JOINED",
             # Alguien ocupó con el enlace el hueco que le guardaron (ADR-066)
             "INVITE_LINK_SLOT_CLAIMED",
+            # Alguien pide entrar por el enlace de un torneo que aprueba cada entrada
+            "INVITE_LINK_ENTRY_REQUESTED",
         }

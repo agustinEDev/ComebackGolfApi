@@ -18,6 +18,12 @@ invitación, sin pedir el correo verificado.
 | J11  | El torneo no existe                               | CompetitionNotFoundError               |
 | J12  | Le quitó o rechazó el organizador                 | No disponible: CLOSED                  |
 | J13  | Equipos formados                                  | CLOSED; los equipos se quedan          |
+| R1   | Enlace que pide aprobar cada entrada              | Solicitud REQUESTED con el enlace; no  |
+|      |                                                   | ocupa plaza; número del organizador    |
+| R2   | Pulsar otra vez                                   | La misma solicitud: `already_in`       |
+| R3   | Pidiendo aprobación, lleno / quitado / sin género | FULL / CLOSED / GenderRequiredError,   |
+|      |                                                   | sin crear la solicitud                 |
+| R4   | Pidiendo aprobación, ya invitado                  | Entra directo: le invitó el organizador|
 """
 
 from datetime import date
@@ -59,6 +65,7 @@ from src.modules.competition.domain.value_objects.enrollment_status import Enrol
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
 from src.modules.competition.domain.value_objects.team_assignment_mode import TeamAssignmentMode
+from src.modules.competition.domain.value_objects.visibility import Visibility
 from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -77,6 +84,7 @@ class _Usuarios:
         # Correo (y si está verificado) de quien lo tenga
         self.correos: dict[UserId, tuple[str, bool]] = {}
         self.bloqueadas: list[UserId] = []
+        self.inactivos: set[UserId] = set()
 
     def alta(self, gender=Gender.MALE, handicap: float | None = 12.0) -> UserId:
         user_id = UserId(uuid4())
@@ -95,6 +103,7 @@ class _Usuarios:
             email_verified=self.correos.get(user_id, ("", False))[1],
             display_name_or_legal=lambda _real=False: "Jugador",
             country_code=None,
+            is_active=user_id not in self.inactivos,
         )
 
     async def find_by_id(self, user_id):
@@ -111,16 +120,25 @@ class _Usuarios:
         return user_id in self.perfiles
 
 
+class _Buzon:
+    def __init__(self):
+        self.avisos: list = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+
 class _Escena:
     def __init__(self):
         self.uow = InMemoryUnitOfWork()
         self.usuarios = _Usuarios()
         self.creador = self.usuarios.alta()
         self.actividad = AsyncMock()
+        self.buzon = _Buzon()
         self.enlace = uuid4()
 
-    async def torneo(self, tipo="RYDER_CUP", max_players=24) -> CompetitionId:
-        extra: dict = {"tournament_type": tipo}
+    async def torneo(self, tipo="RYDER_CUP", max_players=24, **mas) -> CompetitionId:
+        extra: dict = {"tournament_type": tipo, **mas}
         if tipo != "RYDER_CUP":
             extra["stroke_play"] = StrokePlaySettingsDTO(category_limits=[Decimal("12.0")])
         creado = await CreateCompetitionUseCase(
@@ -141,13 +159,19 @@ class _Escena:
 
     def caso(self) -> JoinCompetitionByInviteLinkUseCase:
         return JoinCompetitionByInviteLinkUseCase(
-            self.uow, SimpleNamespace(users=self.usuarios), actividad=self.actividad
+            self.uow,
+            SimpleNamespace(users=self.usuarios),
+            actividad=self.actividad,
+            buzon=self.buzon,
         )
 
-    async def entrar(self, torneo: CompetitionId, user_id: UserId):
+    async def entrar(self, torneo: CompetitionId, user_id: UserId, aprobar: bool = False):
         return await self.caso().execute(
             JoinCompetitionByLinkRequestDTO(
-                competition_id=torneo.value, user_id=user_id.value, invite_link_id=self.enlace
+                competition_id=torneo.value,
+                user_id=user_id.value,
+                invite_link_id=self.enlace,
+                requires_approval=aprobar,
             )
         )
 
@@ -433,7 +457,7 @@ async def test_join_and_card_with_draft_open_are_closed(escena):
 
     with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
         await escena.entrar(torneo, escena.usuarios.alta())
-    ficha = await GetCompetitionInviteCardUseCase(escena.uow).execute(
+    ficha = await GetCompetitionInviteCardUseCase(escena.uow, usuarios=escena.usuarios).execute(
         GetCompetitionInviteCardRequestDTO(competition_id=torneo.value)
     )
 
@@ -499,3 +523,259 @@ async def test_join_after_withdrawn_then_invited_again_enters(escena):
         assert (await escena.uow.invitations.find_by_id(nueva.id)).status is (
             InvitationStatus.ACCEPTED
         )
+
+
+async def _aprobadas(escena, torneo) -> int:
+    async with escena.uow:
+        return await escena.uow.enrollments.count_approved(torneo)
+
+
+async def test_join_with_approval_creates_a_request_with_the_link(escena):
+    """
+    Given: un torneo abierto y un enlace que pide aprobar cada entrada
+    When: Juan entra con él
+    Then: su solicitud REQUESTED con el enlace, sin ocupar plaza ni avisar como inscrito;
+          el número del organizador se refresca (tiene una solicitud por aprobar) (R1)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    antes = await _aprobadas(escena, torneo)
+
+    respuesta = await escena.entrar(torneo, juan, aprobar=True)
+
+    inscripcion = await escena.inscripcion(torneo, juan)
+    assert (respuesta.already_in, respuesta.pending_approval) == (False, True)
+    assert inscripcion.status is EnrollmentStatus.REQUESTED
+    assert inscripcion.joined_via_link_id == escena.enlace
+    assert await _aprobadas(escena, torneo) == antes
+    assert [a.user_id for a in escena.buzon.avisos] == [escena.creador]
+    escena.actividad.enrolled.assert_not_awaited()
+
+
+async def test_join_with_approval_twice_keeps_one_request(escena):
+    """
+    Given: Juan ya pidió entrar con el enlace
+    When: lo pulsa otra vez
+    Then: la misma solicitud, pendiente (no `already_in`: no está dentro); nada nuevo (R2)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan, aprobar=True)
+    primera = await escena.inscripcion(torneo, juan)
+    escena.buzon.avisos.clear()
+
+    respuesta = await escena.entrar(torneo, juan, aprobar=True)
+
+    # `already_in` solo dice «dentro»: una solicitud no lo está
+    assert (respuesta.already_in, respuesta.pending_approval) == (False, True)
+    assert respuesta.repeated_request is True
+    assert (await escena.inscripcion(torneo, juan)).id == primera.id
+    assert escena.buzon.avisos == []
+
+
+async def test_join_with_approval_full_or_without_gender_creates_nothing(escena):
+    """
+    Given: un torneo lleno; Eva, y Luis sin género
+    When: entran con un enlace que pide aprobar
+    Then: FULL a Eva; a Luis, antes, GenderRequiredError; ninguna solicitud (R3)
+    """
+    # El organizador juega: con él y uno más, lleno
+    lleno = await escena.torneo(max_players=2)
+    await escena.entrar(lleno, escena.usuarios.alta())
+    luis, eva = escena.usuarios.alta(gender=None), escena.usuarios.alta()
+
+    with pytest.raises(EntradaPorEnlaceNoDisponibleError) as lleno_error:
+        await escena.entrar(lleno, eva, aprobar=True)
+    with pytest.raises(GenderRequiredError):
+        await escena.entrar(lleno, luis, aprobar=True)
+
+    assert lleno_error.value.motivo is EstadoDeLaEntrada.FULL
+    assert await escena.inscripcion(lleno, eva) is None
+    assert await escena.inscripcion(lleno, luis) is None
+
+
+async def test_join_with_approval_after_rejection_is_closed(escena):
+    """
+    Given: Juan pidió entrar con el enlace y el organizador le rechazó
+    When: lo pulsa otra vez
+    Then: CLOSED (R3)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan, aprobar=True)
+    solicitud = await escena.inscripcion(torneo, juan)
+    solicitud.rechazar_por_el_organizador()
+    async with escena.uow:
+        await escena.uow.enrollments.update(solicitud)
+
+    with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
+        await escena.entrar(torneo, juan, aprobar=True)
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+async def test_join_with_approval_when_already_invited_enters_directly(escena):
+    """
+    Given: un enlace que pide aprobar; Juan con una inscripción INVITED, y Bea con una
+           invitación pendiente
+    When: entran con el enlace
+    Then: los dos aprobados: ya les invitó el organizador (R4)
+    """
+    torneo = await escena.torneo()
+    juan, bea = escena.usuarios.alta(), escena.usuarios.alta()
+    await escena.guarda(
+        Enrollment.invite(id=EnrollmentId.generate(), competition_id=torneo, user_id=juan)
+    )
+    async with escena.uow:
+        await escena.uow.invitations.add(
+            Invitation.create(
+                id=InvitationId.generate(),
+                competition_id=torneo,
+                inviter_id=escena.creador,
+                invitee_email="bea@test.com",
+                invitee_user_id=bea,
+            )
+        )
+
+    de_juan = await escena.entrar(torneo, juan, aprobar=True)
+    de_bea = await escena.entrar(torneo, bea, aprobar=True)
+
+    assert (de_juan.pending_approval, de_bea.pending_approval) == (False, False)
+    assert (await escena.inscripcion(torneo, juan)).status is EnrollmentStatus.APPROVED
+    assert (await escena.inscripcion(torneo, bea)).status is EnrollmentStatus.APPROVED
+
+
+async def test_join_without_approval_approves_an_old_request(escena):
+    """
+    Given: Juan pidió entrar cuando el enlace pedía aprobar; el organizador lo apagó
+    When: Juan pulsa el enlace otra vez
+    Then: entra directo, como entra hoy quien tiene su solicitud (A2)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan, aprobar=True)
+
+    respuesta = await escena.entrar(torneo, juan)
+
+    assert (respuesta.already_in, respuesta.pending_approval) == (False, False)
+    assert (await escena.inscripcion(torneo, juan)).status is EnrollmentStatus.APPROVED
+
+
+async def test_join_with_approval_and_pending_request_in_closed_tournament_is_closed(escena):
+    """
+    Given: Juan con su solicitud por el enlace; el torneo cierra sus inscripciones
+    When: Juan pulsa el enlace otra vez
+    Then: CLOSED: lo de la solicitud se dice después de las puertas (R5)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan, aprobar=True)
+    async with escena.uow:
+        competicion = await escena.uow.competitions.find_by_id(torneo)
+        competicion.close_enrollments()
+        await escena.uow.competitions.update(competicion)
+
+    with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
+        await escena.entrar(torneo, juan, aprobar=True)
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+async def test_join_with_approval_and_invitation_to_verified_email_enters_directly(escena):
+    """
+    Given: un enlace que pide aprobar; una invitación pendiente al correo verificado de
+           Eva, sin inscripción INVITED ni su cuenta en la invitación
+    When: Eva entra con el enlace
+    Then: aprobada directamente: el organizador ya la invitó (R4)
+    """
+    torneo = await escena.torneo()
+    eva = escena.usuarios.alta()
+    escena.usuarios.correos[eva] = ("eva@test.com", True)
+    async with escena.uow:
+        await escena.uow.invitations.add(
+            Invitation.create(
+                id=InvitationId.generate(),
+                competition_id=torneo,
+                inviter_id=escena.creador,
+                invitee_email="eva@test.com",
+            )
+        )
+
+    respuesta = await escena.entrar(torneo, eva, aprobar=True)
+
+    assert respuesta.pending_approval is False
+    assert (await escena.inscripcion(torneo, eva)).status is EnrollmentStatus.APPROVED
+
+
+async def test_join_with_approval_tells_nobody_but_the_organisers_number(escena):
+    """
+    Given: un enlace que pide aprobar
+    When: Juan pide entrar
+    Then: solo el número del organizador: ni «inscrito», ni a sus amigos, nada en Actividad
+          desde aquí (el aviso de la solicitud lo pone el enlace) (R1)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+
+    await escena.entrar(torneo, juan, aprobar=True)
+
+    assert escena.actividad.method_calls == []
+    assert [(a.user_id, a.kind.value) for a in escena.buzon.avisos] == [(escena.creador, "BADGE")]
+
+
+async def test_join_with_approval_in_a_public_tournament_enters_directly(escena):
+    """
+    Given: un enlace con la aprobación encendida de un torneo que es PÚBLICO
+    When: Juan entra con él
+    Then: entra directo: aprobar cada entrada solo vale en un privado (decisión del dueño)
+    """
+    torneo = await escena.torneo(visibility=Visibility.PUBLIC)
+    juan = escena.usuarios.alta()
+
+    respuesta = await escena.entrar(torneo, juan, aprobar=True)
+
+    assert respuesta.pending_approval is False
+    assert (await escena.inscripcion(torneo, juan)).status is EnrollmentStatus.APPROVED
+
+
+async def test_join_with_approval_marks_an_old_request_with_the_link(escena):
+    """
+    Given: Juan con una solicitud de antes, sin enlace (pidió plaza por su cuenta)
+    When: entra con el enlace que pide aprobar
+    Then: la misma solicitud, ahora con el enlace: apagar la aprobación la incluye (R6)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.guarda(
+        Enrollment.request(id=EnrollmentId.generate(), competition_id=torneo, user_id=juan)
+    )
+
+    respuesta = await escena.entrar(torneo, juan, aprobar=True)
+
+    inscripcion = await escena.inscripcion(torneo, juan)
+    assert respuesta.repeated_request is True
+    assert (inscripcion.status, inscripcion.joined_via_link_id) == (
+        EnrollmentStatus.REQUESTED,
+        escena.enlace,
+    )
+
+
+async def test_join_with_approval_twice_through_the_same_link_writes_nothing(escena, monkeypatch):
+    """
+    Given: Juan ya pidió entrar con el enlace
+    When: lo pulsa otra vez con el mismo enlace
+    Then: no se guarda nada: su solicitud no cambia (R7)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan, aprobar=True)
+    guardadas: list = []
+
+    async def update(inscripcion):
+        guardadas.append(inscripcion)
+
+    monkeypatch.setattr(escena.uow.enrollments, "update", update)
+
+    await escena.entrar(torneo, juan, aprobar=True)
+
+    assert guardadas == []

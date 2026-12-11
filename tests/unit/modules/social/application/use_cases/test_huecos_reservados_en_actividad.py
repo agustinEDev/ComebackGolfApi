@@ -97,12 +97,16 @@ FECHA = datetime(2026, 12, 6, 18, 0)
 class _Buzon:
     def __init__(self):
         self.avisos: list = []
+        self.sustituidas: dict = {}
 
     async def encola(self, avisos):
         self.avisos.extend(avisos)
 
     async def traslada_origenes(self, traslados):
         return None
+
+    async def sustituye_alertas(self, sustituidas):
+        self.sustituidas.update(sustituidas)
 
 
 async def _todos(social_uow, *users):
@@ -889,3 +893,39 @@ async def test_result_published_while_someone_is_released_names_the_guest(
     (de_ana,) = await _todos(social_uow, ana)
     assert hecho == [1]
     assert de_ana.payload["opponents"] == [{"user_id": None, "name": "Juan Pérez"}]
+
+
+def _solicitud(creador, jugador):
+    return PublishInviteLinkJoinedRequestDTO(
+        creator_id=creador.id.value,
+        player_id=jugador.id.value,
+        target_kind="COMPETITION",
+        target_id=uuid4(),
+        target_name="Copa de Invierno",
+        pending_approval=True,
+    )
+
+
+async def test_entry_request_notice_rings_once_with_its_own_type(social_uow, user_uow):
+    """
+    Given: Juan pide entrar en la Copa de Ana por el enlace que pide aprobar
+    When: se avisa a Ana; y Juan lo pide otra vez
+    Then: un aviso INVITE_LINK_ENTRY_REQUESTED con Juan de actor que suena la primera vez;
+          la segunda, el mismo aviso y solo el número (anti acoso) (S1)
+    """
+    ana, juan, buzon = await _user(user_uow, "Ana"), await _user(user_uow, "Juan"), _Buzon()
+    caso = PublishInviteLinkJoinedUseCase(social_uow, user_uow, buzon)
+    solicitud = _solicitud(ana, juan)
+
+    await caso.execute(solicitud)
+    primera = list(buzon.avisos)
+    buzon.avisos.clear()
+    await caso.execute(solicitud)
+
+    (evento,) = await _todos(social_uow, ana)
+    assert evento.type is ActivityEventType.INVITE_LINK_ENTRY_REQUESTED
+    assert evento.payload["competition_name"] == "Copa de Invierno"
+    assert [(a.kind, a.reason, a.actor_id) for a in primera] == [
+        (PushKind.ALERT, PushReason.INVITE_LINK_ENTRY_REQUESTED, juan.id)
+    ]
+    assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]

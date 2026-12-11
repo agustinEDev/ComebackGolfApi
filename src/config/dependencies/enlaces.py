@@ -27,6 +27,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
+from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
+    ApproveLinkRequestsUseCase,
+)
 from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
     GetCompetitionInviteCardUseCase,
 )
@@ -63,6 +66,9 @@ from src.modules.invite_link.application.use_cases.revoke_invite_link_use_case i
 from src.modules.invite_link.application.use_cases.rotate_invite_link_use_case import (
     RotateInviteLinkUseCase,
 )
+from src.modules.invite_link.application.use_cases.set_invite_link_approval_use_case import (
+    SetInviteLinkApprovalUseCase,
+)
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
 )
@@ -71,6 +77,9 @@ from src.modules.invite_link.infrastructure.adapters.aviso_de_entrada_adapter im
 )
 from src.modules.invite_link.infrastructure.adapters.bloqueos_adapter import (
     BloqueosDeLosEnlacesAdapter,
+)
+from src.modules.invite_link.infrastructure.adapters.bloqueos_en_el_torneo_adapter import (
+    BloqueosEnElTorneoAdapter,
 )
 from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adapter import (
     BloqueosEnLaPartidaAdapter,
@@ -161,7 +170,7 @@ def get_destinos_de_los_enlaces(
         CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
     )
     return DestinosDeLosEnlacesAdapter(
-        GetCompetitionInviteCardUseCase(competition_uow, plazo),
+        GetCompetitionInviteCardUseCase(competition_uow, plazo, usuarios=user_uow.users),
         JoinCompetitionByInviteLinkUseCase(
             competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
         ),
@@ -174,6 +183,14 @@ def get_destinos_de_los_enlaces(
             quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow), buzon=buzon
         ),
         PublishClaimedSlotUseCase(quick_match_uow, publicador),
+        ApproveLinkRequestsUseCase(
+            competition_uow,
+            user_uow.users,
+            BloqueosEnElTorneoAdapter(social_uow),
+            actividad=actividad,
+            plazo=plazo,
+            buzon=buzon,
+        ),
     )
 
 
@@ -222,6 +239,20 @@ def get_revoke_invite_link_use_case(
 ) -> RevokeInviteLinkUseCase:
     """Anular el enlace."""
     return RevokeInviteLinkUseCase(uow)
+
+
+def get_set_invite_link_approval_use_case(
+    uow: InviteLinkUnitOfWorkInterface = Depends(get_invite_link_uow),
+    destinos: IDestinosDeLosEnlaces = Depends(get_destinos_de_los_enlaces),
+    firma: IInviteLinkSigner = Depends(get_invite_link_signer),
+    sitio: str = Depends(get_sitio_de_los_enlaces),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> SetInviteLinkApprovalUseCase:
+    """
+    Pedir (o dejar de pedir) que el organizador apruebe cada entrada (ADR-066): solo en
+    su torneo privado y con su cuenta bloqueada; al apagarla, las solicitudes entran solas.
+    """
+    return SetInviteLinkApprovalUseCase(uow, destinos, firma, sitio, user_uow)
 
 
 def get_preview_invite_link_use_case(

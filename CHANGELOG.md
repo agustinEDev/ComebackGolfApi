@@ -25,6 +25,48 @@ creador saca el suyo otra vez).
 
 ### Added
 
+- Aprobar cada entrada del enlace de un torneo **privado** (ADR-066). Migración aditiva
+  `f1a3c5e7b9d2`: `invite_links.requires_approval`, apagada en todos los de antes, y el índice
+  `ix_invite_links_target_created_at` (el último enlace de cada destino).
+  - `POST /api/v1/invite-links/{id}/approval` (`{"requires_approval": true|false}`), solo el
+    organizador, en el enlace vivo de su torneo, mientras siga siendo suyo, con su cuenta
+    bloqueada y el límite de sacar otro (10/minuto, 100/día): devuelve el enlace con
+    `requires_approval`. Sacar otro enlace la conserva, y también pedir uno nuevo tras
+    anularlo (hereda la del último). Encenderla en una partida rápida o en un torneo público,
+    422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED` con `reason` `QUICK_MATCH` o
+    `PUBLIC_TOURNAMENT`; en uno anulado, 409 con `REVOKED`; de otro, 404. Apagarla vale
+    siempre: también en uno anulado y en una partida rápida (ahí no cambia nada). Cada cambio
+    deja su línea de auditoría.
+  - **Al pasar de encendida a apagada, aprueba** solo las solicitudes que llegaron por ese
+    enlace (las de uno filtrado y ya sustituido siguen pendientes hasta apagarla en él), por
+    orden de llegada y mientras quepan, solo con el torneo abierto al enlace (activo, en
+    plazo, sin equipos formados ni draft abierto) y con las reglas de aprobar a mano. Se
+    salta (sigue pendiente) a quien le falta perfil, tiene un bloqueo con el organizador o la
+    cuenta desactivada; sin sitio se para. Mandar «apagada» otra vez no aprueba más. Va en
+    la misma transacción que el cambio, con el enlace y luego el torneo bloqueados: quien
+    entre mientras tanto espera y no adelanta a una solicitud más antigua; si falla, no
+    cambia nada y el error sube. La respuesta dice `approved_count` (cuántas entraron) y
+    queda una línea de auditoría con las inscripciones y usuarios. Cada una recibe
+    «aceptado» como al aprobarla y deja de contar en el número del organizador.
+  - Encendida, entrar con el enlace pasa las mismas puertas (bloqueos, quitados, equipos,
+    draft, plazo, perfil, plazas; cerrado o lleno ganan aunque ya tuviera la solicitud) pero
+    deja una solicitud `REQUESTED` con el enlace, que no ocupa plaza: `POST .../join`
+    responde `pending_approval: true` y `already_in: false` (solo dice «dentro»; también al
+    pulsar otra vez, que no cambia ni avisa nada). El organizador recibe el aviso nuevo
+    `INVITE_LINK_ENTRY_REQUESTED` (Actividad y móvil): «Juan pide entrar en la Copa de
+    Invierno con tu enlace» («Juan asks to join … through your link»); agrupados, «Juan y 2
+    más piden entrar en …», por torneo, con Juan de actor (un bloqueo lo calla); abre el
+    torneo. En el número cuenta la solicitud, no el aviso: al aprobarla o rechazarla deja de
+    contar y el aviso sigue en Actividad. La aprueba o rechaza como siempre; aprobada mira la
+    plaza en ese momento; rechazada, el enlace le responde CLOSED. Si el organizador ya le
+    había invitado (también a su correo verificado), entra directo. Una solicitud de antes
+    sin enlace se queda con él al pedirla por el enlace.
+  - `GET /api/v1/invite-links/{token}` acepta la sesión (opcional): si quien mira ya está
+    invitado, `requires_approval: false` para él. Sin sesión, como siempre.
+  - Si el torneo pasa a público, deja de aplicarse: la vista previa dice
+    `requires_approval: false` y se entra directo.
+  - La vista previa y el enlace del organizador dicen `requires_approval`.
+
 - `POST /api/v1/invite-links` (`target_kind` COMPETITION o QUICK_MATCH y `target_id`): el
   creador obtiene el enlace de su torneo o su partida rápida; si no tiene, se crea, y
   pedirlo otra vez da el mismo. `POST /api/v1/invite-links/{id}/rotate` saca otro (el de

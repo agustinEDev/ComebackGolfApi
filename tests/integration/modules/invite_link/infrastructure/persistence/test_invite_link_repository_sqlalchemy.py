@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
+from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_repository import (
     SQLAlchemyInviteLinkRepository,
@@ -162,3 +163,61 @@ async def test_count_created_by_since_counts_only_his_recent_links(db_session):
     await db_session.commit()
 
     assert await repo.count_created_by_since(ana.id, AHORA - timedelta(days=1)) == 2
+
+
+async def test_last_for_target_ties_on_the_same_instant_by_id(db_session):
+    """
+    Given: dos enlaces del mismo torneo creados en el mismo instante (el primero anulado), y
+           uno de otro torneo después
+    When: se pide el último del torneo
+    Then: el de id mayor, siempre el mismo (R5): de él se hereda la aprobación
+    """
+    ana = await _creador(db_session)
+    torneo = uuid4()
+    repo = SQLAlchemyInviteLinkRepository(db_session)
+    primero = await repo.add_unless_one_is_live(InviteLink.create(COMP, torneo, ana.id, AHORA))
+    primero.revoke(AHORA)
+    await repo.update(primero)
+    segundo = await repo.add_unless_one_is_live(InviteLink.create(COMP, torneo, ana.id, AHORA))
+    await repo.add_unless_one_is_live(
+        InviteLink.create(COMP, uuid4(), ana.id, AHORA + timedelta(hours=1))
+    )
+    await db_session.commit()
+
+    ultimo = await repo.last_for_target(COMP, torneo)
+
+    assert ultimo.id == max(primero.id, segundo.id, key=lambda i: i.value)
+
+
+async def test_last_for_target_takes_the_latest_even_with_lower_id(db_session):
+    """
+    Given: dos del torneo a horas distintas, el más viejo con el id MAYOR (fijos)
+    When: el último
+    Then: el más reciente, aunque su id sea menor: manda la fecha (R5)
+    """
+    ana = await _creador(db_session)
+    torneo = uuid4()
+    repo = SQLAlchemyInviteLinkRepository(db_session)
+    viejo_id = InviteLinkId("ffffffff-ffff-4fff-bfff-ffffffffffff")
+    reciente_id = InviteLinkId("00000000-0000-4000-8000-000000000001")
+    for link_id, minutos in ((viejo_id, 0), (reciente_id, 5)):
+        enlace = await repo.add_unless_one_is_live(
+            InviteLink(link_id, COMP, torneo, ana.id, AHORA + timedelta(minutes=minutos))
+        )
+        enlace.revoke(AHORA + timedelta(minutes=minutos))
+        await repo.update(enlace)
+    await db_session.commit()
+
+    assert (await repo.last_for_target(COMP, torneo)).id == reciente_id
+
+
+async def test_last_for_target_has_its_index(db_session):
+    """Given la tabla / When se miran sus índices / Then (target_kind, target_id, created_at)."""
+    definicion = (
+        await db_session.execute(
+            text("SELECT indexdef FROM pg_indexes WHERE indexname = :n"),
+            {"n": "ix_invite_links_target_created_at"},
+        )
+    ).scalar_one()
+
+    assert "(target_kind, target_id, created_at)" in definicion

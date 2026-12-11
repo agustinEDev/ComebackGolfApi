@@ -29,6 +29,7 @@ from src.modules.social.application.ports.pending_actions_interface import (
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
+from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -82,6 +83,9 @@ class GetMyBadgeUseCase:
                 self._social_uow.activity_events,
                 scope,
                 skip_own_notices=competiciones.notices | rapidas.notices,
+                # «Pide entrar» (ADR-066): mientras está por aprobar cuenta su solicitud, y
+                # al aprobarla o rechazarla se da por visto. Nunca cuenta por su cuenta
+                skip_own_types=frozenset({ActivityEventType.INVITE_LINK_ENTRY_REQUESTED}),
             )
 
         # Como la tarjeta de la web: las solicitudes de amistad son UNA fila, haya las
