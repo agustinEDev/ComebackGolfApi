@@ -25,6 +25,22 @@ creador saca el suyo otra vez).
 
 ### Added
 
+- Aprobar cada entrada del enlace de un torneo (ADR-066). Migración aditiva `f1a3c5e7b9d2`:
+  `invite_links.requires_approval`, apagada en todos los de antes.
+  - `POST /api/v1/invite-links/{id}/approval` (`{"requires_approval": true|false}`), solo el
+    organizador, en el enlace vivo de su torneo: devuelve el enlace con `requires_approval`.
+    Sacar otro enlace la conserva; apagarla no aprueba las solicitudes ya hechas. En una
+    partida rápida, 422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`; anulado, 409 con `REVOKED`;
+    de otro, 404. Cada cambio deja su línea de auditoría.
+  - Encendida, entrar con el enlace pasa las mismas puertas (bloqueos, quitados, equipos,
+    draft, plazo, perfil, plazas) pero deja una solicitud `REQUESTED` con el enlace, que no
+    ocupa plaza: `POST .../join` responde `pending_approval: true` (pulsar otra vez da la
+    misma, con `already_in: true`). El organizador la ve entre sus solicitudes por aprobar
+    (su número se refresca), sin el aviso de «se ha unido», y la aprueba o rechaza como
+    siempre; aprobada mira la plaza en ese momento; rechazada, el enlace le responde CLOSED.
+    Si el organizador ya le había invitado, entra directo.
+  - La vista previa y el enlace del organizador dicen `requires_approval`.
+
 - `POST /api/v1/invite-links` (`target_kind` COMPETITION o QUICK_MATCH y `target_id`): el
   creador obtiene el enlace de su torneo o su partida rápida; si no tiene, se crea, y
   pedirlo otra vez da el mismo. `POST /api/v1/invite-links/{id}/rotate` saca otro (el de

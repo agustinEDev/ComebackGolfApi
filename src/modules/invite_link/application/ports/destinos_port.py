@@ -57,6 +57,8 @@ class EntradaEnElDestino:
     already_in: bool
     slot_name: str | None = None
     finished: bool = False
+    # Lo que tiene es una solicitud por aprobar (el enlace pide aprobar cada entrada)
+    pending_approval: bool = False
 
 
 class DestinoNoDisponibleError(Exception):
@@ -95,10 +97,16 @@ class IDestinosDeLosEnlaces(ABC):
 
     @abstractmethod
     async def entrar(
-        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId, link_id: UUID
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        requires_approval: bool = False,
     ) -> EntradaEnElDestino:
         """
-        Le hace entrar con las reglas del destino, apuntando el enlace.
+        Le hace entrar con las reglas del destino, apuntando el enlace. Con
+        `requires_approval` (un torneo), deja su solicitud para el organizador.
 
         Raises:
             DestinoNoDisponibleError: Si está cerrado o lleno

@@ -29,6 +29,9 @@ from src.modules.competition.application.services.entrada_aprobada import (
 )
 from src.modules.competition.application.services.genero_obligatorio import exigir_genero
 from src.modules.competition.application.services.handicap_obligatorio import exigir_handicap
+from src.modules.competition.application.services.inscripcion_que_vuelve import (
+    guardar_la_inscripcion,
+)
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     AlLlenarse,
     avisar_al_llenarse,
@@ -42,6 +45,7 @@ from src.modules.competition.application.services.plazo_de_inscripcion import (
 )
 from src.modules.competition.application.services.puerta_del_enlace import abierta_al_enlace
 from src.modules.competition.domain.entities.competition import Competition
+from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
 from src.modules.competition.domain.exceptions.competition_violations import (
     CompetitionFullViolation,
@@ -56,7 +60,9 @@ from src.modules.user.application.services.cuenta_activa import bloquea_la_cuent
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
@@ -71,6 +77,9 @@ class JoinCompetitionByInviteLinkUseCase:
     - Cerrado, fuera de plazo, con draft o partidos: `CLOSED`; lleno: `FULL`.
     - Sin género, o sin hándicap en un Stableford o un Medal: su error de perfil, para
       que lo rellene y lo vuelva a intentar.
+    - Si el enlace pide aprobar cada entrada (ADR-066): con las mismas puertas, una
+      solicitud REQUESTED con el enlace, que no ocupa plaza (`pending_approval`); pulsar
+      otra vez da la misma. Si ya le invitó el organizador, entra directo.
 
     La cuenta se bloquea antes que la competición, como al aceptar (ADR-059); dos a la vez
     por la última plaza se esperan en la fila de la competición y entra uno.
@@ -117,6 +126,13 @@ class JoinCompetitionByInviteLinkUseCase:
             )
             if existente is not None and existente.status is EnrollmentStatus.APPROVED:
                 return JoinCompetitionByLinkResponseDTO(already_in=True)
+            # Pide aprobar cada entrada y ya tiene su solicitud: la misma (idempotente)
+            if (
+                request.requires_approval
+                and existente is not None
+                and existente.status is EnrollmentStatus.REQUESTED
+            ):
+                return JoinCompetitionByLinkResponseDTO(already_in=True, pending_approval=True)
             pendiente = existente if existente is not None and existente.is_pending() else None
             # A quien quitó o rechazó el organizador, el enlace no le deja volver; por otra
             # vía (le añade a mano, le invita), sí (Agustín, 10 dic 2026)
@@ -140,6 +156,24 @@ class JoinCompetitionByInviteLinkUseCase:
             except CompetitionFullViolation as e:
                 raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.FULL) from e
 
+            # Pide aprobar cada entrada: su solicitud, que no ocupa plaza hasta aprobarla
+            # (con la plaza mirada otra vez al aprobar). Si el organizador ya le invitó
+            # (inscripción INVITED o invitación pendiente), eso ya es su aprobación
+            if request.requires_approval and not await self._invitado(
+                competition, user_id, pendiente
+            ):
+                await guardar_la_inscripcion(
+                    self._uow,
+                    existente,
+                    aprobada=False,
+                    competition_id=competition.id,
+                    user_id=user_id,
+                    joined_via_link_id=request.invite_link_id,
+                )
+                # Una solicitud más por aprobar: el número del organizador (ADR-063)
+                await self._buzon.encola([AvisoPush.numero(competition.creator_id)])
+                return JoinCompetitionByLinkResponseDTO(already_in=False, pending_approval=True)
+
             enrollment = await inscribir_aprobado(
                 self._uow,
                 competition,
@@ -158,6 +192,18 @@ class JoinCompetitionByInviteLinkUseCase:
         await avisar_al_llenarse(self._actividad, competition, cerradas)
         await self._actividad.enrolled(competition, enrollment, accepted_request=False)
         return JoinCompetitionByLinkResponseDTO(already_in=False)
+
+    async def _invitado(
+        self, competition: Competition, user_id: UserId, pendiente: Enrollment | None
+    ) -> bool:
+        """Si el organizador ya le invitó: una inscripción INVITED o una invitación viva."""
+        if pendiente is not None and pendiente.status is EnrollmentStatus.INVITED:
+            return True
+        correo = await su_correo_verificado(self._user_uow.users, user_id)
+        invitacion = await self._uow.invitations.pendiente_de(
+            user_id, correo, competition.id, ahora_utc_sin_zona()
+        )
+        return invitacion is not None
 
     async def _numeros(
         self,

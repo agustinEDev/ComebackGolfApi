@@ -174,6 +174,7 @@ class TestOcuparUnHueco:
             "target_kind": "QUICK_MATCH",
             "target_id": partida,
             "already_in": False,
+            "pending_approval": False,
         }
         detalle = (await _detalle(client, ana, partida)).json()
         suyo = next(p for p in detalle["participants"] if p["user_id"] == juan["user"]["id"])

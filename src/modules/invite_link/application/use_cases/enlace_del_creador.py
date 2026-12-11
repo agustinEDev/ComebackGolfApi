@@ -23,6 +23,7 @@ def como_dto(link: InviteLink, firma: IInviteLinkSigner, sitio: str) -> InviteLi
         token=token,
         url=f"{sitio.rstrip('/')}/i/{token}",
         created_at=link.created_at,
+        requires_approval=link.requires_approval,
     )
 
 

@@ -82,8 +82,10 @@ class RotateInviteLinkUseCase:
                 if anulado is not None and anulado.is_live:
                     anulado.revoke(ahora)
                     await repo.update(anulado)
+            # Si el organizador aprueba cada entrada, el nuevo también (ADR-066)
+            aprobar = (vivo or viejo).requires_approval
             nuevo = await repo.add_unless_one_is_live(
-                InviteLink.create(kind, target_id, user_id, ahora)
+                InviteLink.create(kind, target_id, user_id, ahora, requires_approval=aprobar)
             )
         logger.info(
             "Invite link %s rotated to %s: %s %s by user %s",

@@ -26,6 +26,7 @@ class InviteLink:
         created_by: UserId,
         created_at: datetime,
         revoked_at: datetime | None = None,
+        requires_approval: bool = False,
     ):
         self._id = id
         self._target_kind = target_kind
@@ -33,6 +34,8 @@ class InviteLink:
         self._created_by = created_by
         self._created_at = created_at
         self._revoked_at = revoked_at
+        # El organizador aprueba cada entrada de un torneo (ADR-066)
+        self._requires_approval = requires_approval
 
     @classmethod
     def create(
@@ -41,9 +44,17 @@ class InviteLink:
         target_id: UUID,
         created_by: UserId,
         now: datetime,
+        requires_approval: bool = False,
     ) -> "InviteLink":
-        """Un enlace nuevo, vivo."""
-        return cls(InviteLinkId.generate(), target_kind, target_id, created_by, now)
+        """Un enlace nuevo, vivo; sacar otro le pasa si pide aprobar cada entrada."""
+        return cls(
+            InviteLinkId.generate(),
+            target_kind,
+            target_id,
+            created_by,
+            now,
+            requires_approval=requires_approval,
+        )
 
     @property
     def id(self) -> InviteLinkId:
@@ -68,6 +79,15 @@ class InviteLink:
     @property
     def revoked_at(self) -> datetime | None:
         return self._revoked_at
+
+    @property
+    def requires_approval(self) -> bool:
+        """Si quien entra con él solo pide entrar y el organizador aprueba (ADR-066)."""
+        return self._requires_approval
+
+    def set_requires_approval(self, requires_approval: bool) -> None:
+        """Enciende o apaga la aprobación de cada entrada; no toca las ya pedidas."""
+        self._requires_approval = requires_approval
 
     @property
     def is_live(self) -> bool:

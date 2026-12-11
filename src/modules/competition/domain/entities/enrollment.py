@@ -99,14 +99,19 @@ class Enrollment:
         competition_id: CompetitionId,
         user_id: UserId,
         tee_color: TeeColor | None = None,
+        joined_via_link_id: UUID | None = None,
     ) -> "Enrollment":
-        """Factory method para crear una solicitud de inscripción."""
+        """
+        Factory method para crear una solicitud de inscripción; con `joined_via_link_id`,
+        la pide con el enlace de invitación (ADR-066).
+        """
         enrollment = cls(
             id=id,
             competition_id=competition_id,
             user_id=user_id,
             status=EnrollmentStatus.REQUESTED,
             tee_color=tee_color,
+            joined_via_link_id=joined_via_link_id,
         )
 
         return enrollment

@@ -72,6 +72,7 @@ class PreviewInviteLinkUseCase:
             free_places=ficha.free_places,
             state=estado,
             token=token,
+            requires_approval=link.requires_approval,
             # «¿Eres Juan?»: solo si el enlace deja entrar (ADR-066)
             reserved_slots=[
                 ReservedSlotPreviewDTO(participant_id=h.participant_id, name=h.name)

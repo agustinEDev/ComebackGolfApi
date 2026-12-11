@@ -194,6 +194,8 @@ class TestLaVistaPrevia:
             "course_name", "format", "free_places", "state", "token",
             # Los huecos reservados de una partida (ADR-066): en un torneo, ninguno
             "reserved_slots",
+            # Si el organizador revisará la entrada (ADR-066): este enlace, no
+            "requires_approval",
         }  # fmt: skip
         assert vista["reserved_slots"] == []
 
@@ -236,6 +238,7 @@ class TestEntrarEnUnTorneo:
         assert r.status_code == 200, r.text
         assert r.json() == {
             "target_kind": "COMPETITION", "target_id": torneo["id"], "already_in": False,
+            "pending_approval": False,
         }  # fmt: skip
         estado, via = await _inscripcion(torneo["id"], bea["user"]["id"])
         assert estado == "APPROVED"

@@ -85,3 +85,35 @@ def test_link_id_from_bad_text_raises_error():
     """
     with pytest.raises(InvalidInviteLinkIdError):
         InviteLinkId("no-es-un-uuid")
+
+
+def test_approval_is_off_by_default_and_can_be_switched():
+    """
+    Given: un enlace nuevo
+    When: se enciende y se apaga la aprobación de cada entrada
+    Then: apagada al crearlo; luego lo que se diga (ADR-066)
+    """
+    from datetime import datetime
+    from uuid import uuid4
+
+    from src.modules.invite_link.domain.entities.invite_link import InviteLink
+    from src.modules.invite_link.domain.value_objects.invite_target_kind import (
+        InviteTargetKind,
+    )
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    enlace = InviteLink.create(
+        InviteTargetKind.COMPETITION, uuid4(), UserId.generate(), datetime(2026, 12, 11)
+    )
+    apagada = enlace.requires_approval
+    enlace.set_requires_approval(True)
+    encendida = enlace.requires_approval
+    con_ella = InviteLink.create(
+        InviteTargetKind.COMPETITION,
+        uuid4(),
+        UserId.generate(),
+        datetime(2026, 12, 11),
+        requires_approval=True,
+    )
+
+    assert (apagada, encendida, con_ella.requires_approval) == (False, True, True)

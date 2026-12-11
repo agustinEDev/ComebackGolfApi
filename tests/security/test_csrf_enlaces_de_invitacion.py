@@ -178,3 +178,47 @@ async def test_claim_without_or_with_other_users_csrf_is_forbidden(client: Async
 
     assert (sin.status_code, ajeno.status_code) == (403, 403)
     assert suyo.status_code == 200, suyo.text
+
+
+async def test_approval_switch_needs_the_creators_csrf(client: AsyncClient):
+    """
+    Given: Ana con el enlace de su torneo
+    When: enciende la aprobación sin X-CSRF-Token, y luego con el suyo
+    Then: 403 y 200 (X5)
+    """
+    ana = await create_authenticated_user(
+        client, f"csrf_apr_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Ana", "Csrf"
+    )
+    cabecera = {"X-CSRF-Token": ana["cookies"]["csrf_token"]}
+    inicio = ahora_utc_sin_zona().date() + timedelta(days=30)
+    set_auth_cookies(client, ana["cookies"])
+    torneo = (
+        await client.post(
+            "/api/v1/competitions",
+            json={
+                "name": f"Copa Aprueba {uuid.uuid4().hex[:4]}",
+                "start_date": inicio.isoformat(),
+                "end_date": inicio.isoformat(),
+                "main_country": "ES",
+                "play_mode": "HANDICAP",
+            },
+            headers=cabecera,
+        )
+    ).json()
+    set_auth_cookies(client, ana["cookies"])
+    enlace = (
+        await client.post(
+            "/api/v1/invite-links",
+            json={"target_kind": "COMPETITION", "target_id": torneo["id"]},
+            headers=cabecera,
+        )
+    ).json()
+    ruta = f"/api/v1/invite-links/{enlace['id']}/approval"
+
+    set_auth_cookies(client, ana["cookies"])
+    sin = await client.post(ruta, json={"requires_approval": True})
+    set_auth_cookies(client, ana["cookies"])
+    con = await client.post(ruta, json={"requires_approval": True}, headers=cabecera)
+
+    assert sin.status_code == 403, sin.text
+    assert con.status_code == 200, con.text

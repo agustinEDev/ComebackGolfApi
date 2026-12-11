@@ -94,6 +94,7 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
                     created_by=link.created_by,
                     created_at=link.created_at,
                     revoked_at=link.revoked_at,
+                    requires_approval=link.requires_approval,
                 )
                 .on_conflict_do_nothing(
                     index_elements=["target_kind", "target_id"],

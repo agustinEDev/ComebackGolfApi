@@ -63,6 +63,9 @@ from src.modules.invite_link.application.use_cases.revoke_invite_link_use_case i
 from src.modules.invite_link.application.use_cases.rotate_invite_link_use_case import (
     RotateInviteLinkUseCase,
 )
+from src.modules.invite_link.application.use_cases.set_invite_link_approval_use_case import (
+    SetInviteLinkApprovalUseCase,
+)
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
 )
@@ -222,6 +225,15 @@ def get_revoke_invite_link_use_case(
 ) -> RevokeInviteLinkUseCase:
     """Anular el enlace."""
     return RevokeInviteLinkUseCase(uow)
+
+
+def get_set_invite_link_approval_use_case(
+    uow: InviteLinkUnitOfWorkInterface = Depends(get_invite_link_uow),
+    firma: IInviteLinkSigner = Depends(get_invite_link_signer),
+    sitio: str = Depends(get_sitio_de_los_enlaces),
+) -> SetInviteLinkApprovalUseCase:
+    """Pedir (o dejar de pedir) que el organizador apruebe cada entrada (ADR-066)."""
+    return SetInviteLinkApprovalUseCase(uow, firma, sitio)
 
 
 def get_preview_invite_link_use_case(

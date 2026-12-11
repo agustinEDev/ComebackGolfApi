@@ -32,6 +32,19 @@ class InviteLinkResponseDTO(BaseModel):
     token: str = Field(..., description="El token del enlace, el final de su dirección.")
     url: str = Field(..., description="La dirección para compartir: <sitio>/i/<token>.")
     created_at: dt.datetime
+    requires_approval: bool = Field(
+        False,
+        description="Si el organizador aprueba cada entrada (solo torneos): quien entra con "
+        "él deja su solicitud.",
+    )
+
+
+class SetInviteLinkApprovalRequestDTO(BaseModel):
+    """El organizador enciende o apaga la aprobación de cada entrada de su enlace."""
+
+    user_id: UUID
+    link_id: UUID
+    requires_approval: bool
 
 
 class PreviewInviteLinkRequestDTO(BaseModel):
@@ -72,6 +85,11 @@ class InviteLinkPreviewDTO(BaseModel):
     )
     state: str = Field(..., description="OPEN, CLOSED, FULL o REVOKED.")
     token: str = Field(..., description="El token canónico del enlace, el que firma el servidor.")
+    requires_approval: bool = Field(
+        False,
+        description="Si el organizador revisará la entrada (solo torneos): entrar deja una "
+        "solicitud.",
+    )
     reserved_slots: list[ReservedSlotPreviewDTO] = Field(
         default_factory=list,
         description="Los huecos reservados sin ocupar de una partida, mientras se pueden "
@@ -96,3 +114,8 @@ class JoinByInviteLinkResponseDTO(BaseModel):
     target_kind: InviteTargetKind
     target_id: UUID
     already_in: bool = Field(..., description="True si ya estaba dentro: no ha cambiado nada.")
+    pending_approval: bool = Field(
+        False,
+        description="True si lo que tiene es una solicitud que el organizador aprobará o "
+        "rechazará (el enlace pide aprobar cada entrada).",
+    )

@@ -14,12 +14,18 @@ class JoinCompetitionByLinkRequestDTO(BaseModel):
     competition_id: UUID
     user_id: UUID
     invite_link_id: UUID
+    # El enlace pide que el organizador apruebe cada entrada (ADR-066)
+    requires_approval: bool = False
 
 
 class JoinCompetitionByLinkResponseDTO(BaseModel):
-    """Si ya estaba dentro (entrar dos veces no cambia nada)."""
+    """
+    Si ya estaba dentro (entrar dos veces no cambia nada), y si lo que tiene es una
+    solicitud por aprobar (el enlace pide aprobar cada entrada).
+    """
 
     already_in: bool
+    pending_approval: bool = False
 
 
 class GetCompetitionInviteCardRequestDTO(BaseModel):

@@ -4,9 +4,8 @@
 **Date:** December 10, 2026
 **Version:** Unreleased
 **Context:** WhatsApp integration, phase 1 (tournaments and quick matches); OWASP A01, A04, A07
-**Related:** ADR-053 (invitations from the signed-in inbox; it still governs email invitations),
-ADR-045 / ADR-048 (verification and enumeration), ADR-059 (account deletion), ADR-063 (push),
-ADR-055 (main site in links), ADR-038 / BE #466 (client IP)
+**Related:** ADR-053 (email invitations), ADR-045/048 (verification, enumeration), ADR-059, ADR-063,
+ADR-055, ADR-038 / BE #466 (client IP)
 
 ## Context
 
@@ -17,40 +16,41 @@ token in the link») still holds for email; here **a forwarded link also lets pe
 ## Decision
 
 **One link per target** (module `invite_link`): `InviteLink(id, target_kind ∈ {COMPETITION,
-QUICK_MATCH}, target_id, created_by, created_at, revoked_at)`, one live per target (partial unique
-index). Only the target's creator gets it (`POST /invite-links`, get or create), rotates it
-(`POST /invite-links/{id}/rotate`, a new live link even from a revoked one, only while the target is
-still theirs) or revokes it (`POST /invite-links/{id}/revoke`, 204); others get 404
-`INVITE_LINK_NOT_FOUND`. Create and rotate lock the creator's account (ADR-059), then the target
-(advisory lock). Create, rotate, revoke and join log an audit line (ids only).
+QUICK_MATCH}, target_id, created_by, created_at, revoked_at, requires_approval)`, one live per target
+(partial unique index). Only its creator gets it (`POST /invite-links`, get or create), rotates it
+(`.../{id}/rotate`, even from a revoked one, while the target is theirs) or revokes it
+(`.../{id}/revoke`, 204); others get 404 `INVITE_LINK_NOT_FOUND`. Create and rotate lock the account
+(ADR-059), then the target (advisory lock). Every change logs an audit line (ids only).
+
+**Approving each entry (tournaments).** The organiser switches `requires_approval` on or off
+(`POST /invite-links/{id}/approval`, live link, row locked; 422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`
+for a quick match); rotating keeps it; existing links are off. On, joining has the same gates
+(blocks, removed, teams, draft, deadline, profile, places) but leaves a `REQUESTED` enrolment with
+`joined_via_link_id` (`pending_approval`, idempotent) that takes no place, refreshes the organiser's
+pending-requests number and sends no «joined» notice; already invited by him → straight in. He
+approves (places checked then) or rejects (`removed_by_organizer`: the link answers `CLOSED`) with
+the usual endpoints; switching it off approves nothing. The preview says `requires_approval`.
 
 **Token without a stored secret.** `<first FRONTEND_URL>/i/{token}`, `b64url(id).b64url(HMAC-SHA256(
 HKDF(SECRET_KEY), id)[:16])`; a DB leak gives no tokens; **changing `SECRET_KEY` voids every link**.
 
-**Valid while the target is open**, one rule (`abierta_al_enlace`) for preview and join: a
-competition `ACTIVE`, within its deadline, without teams formed nor the draft room open (the link
-never undoes teams; invitations still do, B3); a quick match `PENDING`. Places follow the invitation
-rules (`exigir_sitio`; with tee windows their quota, entering without one); a quick match, its
-format's capacity. Decided under the target's row lock with fresh reads: what was read before
+**Valid while the target is open** (`abierta_al_enlace`, preview and join): a competition `ACTIVE`,
+in its deadline, no teams formed nor draft room open (the link never undoes teams); a quick match
+`PENDING`. Places as invitations (`exigir_sitio`); a quick match, its format's capacity. Decided under the target's row lock with fresh reads: what was read before
 locking (the card) may be stale, and two joining for the last place must see each other.
 
 **Joining.** `POST /invite-links/{token}/join`, session + CSRF, **no verified email**. The link row is
-re-read `FOR SHARE` in the joining transaction (rotate/revoke take it `FOR UPDATE`): revoking and
-joining are ordered, joins do not wait for each other. Competition: accepting-an-invitation rules
-(`entrada_aprobada`); a pending enrolment is approved, a pending invitation accepted, a closed
-enrolment reused; already in → 200 `already_in`. Missing gender or handicap → 400 `GENDER_REQUIRED` /
-`HANDICAP_REQUIRED`. Quick match: account participant, no friendship; in Fourball/Foursomes **without
-a team**, which the creator assigns (`PUT /quick-matches/{id}/participants/{pid}/team`,
-`team_pending`); the match cannot start until everyone has one (422 `PARTICIPANTS_WITHOUT_TEAM`).
-Not possible → 409 `INVITE_LINK_NOT_AVAILABLE` with `reason`: `FULL`, `REVOKED`, `OWN_LINK` (the
-creator's own link; the web opens the target) or `CLOSED`, which also covers, without saying why:
-- a block, either way, with the creator; in a quick match, with **any account player already in**,
-  checked inside the match's row lock (two players blocked with each other cannot both enter);
-- a creator whose account is deactivated (reversible, so not `REVOKED`);
-- **whoever the organiser removed or rejected** (`removed_by_organizer`), whose **invitation the
-  organiser withdrew** (latest invitation CANCELLED, to their account or verified email), or whom
-  the quick match creator removed (`removed_by_creator_ids`). Leaving on one's own does not count;
-  only being readmitted (approved, a new invitation accepted, added again) clears it.
+re-read `FOR SHARE` (rotate/revoke/approval take it `FOR UPDATE`): those and joins are ordered, joins
+do not wait for each other. Competition: accepting-an-invitation rules (`entrada_aprobada`; a pending
+enrolment approved, a pending invitation accepted, a closed enrolment reused); already in → 200
+`already_in`; no gender or handicap → 400 `GENDER_REQUIRED` / `HANDICAP_REQUIRED`. Quick match:
+account participant, no friendship; in Fourball/Foursomes **without a team**, which the creator
+assigns (`PUT .../participants/{pid}/team`; 422 `PARTICIPANTS_WITHOUT_TEAM` to start without).
+Not possible → 409 `INVITE_LINK_NOT_AVAILABLE` with `reason` `FULL`, `REVOKED`, `OWN_LINK` or
+`CLOSED`, which also covers, without saying why: a block either way with the creator (in a quick
+match, with **any account player in**, checked under the match's lock); a deactivated creator;
+**whoever the organiser removed or rejected**, whose invitation he withdrew, or whom the match's
+creator removed (leaving on one's own does not count; only being readmitted clears it).
 The enrolment or participant stores `joined_via_link_id`; the creator sees `joined_via_link`.
 
 **Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if

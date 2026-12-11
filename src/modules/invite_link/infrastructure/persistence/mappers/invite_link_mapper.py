@@ -6,7 +6,18 @@ anulados). Sin nada secreto: el token se recalcula con la clave del servidor. El
 no lleva clave ajena (puede ser un torneo o una partida rápida, tablas distintas).
 """
 
-from sqlalchemy import Column, DateTime, Enum, ForeignKey, Index, Table, Uuid, inspect, text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Table,
+    Uuid,
+    inspect,
+    text,
+)
 
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
@@ -43,6 +54,8 @@ invite_links_table = Table(
     ),
     Column("created_at", DateTime, nullable=False),
     Column("revoked_at", DateTime, nullable=True),
+    # El organizador aprueba cada entrada (solo torneos); apagado si no se dice
+    Column("requires_approval", Boolean, nullable=False, server_default=text("false")),
     # Uno vivo por destino: «sacar otro» anula el de antes en la misma transacción
     Index(
         "uq_invite_links_live_target",
@@ -68,5 +81,6 @@ def start_invite_link_mappers() -> None:
                 "_created_by": invite_links_table.c.created_by,
                 "_created_at": invite_links_table.c.created_at,
                 "_revoked_at": invite_links_table.c.revoked_at,
+                "_requires_approval": invite_links_table.c.requires_approval,
             },
         )

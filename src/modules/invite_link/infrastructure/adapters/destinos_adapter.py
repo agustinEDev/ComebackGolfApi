@@ -139,16 +139,26 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         )
 
     async def entrar(
-        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId, link_id: UUID
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        requires_approval: bool = False,
     ) -> EntradaEnElDestino:
         try:
             if kind is InviteTargetKind.COMPETITION:
                 torneo = await self._entrar_en_el_torneo.execute(
                     JoinCompetitionByLinkRequestDTO(
-                        competition_id=target_id, user_id=user_id.value, invite_link_id=link_id
+                        competition_id=target_id,
+                        user_id=user_id.value,
+                        invite_link_id=link_id,
+                        requires_approval=requires_approval,
                     )
                 )
-                return EntradaEnElDestino(already_in=torneo.already_in)
+                return EntradaEnElDestino(
+                    already_in=torneo.already_in, pending_approval=torneo.pending_approval
+                )
             partida = await self._entrar_en_la_partida.execute(
                 JoinQuickMatchByLinkRequestDTO(
                     quick_match_id=target_id, user_id=user_id.value, invite_link_id=link_id

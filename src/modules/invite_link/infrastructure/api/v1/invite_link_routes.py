@@ -3,6 +3,7 @@ Rutas de los enlaces de invitación por WhatsApp (ADR-066).
 
 - `POST /invite-links`: el creador obtiene (o crea) el enlace de su torneo o partida.
 - `POST /invite-links/{link_id}/rotate` y `/revoke`: sacar otro, anularlo.
+- `POST /invite-links/{link_id}/approval`: el organizador aprueba (o no) cada entrada.
 - `GET /invite-links/{token}`: la vista previa, sin sesión.
 - `POST /invite-links/{token}/join`: entrar, con sesión y CSRF; sin correo verificado.
 - `POST /invite-links/{token}/claim`: ocupar un hueco reservado de una partida, igual.
@@ -29,6 +30,7 @@ from src.config.dependencies import (
     get_preview_invite_link_use_case,
     get_revoke_invite_link_use_case,
     get_rotate_invite_link_use_case,
+    get_set_invite_link_approval_use_case,
     get_sitio_de_los_enlaces,
 )
 from src.config.rate_limit import limite_de_lo_publico, limiter
@@ -46,8 +48,10 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     JoinByInviteLinkRequestDTO,
     JoinByInviteLinkResponseDTO,
     PreviewInviteLinkRequestDTO,
+    SetInviteLinkApprovalRequestDTO,
 )
 from src.modules.invite_link.application.exceptions import (
+    InviteLinkApprovalNotSupportedError,
     InviteLinkLimitReachedError,
     InviteLinkNotAvailableError,
     InviteLinkNotFoundError,
@@ -70,6 +74,9 @@ from src.modules.invite_link.application.use_cases.revoke_invite_link_use_case i
 from src.modules.invite_link.application.use_cases.rotate_invite_link_use_case import (
     RotateInviteLinkUseCase,
 )
+from src.modules.invite_link.application.use_cases.set_invite_link_approval_use_case import (
+    SetInviteLinkApprovalUseCase,
+)
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.invite_link.infrastructure.api.v1.tarjeta_de_whatsapp import tarjeta
 from src.modules.user.application.dto.user_dto import UserResponseDTO
@@ -81,6 +88,9 @@ NOT_FOUND = "INVITE_LINK_NOT_FOUND"
 TEXTOS = {
     NOT_FOUND: "Este enlace de invitación no existe.",
     InviteLinkNotAvailableError.error_code: "Ya no se puede entrar con este enlace.",
+    InviteLinkApprovalNotSupportedError.error_code: (
+        "Aprobar cada entrada solo se puede en el enlace de un torneo."
+    ),
     InviteLinkLimitReachedError.error_code: (
         "Has creado muchos enlaces hoy. Usa el que tienes o vuelve a probar mañana."
     ),
@@ -181,6 +191,47 @@ async def revoke_invite_link(
     except InviteLinkNotFoundError:
         return _no_existe()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class SetApprovalBody(BaseModel):
+    """Si el organizador aprueba cada entrada que llegue por el enlace."""
+
+    requires_approval: bool
+
+
+@router.post(
+    "/{link_id}/approval",
+    response_model=InviteLinkResponseDTO,
+    summary="Aprobar cada entrada",
+    description=(
+        "Solo el creador, en el enlace vivo de un torneo: quien entre con él deja su "
+        "solicitud, que aprueba o rechaza como las demás. Sacar otro enlace lo conserva; "
+        "apagarlo no aprueba las ya pedidas. 422 INVITE_LINK_APPROVAL_NOT_SUPPORTED en una "
+        "partida rápida; 409 INVITE_LINK_NOT_AVAILABLE (REVOKED) si está anulado."
+    ),
+)
+async def set_invite_link_approval(
+    link_id: UUID,
+    body: SetApprovalBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: SetInviteLinkApprovalUseCase = Depends(get_set_invite_link_approval_use_case),
+):
+    try:
+        return await use_case.execute(
+            SetInviteLinkApprovalRequestDTO(
+                user_id=current_user.id,
+                link_id=link_id,
+                requires_approval=body.requires_approval,
+            )
+        )
+    except InviteLinkNotFoundError:
+        return _no_existe()
+    except InviteLinkNotAvailableError as e:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT, TEXTOS, e.error_code, reason=e.reason.value
+        )
+    except InviteLinkApprovalNotSupportedError as e:
+        return respuesta_con_codigo(status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code)
 
 
 @router.get(
