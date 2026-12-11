@@ -30,9 +30,6 @@ class MyPendingActionsCountDTO(BaseModel):
     assigned_place_round_ids: list[str] = Field(default_factory=list)
     handicaps_competition_ids_as_organizer: list[str] = Field(default_factory=list)
     handicaps_competition_ids_as_player: list[str] = Field(default_factory=list)
-    # Las solicitudes por aprobar, como [competición, jugador]: su aviso de «pide entrar»
-    # por el enlace (ADR-066) no cuenta otra vez
-    enrollment_request_entries: list[list[str]] = Field(default_factory=list)
 
     @property
     def total(self) -> int:

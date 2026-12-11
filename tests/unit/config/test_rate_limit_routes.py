@@ -368,11 +368,13 @@ def test_apple_public_routes_have_their_own_limit_per_network(ruta):
     assert all(_clave(lim) is get_client_identifier for lim in limites)
 
 
-def test_rotate_invite_link_has_its_own_per_user_limit():
+@pytest.mark.parametrize("accion", ["rotate", "approval"])
+def test_rotate_and_approval_of_invite_link_have_their_own_per_user_limit(accion):
     """
-    Given: POST /invite-links/{link_id}/rotate, que crea una fila nueva cada vez (ADR-066)
+    Given: POST /invite-links/{link_id}/rotate, que crea una fila nueva cada vez, y
+           .../approval, que al apagarla aprueba solicitudes en bloque (ADR-066)
     When: Se buscan sus límites
-    Then: Tiene uno propio por usuario, más bajo que el general: 10 por minuto y 100 al día
+    Then: Tienen uno propio por usuario, más bajo que el general: 10 por minuto y 100 al día
     """
     limites = {
         _label(route): limits
@@ -380,5 +382,5 @@ def test_rotate_invite_link_has_its_own_per_user_limit():
         if requires_session
     }
 
-    (suyos,) = [v for k, v in limites.items() if k.endswith("/invite-links/{link_id}/rotate")]
+    (suyos,) = [v for k, v in limites.items() if k.endswith(f"/invite-links/{{link_id}}/{accion}")]
     assert sorted(str(lim.limit) for lim in suyos) == ["10 per 1 minute", "100 per 1 day"]

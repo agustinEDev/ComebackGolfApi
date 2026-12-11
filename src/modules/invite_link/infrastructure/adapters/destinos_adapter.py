@@ -8,6 +8,7 @@ y sus errores a los del puerto, y se pone el nombre del campo.
 from uuid import UUID
 
 from src.modules.competition.application.dto.invite_link_entry_dto import (
+    ApproveLinkRequestsRequestDTO,
     GetCompetitionInviteCardRequestDTO,
     JoinCompetitionByLinkRequestDTO,
 )
@@ -18,6 +19,9 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.services.genero_obligatorio import GenderRequiredError
 from src.modules.competition.application.services.handicap_obligatorio import (
     HandicapRequiredError,
+)
+from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
+    ApproveLinkRequestsUseCase,
 )
 from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
     GetCompetitionInviteCardUseCase,
@@ -80,6 +84,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         golf_course_uow: GolfCourseUnitOfWorkInterface,
         ocupar_hueco: ClaimReservedSlotUseCase,
         publicar_lo_ocupado: PublishClaimedSlotUseCase,
+        aprobar_las_del_enlace: ApproveLinkRequestsUseCase,
     ):
         self._ficha_del_torneo = ficha_del_torneo
         self._entrar_en_el_torneo = entrar_en_el_torneo
@@ -89,6 +94,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         # Ocupar un hueco reservado de una partida (ADR-066)
         self._ocupar_hueco = ocupar_hueco
         self._publicar_lo_ocupado = publicar_lo_ocupado
+        # Al apagar «aprobar cada entrada», las solicitudes del enlace entran solas
+        self._aprobar_las_del_enlace = aprobar_las_del_enlace
 
     async def _campo(self, golf_course_id: UUID | None) -> str | None:
         if golf_course_id is None:
@@ -115,6 +122,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                 format=torneo.tournament_type,
                 free_places=torneo.free_places,
                 state=torneo.state,
+                approval_allowed=torneo.is_private,
             )
         try:
             partida = await self._ficha_de_la_partida.execute(
@@ -157,7 +165,9 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                     )
                 )
                 return EntradaEnElDestino(
-                    already_in=torneo.already_in, pending_approval=torneo.pending_approval
+                    already_in=torneo.already_in,
+                    pending_approval=torneo.pending_approval,
+                    repeated_request=torneo.repeated_request,
                 )
             partida = await self._entrar_en_la_partida.execute(
                 JoinQuickMatchByLinkRequestDTO(
@@ -205,6 +215,17 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         return EntradaEnElDestino(
             already_in=hueco.already_in, slot_name=hueco.slot_name, finished=hueco.finished
         )
+
+    async def aprueba_las_solicitudes(
+        self, kind: InviteTargetKind, target_id: UUID, organizador: UserId
+    ) -> None:
+        # Solo un torneo pide aprobar cada entrada
+        if kind is InviteTargetKind.COMPETITION:
+            await self._aprobar_las_del_enlace.execute(
+                ApproveLinkRequestsRequestDTO(
+                    competition_id=target_id, organizer_id=organizador.value
+                )
+            )
 
     async def publica_lo_ocupado(
         self, kind: InviteTargetKind, target_id: UUID, user_id: UserId

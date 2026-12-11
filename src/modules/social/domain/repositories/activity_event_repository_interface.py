@@ -43,6 +43,8 @@ class OwnNotices:
 
     user_id: UserId
     notices: frozenset[tuple[ActivityEventType, str]]
+    # Los de esos tipos, sea cual sea su origen: los que nunca cuentan por su cuenta
+    types: frozenset[ActivityEventType] = frozenset()
 
 
 @dataclass(frozen=True)

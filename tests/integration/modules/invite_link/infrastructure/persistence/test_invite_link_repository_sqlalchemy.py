@@ -162,3 +162,57 @@ async def test_count_created_by_since_counts_only_his_recent_links(db_session):
     await db_session.commit()
 
     assert await repo.count_created_by_since(ana.id, AHORA - timedelta(days=1)) == 2
+
+
+async def test_last_for_target_ties_on_the_same_instant_by_id(db_session):
+    """
+    Given: dos enlaces del mismo torneo creados en el mismo instante (el primero anulado), y
+           uno de otro torneo después
+    When: se pide el último del torneo
+    Then: el de id mayor, siempre el mismo (R5): de él se hereda la aprobación
+    """
+    ana = await _creador(db_session)
+    torneo = uuid4()
+    repo = SQLAlchemyInviteLinkRepository(db_session)
+    primero = await repo.add_unless_one_is_live(InviteLink.create(COMP, torneo, ana.id, AHORA))
+    primero.revoke(AHORA)
+    await repo.update(primero)
+    segundo = await repo.add_unless_one_is_live(InviteLink.create(COMP, torneo, ana.id, AHORA))
+    await repo.add_unless_one_is_live(
+        InviteLink.create(COMP, uuid4(), ana.id, AHORA + timedelta(hours=1))
+    )
+    await db_session.commit()
+
+    ultimo = await repo.last_for_target(COMP, torneo)
+
+    assert ultimo.id == max(primero.id, segundo.id, key=lambda i: i.value)
+
+
+async def test_last_for_target_takes_the_latest_even_with_lower_id(db_session):
+    """Given dos del torneo a horas distintas / When el último / Then el más reciente (R5)."""
+    ana = await _creador(db_session)
+    torneo = uuid4()
+    repo = SQLAlchemyInviteLinkRepository(db_session)
+    enlaces = []
+    for minutos in (0, 5):
+        enlace = await repo.add_unless_one_is_live(
+            InviteLink.create(COMP, torneo, ana.id, AHORA + timedelta(minutes=minutos))
+        )
+        enlace.revoke(AHORA + timedelta(minutes=minutos))
+        await repo.update(enlace)
+        enlaces.append(enlace)
+    await db_session.commit()
+
+    assert (await repo.last_for_target(COMP, torneo)).id == enlaces[1].id
+
+
+async def test_last_for_target_has_its_index(db_session):
+    """Given la tabla / When se miran sus índices / Then (target_kind, target_id, created_at)."""
+    definicion = (
+        await db_session.execute(
+            text("SELECT indexdef FROM pg_indexes WHERE indexname = :n"),
+            {"n": "ix_invite_links_target_created_at"},
+        )
+    ).scalar_one()
+
+    assert "(target_kind, target_id, created_at)" in definicion

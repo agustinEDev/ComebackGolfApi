@@ -40,6 +40,7 @@ Los enlaces de invitación por WhatsApp, en la aplicación (ADR-066, tabla del 1
 |      |                                                    | aviso de «se ha unido»                   |
 """
 
+from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -130,6 +131,8 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.con_aprobacion: list[bool] = []
         self.terminada = False
         self.publicadas: list[tuple] = []
+        self.aprobadas_solas: list[tuple] = []
+        self.pedidas: set = set()
         self.falla_al_publicar = False
 
     def alta(
@@ -139,9 +142,11 @@ class _Destinos(IDestinosDeLosEnlaces):
         instante=None,
         jugadores=(),
         huecos=(),
+        aprobacion=True,
     ) -> UUID:
         target = uuid4()
         self.fichas[target] = FichaDelDestino(
+            approval_allowed=aprobacion,
             reserved_slots=tuple(huecos),
             players=frozenset(jugadores),
             creator_id=self.creador,
@@ -161,11 +166,18 @@ class _Destinos(IDestinosDeLosEnlaces):
     async def entrar(self, kind, target_id, user_id, link_id, requires_approval=False):
         if self.no_disponible is not None:
             raise DestinoNoDisponibleError(self.no_disponible)
-        ya = user_id in self.dentro
-        self.dentro.add(user_id)
         self.entradas.append((kind, target_id, user_id, link_id))
         self.con_aprobacion.append(requires_approval)
-        return EntradaEnElDestino(already_in=ya, pending_approval=requires_approval)
+        if requires_approval:
+            # Una solicitud no está dentro; la segunda vez, la misma
+            otra_vez = user_id in self.pedidas
+            self.pedidas.add(user_id)
+            return EntradaEnElDestino(
+                already_in=False, pending_approval=True, repeated_request=otra_vez
+            )
+        ya = user_id in self.dentro
+        self.dentro.add(user_id)
+        return EntradaEnElDestino(already_in=ya)
 
     async def reclamar(self, kind, target_id, user_id, link_id, participant_id):
         if self.hueco_no_disponible is not None:
@@ -176,6 +188,9 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.dentro.add(user_id)
         self.reclamados.append((kind, target_id, user_id, link_id, participant_id))
         return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", finished=self.terminada)
+
+    async def aprueba_las_solicitudes(self, kind, target_id, organizador):
+        self.aprobadas_solas.append((kind, target_id, organizador))
 
     async def publica_lo_ocupado(self, kind, target_id, user_id):
         # Apunta el intento antes de fallar: así se ve que se intentó
@@ -272,7 +287,9 @@ class _Escena:
         )
 
     async def aprobacion(self, link_id, valor, quien=None):
-        return await SetInviteLinkApprovalUseCase(self.uow, self.firma, SITIO).execute(
+        return await SetInviteLinkApprovalUseCase(
+            self.uow, self.destinos, self.firma, SITIO, self.usuarios
+        ).execute(
             SetInviteLinkApprovalRequestDTO(
                 user_id=(quien or self.creador).value, link_id=link_id, requires_approval=valor
             )
@@ -1084,3 +1101,95 @@ async def test_new_link_inherits_from_the_last_one_not_an_older_one(escena):
     nuevo = await escena.mio(torneo)
 
     assert nuevo.requires_approval is False
+
+
+async def test_approval_only_in_private_tournaments(escena):
+    """
+    Given: el enlace de un torneo PÚBLICO
+    When: el organizador intenta encenderla; y apagarla
+    Then: encender, no se puede (PUBLIC_TOURNAMENT); apagar, sí (AP6)
+    """
+    enlace = await escena.mio(escena.destinos.alta(aprobacion=False))
+
+    with pytest.raises(InviteLinkApprovalNotSupportedError) as error:
+        await escena.aprobacion(enlace.id, True)
+    apagada = await escena.aprobacion(enlace.id, False)
+
+    assert error.value.reason == "PUBLIC_TOURNAMENT"
+    assert apagada.requires_approval is False
+
+
+async def test_approval_on_a_tournament_that_became_public_is_ignored(escena):
+    """
+    Given: un torneo privado con la aprobación encendida que luego pasa a público
+    When: se ve el enlace y alguien entra
+    Then: la vista previa dice que no se revisa; el destino decide (AP6)
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+    await escena.aprobacion(enlace.id, True)
+    ficha = escena.destinos.fichas[torneo]
+    escena.destinos.fichas[torneo] = replace(ficha, approval_allowed=False)
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.requires_approval is False
+
+
+async def test_approval_locks_the_account_and_needs_the_target_still_his(escena):
+    """
+    Given: el enlace de un torneo que ya no es del organizador, y otro suyo
+    When: intenta encender la aprobación en cada uno
+    Then: en el que ya no es suyo, 404; en el suyo, su cuenta bloqueada primero (AP7)
+    """
+    ajeno = escena.destinos.alta()
+    enlace_ajeno = await escena.mio(ajeno)
+    escena.destinos.fichas[ajeno] = replace(
+        escena.destinos.fichas[ajeno], creator_id=UserId.generate()
+    )
+    suyo = await escena.mio(escena.destinos.alta())
+    escena.bloqueadas.clear()
+
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.aprobacion(enlace_ajeno.id, True)
+    await escena.aprobacion(suyo.id, True)
+
+    assert escena.creador in escena.bloqueadas
+
+
+async def test_turning_approval_off_approves_the_pending_requests(escena):
+    """
+    Given: el enlace de un torneo con la aprobación encendida
+    When: el organizador la apaga (y antes la había encendido)
+    Then: se piden al torneo las solicitudes por el enlace, una vez y al apagar (AP8)
+    """
+    torneo = escena.destinos.alta()
+    enlace = await escena.mio(torneo)
+
+    await escena.aprobacion(enlace.id, True)
+    encendida = list(escena.destinos.aprobadas_solas)
+    await escena.aprobacion(enlace.id, False)
+
+    assert encendida == []
+    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador)]
+
+
+async def test_requesting_twice_tells_the_organiser_once(escena):
+    """
+    Given: un enlace con la aprobación encendida
+    When: Juan pide entrar dos veces
+    Then: las dos, pendiente y no dentro; al organizador, un aviso: la segunda no cambia
+          nada, ni su número (AP9)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    await escena.aprobacion(enlace.id, True)
+    juan = UserId.generate()
+
+    primera = await escena.entrar(enlace.token, juan)
+    segunda = await escena.entrar(enlace.token, juan)
+
+    assert [(r.already_in, r.pending_approval) for r in (primera, segunda)] == [
+        (False, True),
+        (False, True),
+    ]
+    assert [quien for _, quien in escena.aviso.avisados] == [juan]

@@ -27,6 +27,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
+from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
+    ApproveLinkRequestsUseCase,
+)
 from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
     GetCompetitionInviteCardUseCase,
 )
@@ -177,6 +180,9 @@ def get_destinos_de_los_enlaces(
             quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow), buzon=buzon
         ),
         PublishClaimedSlotUseCase(quick_match_uow, publicador),
+        ApproveLinkRequestsUseCase(
+            competition_uow, user_uow.users, actividad=actividad, plazo=plazo, buzon=buzon
+        ),
     )
 
 
@@ -229,11 +235,16 @@ def get_revoke_invite_link_use_case(
 
 def get_set_invite_link_approval_use_case(
     uow: InviteLinkUnitOfWorkInterface = Depends(get_invite_link_uow),
+    destinos: IDestinosDeLosEnlaces = Depends(get_destinos_de_los_enlaces),
     firma: IInviteLinkSigner = Depends(get_invite_link_signer),
     sitio: str = Depends(get_sitio_de_los_enlaces),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> SetInviteLinkApprovalUseCase:
-    """Pedir (o dejar de pedir) que el organizador apruebe cada entrada (ADR-066)."""
-    return SetInviteLinkApprovalUseCase(uow, firma, sitio)
+    """
+    Pedir (o dejar de pedir) que el organizador apruebe cada entrada (ADR-066): solo en
+    su torneo privado y con su cuenta bloqueada; al apagarla, las solicitudes entran solas.
+    """
+    return SetInviteLinkApprovalUseCase(uow, destinos, firma, sitio, user_uow)
 
 
 def get_preview_invite_link_use_case(

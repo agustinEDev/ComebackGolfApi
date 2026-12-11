@@ -72,7 +72,8 @@ class PreviewInviteLinkUseCase:
             free_places=ficha.free_places,
             state=estado,
             token=token,
-            requires_approval=link.requires_approval,
+            # En un torneo que ya es público no se aplica (decisión del dueño)
+            requires_approval=link.requires_approval and ficha.approval_allowed,
             # «¿Eres Juan?»: solo si el enlace deja entrar (ADR-066)
             reserved_slots=[
                 ReservedSlotPreviewDTO(participant_id=h.participant_id, name=h.name)

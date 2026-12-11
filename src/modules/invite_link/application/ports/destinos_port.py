@@ -44,6 +44,8 @@ class FichaDelDestino:
     players: frozenset[UserId] = frozenset()
     # Los huecos reservados sin ocupar de una partida, mientras se pueden ocupar
     reserved_slots: tuple[HuecoReservado, ...] = ()
+    # Si puede pedir aprobar cada entrada: solo un torneo privado (decisión del dueño)
+    approval_allowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,8 +59,10 @@ class EntradaEnElDestino:
     already_in: bool
     slot_name: str | None = None
     finished: bool = False
-    # Lo que tiene es una solicitud por aprobar (el enlace pide aprobar cada entrada)
+    # Lo que tiene es una solicitud por aprobar (el enlace pide aprobar cada entrada): no
+    # está dentro (`already_in` es solo eso); `repeated_request`, si ya la tenía
     pending_approval: bool = False
+    repeated_request: bool = False
 
 
 class DestinoNoDisponibleError(Exception):
@@ -130,6 +134,16 @@ class IDestinosDeLosEnlaces(ABC):
             DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
             HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
             DestinoDesaparecidoError: Si el destino ya no existe
+        """
+
+    @abstractmethod
+    async def aprueba_las_solicitudes(
+        self, kind: InviteTargetKind, target_id: UUID, organizador: UserId
+    ) -> None:
+        """
+        Aprueba, por orden de llegada y mientras haya plaza, las solicitudes que llegaron por
+        el enlace (el organizador acaba de apagar la aprobación), con las reglas de aprobar
+        una a mano; las que no caben siguen pendientes. Se llama ya guardado el cambio.
         """
 
     @abstractmethod

@@ -368,6 +368,18 @@ class TestTextoDeQuienPideEntrar:
         assert texto.cuerpo == cuerpo
         assert texto.ruta == "/competitions/c-1"
 
+    def test_request_route_is_always_the_tournament(self):
+        """
+        Given: El aviso de una solicitud con un `quick_match_id` que no debería llevar
+        When: Se redacta
+        Then: Al torneo igualmente, donde se aprueba: no a una partida
+        """
+        datos = {**TORNEO, "quick_match_id": "q-1"}
+
+        texto = redacta(PushReason.INVITE_LINK_ENTRY_REQUESTED, datos, "es", actor="Juan")
+
+        assert texto.ruta == "/competitions/c-1"
+
     def test_grouped_requests_name_first_and_count_others(self):
         """
         Given: Tres solicitudes en los mismos 10 minutos

@@ -106,10 +106,7 @@ class CountMyPendingActionsUseCase:
 
         return MyPendingActionsCountDTO(
             invitations=len(invitaciones),
-            # Una por competición, como la tarjeta de la web; y cada solicitud, para que su
-            # aviso de «pide entrar» no cuente otra vez (ADR-066)
-            enrollment_requests=len({competicion for competicion, _ in solicitudes}),
-            enrollment_request_entries=[[c, u] for c, u in solicitudes],
+            enrollment_requests=solicitudes,
             sessions_without_matches=sesiones,
             matches=partidos,
             envelopes=sobres,

@@ -113,9 +113,14 @@ class JoinByInviteLinkResponseDTO(BaseModel):
 
     target_kind: InviteTargetKind
     target_id: UUID
-    already_in: bool = Field(..., description="True si ya estaba dentro: no ha cambiado nada.")
+    already_in: bool = Field(
+        ...,
+        description="True solo si ya estaba dentro (aprobado): no ha cambiado nada. Con una "
+        "solicitud, también repetida, es False: no está dentro.",
+    )
     pending_approval: bool = Field(
         False,
         description="True si lo que tiene es una solicitud que el organizador aprobará o "
-        "rechazará (el enlace pide aprobar cada entrada).",
+        "rechazará (el enlace de un torneo privado pide aprobar cada entrada), nueva o la "
+        "que ya tenía.",
     )

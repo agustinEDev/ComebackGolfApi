@@ -31,6 +31,7 @@ from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.services.location_builder import LocationBuilder
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.competition.domain.value_objects.visibility import Visibility
 from src.modules.competition.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
     InMemoryUnitOfWork,
 )
@@ -171,3 +172,22 @@ async def test_card_with_teams_formed_is_closed():
     ficha = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
 
     assert ficha.state == "CLOSED"
+
+
+async def test_card_says_if_the_tournament_is_private():
+    """
+    Given: un torneo privado (por defecto) que luego pasa a público
+    When: se pide su ficha antes y después
+    Then: privado y luego no: aprobar cada entrada solo vale en un privado (ADR-066)
+    """
+    uow = InMemoryUnitOfWork()
+    torneo = await _torneo(uow, UserId(uuid4()))
+    antes = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    async with uow:
+        competicion = await uow.competitions.find_by_id(torneo)
+        competicion._visibility = Visibility.PUBLIC
+        await uow.competitions.update(competicion)
+
+    despues = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+
+    assert (antes.is_private, despues.is_private) == (True, False)

@@ -76,8 +76,7 @@ class _Consulta(ILoQueEsperaAlJugador):
         return ["inv-1", "inv-2"]
 
     async def solicitudes_por_aprobar(self, user_id):
-        # Tres competiciones con solicitudes; una con dos
-        return [("c1", "u1"), ("c1", "u2"), ("c2", "u3"), ("c3", "u4")]
+        return 3
 
     async def sesiones_sin_partidos(self, user_id):
         return 1
@@ -150,13 +149,6 @@ async def test_counts_come_from_the_query_one_per_type():
 
     assert (r.invitations, r.enrollment_requests, r.sessions_without_matches) == (2, 3, 1)
     assert r.invitation_ids == ["inv-1", "inv-2"]
-    # Una por competición; y cada solicitud, para no contar su aviso otra vez (ADR-066)
-    assert r.enrollment_request_entries == [
-        ["c1", "u1"],
-        ["c1", "u2"],
-        ["c2", "u3"],
-        ["c3", "u4"],
-    ]
     assert r.total == 6
 
 

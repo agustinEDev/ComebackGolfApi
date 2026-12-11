@@ -117,6 +117,8 @@ def _ruta(reason: PushReason, datos: Mapping[str, str]) -> str:  # noqa: PLR0911
         PushReason.INVITE_LINK_SLOT_CLAIMED,
     ) and datos.get("quick_match_id"):
         return f"/quick-matches/{datos['quick_match_id']}/scoring"
+    # INVITE_LINK_ENTRY_REQUESTED no está arriba: solo lo hay en un torneo, y va a la
+    # competición, donde se aprueba o rechaza la solicitud (lo de abajo)
     if not competicion:
         return RUTA_DE_ACTIVIDAD
     if reason in (PushReason.TEE_TIME_ASSIGNED, PushReason.TEE_WINDOW_REMOVED):

@@ -58,4 +58,5 @@ class GetCompetitionInviteCardUseCase:
             tournament_type=competicion.tournament_type.value,
             free_places=libres,
             state=estado_de_la_entrada(abierta=abierta, libres=libres),
+            is_private=not competicion.accepts_enrollment_requests(),
         )

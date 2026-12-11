@@ -89,7 +89,7 @@ TEXTOS = {
     NOT_FOUND: "Este enlace de invitación no existe.",
     InviteLinkNotAvailableError.error_code: "Ya no se puede entrar con este enlace.",
     InviteLinkApprovalNotSupportedError.error_code: (
-        "Aprobar cada entrada solo se puede en el enlace de un torneo."
+        "Aprobar cada entrada solo se puede en el enlace de un torneo privado."
     ),
     InviteLinkLimitReachedError.error_code: (
         "Has creado muchos enlaces hoy. Usa el que tienes o vuelve a probar mañana."
@@ -204,13 +204,19 @@ class SetApprovalBody(BaseModel):
     response_model=InviteLinkResponseDTO,
     summary="Aprobar cada entrada",
     description=(
-        "Solo el creador, en el enlace vivo de un torneo: quien entre con él deja su "
-        "solicitud, que aprueba o rechaza como las demás. Sacar otro enlace lo conserva; "
-        "apagarlo no aprueba las ya pedidas. 422 INVITE_LINK_APPROVAL_NOT_SUPPORTED en una "
-        "partida rápida; 409 INVITE_LINK_NOT_AVAILABLE (REVOKED) si está anulado."
+        "Solo el creador, en el enlace vivo de su torneo privado: quien entre con él deja "
+        "su solicitud, que aprueba o rechaza como las demás. Sacar otro enlace lo conserva. "
+        "Apagarlo aprueba las pedidas por el enlace, por orden de llegada mientras quepan; "
+        "las demás siguen pendientes. Si el torneo pasa a público, deja de aplicarse. "
+        "422 INVITE_LINK_APPROVAL_NOT_SUPPORTED al encenderlo con `reason` QUICK_MATCH "
+        "(partida rápida) o PUBLIC_TOURNAMENT; 409 INVITE_LINK_NOT_AVAILABLE (REVOKED) si "
+        "está anulado."
     ),
 )
+# Apagarla aprueba solicitudes en bloque: el mismo límite por usuario que sacar otro
+@limiter.limit("10/minute;100/day")
 async def set_invite_link_approval(
+    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     link_id: UUID,
     body: SetApprovalBody,
     current_user: UserResponseDTO = Depends(get_current_user),
@@ -231,7 +237,9 @@ async def set_invite_link_approval(
             status.HTTP_409_CONFLICT, TEXTOS, e.error_code, reason=e.reason.value
         )
     except InviteLinkApprovalNotSupportedError as e:
-        return respuesta_con_codigo(status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code)
+        return respuesta_con_codigo(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code, reason=e.reason
+        )
 
 
 @router.get(

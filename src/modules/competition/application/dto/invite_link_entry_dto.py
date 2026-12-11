@@ -20,12 +20,14 @@ class JoinCompetitionByLinkRequestDTO(BaseModel):
 
 class JoinCompetitionByLinkResponseDTO(BaseModel):
     """
-    Si ya estaba dentro (entrar dos veces no cambia nada), y si lo que tiene es una
-    solicitud por aprobar (el enlace pide aprobar cada entrada).
+    `already_in`: si ya estaba dentro (aprobado; entrar dos veces no cambia nada). Una
+    solicitud no está dentro: `pending_approval`, la tenga de antes o no.
     """
 
     already_in: bool
     pending_approval: bool = False
+    # Ya la tenía: la misma solicitud, sin nada nuevo que avisar
+    repeated_request: bool = False
 
 
 class GetCompetitionInviteCardRequestDTO(BaseModel):
@@ -46,3 +48,19 @@ class CompetitionInviteCardDTO(BaseModel):
         None, description="Las plazas libres; null con franjas (el cupo es de las franjas)."
     )
     state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
+    is_private: bool = Field(
+        True, description="Si es privado: solo ahí se puede aprobar cada entrada (ADR-066)."
+    )
+
+
+class ApproveLinkRequestsRequestDTO(BaseModel):
+    """El organizador apagó «aprobar cada entrada» en el enlace de su torneo (ADR-066)."""
+
+    competition_id: UUID
+    organizer_id: UUID
+
+
+class ApproveLinkRequestsResponseDTO(BaseModel):
+    """Cuántas solicitudes por el enlace entraron solas."""
+
+    approved: int

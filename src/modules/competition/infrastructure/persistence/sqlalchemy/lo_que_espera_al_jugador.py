@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import date, datetime
 
-from sqlalchemy import and_, cast, exists, func, or_, select, text
+from sqlalchemy import and_, cast, distinct, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,11 +61,6 @@ _CON_MOTIVO_SIN_PARTIDOS = text(
 )
 
 
-def _valor(identificador: object) -> object:
-    """El valor de un id: su Value Object (las columnas con tipo propio) o tal cual."""
-    return getattr(identificador, "value", identificador)
-
-
 class SQLAlchemyLoQueEsperaAlJugador(ILoQueEsperaAlJugador):
     """Sobre la sesión de la petición: solo lee."""
 
@@ -82,19 +77,18 @@ class SQLAlchemyLoQueEsperaAlJugador(ILoQueEsperaAlJugador):
         )
         return [str(i.value) for i in (await self._session.execute(consulta)).scalars().all()]
 
-    async def solicitudes_por_aprobar(self, user_id: UserId) -> list[tuple[str, str]]:
-        # Las REQUESTED de sus competiciones ACTIVE; quien cuenta, una por competición
-        # (decisión del dueño, 3 dic 2026)
+    async def solicitudes_por_aprobar(self, user_id: UserId) -> int:
+        # Como la tarjeta de la web: una fila por competición ACTIVE suya con alguna
+        # REQUESTED (decisión del dueño, 3 dic 2026)
         suyas = select(competitions_table.c.id).where(
             competitions_table.c.creator_id == user_id,
             competitions_table.c.status == CompetitionStatus.ACTIVE.value,
         )
-        consulta = select(enrollments_table.c.competition_id, enrollments_table.c.user_id).where(
+        consulta = select(func.count(distinct(enrollments_table.c.competition_id))).where(
             enrollments_table.c.competition_id.in_(suyas),
             enrollments_table.c.status == EnrollmentStatus.REQUESTED.value,
         )
-        filas = (await self._session.execute(consulta)).all()
-        return [(str(_valor(c)), str(_valor(u))) for c, u in filas]
+        return int(await self._session.scalar(consulta) or 0)
 
     async def sesiones_sin_partidos(self, user_id: UserId) -> int:
         # Como ListMySessionsWithoutMatchesUseCase: sus competiciones en juego, las

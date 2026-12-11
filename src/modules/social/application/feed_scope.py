@@ -154,6 +154,7 @@ async def count_unseen(
     scope: FeedScope,
     requests: Sequence[Friendship] = (),
     skip_own_notices: frozenset[tuple[ActivityEventType, str]] = frozenset(),
+    skip_own_types: frozenset[ActivityEventType] = frozenset(),
 ) -> int:
     """
     Cuanto de lo que veria en el feed ha llegado desde mi ultima visita, con el
@@ -168,7 +169,8 @@ async def count_unseen(
     misma que ya tenga abierta quien llama.
 
     `skip_own_notices` deja fuera los avisos propios (por tipo y origen) de lo
-    pendiente que el número del icono ya cuenta (ADR-063).
+    pendiente que el número del icono ya cuenta (ADR-063); `skip_own_types`, los avisos
+    propios de esos tipos, que nunca cuentan por su cuenta.
     """
     # Sin los apuntados a torneos que ahora son privados: el feed no los enseña
     # (regla E), y el numero tiene que decir lo mismo que la pantalla
@@ -183,8 +185,8 @@ async def count_unseen(
         # Ni lo de partidas rapidas que su autor tiene en la papelera, salvo
         # lo mio (22 oct 2026)
         hide_trashed_quick_matches_from=scope.viewer_id,
-        skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices)
-        if skip_own_notices
+        skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices, skip_own_types)
+        if skip_own_notices or skip_own_types
         else None,
     )
     solicitudes = sum(

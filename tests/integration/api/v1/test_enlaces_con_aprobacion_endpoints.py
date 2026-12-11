@@ -8,9 +8,15 @@ Aprobar cada entrada que llega por el enlace de un torneo, de punta a punta (ADR
 |      |                                                        | sin aviso de «se ha unido»             |
 | A4   | El organizador la aprueba; rechaza la de Carla         | APPROVED con el enlace; Carla, 409     |
 |      |                                                        | CLOSED al volver                       |
-| A8   | Sacar otro y apagarlo                                  | Se conserva; apagar no aprueba la de   |
+| A8   | Sacar otro y apagarlo                                  | Se conserva; apagarlo aprueba la de    |
 |      |                                                        | Dora                                   |
-| A7   | En una partida rápida / de otro / anulado              | 422 / 404 / 409 REVOKED                |
+| A9   | Apagarlo con más solicitudes que plazas                | Entran las primeras en llegar; el resto|
+|      |                                                        | sigue pendiente                        |
+| A7   | En una partida rápida / de otro / anulado / público    | 422 / 404 / 409 REVOKED / 422          |
+| A10  | Privado con ella encendida que pasa a público          | No se aplica: la vista previa lo dice  |
+|      |                                                        | y se entra directo                     |
+| S4   | Aprobar o rechazar la solicitud                        | El número del organizador vuelve; el   |
+|      |                                                        | aviso sigue en Actividad               |
 """
 
 import uuid
@@ -21,6 +27,7 @@ from httpx import AsyncClient
 from tests.conftest import (
     create_admin_user,
     create_authenticated_user,
+    create_competition,
     set_auth_cookies,
     sql_en_la_bd_de_test,
 )
@@ -93,7 +100,8 @@ class TestAprobarCadaEntrada:
         assert antes["requires_approval"] is True
         assert (primera.status_code, segunda.status_code) == (200, 200), primera.text
         assert (primera.json()["already_in"], primera.json()["pending_approval"]) == (False, True)
-        assert (segunda.json()["already_in"], segunda.json()["pending_approval"]) == (True, True)
+        # `already_in` solo dice «dentro»: la segunda vez sigue siendo una solicitud
+        assert (segunda.json()["already_in"], segunda.json()["pending_approval"]) == (False, True)
         fila = await _inscripcion(torneo["id"], bea)
         assert fila.status == "REQUESTED"
         assert str(fila.joined_via_link_id) == enlace["id"]
@@ -141,11 +149,11 @@ class TestAprobarCadaEntrada:
         assert carla_otra_vez.status_code == 409, carla_otra_vez.text
         assert carla_otra_vez.json()["reason"] == "CLOSED"
 
-    async def test_rotating_keeps_it_and_turning_off_approves_nothing(self, client: AsyncClient):
+    async def test_rotating_keeps_it_and_turning_off_approves_them(self, client: AsyncClient):
         """
         Given: la aprobación encendida y la solicitud de Dora
         When: Ana saca otro enlace y luego la apaga
-        Then: el nuevo la conserva; al apagarla, Dora sigue REQUESTED (A1, A8)
+        Then: el nuevo la conserva; al apagarla, Dora entra (A1, A8)
         """
         ana, dora = await _persona(client, "Ana"), await _persona(client, "Dora")
         torneo = await _torneo(client, ana)
@@ -159,13 +167,14 @@ class TestAprobarCadaEntrada:
 
         assert nuevo["requires_approval"] is True
         assert apagada.json()["requires_approval"] is False
-        assert (await _inscripcion(torneo["id"], dora)).status == "REQUESTED"
+        assert (await _inscripcion(torneo["id"], dora)).status == "APPROVED"
 
     async def test_quick_match_other_user_or_revoked_link_is_refused(self, client: AsyncClient):
         """
         Given: el enlace de una partida rápida de Ana, el de su torneo y uno anulado
         When: Ana intenta encenderla en la partida y en el anulado; Bea, en el torneo
-        Then: 422 INVITE_LINK_APPROVAL_NOT_SUPPORTED; 409 REVOKED; 404 (A7)
+        Then: 422 INVITE_LINK_APPROVAL_NOT_SUPPORTED (también en un torneo público); 409
+              REVOKED; 404 (A7)
         """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         admin = await create_admin_user(
@@ -185,15 +194,80 @@ class TestAprobarCadaEntrada:
         set_auth_cookies(client, ana["cookies"])
         nuevo = (await client.post(f"{ENLACES}/{del_torneo['id']}/rotate")).json()
 
+        publico = await create_competition(
+            client,
+            ana["cookies"],
+            {
+                "name": "Copa Abierta",
+                "start_date": torneo["start_date"],
+                "end_date": torneo["end_date"],
+                "main_country": "ES",
+                "play_mode": "HANDICAP",
+                "visibility": "PUBLIC",
+            },
+        )
+        await sql_en_la_bd_de_test(
+            "update competitions set visibility = 'PUBLIC' where id = :c", c=publico["id"]
+        )
+        del_publico = await _enlace(client, ana, "COMPETITION", publico["id"])
+
         en_la_partida = await _aprobacion(client, ana, de_la_partida["id"], True)
+        en_el_publico = await _aprobacion(client, ana, del_publico["id"], True)
         en_el_anulado = await _aprobacion(client, ana, del_torneo["id"], True)
         de_otra = await _aprobacion(client, bea, nuevo["id"], True)
 
         assert en_la_partida.status_code == 422, en_la_partida.text
         assert en_la_partida.json()["error_code"] == "INVITE_LINK_APPROVAL_NOT_SUPPORTED"
+        assert en_la_partida.json()["reason"] == "QUICK_MATCH"
+        assert en_el_publico.status_code == 422, en_el_publico.text
+        assert en_el_publico.json()["reason"] == "PUBLIC_TOURNAMENT"
         assert en_el_anulado.status_code == 409, en_el_anulado.text
         assert en_el_anulado.json()["reason"] == "REVOKED"
         assert de_otra.status_code == 404, de_otra.text
+
+    async def test_turning_off_lets_in_the_first_to_arrive_while_they_fit(
+        self, client: AsyncClient
+    ):
+        """
+        Given: el torneo de Ana de 3 plazas (ella y 2 libres) y 3 solicitudes por el enlace
+        When: Ana apaga la aprobación
+        Then: entran Bea y Carla, las primeras en llegar; Dora sigue pendiente (A9)
+        """
+        ana = await _persona(client, "Ana")
+        quienes = [await _persona(client, n) for n in ("Bea", "Carla", "Dora")]
+        torneo = await _torneo(client, ana, plazas=3)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        for quien in quienes:
+            assert (await _entra(client, quien, enlace["token"])).json()["pending_approval"]
+
+        apagada = await _aprobacion(client, ana, enlace["id"], False)
+
+        assert apagada.status_code == 200, apagada.text
+        estados = [(await _inscripcion(torneo["id"], q)).status for q in quienes]
+        assert estados == ["APPROVED", "APPROVED", "REQUESTED"]
+
+    async def test_private_turned_public_stops_asking(self, client: AsyncClient):
+        """
+        Given: el torneo privado de Ana con la aprobación encendida, que pasa a público
+        When: se ve el enlace y Bea entra con él
+        Then: la vista previa dice que no se revisa, y Bea entra directa (A10)
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        await sql_en_la_bd_de_test(
+            "update competitions set visibility = 'PUBLIC' where id = :c", c=torneo["id"]
+        )
+
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+        entrada = await _entra(client, bea, enlace["token"])
+
+        assert vista["requires_approval"] is False
+        assert entrada.json()["pending_approval"] is False
+        assert (await _inscripcion(torneo["id"], bea)).status == "APPROVED"
 
 
 async def _numero(client, persona) -> int:
@@ -267,3 +341,32 @@ class TestElAvisoDeLaSolicitud:
         nuevo = await _enlace(client, ana, "COMPETITION", torneo["id"])
 
         assert nuevo["requires_approval"] is False
+
+    @pytest.mark.parametrize("accion", ["approve", "reject"])
+    async def test_deciding_the_request_takes_it_off_the_number(self, client, accion):
+        """
+        Given: la solicitud de Bea por el enlace, que suma uno al número de Ana
+        When: Ana la aprueba o la rechaza
+        Then: el número vuelve a lo de antes; el aviso sigue en Actividad (S4)
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        antes = await _numero(client, ana)
+        await _entra(client, bea, enlace["token"])
+        pendiente = await _numero(client, ana)
+        fila = await _inscripcion(torneo["id"], bea)
+
+        set_auth_cookies(client, ana["cookies"])
+        decidida = await client.post(f"/api/v1/enrollments/{fila.id}/{accion}")
+        despues = await _numero(client, ana)
+
+        assert decidida.status_code == 200, decidida.text
+        assert (pendiente, despues) == (antes + 1, antes)
+        avisos = await sql_en_la_bd_de_test(
+            "select count(*) from activity_events where user_id = :u "
+            "and type = 'INVITE_LINK_ENTRY_REQUESTED'",
+            u=ana["user"]["id"],
+        )
+        assert avisos.scalar() == 1

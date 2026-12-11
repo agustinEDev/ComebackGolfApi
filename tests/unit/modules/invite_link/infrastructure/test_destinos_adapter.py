@@ -18,6 +18,7 @@ import pytest
 
 from src.modules.competition.application.dto.invite_link_entry_dto import (
     CompetitionInviteCardDTO,
+    JoinCompetitionByLinkResponseDTO,
 )
 from src.modules.competition.application.exceptions import (
     CompetitionNotFoundError,
@@ -67,7 +68,13 @@ class _Campos(SimpleNamespace):
 
 
 def _adaptador(
-    torneo=None, entrar_torneo=None, partida=None, entrar_partida=None, ocupar=None, publicar=None
+    torneo=None,
+    entrar_torneo=None,
+    partida=None,
+    entrar_partida=None,
+    ocupar=None,
+    publicar=None,
+    aprobar=None,
 ):
     class _Repo:
         async def find_by_id(self, _id):
@@ -81,6 +88,7 @@ def _adaptador(
         _Campos(golf_courses=_Repo()),
         ocupar or _Caso(),
         publicar or _Caso(),
+        aprobar or _Caso(),
     )
 
 
@@ -302,4 +310,66 @@ async def test_claim_and_publish_reach_the_match_use_cases():
     assert (publicar.pedidos[0].quick_match_id, publicar.pedidos[0].user_id) == (
         partida,
         juan.value,
+    )
+
+
+class _Apunta(_Caso):
+    def __init__(self):
+        super().__init__()
+        self.pedidos: list = []
+
+    async def execute(self, request):
+        self.pedidos.append(request)
+
+
+async def test_approve_requests_goes_to_the_tournament_only():
+    """
+    Given: el organizador apaga la aprobación
+    When: se piden las solicitudes de un torneo y de una partida
+    Then: el torneo con su id y el organizador; la partida, nada (no pide aprobar)
+    """
+    caso = _Apunta()
+    adaptador = _adaptador(aprobar=caso)
+    torneo, organizador = uuid4(), UserId(uuid4())
+
+    await adaptador.aprueba_las_solicitudes(COMP, torneo, organizador)
+    await adaptador.aprueba_las_solicitudes(QM, uuid4(), organizador)
+
+    assert [(p.competition_id, p.organizer_id) for p in caso.pedidos] == [
+        (torneo, organizador.value)
+    ]
+
+
+@pytest.mark.parametrize("privado", [True, False])
+async def test_card_of_tournament_allows_approval_only_if_private(privado):
+    """Given un torneo privado o público / When su ficha / Then aprobar solo en el privado."""
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="OPEN",
+        is_private=privado,
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.approval_allowed is privado
+
+
+@pytest.mark.parametrize("repetida", [True, False])
+async def test_join_tournament_passes_on_a_repeated_request(repetida):
+    """Given el torneo dice si la solicitud ya la tenía / When entrar / Then se pasa tal cual."""
+    respuesta = JoinCompetitionByLinkResponseDTO(
+        already_in=False, pending_approval=True, repeated_request=repetida
+    )
+
+    entrada = await _adaptador(entrar_torneo=_Caso(respuesta)).entrar(
+        COMP, uuid4(), UserId(uuid4()), uuid4(), requires_approval=True
+    )
+
+    assert (entrada.already_in, entrada.pending_approval, entrada.repeated_request) == (
+        False,
+        True,
+        repetida,
     )

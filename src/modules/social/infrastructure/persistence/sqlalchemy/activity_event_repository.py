@@ -284,7 +284,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 condicion,
                 not_(self._en_la_papelera(hide_trashed_quick_matches_from)),
             )
-        if skip_own_notices is not None and skip_own_notices.notices:
+        if skip_own_notices is not None and (skip_own_notices.notices or skip_own_notices.types):
             condicion = and_(condicion, not_(self._avisos_propios(skip_own_notices)))
 
         # Una fila por tarjeta: los logros de una vuelta de un jugador comparten
@@ -320,7 +320,8 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 *(
                     and_(tabla.type == tipo, tabla.source_match_id == origen)
                     for tipo, origen in sorted(avisos.notices)
-                )
+                ),
+                tabla.type.in_(sorted(avisos.types)),
             ),
         )
 

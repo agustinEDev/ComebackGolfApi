@@ -126,13 +126,6 @@ class JoinCompetitionByInviteLinkUseCase:
             )
             if existente is not None and existente.status is EnrollmentStatus.APPROVED:
                 return JoinCompetitionByLinkResponseDTO(already_in=True)
-            # Pide aprobar cada entrada y ya tiene su solicitud: la misma (idempotente)
-            if (
-                request.requires_approval
-                and existente is not None
-                and existente.status is EnrollmentStatus.REQUESTED
-            ):
-                return JoinCompetitionByLinkResponseDTO(already_in=True, pending_approval=True)
             pendiente = existente if existente is not None and existente.is_pending() else None
             # A quien quitó o rechazó el organizador, el enlace no le deja volver; por otra
             # vía (le añade a mano, le invita), sí (Agustín, 10 dic 2026)
@@ -156,12 +149,18 @@ class JoinCompetitionByInviteLinkUseCase:
             except CompetitionFullViolation as e:
                 raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.FULL) from e
 
-            # Pide aprobar cada entrada: su solicitud, que no ocupa plaza hasta aprobarla
+            # Pide aprobar cada entrada (solo en un privado: en un público se entra como
+            # siempre, decisión del dueño): su solicitud, que no ocupa plaza hasta aprobarla
             # (con la plaza mirada otra vez al aprobar). Si el organizador ya le invitó
             # (inscripción INVITED o invitación pendiente), eso ya es su aprobación
-            if request.requires_approval and not await self._invitado(
-                competition, user_id, pendiente
-            ):
+            aprobar = request.requires_approval and not competition.accepts_enrollment_requests()
+            if aprobar and not await self._invitado(competition, user_id, correo, pendiente):
+                # Ya la tenía: la misma, después de las puertas (cerrado o lleno se dice).
+                # No está dentro: `already_in` es solo eso
+                if existente is not None and existente.status is EnrollmentStatus.REQUESTED:
+                    return JoinCompetitionByLinkResponseDTO(
+                        already_in=False, pending_approval=True, repeated_request=True
+                    )
                 await guardar_la_inscripcion(
                     self._uow,
                     existente,
@@ -194,12 +193,18 @@ class JoinCompetitionByInviteLinkUseCase:
         return JoinCompetitionByLinkResponseDTO(already_in=False)
 
     async def _invitado(
-        self, competition: Competition, user_id: UserId, pendiente: Enrollment | None
+        self,
+        competition: Competition,
+        user_id: UserId,
+        correo: str | None,
+        pendiente: Enrollment | None,
     ) -> bool:
-        """Si el organizador ya le invitó: una inscripción INVITED o una invitación viva."""
+        """
+        Si el organizador ya le invitó: una inscripción INVITED o una invitación viva (a su
+        cuenta o a su correo verificado, `correo`).
+        """
         if pendiente is not None and pendiente.status is EnrollmentStatus.INVITED:
             return True
-        correo = await su_correo_verificado(self._user_uow.users, user_id)
         invitacion = await self._uow.invitations.pendiente_de(
             user_id, correo, competition.id, ahora_utc_sin_zona()
         )

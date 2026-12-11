@@ -65,6 +65,8 @@ invite_links_table = Table(
         postgresql_where=text("revoked_at IS NULL"),
     ),
     Index("ix_invite_links_created_by", "created_by"),
+    # El último de un destino (`last_for_target`): del que se hereda la aprobación
+    Index("ix_invite_links_target_created_at", "target_kind", "target_id", "created_at"),
 )
 
 

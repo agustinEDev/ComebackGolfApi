@@ -145,8 +145,9 @@ class JoinByInviteLinkUseCase:
             entrada.already_in,
             hueco,
         )
-        # También una solicitud: el organizador recibe que alguien pide entrar (ADR-066)
-        if not entrada.already_in:
+        # También una solicitud: el organizador recibe que alguien pide entrar (ADR-066);
+        # pedirlo otra vez no cambia nada, ni se le vuelve a avisar
+        if not entrada.already_in and not entrada.repeated_request:
             await self._despues_de_entrar(link, ficha, user_id, hueco, entrada)
         return JoinByInviteLinkResponseDTO(
             target_kind=link.target_kind,
