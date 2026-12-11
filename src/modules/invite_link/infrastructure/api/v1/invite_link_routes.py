@@ -101,8 +101,27 @@ TEXTOS = {
     "HANDICAP_REQUIRED": SIN_HANDICAP_PARA_APUNTARSE,
 }
 
-# Un token es corto (45 caracteres): uno largo ni se mira
-Token = Annotated[str, Path(min_length=1, max_length=64)]
+# Un token es corto (45 caracteres): uno más largo de 64 ni se mira. No va en la validación
+# de la ruta: su 422 devolvería lo enviado en `input`; aquí es un 404 como el de un token
+# malo (y la tarjeta, la genérica)
+Token = Annotated[str, Path(min_length=1)]
+LARGO_MAXIMO_DEL_TOKEN = 64
+
+
+def _demasiado_largo(token: str) -> bool:
+    return len(token) > LARGO_MAXIMO_DEL_TOKEN
+
+
+# Los límites cuentan por usuario (o red) en toda la ruta, no por cada enlace o token: la
+# clave de SlowAPI lleva la dirección, y con ella el id o el token, así que encadenando ids
+# o tokens cada uno tendría su contador (pasada en el Kind, 11 dic 2026). La tarjeta, no:
+# la piden los rastreadores, que en producción comparten el contador de red (ADR-038), y
+# un token malo no toca la base
+_SACAR_OTRO = "invite-link-rotate"
+_APROBACION = "invite-link-approval"
+_VISTA_PREVIA = "invite-link-preview"
+_ENTRAR = "invite-link-join"
+_OCUPAR = "invite-link-claim"
 
 
 class GetMyInviteLinkBody(BaseModel):
@@ -160,7 +179,7 @@ async def get_my_invite_link(
 # Cada vez crea una fila (las anuladas se quedan: las inscripciones y los participantes
 # dicen por qué enlace entró cada uno): un límite propio por usuario, y además el
 # presupuesto de enlaces nuevos del día, compartido con crear (429 INVITE_LINK_LIMIT_REACHED)
-@limiter.limit("10/minute;100/day")
+@limiter.shared_limit("10/minute;100/day", scope=_SACAR_OTRO)
 async def rotate_invite_link(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     link_id: UUID,
@@ -218,7 +237,7 @@ class SetApprovalBody(BaseModel):
     ),
 )
 # Apagarla aprueba solicitudes en bloque: el mismo límite por usuario que sacar otro
-@limiter.limit("10/minute;100/day")
+@limiter.shared_limit("10/minute;100/day", scope=_APROBACION)
 async def set_invite_link_approval(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     link_id: UUID,
@@ -256,13 +275,15 @@ async def set_invite_link_approval(
         "por el organizador: entraría directo."
     ),
 )
-@limiter.limit(limite_de_lo_publico)
+@limiter.shared_limit(limite_de_lo_publico, scope=_VISTA_PREVIA)
 async def preview_invite_link(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     token: Token,
     current_user: UserResponseDTO | None = Depends(get_current_user_optional),
     use_case: PreviewInviteLinkUseCase = Depends(get_preview_invite_link_use_case),
 ):
+    if _demasiado_largo(token):
+        return _no_existe()
     try:
         return await use_case.execute(
             PreviewInviteLinkRequestDTO(
@@ -275,6 +296,8 @@ async def preview_invite_link(
 
 async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLinkRequestDTO):
     """Entrar o ocupar un hueco: los mismos errores con su código."""
+    if _demasiado_largo(request.token):
+        return _no_existe()
     try:
         return await use_case.execute(request)
     except InviteLinkNotFoundError:
@@ -296,7 +319,7 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
         "409 INVITE_LINK_NOT_AVAILABLE con `reason`; 400 GENDER_REQUIRED o HANDICAP_REQUIRED."
     ),
 )
-@limiter.limit(limite_de_lo_publico)
+@limiter.shared_limit(limite_de_lo_publico, scope=_ENTRAR)
 async def join_by_invite_link(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     token: Token,
@@ -319,7 +342,7 @@ async def join_by_invite_link(
         "REVOKED u OWN_LINK."
     ),
 )
-@limiter.limit(limite_de_lo_publico)
+@limiter.shared_limit(limite_de_lo_publico, scope=_OCUPAR)
 async def claim_reserved_slot(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     token: Token,
@@ -350,7 +373,11 @@ async def invite_link_card(
 ):
     base = sitio.rstrip("/")
     try:
-        vista = await use_case.execute(PreviewInviteLinkRequestDTO(token=token))
+        vista = (
+            None
+            if _demasiado_largo(token)
+            else await use_case.execute(PreviewInviteLinkRequestDTO(token=token))
+        )
     except InviteLinkNotFoundError:
         vista = None
     # Uno anulado da la genérica (M1), como uno que no existe: no dice nada de él

@@ -384,3 +384,31 @@ def test_rotate_and_approval_of_invite_link_have_their_own_per_user_limit(accion
 
     (suyos,) = [v for k, v in limites.items() if k.endswith(f"/invite-links/{{link_id}}/{accion}")]
     assert sorted(str(lim.limit) for lim in suyos) == ["10 per 1 minute", "100 per 1 day"]
+
+
+@pytest.mark.parametrize(
+    ("ruta", "dinamico", "alcance"),
+    [
+        ("rotate_invite_link", False, "invite-link-rotate"),
+        ("set_invite_link_approval", False, "invite-link-approval"),
+        ("preview_invite_link", True, "invite-link-preview"),
+        ("join_by_invite_link", True, "invite-link-join"),
+        ("claim_reserved_slot", True, "invite-link-claim"),
+        ("invite_link_card", True, None),
+    ],
+)
+def test_invite_link_limits_count_per_user_not_per_link(ruta, dinamico, alcance):
+    """
+    Given: Las rutas de los enlaces, cuya dirección lleva el id o el token (ADR-066)
+    When: Se miran sus límites
+    Then: Un alcance fijo: cuentan por usuario o red en toda la ruta, no por enlace ni por
+          token (encadenándolos no se salta). La tarjeta, por token: la piden los
+          rastreadores, que comparten el contador de red en producción
+    """
+    if dinamico:
+        # Los que dependen de la clave guardan el alcance en su grupo
+        alcances = {g._LimitGroup__scope for g in _limites_de_la_ruta(ruta)}
+    else:
+        alcances = {lim.scope for lim in _limites_de(ruta)}
+
+    assert alcances == {alcance}
