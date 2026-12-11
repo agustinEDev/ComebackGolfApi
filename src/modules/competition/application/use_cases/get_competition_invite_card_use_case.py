@@ -37,7 +37,8 @@ class GetCompetitionInviteCardUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         plazo: PlazoDeInscripcion | None = None,
-        usuarios: UserRepositoryInterface | None = None,
+        *,
+        usuarios: UserRepositoryInterface,
     ):
         self._uow = uow
         # Pasado el plazo de inscripción, aunque siga abierta, está cerrada (C2)
@@ -80,7 +81,7 @@ class GetCompetitionInviteCardUseCase:
 
     async def _invitado(self, competition_id: CompetitionId, viewer_id: UUID | None) -> bool:
         """Si quien mira, con sesión, ya está invitado (la misma regla que al entrar)."""
-        if viewer_id is None or self._usuarios is None:
+        if viewer_id is None:
             return False
         user_id = UserId(viewer_id)
         suya = await self._uow.enrollments.find_by_user_and_competition(user_id, competition_id)

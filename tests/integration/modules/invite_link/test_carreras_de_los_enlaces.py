@@ -21,6 +21,11 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      |                                                            | SLOT_TAKEN                |
 | K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
 |      | con más solicitudes que plazas                             | una en una; nunca de más  |
+| K10  | Aprobar en bloque falla a medias                           | Nada cambia: el           |
+|      |                                                            | interruptor sigue         |
+|      |                                                            | encendido, nadie entra    |
+| K11  | Entra alguien con el enlace mientras se aprueba en bloque  | Espera al enlace: no      |
+|      |                                                            | adelanta a la solicitud   |
 """
 
 import asyncio
@@ -654,8 +659,8 @@ async def test_two_turning_approval_off_at_once_never_overfill(client, monkeypat
            sustituido (el nuevo conserva la aprobación), Carla y Dora por el nuevo
     When: Ana apaga la aprobación en el nuevo y, con una ya aprobada y el torneo bloqueado,
           también en el anulado
-    Then: la segunda espera al bloqueo del torneo; entran Bea y Carla, Dora sigue
-          pendiente: nunca de más (K9)
+    Then: la segunda espera al bloqueo del torneo; entran Carla y Dora (las del nuevo) y
+          Bea, la del anulado, ya no cabe: sigue pendiente, nunca de más (K9)
     """
     from src.modules.competition.application.use_cases import (
         approve_link_requests_use_case as caso,
@@ -704,4 +709,99 @@ async def test_two_turning_approval_off_at_once_never_overfill(client, monkeypat
         for quien in (bea, carla, dora)
     ]
     assert espero is True
-    assert estados == ["APPROVED", "APPROVED", "REQUESTED"]
+    assert estados == ["REQUESTED", "APPROVED", "APPROVED"]
+
+
+async def test_bulk_failure_halfway_changes_nothing(client, monkeypatch):
+    """
+    Given: Bea y Carla pidieron entrar por el enlace con la aprobación encendida
+    When: Ana la apaga y aprobar falla de forma imprevista tras aprobar a Bea
+    Then: el error sube y no se queda a medias: el interruptor sigue encendido y las dos
+          siguen pendientes (K10)
+    """
+    from src.modules.competition.application.use_cases import (
+        approve_link_requests_use_case as caso,
+    )
+
+    ana = await _persona(client, "Ana")
+    torneo = await _torneo(client, ana)
+    enlace = await _mio(ana, COMP, torneo["id"])
+    await _aprobacion(ana, enlace.id, True)
+    quienes = [await _persona(client, n) for n in ("Bea", "Carla")]
+    for quien in quienes:
+        await _entrar(quien, enlace.token)
+    original = caso.aprobar_la_inscripcion
+    llamadas: list = []
+
+    async def falla_en_la_segunda(*args, **kwargs):
+        llamadas.append(1)
+        if len(llamadas) == 2:
+            raise RuntimeError("caída a medias")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(caso, "aprobar_la_inscripcion", falla_en_la_segunda)
+
+    with pytest.raises(RuntimeError):
+        await _aprobacion(ana, enlace.id, False)
+
+    interruptor = (
+        await sql_en_la_bd_de_test(
+            "select requires_approval from invite_links where id = :i", i=str(enlace.id)
+        )
+    ).scalar_one()
+    estados = [
+        (
+            await sql_en_la_bd_de_test(
+                "select status from enrollments where competition_id = :c and user_id = :u",
+                c=torneo["id"],
+                u=quien["user"]["id"],
+            )
+        ).scalar_one()
+        for quien in quienes
+    ]
+    assert interruptor is True
+    assert estados == ["REQUESTED", "REQUESTED"]
+
+
+async def test_joining_while_bulk_approving_waits_and_does_not_jump_the_queue(client, monkeypatch):
+    """
+    Given: un torneo de 2 plazas (Ana y 1 libre); Bea pidió entrar por el enlace
+    When: Ana apaga la aprobación y, con Bea aprobándose (enlace y torneo bloqueados), Eva
+          entra con el mismo enlace, ya sin aprobación
+    Then: Eva espera al bloqueo del enlace; entra Bea, la más antigua, y a Eva le dice FULL
+          (K11)
+    """
+    from src.modules.competition.application.use_cases import (
+        approve_link_requests_use_case as caso,
+    )
+
+    ana, bea, eva = [await _persona(client, n) for n in ("Ana", "Bea", "Eva")]
+    torneo = await _torneo(client, ana, max_players=2)
+    enlace = await _mio(ana, COMP, torneo["id"])
+    await _aprobacion(ana, enlace.id, True)
+    await _entrar(bea, enlace.token)
+    original = caso.aprobar_la_inscripcion
+    llego, sigue = asyncio.Event(), asyncio.Event()
+
+    async def a_medias(*args, **kwargs):
+        hecho = await original(*args, **kwargs)
+        llego.set()
+        await sigue.wait()
+        return hecho
+
+    monkeypatch.setattr(caso, "aprobar_la_inscripcion", a_medias)
+
+    async with _tareas() as vivas:
+        apagar = asyncio.create_task(_aprobacion(ana, enlace.id, False))
+        vivas.append(apagar)
+        await _al_punto(llego, apagar)
+        entra = asyncio.create_task(_entrar(eva, enlace.token))
+        vivas.append(entra)
+        espero = await _hasta_que_espere("%FROM invite_links%", entra.done)
+        sigue.set()
+        apagada, de_eva = await _junto(apagar, entra, excepciones=True)
+
+    assert espero is True
+    assert apagada.approved_count == 1
+    assert isinstance(de_eva, InviteLinkNotAvailableError)
+    assert de_eva.reason is MotivoNoDisponible.FULL

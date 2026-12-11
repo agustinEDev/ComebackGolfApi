@@ -64,8 +64,9 @@ class ApproveLinkRequestsRequestDTO(BaseModel):
 
     competition_id: UUID
     organizer_id: UUID
-    # Solo las que entraron por ese enlace (uno anulado); sin él, las de cualquiera
-    invite_link_id: UUID | None = None
+    # Solo las que entraron por ese enlace: las de otros (uno filtrado y anulado) siguen
+    # pendientes hasta que se apague en el suyo (decisión del dueño, M2)
+    invite_link_id: UUID
 
 
 class ApproveLinkRequestsResponseDTO(BaseModel):

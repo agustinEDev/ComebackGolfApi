@@ -195,7 +195,7 @@ def test_request_through_link_marks_only_a_request_without_link():
     aprobada = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
     aprobada.approve()
 
-    for inscripcion in (sin, con, aprobada):
-        inscripcion.pedida_por_el_enlace(nuevo)
+    cambiadas = [i.pedida_por_el_enlace(nuevo) for i in (sin, con, aprobada)]
 
     assert [i.joined_via_link_id for i in (sin, con, aprobada)] == [nuevo, viejo, None]
+    assert cambiadas == [True, False, False]

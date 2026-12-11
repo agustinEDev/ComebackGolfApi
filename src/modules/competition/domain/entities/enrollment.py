@@ -294,15 +294,17 @@ class Enrollment:
             self._joined_via_link_id = via_link
         self._updated_at = ahora_utc_sin_zona()
 
-    def pedida_por_el_enlace(self, link_id: UUID) -> None:
+    def pedida_por_el_enlace(self, link_id: UUID) -> bool:
         """
         Una solicitud sin enlace que se vuelve a pedir con uno (ADR-066): se queda con él,
         para que apagar «aprobar cada entrada» la incluya. Con enlace o no siendo una
-        solicitud, nada.
+        solicitud, nada. Devuelve si ha cambiado.
         """
-        if self._status is EnrollmentStatus.REQUESTED and self._joined_via_link_id is None:
-            self._joined_via_link_id = link_id
-            self._updated_at = ahora_utc_sin_zona()
+        if self._status is not EnrollmentStatus.REQUESTED or self._joined_via_link_id:
+            return False
+        self._joined_via_link_id = link_id
+        self._updated_at = ahora_utc_sin_zona()
+        return True
 
     def reject(self) -> None:
         """Rechaza la inscripción (REQUESTED/INVITED → REJECTED)."""

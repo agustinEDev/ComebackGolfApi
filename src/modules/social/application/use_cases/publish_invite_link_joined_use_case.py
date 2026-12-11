@@ -25,7 +25,7 @@ _HUECO = ActivityEventType.INVITE_LINK_SLOT_CLAIMED
 _SOLICITUD = ActivityEventType.INVITE_LINK_ENTRY_REQUESTED
 # Entrar, ocupar un hueco y pedir entrar son el mismo aviso para el creador (mismo
 # jugador, mismo destino): uno sustituye al otro y no vuelve a sonar
-_LOS_DOS = (_TIPO, _HUECO, _SOLICITUD)
+_LOS_DEL_ENLACE = (_TIPO, _HUECO, _SOLICITUD)
 
 
 def origen_de_la_entrada(target_id: str, player_id: str) -> str:
@@ -95,9 +95,11 @@ class PublishInviteLinkJoinedUseCase:
             # Si ya entró antes (salió y vuelve), su aviso se sustituye pero no vuelve a
             # sonar: solo el número (anti acoso, como lo repetido en los torneos)
             previos = [
-                e for e in await repo.find_from_source(origen, _LOS_DOS) if e.user_id == creador
+                e
+                for e in await repo.find_from_source(origen, _LOS_DEL_ENLACE)
+                if e.user_id == creador
             ]
-            await repo.delete_from_source(origen, _LOS_DOS, creador)
+            await repo.delete_from_source(origen, _LOS_DEL_ENLACE, creador)
             repetidos = [e.id for e in eventos] if previos else []
             nuevos = await publica_y_avisa(
                 self._social_uow, self._buzon, eventos, repetidos=repetidos

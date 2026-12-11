@@ -78,6 +78,9 @@ from src.modules.invite_link.infrastructure.adapters.aviso_de_entrada_adapter im
 from src.modules.invite_link.infrastructure.adapters.bloqueos_adapter import (
     BloqueosDeLosEnlacesAdapter,
 )
+from src.modules.invite_link.infrastructure.adapters.bloqueos_en_el_torneo_adapter import (
+    BloqueosEnElTorneoAdapter,
+)
 from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adapter import (
     BloqueosEnLaPartidaAdapter,
 )
@@ -167,7 +170,7 @@ def get_destinos_de_los_enlaces(
         CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
     )
     return DestinosDeLosEnlacesAdapter(
-        GetCompetitionInviteCardUseCase(competition_uow, plazo, user_uow.users),
+        GetCompetitionInviteCardUseCase(competition_uow, plazo, usuarios=user_uow.users),
         JoinCompetitionByInviteLinkUseCase(
             competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
         ),
@@ -181,7 +184,12 @@ def get_destinos_de_los_enlaces(
         ),
         PublishClaimedSlotUseCase(quick_match_uow, publicador),
         ApproveLinkRequestsUseCase(
-            competition_uow, user_uow.users, actividad=actividad, plazo=plazo, buzon=buzon
+            competition_uow,
+            user_uow.users,
+            BloqueosEnElTorneoAdapter(social_uow),
+            actividad=actividad,
+            plazo=plazo,
+            buzon=buzon,
         ),
     )
 

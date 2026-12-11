@@ -44,6 +44,7 @@ from src.modules.competition.application.services.handicap_obligatorio import (
 from src.modules.invite_link.application.dto.invite_link_dto import (
     GetMyInviteLinkRequestDTO,
     InviteLinkActionRequestDTO,
+    InviteLinkApprovalResponseDTO,
     InviteLinkPreviewDTO,
     InviteLinkResponseDTO,
     JoinByInviteLinkRequestDTO,
@@ -202,18 +203,18 @@ class SetApprovalBody(BaseModel):
 
 @router.post(
     "/{link_id}/approval",
-    response_model=InviteLinkResponseDTO,
+    response_model=InviteLinkApprovalResponseDTO,
     summary="Aprobar cada entrada",
     description=(
         "Solo el creador, mientras el torneo sea suyo. Encenderlo, en el enlace vivo de su "
         "torneo privado: quien entre con él deja su solicitud, que aprueba o rechaza como "
         "las demás. Sacar otro enlace lo conserva. Al pasar de encendido a apagado, con el "
-        "torneo abierto, aprueba las pedidas por el enlace (por ese, si está anulado), por "
+        "torneo abierto, aprueba las pedidas por ese enlace (no las de otros), por "
         "orden de llegada mientras quepan; las demás siguen pendientes. Apagarlo vale "
         "también en uno anulado y en una partida rápida (no cambia nada). Si el torneo pasa "
         "a público, deja de aplicarse. Al encenderlo: 422 INVITE_LINK_APPROVAL_NOT_SUPPORTED "
         "con `reason` QUICK_MATCH o PUBLIC_TOURNAMENT; 409 INVITE_LINK_NOT_AVAILABLE "
-        "(REVOKED) si está anulado."
+        "(REVOKED) si está anulado. `approved_count`: cuántas entraron al apagarlo."
     ),
 )
 # Apagarla aprueba solicitudes en bloque: el mismo límite por usuario que sacar otro

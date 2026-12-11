@@ -227,17 +227,19 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         kind: InviteTargetKind,
         target_id: UUID,
         organizador: UserId,
-        link_id: UUID | None = None,
-    ) -> None:
+        link_id: UUID,
+    ) -> int:
         # Solo un torneo pide aprobar cada entrada
-        if kind is InviteTargetKind.COMPETITION:
-            await self._aprobar_las_del_enlace.execute(
-                ApproveLinkRequestsRequestDTO(
-                    competition_id=target_id,
-                    organizer_id=organizador.value,
-                    invite_link_id=link_id,
-                )
+        if kind is not InviteTargetKind.COMPETITION:
+            return 0
+        aprobadas = await self._aprobar_las_del_enlace.execute(
+            ApproveLinkRequestsRequestDTO(
+                competition_id=target_id,
+                organizer_id=organizador.value,
+                invite_link_id=link_id,
             )
+        )
+        return aprobadas.approved
 
     async def publica_lo_ocupado(
         self, kind: InviteTargetKind, target_id: UUID, user_id: UserId

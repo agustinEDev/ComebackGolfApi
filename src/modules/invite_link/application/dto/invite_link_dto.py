@@ -39,6 +39,16 @@ class InviteLinkResponseDTO(BaseModel):
     )
 
 
+class InviteLinkApprovalResponseDTO(InviteLinkResponseDTO):
+    """El enlace tras cambiar la aprobación, y cuántas solicitudes entraron al apagarla."""
+
+    approved_count: int = Field(
+        0,
+        description="Las solicitudes por este enlace que entraron al apagarla (solo al "
+        "pasar de encendida a apagada); 0 en lo demás.",
+    )
+
+
 class SetInviteLinkApprovalRequestDTO(BaseModel):
     """El organizador enciende o apaga la aprobación de cada entrada de su enlace."""
 

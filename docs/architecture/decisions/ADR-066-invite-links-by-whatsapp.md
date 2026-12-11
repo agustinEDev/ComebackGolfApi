@@ -24,15 +24,15 @@ rotates it (`.../{id}/rotate`, even from a revoked one, while the target is thei
 without a stored secret.** `<first FRONTEND_URL>/i/{token}`, `b64url(id).b64url(HMAC-SHA256(
 HKDF(SECRET_KEY), id)[:16])`; a DB leak gives no tokens; **changing `SECRET_KEY` voids every link**.
 
-**Approving each entry.** `POST .../{id}/approval` (limited, tournament still his, account and link
-locked). On: live link of a private tournament (422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`, `reason`
-`QUICK_MATCH`/`PUBLIC_TOURNAMENT`; revoked, 409); off: always (a match: no-op). New links keep the
-last one's; ignored while public. On, joining leaves a `REQUESTED` enrolment with
-`joined_via_link_id` (an old one gets it), no place taken: `pending_approval`, `already_in` false;
-repeating: nothing. The organiser gets `INVITE_LINK_ENTRY_REQUESTED` (grouped), not in the badge
-(the request is). Invited by him → straight in (a signed-in preview says so). **From on to off, it
-approves** the link's requests (a revoked one: only its own) in order of arrival while they fit,
-tournament open to the link, approve rules (no profile: skip; no room: stop); a failure only logs.
+**Approving each entry.** `POST .../{id}/approval` (limited; his tournament). On: live link, private
+tournament (422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED`, `reason` `QUICK_MATCH`/`PUBLIC_TOURNAMENT`;
+revoked, 409); off: always (a match: no-op). Inherited by new links; ignored while public. On,
+joining leaves a `REQUESTED` enrolment with `joined_via_link_id`, no place: `pending_approval`,
+`already_in` false. The organiser gets `INVITE_LINK_ENTRY_REQUESTED` (grouped; the badge counts the
+request). Invited by him → straight in (the preview too, with an optional session; expired cookie:
+401). **From on to off it approves the requests of that link only**, by arrival while they fit (open
+to the link, approve rules); skipped: no profile, a block with him, inactive. Same transaction, link
+then tournament locked (later joins wait; a failure undoes all); audited, `approved_count`.
 
 **Valid while the target is open** (`abierta_al_enlace`, preview and join): a competition `ACTIVE`,
 in its deadline, no teams formed nor draft room open (the link never undoes teams); a quick match

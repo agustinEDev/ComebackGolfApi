@@ -84,6 +84,7 @@ class _Usuarios:
         # Correo (y si está verificado) de quien lo tenga
         self.correos: dict[UserId, tuple[str, bool]] = {}
         self.bloqueadas: list[UserId] = []
+        self.inactivos: set[UserId] = set()
 
     def alta(self, gender=Gender.MALE, handicap: float | None = 12.0) -> UserId:
         user_id = UserId(uuid4())
@@ -102,6 +103,7 @@ class _Usuarios:
             email_verified=self.correos.get(user_id, ("", False))[1],
             display_name_or_legal=lambda _real=False: "Jugador",
             country_code=None,
+            is_active=user_id not in self.inactivos,
         )
 
     async def find_by_id(self, user_id):
@@ -455,7 +457,7 @@ async def test_join_and_card_with_draft_open_are_closed(escena):
 
     with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
         await escena.entrar(torneo, escena.usuarios.alta())
-    ficha = await GetCompetitionInviteCardUseCase(escena.uow).execute(
+    ficha = await GetCompetitionInviteCardUseCase(escena.uow, usuarios=escena.usuarios).execute(
         GetCompetitionInviteCardRequestDTO(competition_id=torneo.value)
     )
 
@@ -756,3 +758,24 @@ async def test_join_with_approval_marks_an_old_request_with_the_link(escena):
         EnrollmentStatus.REQUESTED,
         escena.enlace,
     )
+
+
+async def test_join_with_approval_twice_through_the_same_link_writes_nothing(escena, monkeypatch):
+    """
+    Given: Juan ya pidió entrar con el enlace
+    When: lo pulsa otra vez con el mismo enlace
+    Then: no se guarda nada: su solicitud no cambia (R7)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan, aprobar=True)
+    guardadas: list = []
+
+    async def update(inscripcion):
+        guardadas.append(inscripcion)
+
+    monkeypatch.setattr(escena.uow.enrollments, "update", update)
+
+    await escena.entrar(torneo, juan, aprobar=True)
+
+    assert guardadas == []

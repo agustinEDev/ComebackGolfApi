@@ -162,8 +162,8 @@ class JoinCompetitionByInviteLinkUseCase:
                 # No está dentro: `already_in` es solo eso. Si la pidió sin enlace, se
                 # queda con este: apagar la aprobación la incluye
                 if existente is not None and existente.status is EnrollmentStatus.REQUESTED:
-                    existente.pedida_por_el_enlace(request.invite_link_id)
-                    await self._uow.enrollments.update(existente)
+                    if existente.pedida_por_el_enlace(request.invite_link_id):
+                        await self._uow.enrollments.update(existente)
                     return JoinCompetitionByLinkResponseDTO(
                         already_in=False, pending_approval=True, repeated_request=True
                     )

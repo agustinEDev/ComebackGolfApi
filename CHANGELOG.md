@@ -37,13 +37,17 @@ creador saca el suyo otra vez).
     `PUBLIC_TOURNAMENT`; en uno anulado, 409 con `REVOKED`; de otro, 404. Apagarla vale
     siempre: también en uno anulado y en una partida rápida (ahí no cambia nada). Cada cambio
     deja su línea de auditoría.
-  - **Al pasar de encendida a apagada, aprueba** las solicitudes que llegaron por el enlace
-    (en uno anulado, solo las suyas), por orden de llegada y mientras quepan, solo con el
-    torneo abierto al enlace (activo, en plazo, sin equipos formados ni draft abierto) y con
-    las reglas de aprobar a mano: a quien le falta perfil se le salta; sin sitio se para y las
-    demás siguen pendientes. Mandar «apagada» otra vez no aprueba más. Cada una recibe
-    «aceptado» como al aprobarla; el organizador, solo su número. Si falla de forma
-    imprevista, queda apagada igual (sin 500) y se registra.
+  - **Al pasar de encendida a apagada, aprueba** solo las solicitudes que llegaron por ese
+    enlace (las de uno filtrado y ya sustituido siguen pendientes hasta apagarla en él), por
+    orden de llegada y mientras quepan, solo con el torneo abierto al enlace (activo, en
+    plazo, sin equipos formados ni draft abierto) y con las reglas de aprobar a mano. Se
+    salta (sigue pendiente) a quien le falta perfil, tiene un bloqueo con el organizador o la
+    cuenta desactivada; sin sitio se para. Mandar «apagada» otra vez no aprueba más. Va en
+    la misma transacción que el cambio, con el enlace y luego el torneo bloqueados: quien
+    entre mientras tanto espera y no adelanta a una solicitud más antigua; si falla, no
+    cambia nada y el error sube. La respuesta dice `approved_count` (cuántas entraron) y
+    queda una línea de auditoría con las inscripciones y usuarios. Cada una recibe
+    «aceptado» como al aprobarla y deja de contar en el número del organizador.
   - Encendida, entrar con el enlace pasa las mismas puertas (bloqueos, quitados, equipos,
     draft, plazo, perfil, plazas; cerrado o lleno ganan aunque ya tuviera la solicitud) pero
     deja una solicitud `REQUESTED` con el enlace, que no ocupa plaza: `POST .../join`

@@ -136,6 +136,7 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.pedidas: set = set()
         self.invitados: set = set()
         self.falla_al_aprobar = False
+        self.entran_solas = 0
         self.falla_al_publicar = False
 
     def alta(
@@ -195,10 +196,11 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.reclamados.append((kind, target_id, user_id, link_id, participant_id))
         return EntradaEnElDestino(already_in=ya, slot_name="Juan Pérez", finished=self.terminada)
 
-    async def aprueba_las_solicitudes(self, kind, target_id, organizador, link_id=None):
+    async def aprueba_las_solicitudes(self, kind, target_id, organizador, link_id):
         self.aprobadas_solas.append((kind, target_id, organizador, link_id))
         if self.falla_al_aprobar:
             raise RuntimeError("Base de datos caída")
+        return self.entran_solas
 
     async def publica_lo_ocupado(self, kind, target_id, user_id):
         # Apunta el intento antes de fallar: así se ve que se intentó
@@ -766,7 +768,6 @@ async def test_join_rotate_and_revoke_leave_audit_trace(escena, caplog):
     Then: cada paso deja su traza (id del enlace, destino y usuario), sin datos personales
           ni el token
     """
-    import logging
 
     caplog.set_level(logging.INFO, logger="src.modules.invite_link")
     torneo = escena.destinos.alta()
@@ -1183,7 +1184,7 @@ async def test_turning_approval_off_approves_the_pending_requests(escena):
     await escena.aprobacion(enlace.id, False)
 
     assert encendida == []
-    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, None)]
+    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, enlace.id)]
 
 
 async def test_requesting_twice_tells_the_organiser_once(escena):
@@ -1221,7 +1222,7 @@ async def test_turning_approval_off_twice_approves_once(escena):
     await escena.aprobacion(enlace.id, False)
     await escena.aprobacion(enlace.id, False)
 
-    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, None)]
+    assert escena.destinos.aprobadas_solas == [(COMP, torneo, escena.creador, enlace.id)]
 
 
 async def test_turning_off_a_revoked_link_approves_its_own_requests(escena):
@@ -1259,24 +1260,56 @@ async def test_turning_off_in_a_quick_match_does_nothing(escena):
     assert escena.destinos.aprobadas_solas == []
 
 
-async def test_turning_off_survives_a_failure_approving_them(escena, caplog):
+async def test_turning_off_fails_whole_if_approving_them_fails(escena):
     """
     Given: la aprobación encendida; aprobar las solicitudes falla de forma imprevista
     When: el organizador la apaga
-    Then: apagada igualmente (ya guardado): no un 500; el fallo queda en un WARNING (AP13)
+    Then: el fallo sube: va en la misma transacción que el cambio, que no se queda a medias
+          (en Postgres se deshace; ver la carrera K10) (AP13)
     """
     enlace = await escena.mio(escena.destinos.alta())
     await escena.aprobacion(enlace.id, True)
     escena.destinos.falla_al_aprobar = True
 
-    with caplog.at_level(logging.WARNING):
-        apagada = await escena.aprobacion(enlace.id, False)
+    with pytest.raises(RuntimeError):
+        await escena.aprobacion(enlace.id, False)
 
-    assert apagada.requires_approval is False
-    async with escena.uow:
-        guardado = await escena.uow.invite_links.find_by_id(InviteLinkId(enlace.id))
-    assert guardado.requires_approval is False
-    assert "Could not approve the link requests" in caplog.text
+
+async def test_turning_off_says_how_many_entered(escena):
+    """
+    Given: la aprobación encendida; al apagarla entran 2
+    When: el organizador la apaga; y la enciende otra vez
+    Then: `approved_count` 2; al encenderla, 0 (AP15)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    await escena.aprobacion(enlace.id, True)
+    escena.destinos.entran_solas = 2
+
+    apagada = await escena.aprobacion(enlace.id, False)
+    encendida = await escena.aprobacion(enlace.id, True)
+
+    assert (apagada.approved_count, encendida.approved_count) == (2, 0)
+
+
+async def test_reading_the_link_kind_takes_no_lock(escena, monkeypatch):
+    """
+    Given: el enlace de un torneo
+    When: el organizador cambia la aprobación
+    Then: la fila del enlace se bloquea una sola vez: la lectura del tipo no bloquea (AP16)
+    """
+    enlace = await escena.mio(escena.destinos.alta())
+    bloqueos: list = []
+    original = escena.uow.invite_links.find_by_id_for_update
+
+    async def contando(link_id):
+        bloqueos.append(link_id)
+        return await original(link_id)
+
+    monkeypatch.setattr(escena.uow.invite_links, "find_by_id_for_update", contando)
+
+    await escena.aprobacion(enlace.id, True)
+
+    assert len(bloqueos) == 1
 
 
 async def test_preview_for_someone_already_invited_does_not_ask_approval(escena):
@@ -1294,3 +1327,16 @@ async def test_preview_for_someone_already_invited_does_not_ask_approval(escena)
     vistas = [await escena.ver(enlace.token, q) for q in (eva, juan, None)]
 
     assert [v.requires_approval for v in vistas] == [False, True, True]
+
+
+async def test_turning_off_someone_elses_match_link_is_not_found(escena):
+    """
+    Given: el enlace de una partida rápida del creador
+    When: otro usuario manda «apagada» en él
+    Then: 404: aunque en una partida no cambie nada, no se dice nada de un enlace ajeno
+          (AP17)
+    """
+    partida = await escena.mio(escena.destinos.alta(instante=datetime(2026, 12, 20)), kind=QM)
+
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.aprobacion(partida.id, False, quien=UserId.generate())

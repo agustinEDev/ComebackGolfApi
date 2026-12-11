@@ -14,9 +14,12 @@ entran solas, por orden de llegada y mientras quepan, con las reglas de aprobar 
 |      |                                               | organizador, una vez; a él, ninguno más |
 | L7   | Ryder con las inscripciones cerradas          | Nada: solo con el torneo abierto        |
 | L8   | Bloqueado el torneo                           | Se olvida lo leído antes                |
-| L9   | Solo las de un enlace (uno anulado)           | Las de los otros siguen pendientes      |
+| L9   | Solo las de ese enlace                        | Las de los otros siguen pendientes      |
+| L10  | Bloqueo con el organizador / cuenta inactiva  | Sigue pendiente; la siguiente entra     |
+| L11  | Auditoría                                     | Las inscripciones y usuarios que entran |
 """
 
+import logging
 from datetime import timedelta
 from uuid import uuid4
 
@@ -39,7 +42,19 @@ from tests.unit.modules.competition.application.use_cases.test_join_competition_
 pytestmark = pytest.mark.asyncio
 
 
+class _Bloqueos:
+    def __init__(self):
+        self.con: dict[UserId, set[UserId]] = {}
+
+    async def bloqueados_con(self, organizador):
+        return self.con.get(organizador, set())
+
+
 class _Aprobar(_Escena):
+    def __init__(self):
+        super().__init__()
+        self.bloqueos = _Bloqueos()
+
     async def solicitudes(self, torneo, cuantas: int) -> list[UserId]:
         """`cuantas` solicitudes por el enlace, una detrás de otra en el tiempo."""
         quienes = [self.usuarios.alta() for _ in range(cuantas)]
@@ -57,12 +72,12 @@ class _Aprobar(_Escena):
     async def apagar(self, torneo, quien: UserId | None = None, enlace=None) -> int:
         self.buzon.avisos.clear()
         respuesta = await ApproveLinkRequestsUseCase(
-            self.uow, self.usuarios, actividad=self.actividad, buzon=self.buzon
+            self.uow, self.usuarios, self.bloqueos, actividad=self.actividad, buzon=self.buzon
         ).execute(
             ApproveLinkRequestsRequestDTO(
                 competition_id=torneo.value,
                 organizer_id=(quien or self.creador).value,
-                invite_link_id=enlace,
+                invite_link_id=enlace or self.enlace,
             )
         )
         return respuesta.approved
@@ -214,3 +229,38 @@ async def test_only_the_requests_of_that_link(escena):
         EnrollmentStatus.APPROVED,
     ]
     assert otro != escena.enlace
+
+
+@pytest.mark.parametrize("motivo", ["bloqueo", "inactiva"])
+async def test_blocked_or_inactive_stays_and_the_next_enters(escena, motivo):
+    """
+    L10. Given la primera con un bloqueo con el organizador (en cualquier sentido) o con su
+         cuenta desactivada
+    When: apaga
+    Then: esa sigue pendiente; la siguiente entra
+    """
+    torneo = await escena.torneo(max_players=3)
+    quienes = await escena.solicitudes(torneo, 2)
+    if motivo == "bloqueo":
+        escena.bloqueos.con[escena.creador] = {quienes[0]}
+    else:
+        escena.usuarios.inactivos.add(quienes[0])
+
+    assert await escena.apagar(torneo) == 1
+    assert await escena.estados(torneo, quienes) == [
+        EnrollmentStatus.REQUESTED,
+        EnrollmentStatus.APPROVED,
+    ]
+
+
+async def test_audits_who_entered(escena, caplog):
+    """L11. Given 2 por el enlace / When apaga / Then la auditoría con sus inscripciones e ids."""
+    torneo = await escena.torneo()
+    quienes = await escena.solicitudes(torneo, 2)
+
+    with caplog.at_level(logging.INFO):
+        await escena.apagar(torneo)
+
+    inscripciones = [(await escena.inscripcion(torneo, q)).id.value for q in quienes]
+    for dato in [*inscripciones, *(q.value for q in quienes), escena.enlace]:
+        assert str(dato) in caplog.text

@@ -16,7 +16,7 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
 )
-from src.modules.competition.application.services.aprobar_una_solicitud import (
+from src.modules.competition.application.services.aprobar_la_inscripcion import (
     aprobar_la_inscripcion,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad

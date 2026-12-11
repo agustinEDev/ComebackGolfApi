@@ -321,23 +321,26 @@ class _Apunta(_Caso):
 
     async def execute(self, request):
         self.pedidos.append(request)
+        return SimpleNamespace(approved=3)
 
 
 async def test_approve_requests_goes_to_the_tournament_only():
     """
-    Given: el organizador apaga la aprobación
+    Given: el organizador apaga la aprobación de un enlace
     When: se piden las solicitudes de un torneo y de una partida
-    Then: el torneo con su id y el organizador; la partida, nada (no pide aprobar)
+    Then: el torneo con su id, el organizador y el enlace, y dice cuántas entraron; la
+          partida, nada y 0 (no pide aprobar)
     """
     caso = _Apunta()
     adaptador = _adaptador(aprobar=caso)
-    torneo, organizador = uuid4(), UserId(uuid4())
+    torneo, organizador, enlace = uuid4(), UserId(uuid4()), uuid4()
 
-    await adaptador.aprueba_las_solicitudes(COMP, torneo, organizador)
-    await adaptador.aprueba_las_solicitudes(QM, uuid4(), organizador)
+    del_torneo = await adaptador.aprueba_las_solicitudes(COMP, torneo, organizador, enlace)
+    de_la_partida = await adaptador.aprueba_las_solicitudes(QM, uuid4(), organizador, enlace)
 
-    assert [(p.competition_id, p.organizer_id) for p in caso.pedidos] == [
-        (torneo, organizador.value)
+    assert (del_torneo, de_la_partida) == (3, 0)
+    assert [(p.competition_id, p.organizer_id, p.invite_link_id) for p in caso.pedidos] == [
+        (torneo, organizador.value, enlace)
     ]
 
 

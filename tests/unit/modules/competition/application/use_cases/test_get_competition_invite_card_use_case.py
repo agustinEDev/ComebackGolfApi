@@ -87,7 +87,9 @@ async def test_card_open_tournament_shows_free_places_and_data():
     creador = UserId(uuid4())
     torneo = await _torneo(uow, creador)
 
-    ficha = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    ficha = await GetCompetitionInviteCardUseCase(uow, usuarios=_Usuarios()).execute(
+        _pide(torneo.value)
+    )
 
     assert ficha.state == "OPEN"
     assert ficha.free_places == 24 - await _aprobadas(uow, torneo)
@@ -113,7 +115,9 @@ async def test_card_full_tournament_is_full():
                 )
             )
 
-    ficha = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    ficha = await GetCompetitionInviteCardUseCase(uow, usuarios=_Usuarios()).execute(
+        _pide(torneo.value)
+    )
 
     assert ficha.state == "FULL"
     assert ficha.free_places == 0
@@ -132,7 +136,9 @@ async def test_card_closed_tournament_is_closed():
         competicion.close_enrollments()
         await uow.competitions.update(competicion)
 
-    ficha = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    ficha = await GetCompetitionInviteCardUseCase(uow, usuarios=_Usuarios()).execute(
+        _pide(torneo.value)
+    )
 
     assert ficha.state == "CLOSED"
 
@@ -144,7 +150,9 @@ async def test_card_missing_tournament_raises_not_found():
     Then: CompetitionNotFoundError
     """
     with pytest.raises(CompetitionNotFoundError):
-        await GetCompetitionInviteCardUseCase(InMemoryUnitOfWork()).execute(_pide(uuid4()))
+        await GetCompetitionInviteCardUseCase(InMemoryUnitOfWork(), usuarios=_Usuarios()).execute(
+            _pide(uuid4())
+        )
 
 
 async def test_card_with_teams_formed_is_closed():
@@ -171,7 +179,9 @@ async def test_card_with_teams_formed_is_closed():
             )
         )
 
-    ficha = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    ficha = await GetCompetitionInviteCardUseCase(uow, usuarios=_Usuarios()).execute(
+        _pide(torneo.value)
+    )
 
     assert ficha.state == "CLOSED"
 
@@ -184,13 +194,17 @@ async def test_card_says_if_the_tournament_is_private():
     """
     uow = InMemoryUnitOfWork()
     torneo = await _torneo(uow, UserId(uuid4()))
-    antes = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    antes = await GetCompetitionInviteCardUseCase(uow, usuarios=_Usuarios()).execute(
+        _pide(torneo.value)
+    )
     async with uow:
         competicion = await uow.competitions.find_by_id(torneo)
         competicion._visibility = Visibility.PUBLIC
         await uow.competitions.update(competicion)
 
-    despues = await GetCompetitionInviteCardUseCase(uow).execute(_pide(torneo.value))
+    despues = await GetCompetitionInviteCardUseCase(uow, usuarios=_Usuarios()).execute(
+        _pide(torneo.value)
+    )
 
     assert (antes.is_private, despues.is_private) == (True, False)
 

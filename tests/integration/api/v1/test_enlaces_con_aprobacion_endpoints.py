@@ -153,11 +153,12 @@ class TestAprobarCadaEntrada:
         assert carla_otra_vez.status_code == 409, carla_otra_vez.text
         assert carla_otra_vez.json()["reason"] == "CLOSED"
 
-    async def test_rotating_keeps_it_and_turning_off_approves_them(self, client: AsyncClient):
+    async def test_leaked_rotated_and_turned_off_in_the_new_one(self, client: AsyncClient):
         """
-        Given: la aprobación encendida y la solicitud de Dora
-        When: Ana saca otro enlace y luego la apaga
-        Then: el nuevo la conserva; al apagarla, Dora entra (A1, A8)
+        Given: la aprobación encendida y la solicitud de Dora por ese enlace, que se filtró
+        When: Ana saca otro enlace y apaga la aprobación en el nuevo
+        Then: el nuevo la conserva; al apagarla en él, Dora sigue pendiente: solo entran las
+              de ese enlace (decisión del dueño, M2) (A1, A8)
         """
         ana, dora = await _persona(client, "Ana"), await _persona(client, "Dora")
         torneo = await _torneo(client, ana)
@@ -171,7 +172,8 @@ class TestAprobarCadaEntrada:
 
         assert nuevo["requires_approval"] is True
         assert apagada.json()["requires_approval"] is False
-        assert (await _inscripcion(torneo["id"], dora)).status == "APPROVED"
+        assert apagada.json()["approved_count"] == 0
+        assert (await _inscripcion(torneo["id"], dora)).status == "REQUESTED"
 
     async def test_quick_match_other_user_or_revoked_link_is_refused(self, client: AsyncClient):
         """
@@ -248,6 +250,7 @@ class TestAprobarCadaEntrada:
         apagada = await _aprobacion(client, ana, enlace["id"], False)
 
         assert apagada.status_code == 200, apagada.text
+        assert apagada.json()["approved_count"] == 2
         estados = [(await _inscripcion(torneo["id"], q)).status for q in quienes]
         assert estados == ["APPROVED", "APPROVED", "REQUESTED"]
 
@@ -464,3 +467,50 @@ class TestApagarYVer:
             vistas.append((await client.get(f"{ENLACES}/{enlace['token']}")).json())
 
         assert [v["requires_approval"] for v in vistas] == [False, True, True]
+
+    async def test_bulk_approval_takes_them_off_the_number_too(self, client: AsyncClient):
+        """
+        Given: la solicitud de Bea por el enlace, que suma uno al número de Ana
+        When: Ana apaga la aprobación y Bea entra sola
+        Then: el número vuelve a lo de antes, como al aprobarla a mano; el aviso sigue en
+              Actividad (B7)
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        antes = await _numero(client, ana)
+        await _entra(client, bea, enlace["token"])
+
+        apagada = await _aprobacion(client, ana, enlace["id"], False)
+
+        assert apagada.json()["approved_count"] == 1
+        assert await _numero(client, ana) == antes
+        avisos = await sql_en_la_bd_de_test(
+            "select count(*) from activity_events where user_id = :u "
+            "and type = 'INVITE_LINK_ENTRY_REQUESTED'",
+            u=ana["user"]["id"],
+        )
+        assert avisos.scalar() == 1
+
+    async def test_bulk_approval_skips_who_blocked_the_organiser(self, client: AsyncClient):
+        """
+        Given: Bea y Carla pidieron entrar por el enlace; luego Bea bloqueó a Ana
+        When: Ana apaga la aprobación
+        Then: Bea sigue pendiente (el bloqueo se mira en cualquier sentido); Carla entra (M1)
+        """
+        ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        await _aprobacion(client, ana, enlace["id"], True)
+        await _entra(client, bea, enlace["token"])
+        await _entra(client, carla, enlace["token"])
+        set_auth_cookies(client, bea["cookies"])
+        bloqueo = await client.post(f"/api/v1/friends/{ana['user']['id']}/block")
+        assert bloqueo.status_code in (200, 201, 204), bloqueo.text
+
+        apagada = await _aprobacion(client, ana, enlace["id"], False)
+
+        assert apagada.json()["approved_count"] == 1
+        assert (await _inscripcion(torneo["id"], bea)).status == "REQUESTED"
+        assert (await _inscripcion(torneo["id"], carla)).status == "APPROVED"
