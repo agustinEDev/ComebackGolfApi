@@ -21,6 +21,10 @@ CASOS = [
     ("Hcp < 10", "Hcp < 10"),
     ("<b>Pérez</b>", "Pérez"),
     ("Copa <img src=x onerror=1", "Copa img src=x onerror=1"),
+    # Aperturas repetidas: quitar una dejaba la siguiente pegada a la letra (CodeRabbit)
+    ("<<script", "script"),
+    ("<<<b", "b"),
+    ("Hcp &lt; 10", "Hcp &lt; 10"),
 ]
 
 

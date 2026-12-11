@@ -27,7 +27,8 @@ creador saca el suyo otra vez).
 
 - Los límites de los enlaces cuentan por usuario y no por enlace ni por token: encadenando
   ids se saltaba el de «sacar otro» (10/minuto y 100/día) y el de la aprobación. Vista
-  previa, entrar y ocupar, 30/minuto por usuario (o por red sin sesión) en todos los tokens;
+  previa, entrar y ocupar, en todos los tokens: 30/minuto por usuario con sesión, y sin ella
+  600/minuto por red (`limite_de_lo_publico`, compartido en producción hasta BE #466);
   la tarjeta sigue por token (la piden los rastreadores).
 - Un token de más de 64 caracteres ya no da 422 con el token en `input`: se mira a mano
   antes de su firma, y la tarjeta da la genérica (200) y la vista previa, entrar y ocupar,

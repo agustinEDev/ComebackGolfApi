@@ -61,18 +61,19 @@ async def test_retirar_con_una_inscripcion_que_retiene_lo_dice(estado):
     B10. Given: Una inscripción aprobada o invitada en uno vivo, aparecida después de mirar
          lo que la retiene (la aprobaron o la invitaron a la vez)
     When: Se retiran sus solicitudes
-    Then: SolicitudYaNoPendienteError: quien borra vuelve a mirar lo que la retiene
+    Then: AccountInActiveCompetitionError con ella: lo que la retiene, mirado otra vez
     """
-    from src.modules.user.application.services.actividad_de_la_cuenta import (
-        SolicitudYaNoPendienteError,
-    )
+    from src.modules.user.application.exceptions import AccountInActiveCompetitionError
 
     e = _Escenario()
-    await e.inscripcion(await e.competicion("ACTIVE"), estado)
+    competicion = await e.competicion("ACTIVE")
+    await e.inscripcion(competicion, estado)
 
-    with pytest.raises(SolicitudYaNoPendienteError):
+    with pytest.raises(AccountInActiveCompetitionError) as error:
         async with e.competiciones:
             await e.actividad.retira_sus_solicitudes(e.yo)
+
+    assert [b.id for b in error.value.blocking] == [str(competicion.id.value)]
 
 
 class _Buzon:
@@ -106,15 +107,13 @@ async def test_retirar_sus_solicitudes_refresca_el_numero_de_quien_organiza():
     assert [(a.user_id, a.kind.value) for a in buzon.avisos] == [(luis, "BADGE")]
 
 
-async def test_retirar_una_solicitud_que_ya_no_esta_pendiente_lo_dice():
+async def test_retirar_una_solicitud_que_aprueban_mientras_lo_dice():
     """
     B9. Given: Su solicitud pendiente, que se aprueba justo antes de bloquear su fila
     When: Se retiran sus solicitudes
-    Then: SolicitudYaNoPendienteError: quien borra vuelve a mirar lo que la retiene
+    Then: AccountInActiveCompetitionError: ahora la retiene esa inscripción
     """
-    from src.modules.user.application.services.actividad_de_la_cuenta import (
-        SolicitudYaNoPendienteError,
-    )
+    from src.modules.user.application.exceptions import AccountInActiveCompetitionError
 
     e = _Escenario()
     competicion = await e.competicion("ACTIVE")
@@ -128,7 +127,7 @@ async def test_retirar_una_solicitud_que_ya_no_esta_pendiente_lo_dice():
 
     e.competiciones.enrollments.find_by_id_for_update = aprobada_mientras
 
-    with pytest.raises(SolicitudYaNoPendienteError):
+    with pytest.raises(AccountInActiveCompetitionError):
         async with e.competiciones:
             await e.actividad.retira_sus_solicitudes(e.yo)
 
@@ -156,28 +155,51 @@ async def test_retirar_una_solicitud_cerrada_mientras_se_salta(cerrada):
         assert await e.actividad.retira_sus_solicitudes(e.yo) == 0
 
 
-async def test_retirar_sigue_con_las_demas_y_lo_cuenta_aunque_una_cambie():
+async def test_retirar_si_otra_la_retiene_deshace_lo_retirado_y_sus_numeros():
     """
     B12. Given: Su solicitud pendiente en el torneo de Luis y, en otro, una inscripción ya
          aprobada (aparecida después de mirar lo que la retiene)
     When: Se retiran sus solicitudes
-    Then: La de Luis, retirada y su número encolado igualmente; el error lo dice al final,
-          con cuántas se retiraron (quien borra no tiene que volver a pasar)
+    Then: AccountInActiveCompetitionError, y lo de antes se deshace: la de Luis sigue
+          pendiente y su número no se encola (el borrado por Apple confirma igual su
+          desvinculación y su marca: esto no puede quedarse a medias)
     """
-    from src.modules.user.application.services.actividad_de_la_cuenta import (
-        SolicitudYaNoPendienteError,
-    )
+    from src.modules.user.application.exceptions import AccountInActiveCompetitionError
 
     e = _Escenario()
     buzon = _Buzon()
     e.actividad = ActividadDeLaCuenta(e.competiciones, e.partidas, buzon=buzon)
     luis = UserId.generate()
     await e.inscripcion(await e.competicion("ACTIVE"), "APPROVED")
-    await e.inscripcion(await e.competicion("ACTIVE", creador=luis), "REQUESTED")
+    de_luis = await e.competicion("ACTIVE", creador=luis)
+    await e.inscripcion(de_luis, "REQUESTED")
 
-    with pytest.raises(SolicitudYaNoPendienteError) as error:
+    with pytest.raises(AccountInActiveCompetitionError):
         async with e.competiciones:
             await e.actividad.retira_sus_solicitudes(e.yo)
 
-    assert error.value.retiradas == 1
-    assert [a.user_id for a in buzon.avisos] == [luis]
+    async with e.competiciones:
+        suya = await e.competiciones.enrollments.find_by_user_and_competition(e.yo, de_luis.id)
+    assert suya.status.value == "REQUESTED"
+    assert buzon.avisos == []
+
+
+async def test_retirar_carga_las_competiciones_de_una_vez():
+    """
+    B13. Given: Sus solicitudes pendientes en dos torneos
+    When: Se retiran sus solicitudes
+    Then: Sus competiciones se cargan en una sola lectura (para los números)
+    """
+    from unittest.mock import AsyncMock
+
+    e = _Escenario()
+    for _ in range(2):
+        await e.inscripcion(await e.competicion("ACTIVE"), "REQUESTED")
+    original = e.competiciones.competitions.find_by_ids
+    e.competiciones.competitions.find_by_ids = AsyncMock(side_effect=original)
+    e.competiciones.competitions.find_by_id = AsyncMock(side_effect=AssertionError)
+
+    async with e.competiciones:
+        assert await e.actividad.retira_sus_solicitudes(e.yo) == 2
+
+    assert e.competiciones.competitions.find_by_ids.await_count == 1

@@ -179,16 +179,13 @@ async def test_enqueued_revocation_keeps_the_apple_sub_of_the_link():
 
 async def test_borrar_con_una_solicitud_aprobada_a_la_vez_da_retenida():
     """
-    Given: Al retirar sus solicitudes, una ya no estaba pendiente (la aprobaron a la vez)
+    Given: Al retirar sus solicitudes, una ya la retiene (la aprobaron a la vez)
     When: Se anonimiza la cuenta
-    Then: AccountInActiveCompetitionError con lo que la retiene ahora (la mira otra vez)
+    Then: AccountInActiveCompetitionError, y la cuenta no se toca
     """
     from unittest.mock import AsyncMock, MagicMock
 
     from src.modules.user.application.exceptions import AccountInActiveCompetitionError
-    from src.modules.user.application.services.actividad_de_la_cuenta import (
-        SolicitudYaNoPendienteError,
-    )
     from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
     from src.modules.user.domain.value_objects.account_blocker import (
         AccountBlocker,
@@ -198,43 +195,16 @@ async def test_borrar_con_una_solicitud_aprobada_a_la_vez_da_retenida():
 
     bloqueo = AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa", BlockerRole.ENROLLED)
     actividad = MagicMock()
-    actividad.lo_que_la_retiene = AsyncMock(side_effect=[[], [bloqueo]])
-    actividad.retira_sus_solicitudes = AsyncMock(side_effect=SolicitudYaNoPendienteError(0))
+    actividad.lo_que_la_retiene = AsyncMock(return_value=[])
+    actividad.retira_sus_solicitudes = AsyncMock(
+        side_effect=AccountInActiveCompetitionError([bloqueo])
+    )
+    user = MagicMock()
 
     with pytest.raises(AccountInActiveCompetitionError) as error:
         await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(
-            MagicMock(), MagicMock(), ahora=None
+            MagicMock(), user, ahora=None
         )
 
     assert list(error.value.blocking) == [bloqueo]
-
-
-async def test_borrar_si_lo_que_la_retiene_ya_no_es_nada_sigue():
-    """
-    Given: Al retirar sus solicitudes, una cambió (se retiraron 2 de las demás); al volver a
-           mirar, nada la retiene
-    When: Se anonimiza la cuenta
-    Then: Se borra sin volver a pasar, contando las 2: nunca un 409 con la lista vacía
-    """
-    from unittest.mock import AsyncMock, MagicMock
-
-    from src.modules.user.application.services.actividad_de_la_cuenta import (
-        SolicitudYaNoPendienteError,
-    )
-    from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
-
-    actividad = MagicMock()
-    actividad.lo_que_la_retiene = AsyncMock(return_value=[])
-    actividad.retira_sus_solicitudes = AsyncMock(side_effect=SolicitudYaNoPendienteError(2))
-    uow = MagicMock()
-    uow.oauth_accounts.find_by_user_id = AsyncMock(return_value=[])
-    uow.users.save = AsyncMock()
-    user = MagicMock()
-
-    borradas = await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(
-        uow, user, ahora=None
-    )
-
-    user.anonimiza.assert_called_once()
-    assert actividad.retira_sus_solicitudes.await_count == 1
-    assert borradas["enrollment_requests_withdrawn"] == 2
+    user.anonimiza.assert_not_called()

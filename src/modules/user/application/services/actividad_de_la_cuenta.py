@@ -25,6 +25,7 @@ from src.modules.competition.domain.value_objects.enrollment_status import Enrol
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
+from src.modules.user.application.exceptions import AccountInActiveCompetitionError
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.value_objects.account_blocker import (
     AccountBlocker,
@@ -34,17 +35,6 @@ from src.modules.user.domain.value_objects.account_blocker import (
 from src.modules.user.domain.value_objects.user_id import UserId
 
 logger = logging.getLogger(__name__)
-
-
-class SolicitudYaNoPendienteError(Exception):
-    """
-    Una solicitud que se iba a retirar al borrar la cuenta pasó a aprobada o invitada. Las
-    demás ya se retiraron (`retiradas`), con el número de quien organiza encolado.
-    """
-
-    def __init__(self, retiradas: int):
-        self.retiradas = retiradas
-        super().__init__(f"A request stopped being pending; {retiradas} withdrawn")
 
 
 class QuickMatchPurge(Protocol):
@@ -148,44 +138,55 @@ class ActividadDeLaCuenta:
         Sus solicitudes pendientes (REQUESTED) en torneos sin terminar ni cancelar, retiradas
         (CANCELLED, como si las retirara él): al borrar la cuenta no la retienen. En la
         transacción abierta de quien llama, sin abrir ni cerrar ninguna. Cada una, releída con
-        su fila bloqueada, como al aprobarla: una aprobación a la vez espera o ya se ve. El
-        número de quien organiza, encolado (una solicitud menos). Devuelve cuántas.
+        su fila bloqueada, como al aprobarla: una aprobación a la vez espera o ya se ve; una
+        cerrada mientras (rechazada, cancelada) se salta. El número de quien organiza,
+        encolado (una solicitud menos). Devuelve cuántas.
+
+        Todo en un punto de vuelta (`savepoint`): si una pasó a aprobada o invitada y ahora
+        la retiene, se deshace lo retirado y sus números, y quien llama decide qué confirma
+        (el borrado por Apple confirma igual la desvinculación y su marca de pendiente).
 
         Raises:
-            SolicitudYaNoPendienteError: Si una pasó a aprobada o invitada mientras tanto,
-                al final, con las demás ya retiradas: quien borra vuelve a mirar lo que la
-                retiene (una cerrada se salta)
+            AccountInActiveCompetitionError: Si al terminar algo la retiene (lo que la
+                retiene, mirado otra vez); nada de esto queda hecho
         """
         uow = self._competition_uow
-        abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
-        retiradas, organizan, cambio = 0, set(), False
-        for competition_id, estado in abiertas:
-            # Lo que la retiene ya se miró: una aprobada o invitada aquí es de después
-            if estado is not EnrollmentStatus.REQUESTED:
-                cambio = True
-                continue
-            vista = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
-            solicitud = (
-                await uow.enrollments.find_by_id_for_update(vista.id) if vista is not None else None
+        async with uow.savepoint():
+            abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(
+                user_id
             )
-            if solicitud is None or solicitud.status.is_final():
-                # La rechazaron o la cancelaron mientras: ya no la retiene, se salta
-                continue
-            if solicitud.status is not EnrollmentStatus.REQUESTED:
-                # La aprobaron o la invitaron mientras: eso sí la retiene
-                cambio = True
-                continue
-            solicitud.cancel()
-            await uow.enrollments.update(solicitud)
-            retiradas += 1
-            competicion = await uow.competitions.find_by_id(competition_id)
-            if competicion is not None:
+            retiradas: list[CompetitionId] = []
+            cambio = False
+            for competition_id, estado in abiertas:
+                # Lo que la retiene ya se miró: una aprobada o invitada aquí es de después
+                if estado is not EnrollmentStatus.REQUESTED:
+                    cambio = True
+                    continue
+                vista = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
+                solicitud = (
+                    await uow.enrollments.find_by_id_for_update(vista.id)
+                    if vista is not None
+                    else None
+                )
+                if solicitud is None or solicitud.status.is_final():
+                    # La rechazaron o la cancelaron mientras: ya no la retiene, se salta
+                    continue
+                if solicitud.status is not EnrollmentStatus.REQUESTED:
+                    # La aprobaron o la invitaron mientras: eso sí la retiene
+                    cambio = True
+                    continue
+                solicitud.cancel()
+                await uow.enrollments.update(solicitud)
+                retiradas.append(competition_id)
+            if cambio and (retenida := await self.lo_que_la_retiene(user_id)):
+                raise AccountInActiveCompetitionError(retenida)
+            # Sus competiciones, en una sola lectura, para los números de quien organiza
+            organizan: set[UserId] = set()
+            for competicion in await uow.competitions.find_by_ids(retiradas):
                 organizan |= los_que_organizan(competicion)
-        if organizan:
-            await self._buzon.encola(numeros_de(organizan))
-        if cambio:
-            raise SolicitudYaNoPendienteError(retiradas)
-        return retiradas
+            if organizan:
+                await self._buzon.encola(numeros_de(organizan))
+        return len(retiradas)
 
     async def _de_partidas_rapidas(self, user_id: UserId) -> list[AccountBlocker]:
         partidas = await self._quick_match_uow.quick_matches.find_unfinished_with_user(user_id)

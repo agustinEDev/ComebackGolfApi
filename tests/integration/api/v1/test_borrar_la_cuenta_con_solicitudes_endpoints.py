@@ -367,3 +367,93 @@ async def test_borrar_con_una_solicitud_quita_el_aviso_de_que_pide_entrar(
         u=luis["user"]["id"],
     )
     assert despues.scalar() == 0
+
+
+async def test_el_repaso_de_apple_retenido_a_medias_no_deja_nada_retirado(
+    client: AsyncClient, buzon, monkeypatch
+):
+    """
+    Given: Ana, solo de Apple y con su borrado pendiente, con solicitudes en dos torneos;
+           una se aprueba justo después de leerla y antes de bloquear su fila
+    When: El repaso de los borrados pendientes de Apple pasa por ella
+    Then: Sigue pendiente (la retiene esa inscripción): la otra solicitud sigue pendiente,
+          sin números encolados, y su marca de borrado pendiente se queda (se confirma)
+    """
+    import contextlib
+
+    from main import app
+    from src.config.configuracion_de_push import ConfiguracionDePush
+    from src.config.dependencies import borrado_por_apple_en_sesiones_propias, get_db_session
+    from src.config.settings import Settings
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.enrollment_repository import (
+        SQLAlchemyEnrollmentRepository,
+    )
+    from src.modules.user.infrastructure.persistence.sqlalchemy.unit_of_work import (
+        SQLAlchemyUnitOfWork,
+    )
+    from tests.integration.api.v1.test_huecos_reservados_endpoints import _con_token
+
+    monkeypatch.setattr(Settings, "PUSH", ConfiguracionDePush(apns=True))
+    luis = await create_authenticated_user(
+        client, "apple_medias_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    eva = await create_authenticated_user(
+        client, "apple_medias_eva@example.com", CLAVE, "Eva", "Org"
+    )
+    ana = await create_authenticated_user(
+        client, "apple_medias_ana@example.com", CLAVE, "Ana", "Apple"
+    )
+    for organiza in (luis, eva):
+        await _con_token(client, organiza)
+    torneos = [(await _solicitud_de(client, o, ana))[0] for o in (luis, eva)]
+    await _sql(
+        "update users set password = null, apple_deletion_requested_at = now() where id = :u",
+        u=ana["user"]["id"],
+    )
+    await _sql("delete from push_outbox")
+    original = SQLAlchemyEnrollmentRepository.find_by_user_and_competition
+    aprobada: list = []
+
+    async def y_aprueban_la_primera(self, user_id, competition_id):
+        leida = await original(self, user_id, competition_id)
+        if leida is not None and str(user_id.value) == ana["user"]["id"] and not aprobada:
+            aprobada.append(str(competition_id.value))
+            await _sql(
+                "update enrollments set status = 'APPROVED' "
+                "where competition_id = :c and user_id = :u",
+                c=str(competition_id.value),
+                u=ana["user"]["id"],
+            )
+        return leida
+
+    monkeypatch.setattr(
+        SQLAlchemyEnrollmentRepository, "find_by_user_and_competition", y_aprueban_la_primera
+    )
+
+    @contextlib.asynccontextmanager
+    async def _sesion():
+        async with contextlib.aclosing(app.dependency_overrides[get_db_session]()) as sesiones:
+            async for sesion in sesiones:
+                yield sesion
+                return
+
+    async with _sesion() as sesion, _sesion() as actividad, _sesion() as revocaciones:
+        borrado = borrado_por_apple_en_sesiones_propias(sesion, actividad, revocaciones)
+        repaso = await borrado.borra_las_pendientes(SQLAlchemyUnitOfWork(sesion))
+
+    assert repaso.borradas == 0
+    assert (await _fila(ana["user"]["id"])).is_active is True
+    marca = await _sql(
+        "select apple_deletion_requested_at is not null from users where id = :u",
+        u=ana["user"]["id"],
+    )
+    assert marca.scalar() is True
+    la_otra = next(t["id"] for t in torneos if t["id"] not in aprobada)
+    estado = await _sql(
+        "select status from enrollments where competition_id = :c and user_id = :u",
+        c=la_otra,
+        u=ana["user"]["id"],
+    )
+    assert estado.scalar() == "REQUESTED"
+    numeros = await _sql("select count(*) from push_outbox where kind = 'BADGE'")
+    assert numeros.scalar() == 0

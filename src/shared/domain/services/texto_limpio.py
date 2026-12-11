@@ -23,7 +23,11 @@ def _sin_etiquetas(texto: str) -> str:
     """Hasta que no quede ninguna: anidadas, una pasada dejaba un `<script>` (/code-review)."""
     while (limpio := _ETIQUETA.sub("", texto)) != texto:
         texto = limpio
-    return _APERTURA.sub("", texto)
+    # También las aperturas, hasta que no quede ninguna: en «<<script» quitar una dejaba la
+    # otra pegada a la letra (CodeRabbit)
+    while (limpio := _APERTURA.sub("", texto)) != texto:
+        texto = limpio
+    return texto
 
 
 def _sin_invisibles(texto: str) -> str:
