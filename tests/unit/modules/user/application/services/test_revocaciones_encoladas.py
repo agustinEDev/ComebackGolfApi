@@ -207,3 +207,30 @@ async def test_borrar_con_una_solicitud_aprobada_a_la_vez_da_retenida():
         )
 
     assert list(error.value.blocking) == [bloqueo]
+
+
+async def test_borrar_si_lo_que_la_retiene_ya_no_es_nada_sigue():
+    """
+    Given: Al retirar sus solicitudes, una cambió; al volver a mirar, nada la retiene
+    When: Se anonimiza la cuenta
+    Then: Se borra (se vuelven a retirar): nunca un 409 con la lista vacía
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.modules.user.application.services.actividad_de_la_cuenta import (
+        SolicitudYaNoPendienteError,
+    )
+    from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
+
+    actividad = MagicMock()
+    actividad.lo_que_la_retiene = AsyncMock(return_value=[])
+    actividad.retira_sus_solicitudes = AsyncMock(side_effect=[SolicitudYaNoPendienteError, 0])
+    uow = MagicMock()
+    uow.oauth_accounts.find_by_user_id = AsyncMock(return_value=[])
+    uow.users.save = AsyncMock()
+    user = MagicMock()
+
+    await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(uow, user, ahora=None)
+
+    user.anonimiza.assert_called_once()
+    assert actividad.retira_sus_solicitudes.await_count == 2

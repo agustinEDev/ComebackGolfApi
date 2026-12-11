@@ -601,3 +601,26 @@ async def test_retirar_una_solicitud_que_ya_no_esta_pendiente_lo_dice():
     with pytest.raises(SolicitudYaNoPendienteError):
         async with e.competiciones:
             await e.actividad.retira_sus_solicitudes(e.yo)
+
+
+@pytest.mark.parametrize("cerrada", ["reject", "cancel"])
+async def test_retirar_una_solicitud_cerrada_mientras_se_salta(cerrada):
+    """
+    B11. Given: Su solicitud pendiente, que se rechaza o se cancela justo antes de bloquear
+         su fila
+    When: Se retiran sus solicitudes
+    Then: Se salta (ya no la retiene) y no se dice nada: 0 retiradas
+    """
+    e = _Escenario()
+    await e.inscripcion(await e.competicion("ACTIVE"), "REQUESTED")
+    original = e.competiciones.enrollments.find_by_id_for_update
+
+    async def cerrada_mientras(enrollment_id):
+        inscripcion = await original(enrollment_id)
+        getattr(inscripcion, cerrada)()
+        return inscripcion
+
+    e.competiciones.enrollments.find_by_id_for_update = cerrada_mientras
+
+    async with e.competiciones:
+        assert await e.actividad.retira_sus_solicitudes(e.yo) == 0

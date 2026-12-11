@@ -666,3 +666,56 @@ async def test_el_repaso_de_borrados_de_apple_retira_y_refresca_el_numero(
         u=luis["user"]["id"],
     )
     assert numeros.scalar() == 1
+
+
+async def test_borrar_si_la_rechazan_entre_leerla_y_bloquearla_la_borra(
+    client: AsyncClient, buzon, monkeypatch
+):
+    """
+    Given: Ana con su solicitud pendiente en el torneo de Luis
+    When: Ana borra su cuenta y Luis la rechaza justo después de leerla y antes de bloquear
+          su fila
+    Then: Se borra: una solicitud ya cerrada no la retiene (nunca un 409 sin nada); la
+          solicitud se queda rechazada
+    """
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.enrollment_repository import (
+        SQLAlchemyEnrollmentRepository,
+    )
+
+    luis = await create_authenticated_user(
+        client, "borra_rech_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    ana = await create_authenticated_user(
+        client, "borra_rech_ana@example.com", CLAVE, "Ana", "Pide"
+    )
+    torneo, _enlace = await _solicitud_de(client, luis, ana)
+    original = SQLAlchemyEnrollmentRepository.find_by_user_and_competition
+    llamadas: list = []
+
+    async def y_la_rechazan(self, user_id, competition_id):
+        leida = await original(self, user_id, competition_id)
+        if leida is not None and str(user_id.value) == ana["user"]["id"] and not llamadas:
+            llamadas.append(1)
+            await _sql(
+                "update enrollments set status = 'REJECTED' "
+                "where competition_id = :c and user_id = :u",
+                c=torneo["id"],
+                u=ana["user"]["id"],
+            )
+        return leida
+
+    set_auth_cookies(client, ana["cookies"])
+    monkeypatch.setattr(
+        SQLAlchemyEnrollmentRepository, "find_by_user_and_competition", y_la_rechazan
+    )
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code in (200, 204), r.text
+    assert (await _fila(ana["user"]["id"])).is_active is False
+    estado = await _sql(
+        "select status from enrollments where competition_id = :c and user_id = :u",
+        c=torneo["id"],
+        u=ana["user"]["id"],
+    )
+    assert estado.scalar() == "REJECTED"

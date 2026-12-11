@@ -145,8 +145,8 @@ class ActividadDeLaCuenta:
         número de quien organiza, encolado (una solicitud menos). Devuelve cuántas.
 
         Raises:
-            SolicitudYaNoPendienteError: Si una dejó de estar pendiente mientras tanto (la
-                aprobaron): quien borra vuelve a mirar lo que la retiene
+            SolicitudYaNoPendienteError: Si una pasó a aprobada o invitada mientras tanto:
+                quien borra vuelve a mirar lo que la retiene (una cerrada se salta)
         """
         uow = self._competition_uow
         abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
@@ -159,7 +159,11 @@ class ActividadDeLaCuenta:
             solicitud = (
                 await uow.enrollments.find_by_id_for_update(vista.id) if vista is not None else None
             )
-            if solicitud is None or solicitud.status is not EnrollmentStatus.REQUESTED:
+            if solicitud is None or solicitud.status.is_final():
+                # La rechazaron o la cancelaron mientras: ya no la retiene, se salta
+                continue
+            if solicitud.status is not EnrollmentStatus.REQUESTED:
+                # La aprobaron o la invitaron mientras: eso sí la retiene
                 raise SolicitudYaNoPendienteError(competition_id)
             solicitud.cancel()
             await uow.enrollments.update(solicitud)

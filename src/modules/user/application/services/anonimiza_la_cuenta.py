@@ -57,6 +57,20 @@ class AnonimizaLaCuenta:
         self._actividad = actividad
         self._borradores = borradores
 
+    async def _retira_sus_solicitudes(self, user_id: UserId) -> int:
+        """
+        Sus solicitudes, retiradas. Si una pasó a aprobada o invitada mientras, se vuelve a
+        mirar lo que la retiene: con algo, 409 con eso; sin nada (ya no estaba), se retiran
+        otra vez. Nunca un 409 con la lista vacía.
+        """
+        try:
+            return await self._actividad.retira_sus_solicitudes(user_id)
+        except SolicitudYaNoPendienteError as e:
+            retenida = await self._actividad.lo_que_la_retiene(user_id)
+            if retenida:
+                raise AccountInActiveCompetitionError(retenida) from e
+        return await self._actividad.retira_sus_solicitudes(user_id)
+
     async def en_la_transaccion_abierta(
         self,
         uow: UserUnitOfWorkInterface,
@@ -83,12 +97,7 @@ class AnonimizaLaCuenta:
             raise AccountInActiveCompetitionError(retenida)
         # Sus solicitudes pendientes se retiran solas (decisión del dueño, 11 dic 2026). Si
         # una dejó de estarlo mientras (la aprobaron), lo que la retiene ya es otro
-        try:
-            solicitudes = await self._actividad.retira_sus_solicitudes(user.id)
-        except SolicitudYaNoPendienteError as e:
-            raise AccountInActiveCompetitionError(
-                await self._actividad.lo_que_la_retiene(user.id)
-            ) from e
+        solicitudes = await self._retira_sus_solicitudes(user.id)
 
         # Los tokens de sus vínculos (Apple), a la cola de revocaciones ANTES de que los
         # borradores quiten las filas que los guardan (ADR-060)
