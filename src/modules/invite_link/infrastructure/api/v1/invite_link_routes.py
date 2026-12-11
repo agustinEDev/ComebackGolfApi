@@ -236,7 +236,8 @@ class SetApprovalBody(BaseModel):
         "(REVOKED) si está anulado. `approved_count`: cuántas entraron al apagarlo."
     ),
 )
-# Apagarla aprueba solicitudes en bloque: el mismo límite por usuario que sacar otro
+# Apagarla aprueba solicitudes en bloque: un límite por usuario de las mismas cifras que
+# sacar otro (10/minuto y 100/día), con su propio contador
 @limiter.shared_limit("10/minute;100/day", scope=_APROBACION)
 async def set_invite_link_approval(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter

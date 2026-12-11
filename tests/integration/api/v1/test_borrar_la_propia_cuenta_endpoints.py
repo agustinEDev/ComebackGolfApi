@@ -719,3 +719,38 @@ async def test_borrar_si_la_rechazan_entre_leerla_y_bloquearla_la_borra(
         u=ana["user"]["id"],
     )
     assert estado.scalar() == "REJECTED"
+
+
+async def test_borrar_con_una_solicitud_quita_el_aviso_de_que_pide_entrar(
+    client: AsyncClient, buzon
+):
+    """
+    Given: Ana pidió entrar por el enlace de Luis: Luis tiene «Ana pide entrar»
+    When: Ana borra su cuenta (su solicitud se retira)
+    Then: El aviso «pide entrar» de Luis se va: no hay nada que aprobar (la tarjeta no
+          ofrece aprobar algo cancelado) y no cuenta
+    """
+    luis = await create_authenticated_user(
+        client, "borra_aviso_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    ana = await create_authenticated_user(
+        client, "borra_aviso_ana@example.com", CLAVE, "Ana", "Pide"
+    )
+    await _solicitud_de(client, luis, ana)
+    antes = await _sql(
+        "select count(*) from activity_events where user_id = :u "
+        "and type = 'INVITE_LINK_ENTRY_REQUESTED'",
+        u=luis["user"]["id"],
+    )
+    assert antes.scalar() == 1
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code in (200, 204), r.text
+    despues = await _sql(
+        "select count(*) from activity_events where user_id = :u "
+        "and type = 'INVITE_LINK_ENTRY_REQUESTED'",
+        u=luis["user"]["id"],
+    )
+    assert despues.scalar() == 0
