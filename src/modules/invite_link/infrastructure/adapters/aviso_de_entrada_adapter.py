@@ -1,5 +1,7 @@
 """Adaptador: el aviso al creador cuando alguien entra con su enlace, en social (ADR-066)."""
 
+from datetime import datetime
+
 from src.modules.invite_link.application.ports.aviso_de_entrada_port import (
     IAvisoDeEntradaPorEnlace,
 )
@@ -29,6 +31,7 @@ class AvisoDeEntradaPorEnlaceAdapter(IAvisoDeEntradaPorEnlace):
         hueco: str | None = None,
         pendiente: bool = False,
         silencioso: bool = False,
+        admitido_en: datetime | None = None,
     ) -> None:
         es_torneo = link.target_kind is InviteTargetKind.COMPETITION
         await self._publica.execute(
@@ -42,5 +45,6 @@ class AvisoDeEntradaPorEnlaceAdapter(IAvisoDeEntradaPorEnlace):
                 slot_name=hueco,
                 pending_approval=pendiente,
                 silent=silencioso,
+                silent_admitted_at=admitido_en,
             )
         )

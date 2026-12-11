@@ -266,3 +266,48 @@ async def test_silent_notice_without_a_previous_one_does_not_ring_either():
     (evento,) = await _del_creador(social)
     assert evento.payload["silent"] is True
     assert [a for a in buzon.avisos if a.kind is PushKind.ALERT] == []
+
+
+async def test_silent_replacement_of_a_newer_request_does_nothing():
+    """
+    Given: Juan entró al apagar la aprobación (admitido en un momento) y después volvió a
+           pedir entrar (su aviso «pide entrar», más nuevo que la admisión)
+    When: llega tarde el «se ha unido» en silencio de aquella admisión
+    Then: no pisa el aviso de la solicitud nueva: nada cambia
+    """
+    from datetime import timedelta
+
+    social, buzon = InMemorySocialUnitOfWork(), _Buzon()
+    await _caso(social, buzon).execute(_torneo().model_copy(update={"pending_approval": True}))
+    async with social:
+        (pidio,) = [e for e in social.activity_events._events if e.user_id == CREADOR]
+
+    await _caso(social, buzon).execute(
+        _torneo().model_copy(
+            update={
+                "silent": True,
+                "silent_admitted_at": pidio.published_at - timedelta(minutes=1),
+            }
+        )
+    )
+
+    async with social:
+        quedan = [e for e in social.activity_events._events if e.user_id == CREADOR]
+    assert [(e.id, e.type) for e in quedan] == [(pidio.id, pidio.type)]
+
+
+async def test_silent_replacement_of_a_joined_notice_does_nothing():
+    """
+    Given: Juan ya tiene «se ha unido» (entró de otra forma después)
+    When: llega tarde un «se ha unido» en silencio de una admisión anterior
+    Then: nada cambia: solo sustituye el «pide entrar» de esa solicitud
+    """
+    social, buzon = InMemorySocialUnitOfWork(), _Buzon()
+    await _caso(social, buzon).execute(_torneo())
+    (entro,) = await _del_creador(social)
+
+    await _caso(social, buzon).execute(
+        _torneo().model_copy(update={"silent": True, "silent_admitted_at": entro.published_at})
+    )
+
+    assert [e.id for e in await _del_creador(social)] == [entro.id]

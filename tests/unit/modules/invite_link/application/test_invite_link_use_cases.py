@@ -223,10 +223,14 @@ class _Aviso:
         self.huecos: list = []
         self.pendientes: list = []
         self.silenciosos: list = []
+        self.admitidos_en: list = []
         self.falla = falla
 
-    async def entro(self, link, ficha, jugador, hueco=None, pendiente=False, silencioso=False):
+    async def entro(
+        self, link, ficha, jugador, hueco=None, pendiente=False, silencioso=False, admitido_en=None
+    ):
         self.silenciosos.append(silencioso)
+        self.admitidos_en.append(admitido_en)
         if self.falla:
             raise RuntimeError("Actividad caída")
         self.avisados.append((link.id, jugador))
@@ -1390,6 +1394,9 @@ async def test_who_enters_on_turning_off_replaces_their_notice_silently(escena):
 
     assert [quien for _, quien in escena.aviso.avisados] == [juan, bea]
     assert escena.aviso.silenciosos == [True, True]
+    # Con el momento de la admisión: un aviso posterior a ella no se pisa
+    (momento,) = set(escena.aviso.admitidos_en)
+    assert momento is not None
 
 
 async def test_a_failing_notice_after_turning_off_does_not_undo_it(escena, caplog):
