@@ -420,3 +420,44 @@ async def test_borrar_inscrito_en_un_torneo_terminado_la_anonimiza_y_guarda_la_i
     assert r.json() == {"result": "deleted"}
     assert await _cuantas("enrollments", "user_id", ana["user"]["id"]) == 1
     assert await _cuantas("invitations", "invitee_user_id", ana["user"]["id"]) == 0
+
+
+async def test_borrar_con_una_solicitud_pendiente_la_retira_y_la_borra(client: AsyncClient, buzon):
+    """
+    Given: Ana pidió entrar en el torneo privado de Luis por su enlace, que pide aprobar
+           cada entrada (REQUESTED), sin nada más en juego
+    When: Ana borra su cuenta con su contraseña
+    Then: Se borra (anonimizada) y su solicitud queda retirada (CANCELLED): ya no la retiene
+          (decisión del dueño, 11 dic 2026)
+    """
+    from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
+        ENLACES,
+        _enlace,
+        _entra,
+        _torneo,
+    )
+
+    luis = await create_authenticated_user(
+        client, "borra_sol_luis@example.com", CLAVE, "Luis", "Org"
+    )
+    torneo = await _torneo(client, luis)
+    enlace = await _enlace(client, luis, "COMPETITION", torneo["id"])
+    set_auth_cookies(client, luis["cookies"])
+    encendida = await client.post(
+        f"{ENLACES}/{enlace['id']}/approval", json={"requires_approval": True}
+    )
+    assert encendida.status_code == 200, encendida.text
+    ana = await create_authenticated_user(client, "borra_sol_ana@example.com", CLAVE, "Ana", "Pide")
+    assert (await _entra(client, ana, enlace["token"])).json()["pending_approval"] is True
+    set_auth_cookies(client, ana["cookies"])
+
+    r = await client.post(BORRAR, json={"password": CLAVE}, headers=_csrf(client))
+
+    assert r.status_code in (200, 204), r.text
+    assert (await _fila(ana["user"]["id"])).is_active is False
+    estado = await _sql(
+        "select status from enrollments where competition_id = :c and user_id = :u",
+        c=torneo["id"],
+        u=ana["user"]["id"],
+    )
+    assert estado.scalar() == "CANCELLED"

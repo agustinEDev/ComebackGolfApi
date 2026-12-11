@@ -225,7 +225,6 @@ async def test_leer_lo_que_retiene_con_todo_acabado_no_da_nada(estado):
     ("inscripcion", "papel"),
     [
         ("APPROVED", BlockerRole.ENROLLED),
-        ("REQUESTED", BlockerRole.REQUESTED),
         ("INVITED", BlockerRole.INVITED),
     ],
 )
@@ -233,10 +232,10 @@ async def test_leer_lo_que_retiene_con_una_inscripcion_viva_da_el_torneo(
     competicion_en, inscripcion, papel
 ):
     """
-    Given: Una inscripción aprobada, pedida o invitada sin responder en un torneo vivo
+    Given: Una inscripción aprobada o invitada sin responder en un torneo vivo
     When: Se mira lo que la retiene
-    Then: Ese torneo, con su id, su nombre y su papel: «enrolled», «requested» o
-          «invited» (revisión del 2 dic 2026)
+    Then: Ese torneo, con su id, su nombre y su papel: «enrolled» o «invited» (revisión
+          del 2 dic 2026). Una pedida ya no la retiene: se retira sola (11 dic 2026)
     """
     e = _Escenario()
     competicion = await e.competicion(competicion_en)
@@ -438,7 +437,8 @@ def test_el_orden_de_los_papeles_de_un_torneo_es_el_decidido():
     """
     Given: La prioridad con la que se elige el papel de un torneo
     When: Se mira
-    Then: organizer > captain > vice_captain > paired > enrolled > requested > invited
+    Then: organizer > captain > vice_captain > paired > enrolled > invited (una pedida
+          ya no retiene: se retira sola al borrar, 11 dic 2026)
     """
     assert PRIORIDAD_DE_LOS_PAPELES == (
         BlockerRole.ORGANIZER,
@@ -446,7 +446,6 @@ def test_el_orden_de_los_papeles_de_un_torneo_es_el_decidido():
         BlockerRole.VICE_CAPTAIN,
         BlockerRole.PAIRED,
         BlockerRole.ENROLLED,
-        BlockerRole.REQUESTED,
         BlockerRole.INVITED,
     )
 
@@ -485,3 +484,52 @@ async def test_leer_en_la_transaccion_abierta_no_abre_ni_cierra_ninguna():
     for uow in (competition, quick):
         uow.__aenter__.assert_not_awaited()
         uow.__aexit__.assert_not_awaited()
+
+
+# --- B6 ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("competicion_en", VIVOS)
+async def test_una_solicitud_pendiente_no_retiene_la_cuenta(competicion_en):
+    """
+    B6. Given: Una solicitud pendiente (REQUESTED) en un torneo vivo
+    When: Se mira lo que la retiene
+    Then: Nada: al borrar la cuenta se retira sola (decisión del dueño, 11 dic 2026)
+    """
+    e = _Escenario()
+    await e.inscripcion(await e.competicion(competicion_en), "REQUESTED")
+
+    assert await e.retiene() == []
+
+
+async def test_retirar_sus_solicitudes_cancela_solo_las_pendientes_de_los_vivos():
+    """
+    B7. Given: Solicitudes pendientes en dos torneos vivos y en uno terminado, y una
+        invitación y una inscripción aprobada en vivos
+    When: Se retiran sus solicitudes
+    Then: Las dos de los vivos, canceladas; lo demás, igual
+    """
+    e = _Escenario()
+    vivos = [await e.competicion("ACTIVE"), await e.competicion("CLOSED")]
+    terminado = await e.competicion("COMPLETED")
+    for competicion in (*vivos, terminado):
+        await e.inscripcion(competicion, "REQUESTED")
+    invitado, inscrito = await e.competicion("ACTIVE"), await e.competicion("ACTIVE")
+    await e.inscripcion(invitado, "INVITED")
+    await e.inscripcion(inscrito, "APPROVED")
+
+    retiradas = await e.actividad.retira_sus_solicitudes(e.yo)
+
+    async with e.competiciones:
+        estados = [
+            (await e.competiciones.enrollments.find_by_user_and_competition(e.yo, c.id)).status
+            for c in (*vivos, terminado, invitado, inscrito)
+        ]
+    assert retiradas == 2
+    assert [estado.value for estado in estados] == [
+        "CANCELLED",
+        "CANCELLED",
+        "REQUESTED",
+        "INVITED",
+        "APPROVED",
+    ]

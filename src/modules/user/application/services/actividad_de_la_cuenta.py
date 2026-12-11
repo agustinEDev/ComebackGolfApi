@@ -44,14 +44,13 @@ PRIORIDAD_DE_LOS_PAPELES = (
     BlockerRole.VICE_CAPTAIN,
     BlockerRole.PAIRED,
     BlockerRole.ENROLLED,
-    BlockerRole.REQUESTED,
     BlockerRole.INVITED,
 )
 
-# El papel de cada inscripción que no es final (revisión del 2 dic 2026)
+# El papel de cada inscripción que no es final y retiene (revisión del 2 dic 2026). Una
+# solicitud pendiente ya no: se retira sola al borrar (decisión del dueño, 11 dic 2026)
 _PAPEL_DE_LA_INSCRIPCION = {
     EnrollmentStatus.APPROVED: BlockerRole.ENROLLED,
-    EnrollmentStatus.REQUESTED: BlockerRole.REQUESTED,
     EnrollmentStatus.INVITED: BlockerRole.INVITED,
 }
 
@@ -61,8 +60,8 @@ class ActividadDeLaCuenta:
     Lo que impide borrar una cuenta: lo que sigue en juego con ella dentro.
 
     En un torneo sin terminar ni cancelar (COMPLETED/CANCELLED):
-    - Una inscripción que no es final: aprobada (enrolled), pedida (requested) o con la
-      invitación sin responder (invited).
+    - Una inscripción aprobada (enrolled) o con la invitación sin responder (invited). Una
+      pedida (REQUESTED) no: se retira sola al borrar (`retira_sus_solicitudes`).
     - Lo creó, o es capitán o subcapitán de un equipo.
     - Sale en un partido (cubierto por la inscripción en la práctica; por si acaso).
 
@@ -104,7 +103,8 @@ class ActividadDeLaCuenta:
             papeles.setdefault(competicion.id, []).extend(_papeles_al_mando(competicion, user_id))
         abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
         for competition_id, estado in abiertas:
-            papeles.setdefault(competition_id, []).append(_PAPEL_DE_LA_INSCRIPCION[estado])
+            if estado in _PAPEL_DE_LA_INSCRIPCION:
+                papeles.setdefault(competition_id, []).append(_PAPEL_DE_LA_INSCRIPCION[estado])
         for competition_id in await uow.matches.find_unfinished_competitions_with_player(user_id):
             papeles.setdefault(competition_id, []).append(BlockerRole.PAIRED)
 
@@ -123,6 +123,26 @@ class ActividadDeLaCuenta:
             )
             for competition_id, de_esta in papeles.items()
         ]
+
+    async def retira_sus_solicitudes(self, user_id: UserId) -> int:
+        """
+        Sus solicitudes pendientes (REQUESTED) en torneos sin terminar ni cancelar, retiradas
+        (CANCELLED, como si las retirara él): al borrar la cuenta no la retienen. En la
+        transacción abierta de quien llama, sin abrir ni cerrar ninguna. Devuelve cuántas.
+        """
+        uow = self._competition_uow
+        abiertas = await uow.enrollments.find_open_enrollments_in_unfinished_competitions(user_id)
+        retiradas = 0
+        for competition_id, estado in abiertas:
+            if estado is not EnrollmentStatus.REQUESTED:
+                continue
+            solicitud = await uow.enrollments.find_by_user_and_competition(user_id, competition_id)
+            if solicitud is None or solicitud.status is not EnrollmentStatus.REQUESTED:
+                continue
+            solicitud.cancel()
+            await uow.enrollments.update(solicitud)
+            retiradas += 1
+        return retiradas
 
     async def _de_partidas_rapidas(self, user_id: UserId) -> list[AccountBlocker]:
         partidas = await self._quick_match_uow.quick_matches.find_unfinished_with_user(user_id)

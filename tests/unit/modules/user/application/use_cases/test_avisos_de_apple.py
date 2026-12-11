@@ -103,6 +103,9 @@ class _Actividad:
             return []
         return [AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa", BlockerRole.ENROLLED)]
 
+    async def retira_sus_solicitudes(self, user_id):
+        return 0
+
 
 class _BorraSusDatos:
     """El borrador de datos personales: sus vínculos y sus sesiones, como el de verdad."""

@@ -109,6 +109,9 @@ class _NadaLaRetiene:
     async def lo_que_la_retiene(self, user_id):
         return []
 
+    async def retira_sus_solicitudes(self, user_id):
+        return 0
+
 
 async def test_anonymize_with_apple_link_enqueues_before_deleting_personal_data():
     """
