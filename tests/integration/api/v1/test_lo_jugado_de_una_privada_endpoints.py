@@ -253,8 +253,9 @@ async def test_7_con_la_llave_la_clasificacion_y_solo_la_partida_de_su_amigo(cli
     set_auth_cookies(client, yo["cookies"])
     vista = (await client.get(f"/api/v1/competitions/rounds/{franja}/groups")).json()
     assert [g["id"] for g in vista["groups"]] == [suya]
-    # La lista de inscritos sigue cerrada: solo la clasificación y su partida
-    assert (await client.get(f"{base}/enrollments")).json() == []
+    # La lista de inscritos sigue cerrada: solo la clasificación y su partida. De un
+    # privado que no ve, el mismo 404 que si no existiera (11 dic 2026)
+    assert (await client.get(f"{base}/enrollments")).status_code == 404
 
 
 async def test_anotar_un_hoyo_devuelve_la_vista_con_la_puerta(client):

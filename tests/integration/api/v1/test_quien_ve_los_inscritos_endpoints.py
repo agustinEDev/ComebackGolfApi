@@ -208,17 +208,23 @@ async def test_14_la_agenda_sabe_quien_mira(client: AsyncClient):
 async def test_la_lista_sabe_el_correo_de_quien_mira(client: AsyncClient):
     """La lista de inscritos recibe el correo verificado de quien mira."""
     from main import app
-    from src.config.dependencies import get_list_enrollments_use_case
+    from src.config.dependencies import (
+        get_list_enrollments_use_case,
+        get_puerta_de_la_privada_use_case,
+    )
 
     yo = await _verificado(client, "Lista")
     set_auth_cookies(client, yo["cookies"])
     app.dependency_overrides[get_list_enrollments_use_case] = _Apunta
+    # La puerta de la privada, abierta: aquí solo importa con qué se llama a la lista
+    app.dependency_overrides[get_puerta_de_la_privada_use_case] = _PuertaAbierta
     try:
         # Al caso de uso solo se le pregunta con qué le llaman: lo que lanza acaba en 500
         r = await client.get(f"/api/v1/competitions/{uuid.uuid4()}/enrollments")
         assert r.status_code == 500
     finally:
         app.dependency_overrides.pop(get_list_enrollments_use_case, None)
+        app.dependency_overrides.pop(get_puerta_de_la_privada_use_case, None)
 
     (llamada,) = _Apunta.llamadas
     assert str(llamada["viewer_id"].value) == yo["user"]["id"]

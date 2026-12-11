@@ -41,10 +41,10 @@ POR_TORNEO = [
     "/api/v1/competitions/{c}/schedule",
     "/api/v1/competitions/{c}/draft",
     "/api/v1/competitions/{c}/groups/me",
+    "/api/v1/competitions/{c}/enrollments",
     "/api/v1/competitions/{c}/invitations",
 ]
-# Las partidas de una franja son lo jugado (su regla, con la llave de la Actividad), y la
-# lista de inscritos ya no enseña a nadie a quien está fuera de un privado (27 oct)
+# Las partidas de una franja son lo jugado: su regla, con la llave de la Actividad
 POR_RONDA = ["/api/v1/competitions/rounds/{r}/envelopes"]
 
 

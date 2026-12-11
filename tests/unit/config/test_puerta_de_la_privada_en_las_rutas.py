@@ -19,7 +19,6 @@ EXCEPCIONES = {
     "get_competition": "la ficha: la regla va dentro de su caso de uso, con lo que ya lee",
     "get_competition_summary": "el resumen público, sin sesión: dice si es privada",
     "get_my_roles_in_competition": "solo sus propios papeles en ella, nada del torneo",
-    "list_enrollments": "a quien está fuera de un privado ya no le enseña a nadie (27 oct)",
     "get_tee_groups": "lo jugado: su regla, con la llave de la Actividad",
     "get_tee_window_standings": "lo jugado: su regla (403), con la llave de la Actividad",
     "get_overall_standings": "lo jugado: su regla (403), con la llave de la Actividad",
