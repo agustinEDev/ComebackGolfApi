@@ -51,9 +51,9 @@ the match's lock); a deactivated creator; **whoever the organiser removed or rej
 invitation he withdrew, or whom the match's creator removed (leaving on one's own does not count;
 readmission, or an invitation sent after the removal (`removed_at`), clears it). **Removing or
 rejecting withdraws his open invitations** there (account; email if verified) as the inviter does
-(EXPIRED if due, notice, badge); older ones leave his list and badge, and accepting one withdraws
-it: 409 `INVITATION_SUPERSEDED`. **Notice to the creator.** `INVITE_LINK_JOINED` + ALERT, grouped
-(«Juan y 3 más»); coming back replaces it silently; the creator's lock makes two ring once.
+(EXPIRED if due, notice, badge); older ones open nothing, leave his list and badge, do not block
+a new invitation, and accepting one withdraws it: 409 `INVITATION_SUPERSEDED`. **Notice to the
+creator.** `INVITE_LINK_JOINED` + ALERT, grouped («Juan y 3 más»); coming back replaces it silently.
 
 **Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
 inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLOSED`, `FULL`),

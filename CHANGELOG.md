@@ -82,9 +82,10 @@ creador saca el suyo otra vez).
     retira quien invita: una ya vencida queda EXPIRED, su aviso de invitado sale de
     Actividad y se encola su número. Una invitación de antes de quitarle (de datos de
     antes) no le abre la ficha ni el listado, no sale en sus invitaciones (si ya venció, sí,
-    como caducada), ni en el número ni en las que el feed de Actividad da por abiertas,
-    y al aceptarla se retira y da 409 `INVITATION_SUPERSEDED` (código propio; si ya había
-    vencido, queda caducada y da el error de siempre). Tras un
+    como caducada), ni en el número ni en las que el feed de Actividad da por abiertas, no
+    cuenta para lo que ve de los inscritos ni impide que el organizador le vuelva a invitar
+    (se retira al hacerlo), y al aceptarla se retira y da 409 `INVITATION_SUPERSEDED`
+    (código propio; si ya había vencido, queda caducada y da el error de siempre). Tras un
     rechazo, el enlace da CLOSED haya o no invitación previa.
   - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
     no trae `requested`); se retiran solas (CANCELLED) en la misma transacción, releídas
