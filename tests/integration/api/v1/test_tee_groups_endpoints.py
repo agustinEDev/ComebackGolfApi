@@ -762,3 +762,41 @@ async def test_groups_of_a_ryder_session_say_not_a_tee_window_to_who_can_see_it(
 
     assert r.status_code == 400, r.text
     assert r.json()["error_code"] == "NOT_A_TEE_WINDOW"
+
+
+async def test_groups_of_a_private_ryder_session_say_not_a_tee_window_to_an_invitee(
+    client: AsyncClient,
+):
+    """
+    Given una Ryder privada y alguien con una invitación viva (la regla de la ficha le deja
+          verla)
+    When pide las partidas de una sesión
+    Then el 400 NOT_A_TEE_WINDOW de antes, no el 403
+    """
+    organizador, invitado = await _usuario(client), await _usuario(client)
+    start = ahora_utc_sin_zona().date() + timedelta(days=30)
+    ryder = await create_competition(
+        client,
+        organizador["cookies"],
+        {
+            "name": f"Ryder {uuid.uuid4().hex[:8]}",
+            "start_date": start.isoformat(),
+            "end_date": start.isoformat(),
+            "main_country": "ES",
+            "play_mode": "HANDICAP",
+            "visibility": "PRIVATE",
+        },
+    )
+    sesion = await add_one_session(client, organizador["cookies"], ryder)
+    set_auth_cookies(client, organizador["cookies"])
+    invitar = await client.post(
+        f"/api/v1/competitions/{ryder['id']}/invitations",
+        json={"invitee_user_id": invitado["user"]["id"]},
+    )
+    assert invitar.status_code == 201, invitar.text
+
+    set_auth_cookies(client, invitado["cookies"])
+    r = await client.get(f"/api/v1/competitions/rounds/{sesion['id']}/groups")
+
+    assert r.status_code == 400, r.text
+    assert r.json()["error_code"] == "NOT_A_TEE_WINDOW"

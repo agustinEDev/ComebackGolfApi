@@ -425,6 +425,12 @@ class TestTournamentCounters:
                 )
             await competition_uow.commit()
 
+        # Una lectura ligera: no carga las competiciones enteras
+        async def _sin_agregados(*_args, **_kwargs):
+            raise AssertionError("find_by_ids carga el agregado entero")
+
+        competition_uow.competitions.find_by_ids = _sin_agregados
+
         stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
 
         assert (stats.tournaments_total, stats.tournaments_active) == (1, 1)

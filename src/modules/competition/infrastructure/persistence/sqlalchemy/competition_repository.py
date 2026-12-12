@@ -559,6 +559,17 @@ class SQLAlchemyCompetitionRepository(CompetitionRepositoryInterface):
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def statuses_of(
+        self, competition_ids: list[CompetitionId]
+    ) -> dict[CompetitionId, CompetitionStatus]:
+        if not competition_ids:
+            return {}
+        tabla = competitions_table.c
+        result = await self._session.execute(
+            select(tabla.id, tabla.status).where(tabla.id.in_(competition_ids))
+        )
+        return {fila.id: CompetitionStatus(fila.status) for fila in result.all()}
+
     async def find_ids_with_status(
         self, competition_ids: list[CompetitionId], status: CompetitionStatus
     ) -> list[CompetitionId]:

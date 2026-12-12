@@ -235,12 +235,12 @@ class GetPlayerStatsUseCase:
             dentro = [
                 e.competition_id for e in enrollments if e.status is EnrollmentStatus.APPROVED
             ]
-            # Una lectura para todas
-            torneos = await self._competition_uow.competitions.find_by_ids(dentro) if dentro else []
+            # Una lectura ligera para todas: solo id y estado
+            estados = await self._competition_uow.competitions.statuses_of(dentro)
 
         # Un torneo borrado ya no cuenta en ninguna de las dos
-        activos = sum(1 for t in torneos if not t.status.is_final())
-        return len(torneos), activos
+        activos = sum(1 for estado in estados.values() if not estado.is_final())
+        return len(estados), activos
 
     async def _collect_rounds(
         self,
