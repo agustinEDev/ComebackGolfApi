@@ -714,6 +714,7 @@ def get_remove_enrolled_player_use_case(
     gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
     actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> RemoveEnrolledPlayerUseCase:
     """Proveedor del caso de uso RemoveEnrolledPlayerUseCase (release social 2)."""
     return RemoveEnrolledPlayerUseCase(
@@ -722,6 +723,7 @@ def get_remove_enrolled_player_use_case(
         reloj=ahora_en_utc,
         actividad=actividad,
         usuarios=user_uow.users,
+        buzon=buzon,
     )
 
 

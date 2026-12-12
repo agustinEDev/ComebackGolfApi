@@ -7,6 +7,8 @@ Al quitar o rechazar a alguien, sus invitaciones abiertas a ese torneo se retira
 | R1   | pendiente a su cuenta; a su correo; en espera          | CANCELLED  |
 | R2   | de otra persona; suya a otro torneo; ya respondida     | igual      |
 | R3   | sin poder leer su cuenta: solo las de su cuenta        |            |
+| R4   | con su correo SIN verificar: la del correo se queda    | PENDING    |
+| R5   | pendiente ya caducada                                  | EXPIRED    |
 """
 
 from types import SimpleNamespace
@@ -37,8 +39,13 @@ OTRO = UserId.generate()
 
 
 class _Usuarios:
+    def __init__(self, verificado=True):
+        self.verificado = verificado
+
     async def find_by_id(self, user_id):
-        return SimpleNamespace(id=user_id, email=SimpleNamespace(value="yo@test.com"))
+        return SimpleNamespace(
+            id=user_id, email=SimpleNamespace(value="yo@test.com"), email_verified=self.verificado
+        )
 
 
 def _invitacion(competicion, correo="yo@test.com", cuenta=YO) -> Invitation:
@@ -101,3 +108,38 @@ async def test_without_reading_the_account_only_those_to_the_account():
 
     a_cuenta, a_correo, *_ = await _estados(uow, todas)
     assert (a_cuenta, a_correo) == (InvitationStatus.CANCELLED, InvitationStatus.PENDING)
+
+
+async def test_with_an_unverified_email_the_one_to_the_email_stays():
+    """R4. Given su correo sin verificar (F-07) / When se le quita / Then la del correo, igual."""
+    uow, inscripcion, todas = await _monta()
+
+    async with uow:
+        retiradas = await retirar_sus_invitaciones(uow, _Usuarios(verificado=False), inscripcion)
+
+    a_cuenta, a_correo, en_espera, *_ = await _estados(uow, todas)
+    assert (a_cuenta, a_correo, en_espera) == (
+        InvitationStatus.CANCELLED,
+        InvitationStatus.PENDING,
+        InvitationStatus.CANCELLED,
+    )
+    # La pendiente le contaba en el número; la en espera, no
+    assert [(r.retirada, r.contaba) for r in retiradas] == [(True, True), (True, False)]
+
+
+async def test_an_expired_pending_one_is_left_expired_not_withdrawn():
+    """R5. Given una pendiente que ya venció / When se le quita / Then EXPIRED, caducada ahora."""
+    from datetime import timedelta
+
+    uow = InMemoryUnitOfWork()
+    torneo = await _torneo(uow)
+    vencida = _invitacion(torneo)
+    vencida._expires_at = vencida.created_at - timedelta(days=1)
+    async with uow:
+        await uow.invitations.add(vencida)
+        (hecho,) = await retirar_sus_invitaciones(
+            uow, None, Enrollment.request(EnrollmentId.generate(), torneo.id, YO)
+        )
+
+    assert (hecho.retirada, hecho.caducada_ahora, hecho.contaba) == (False, True, False)
+    assert vencida.status is InvitationStatus.EXPIRED

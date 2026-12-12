@@ -11,6 +11,7 @@ from src.modules.competition.application.services.nombre_de_quien_invita import 
     nombre_de_quien_invita,
     quieren_su_nombre_legal,
 )
+from src.modules.competition.application.services.quien_ve_la_privada import posterior
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -78,10 +79,21 @@ class ListMyInvitationsUseCase:
                 offset=0,
             )
 
+            # Una abierta de antes de que el organizador le quitara o rechazara ya no se
+            # puede aceptar: no se enseña (ADR-066; las de antes de retirarlas al quitar)
+            quitado_en = {
+                e.competition_id: e.removed_at
+                for e in await self._uow.enrollments.find_by_user(user_id_vo)
+            }
+
             # Merge y deduplicar por ID
             seen_ids = set()
             all_invitations = []
             for inv in invitations_by_email + invitations_by_user_id:
+                if inv.is_open() and not posterior(
+                    inv.created_at, quitado_en.get(inv.competition_id)
+                ):
+                    continue
                 if inv.id not in seen_ids:
                     seen_ids.add(inv.id)
                     # Check expiration on-read

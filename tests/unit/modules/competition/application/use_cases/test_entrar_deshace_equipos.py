@@ -36,6 +36,7 @@ class _Usuarios:
             gender=Gender.MALE,
             handicap=None,
             email=SimpleNamespace(value="jugador@test.com"),
+            email_verified=True,
         )
 
 

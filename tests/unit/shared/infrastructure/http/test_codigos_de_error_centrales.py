@@ -107,6 +107,7 @@ CODIGOS_DE_DEVELOP = {
     # 15 nov 2026: la invitación en espera (P1) y la sala de draft abierta al invitar o
     # aceptar (B3), con su código
     "src.modules.competition.domain.exceptions.competition_violations.InvitationOnHoldViolation": 409,
+    "src.modules.competition.domain.exceptions.competition_violations.InvitationSupersededViolation": 409,
     "src.modules.competition.domain.exceptions.competition_violations.InvitationOnHoldExistsViolation": 409,
     "src.modules.competition.application.services.baja_de_la_competicion.DraftInProgressError": 409,
     "src.modules.competition.domain.exceptions.competition_violations.SelfInvitationViolation": 400,
@@ -429,6 +430,9 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "EnrollmentDeadlinePassedError",
         "src.modules.competition.domain.exceptions.competition_violations."
         "InvitationOnHoldViolation",
+        # Una invitación de antes de que le quitaran o rechazaran (ADR-066): ídem
+        "src.modules.competition.domain.exceptions.competition_violations."
+        "InvitationSupersededViolation",
         "src.modules.competition.domain.exceptions.competition_violations."
         "InvitationOnHoldExistsViolation",
         "src.modules.competition.application.services.baja_de_la_competicion.DraftInProgressError",

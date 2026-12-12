@@ -7,8 +7,12 @@ ADR-066).
 |------|------------------------------------------------------------|-------------------------------|
 | Q1   | Bea, con una invitación pendiente, quitada por Ana         | la invitación, retirada       |
 | Q2   | Carla, con su solicitud y una invitación, rechazada        | la invitación, retirada       |
-| Q3   | Una invitación de antes de quitarla (de datos de antes)    | aceptarla da 409; no abre la  |
-|      |                                                            | ficha                         |
+| Q3   | Una invitación de antes de quitarla (de datos de antes)    | no abre la ficha, no sale en  |
+|      |                                                            | sus invitaciones ni en el     |
+|      |                                                            | número; aceptarla: 409        |
+|      |                                                            | INVITATION_SUPERSEDED y queda |
+|      |                                                            | retirada                      |
+| Q4   | Rechazada, con o sin invitación previa: vuelve al enlace   | 409 CLOSED en los dos         |
 """
 
 import uuid
@@ -138,14 +142,56 @@ class TestInvitacionDeAntesDeQuitar:
             f"/api/v1/enrollments/{await _inscripcion_id(torneo, bea)}/remove"
         )
         assert quitar.status_code == 200, quitar.text
+        set_auth_cookies(client, bea["cookies"])
+        numero_antes = (await client.get("/api/v1/users/me/badge")).json()["count"]
         invitacion = await _invitacion_pendiente(torneo, ana, bea, minutos=60)
+        # Una ya respondida, de antes, sigue en su historial
+        respondida = await _invitacion_pendiente(torneo, ana, bea, minutos=120, estado="DECLINED")
 
         set_auth_cookies(client, bea["cookies"])
+        ficha = await client.get(f"/api/v1/competitions/{torneo['id']}")
+        mias = await client.get("/api/v1/invitations/me")
+        numero = (await client.get("/api/v1/users/me/badge")).json()["count"]
         aceptar = await client.post(
             f"/api/v1/invitations/{invitacion}/respond", json={"action": "ACCEPT"}
         )
-        set_auth_cookies(client, bea["cookies"])
-        ficha = await client.get(f"/api/v1/competitions/{torneo['id']}")
 
-        assert aceptar.status_code == 409, aceptar.text
         assert ficha.status_code == 404, ficha.text
+        assert mias.status_code == 200, mias.text
+        listadas = {i["id"] for i in mias.json()["invitations"]}
+        assert invitacion not in listadas
+        assert respondida in listadas
+        assert numero == numero_antes
+        assert aceptar.status_code == 409, aceptar.text
+        assert aceptar.json()["error_code"] == "INVITATION_SUPERSEDED"
+        assert await _estado_de(invitacion) == "CANCELLED"
+
+
+class TestElEnlaceTrasRechazar:
+    @pytest.mark.parametrize("con_invitacion", [False, True])
+    async def test_after_a_rejection_the_link_is_closed_either_way(
+        self, client: AsyncClient, con_invitacion
+    ):
+        """
+        Q4. Given Carla con su solicitud por el enlace (y, o no, una invitación de Ana)
+        When: Ana la rechaza y Carla vuelve al enlace
+        Then: 409 CLOSED en los dos casos: la invitación se retiró al rechazarla
+        """
+        ana, carla = await _persona(client, "Ana"), await _persona(client, "Carla")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{ENLACES}/{enlace['id']}/approval", json={"requires_approval": True})
+        assert (await _entra(client, carla, enlace["token"])).json()["pending_approval"]
+        if con_invitacion:
+            await _invitacion_pendiente(torneo, ana, carla)
+        set_auth_cookies(client, ana["cookies"])
+        rechazar = await client.post(
+            f"/api/v1/enrollments/{await _inscripcion_id(torneo, carla)}/reject"
+        )
+        assert rechazar.status_code == 200, rechazar.text
+
+        otra_vez = await _entra(client, carla, enlace["token"])
+
+        assert otra_vez.status_code == 409, otra_vez.text
+        assert otra_vez.json()["reason"] == "CLOSED"

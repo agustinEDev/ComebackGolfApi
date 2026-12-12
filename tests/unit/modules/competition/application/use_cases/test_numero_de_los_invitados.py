@@ -659,3 +659,170 @@ async def test_v22_retirar_una_ya_caducada_no_le_avisa():
         )
 
     assert _sin(buzon, e.invitada.id)
+
+
+async def _solicitud_de_la_invitada(e: Escena) -> Enrollment:
+    solicitud = Enrollment.request(
+        id=EnrollmentId.generate(), competition_id=e.comp_id, user_id=e.invitada.id
+    )
+    async with e.uow:
+        await e.uow.enrollments.add(solicitud)
+    return solicitud
+
+
+@pytest.mark.parametrize("verificada", [True, False])
+async def test_v23_rechazar_retira_su_invitacion_y_su_numero(verificada):
+    """
+    Given la invitada, con su invitación a su correo y su propia solicitud (ADR-066)
+    When el organizador la rechaza
+    Then con el correo verificado: retirada y su número en la misma llamada que el del
+         organizador; sin verificar, su invitación se queda y solo el del organizador
+    """
+    from src.modules.competition.domain.value_objects.invitation_status import (
+        InvitationStatus,
+    )
+
+    e = await _escena(verificada=verificada)
+    solicitud = await _solicitud_de_la_invitada(e)
+    buzon = Buzon(e.uow)
+
+    await HandleEnrollmentUseCase(e.uow, _Usuarios(e), buzon=buzon).execute(
+        HandleEnrollmentRequestDTO(enrollment_id=solicitud.id.value, action="REJECT"),
+        e.organizador,
+    )
+
+    esperado = {e.organizador, e.invitada.id} if verificada else {e.organizador}
+    assert buzon.una_dentro == esperado
+    async with e.uow:
+        invitacion = await e.uow.invitations.find_by_id(e.invitacion.id)
+    assert invitacion.status is (
+        InvitationStatus.CANCELLED if verificada else InvitationStatus.PENDING
+    )
+
+
+async def test_v24_quitar_retira_su_invitacion_con_aviso_y_numero():
+    """
+    Given la invitada dentro (aprobada) con una invitación pendiente a su cuenta (ADR-066)
+    When el organizador la quita
+    Then retirada como al retirarla él: su número encolado y `invitation_withdrawn`
+    """
+    from src.modules.competition.application.dto.enrollment_dto import (
+        RemoveEnrolledPlayerRequestDTO,
+    )
+    from src.modules.competition.application.use_cases.remove_enrolled_player_use_case import (
+        RemoveEnrolledPlayerUseCase,
+    )
+    from tests.unit.modules.competition.application.use_cases.test_avisos_de_actividad import (
+        _Registro,
+    )
+
+    e = await _escena()
+    a_su_cuenta = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=e.comp_id,
+        inviter_id=e.organizador,
+        invitee_email=str(e.invitada.email),
+        invitee_user_id=e.invitada.id,
+    )
+    async with e.uow:
+        await e.uow.invitations.add(a_su_cuenta)
+    inscripcion = await create_approved_enrollment(e.uow, e.comp_id.value, e.invitada.id)
+    a_su_cuenta = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=e.comp_id,
+        inviter_id=e.organizador,
+        invitee_email=str(e.invitada.email),
+        invitee_user_id=e.invitada.id,
+    )
+    async with e.uow:
+        await e.uow.invitations.add(a_su_cuenta)
+    buzon, registro = Buzon(e.uow), _Registro()
+
+    await RemoveEnrolledPlayerUseCase(
+        e.uow, actividad=registro, usuarios=_Usuarios(e), buzon=buzon
+    ).execute(RemoveEnrolledPlayerRequestDTO(enrollment_id=inscripcion.id.value), e.organizador)
+
+    assert buzon.una_dentro == {e.invitada.id}
+    assert ("invitation_withdrawn", a_su_cuenta.id, e.invitada.id) in registro.avisos
+
+
+async def test_v25_rechazar_avisa_de_su_invitacion_retirada():
+    """
+    Given la invitada con su solicitud y una invitación a su cuenta (ADR-066)
+    When el organizador la rechaza
+    Then `invitation_withdrawn` de esa invitación, como al retirarla él
+    """
+    from tests.unit.modules.competition.application.use_cases.test_avisos_de_actividad import (
+        _Registro,
+    )
+
+    e = await _escena()
+    solicitud = await _solicitud_de_la_invitada(e)
+    a_su_cuenta = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=e.comp_id,
+        inviter_id=e.organizador,
+        invitee_email=str(e.invitada.email),
+        invitee_user_id=e.invitada.id,
+    )
+    async with e.uow:
+        await e.uow.invitations.add(a_su_cuenta)
+    registro = _Registro()
+
+    await HandleEnrollmentUseCase(e.uow, _Usuarios(e), actividad=registro).execute(
+        HandleEnrollmentRequestDTO(enrollment_id=solicitud.id.value, action="REJECT"),
+        e.organizador,
+    )
+
+    assert ("invitation_withdrawn", a_su_cuenta.id, e.invitada.id) in registro.avisos
+
+
+async def test_v26_aceptar_una_de_antes_de_quitarla_la_retira_con_numero_y_aviso():
+    """
+    Given la invitada, con una invitación a su cuenta de ANTES de que el organizador la
+          quitara (ADR-066)
+    When la acepta
+    Then INVITATION_SUPERSEDED; la invitación, retirada; su número encolado dentro; y
+         `invitation_withdrawn` (su aviso, si lo tuviera)
+    """
+    from src.modules.competition.domain.exceptions.competition_violations import (
+        InvitationSupersededViolation,
+    )
+    from src.modules.competition.domain.value_objects.invitation_status import (
+        InvitationStatus,
+    )
+    from tests.unit.modules.competition.application.use_cases.test_avisos_de_actividad import (
+        _Registro,
+    )
+
+    e = await _escena()
+    a_su_cuenta = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=e.comp_id,
+        inviter_id=e.organizador,
+        invitee_email=str(e.invitada.email),
+        invitee_user_id=e.invitada.id,
+    )
+    async with e.uow:
+        await e.uow.invitations.add(a_su_cuenta)
+    inscripcion = await create_approved_enrollment(e.uow, e.comp_id.value, e.invitada.id)
+    async with e.uow:
+        suya = await e.uow.enrollments.find_by_id(inscripcion.id)
+        suya.quitar_por_el_organizador()
+        await e.uow.enrollments.update(suya)
+    buzon, registro = Buzon(e.uow), _Registro()
+
+    with pytest.raises(InvitationSupersededViolation):
+        await RespondToInvitationUseCase(
+            e.uow, e.usuarios, actividad=registro, buzon=buzon
+        ).execute(
+            RespondInvitationRequestDTO(
+                invitation_id=a_su_cuenta.id.value, user_id=e.invitada.id.value, action="ACCEPT"
+            )
+        )
+
+    async with e.uow:
+        invitacion = await e.uow.invitations.find_by_id(a_su_cuenta.id)
+    assert invitacion.status is InvitationStatus.CANCELLED
+    assert buzon.una_dentro == {e.invitada.id}
+    assert registro.avisos == [("invitation_withdrawn", a_su_cuenta.id, e.invitada.id)]
