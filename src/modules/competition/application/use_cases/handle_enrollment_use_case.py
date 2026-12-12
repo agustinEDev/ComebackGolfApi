@@ -32,6 +32,9 @@ from src.modules.competition.application.services.numero_del_icono import los_qu
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
+from src.modules.competition.application.services.retirar_sus_invitaciones import (
+    retirar_sus_invitaciones,
+)
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -153,6 +156,8 @@ class HandleEnrollmentUseCase:
                 sin_plaza, deshechos = hecho.sin_plaza, hecho.deshechos
             elif request.action == "REJECT":
                 enrollment.rechazar_por_el_organizador()
+                # Una invitación de antes no le readmite (ADR-066)
+                await retirar_sus_invitaciones(self._uow, self._user_repo, enrollment)
             else:
                 raise InvalidActionError(
                     f"Acción no válida: {request.action}. Use 'APPROVE' o 'REJECT'"

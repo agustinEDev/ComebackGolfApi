@@ -41,6 +41,7 @@ from src.modules.competition.application.services.numero_del_icono import los_qu
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
+from src.modules.competition.application.services.quien_ve_la_privada import posterior
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -364,6 +365,14 @@ class RespondToInvitationUseCase:
         existing_enrollment = await self._uow.enrollments.find_by_user_and_competition(
             current_user_id, invitation.competition_id
         )
+        # Una invitación de antes de que el organizador le quitara o rechazara no le
+        # readmite: ya la tenía cuando le quitó (11 dic 2026, ADR-066)
+        if existing_enrollment is not None and not posterior(
+            invitation.created_at, existing_enrollment.removed_at
+        ):
+            raise InvalidInvitationStatusViolation(
+                "This invitation is older than the organizer's removal."
+            )
         # Una cerrada (rechazada, cancelada, retirada) no impide entrar: se
         # reutiliza (release social 2)
         # Con su propia solicitud pendiente: queria entrar y le invitan, aceptar

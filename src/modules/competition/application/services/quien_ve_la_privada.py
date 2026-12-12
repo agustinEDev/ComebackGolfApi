@@ -8,11 +8,17 @@ pidió entrar, no (decisión del dueño, 11 dic 2026). Uno público lo ve cualqu
 partidas) sigue su propia regla, con su llave (`lo_jugado_de_una_privada`).
 """
 
+from datetime import datetime
+
 from src.modules.competition.domain.entities.competition import Competition
+from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
+from src.modules.competition.domain.value_objects.invitacion_pendiente import (
+    InvitacionPendiente,
+)
 from src.modules.competition.domain.value_objects.visibility import Visibility
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
@@ -43,26 +49,36 @@ async def la_ve(
     *,
     es_admin: bool = False,
     email: str | None = None,
-    su_inscripcion: EnrollmentStatus | None = None,
+    su_inscripcion: Enrollment | None = None,
     inscripcion_leida: bool = False,
-    invitado: bool = False,
+    invitacion: InvitacionPendiente | None = None,
 ) -> bool:
     """
     Con el `uow` abierto y la competición ya leída. `email`, su correo solo si lo ha
     verificado: sin verificar, una invitación a esa dirección no es suya (F-07).
 
     Lo que quien llama ya haya leído no se vuelve a pedir: su inscripción
-    (`su_inscripcion`, con `inscripcion_leida`) y si tiene una invitación pendiente
-    (`invitado`); sin ella, se miran las vivas y en espera.
+    (`su_inscripcion`, con `inscripcion_leida`) y su invitación pendiente (`invitacion`);
+    sin ella, se miran las vivas y en espera.
+
+    Si el organizador le quitó o rechazó (`removed_at`), solo cuenta una invitación de
+    después: la de antes no le abre la puerta (11 dic 2026).
     """
     if competition.visibility is Visibility.PUBLIC or es_admin or competition.is_creator(quien):
         return True
     if not inscripcion_leida:
-        suya = await uow.enrollments.find_by_user_and_competition(quien, competition.id)
-        su_inscripcion = suya.status if suya is not None else None
-    if su_inscripcion in _VIVAS or invitado:
+        su_inscripcion = await uow.enrollments.find_by_user_and_competition(quien, competition.id)
+    if su_inscripcion is not None and su_inscripcion.status in _VIVAS:
+        return True
+    quitado_en = su_inscripcion.removed_at if su_inscripcion is not None else None
+    if invitacion is not None and posterior(invitacion.created_at, quitado_en):
         return True
     # Una consulta por esta competición, no las de todas las suyas
     return await uow.invitations.tiene_invitacion_viva(
-        quien, email, competition.id, ahora_utc_sin_zona()
+        quien, email, competition.id, ahora_utc_sin_zona(), creada_despues_de=quitado_en
     )
+
+
+def posterior(creada: datetime | None, quitado_en: datetime | None) -> bool:
+    """Si una invitación cuenta: sin baja del organizador, sí; con ella, si es de después."""
+    return quitado_en is None or (creada is not None and creada > quitado_en)

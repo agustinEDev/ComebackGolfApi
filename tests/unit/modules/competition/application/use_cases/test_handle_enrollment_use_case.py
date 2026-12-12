@@ -50,7 +50,9 @@ class _Usuarios:
 
     async def find_by_id(self, user_id):
         genero = None if user_id in self._sin_genero else Gender.MALE
-        return SimpleNamespace(id=user_id, gender=genero)
+        return SimpleNamespace(
+            id=user_id, gender=genero, email=SimpleNamespace(value="jugador@test.com")
+        )
 
 
 class TestHandleEnrollmentUseCase:

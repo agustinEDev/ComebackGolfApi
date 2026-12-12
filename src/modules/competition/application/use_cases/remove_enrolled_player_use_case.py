@@ -29,6 +29,9 @@ from src.modules.competition.application.services.baja_de_la_competicion import 
     exigir_sin_draft_abierto,
     sacar_de_la_competicion,
 )
+from src.modules.competition.application.services.retirar_sus_invitaciones import (
+    retirar_sus_invitaciones,
+)
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -36,6 +39,9 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 
@@ -85,6 +91,7 @@ class RemoveEnrolledPlayerUseCase:
         zonas: ICompetitionTimezone | None = None,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        usuarios: UserRepositoryInterface | None = None,
     ):
         """
         Args:
@@ -92,11 +99,14 @@ class RemoveEnrolledPlayerUseCase:
             zonas: Para saber qué partidas ya salieron por su hora (#251)
             reloj: El momento de la baja
             actividad: Los avisos de Actividad; sin ellos, no se avisa
+            usuarios: Para su correo, al retirar sus invitaciones; sin ellos, solo las
+                de su cuenta
         """
         self._uow = uow
         self._zonas = zonas
         self._reloj = reloj
         self._actividad = AvisosDeActividad(actividad)
+        self._usuarios = usuarios
 
     async def execute(
         self, request: RemoveEnrolledPlayerRequestDTO, quien: UserId, is_admin: bool = False
@@ -170,6 +180,8 @@ class RemoveEnrolledPlayerUseCase:
                 asignadas=asignadas,
             )
             await self._uow.enrollments.update(enrollment)
+            # Una invitación de antes no le readmite (ADR-066)
+            await retirar_sus_invitaciones(self._uow, self._usuarios, enrollment)
 
         # Ya guardado: primero se va lo de estar apuntado, y luego su aviso (si
         # fuera al revés, `left` no lo borra, pero el orden lo deja claro)

@@ -118,11 +118,17 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
         }
 
     async def tiene_invitacion_viva(
-        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+        self,
+        user_id: UserId,
+        email: str | None,
+        competition_id: CompetitionId,
+        now: datetime,
+        creada_despues_de: datetime | None = None,
     ) -> bool:
         correo = email.strip().lower() if email and email.strip() else None
         return any(
             inv.competition_id == competition_id
+            and (creada_despues_de is None or inv.created_at > creada_despues_de)
             and (inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at))
             and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
             for inv in self._invitations.values()
@@ -152,6 +158,18 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
         ]
         ultima = max(suyas, key=lambda inv: inv.created_at, default=None)
         return ultima is not None and ultima.status == InvitationStatus.CANCELLED
+
+    async def abiertas_de_para_actualizar(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> list[Invitation]:
+        correo = email.strip().lower() if email and email.strip() else None
+        return [
+            inv
+            for inv in self._invitations.values()
+            if inv.competition_id == competition_id
+            and inv.status in (InvitationStatus.PENDING, InvitationStatus.ON_HOLD)
+            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+        ]
 
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
         return [

@@ -174,15 +174,21 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         return set(result.scalars().all())
 
     async def tiene_invitacion_viva(
-        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+        self,
+        user_id: UserId,
+        email: str | None,
+        competition_id: CompetitionId,
+        now: datetime,
+        creada_despues_de: datetime | None = None,
     ) -> bool:
         """Una consulta por esa competición: si existe una suya y viva."""
-        stmt = select(
-            exists().where(
-                _suya_y_viva(user_id, email, now),
-                invitations_table.c.competition_id == competition_id,
-            )
+        condicion = and_(
+            _suya_y_viva(user_id, email, now),
+            invitations_table.c.competition_id == competition_id,
         )
+        if creada_despues_de is not None:
+            condicion = and_(condicion, invitations_table.c.created_at > creada_despues_de)
+        stmt = select(exists().where(condicion))
         return bool((await self._session.execute(stmt)).scalar())
 
     async def pendiente_de(
@@ -212,6 +218,22 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         )
         estado = (await self._session.execute(stmt)).scalar()
         return estado == InvitationStatus.CANCELLED.value
+
+    async def abiertas_de_para_actualizar(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> list[Invitation]:
+        tabla = invitations_table.c
+        stmt = (
+            select(Invitation)
+            .where(
+                _para_quien(user_id, email),
+                tabla.competition_id == competition_id,
+                tabla.status.in_([InvitationStatus.PENDING, InvitationStatus.ON_HOLD]),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
 
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
         stmt = select(Invitation).where(

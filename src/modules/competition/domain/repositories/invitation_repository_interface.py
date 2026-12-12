@@ -97,11 +97,17 @@ class InvitationRepositoryInterface(ABC):
 
     @abstractmethod
     async def tiene_invitacion_viva(
-        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+        self,
+        user_id: UserId,
+        email: str | None,
+        competition_id: CompetitionId,
+        now: datetime,
+        creada_despues_de: datetime | None = None,
     ) -> bool:
         """
         Si tiene una invitación viva a esa competición (la misma regla que
-        `competiciones_con_invitacion_pendiente`), con una sola consulta por ella.
+        `competiciones_con_invitacion_pendiente`), con una sola consulta por ella. Con
+        `creada_despues_de` (cuando el organizador le quitó), solo cuentan las de después.
         """
         pass
 
@@ -138,6 +144,15 @@ class InvitationRepositoryInterface(ABC):
         Si su invitación más reciente a esa competición (por su usuario o por su correo)
         la retiró el organizador (CANCELLED): hasta que le vuelva a invitar, el enlace de
         invitación no le deja entrar (ADR-066, B2).
+        """
+
+    @abstractmethod
+    async def abiertas_de_para_actualizar(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> list[Invitation]:
+        """
+        Sus invitaciones a esa competición aún abiertas (PENDING u ON_HOLD), por su usuario o
+        por su correo, con sus filas bloqueadas: al quitarle o rechazarle se retiran (ADR-066).
         """
 
     @abstractmethod

@@ -115,9 +115,9 @@ class VistaDeCompeticionUseCase:
                 quien,
                 es_admin=es_admin,
                 email=email,
-                su_inscripcion=suya.status if suya is not None else None,
+                su_inscripcion=suya,
                 inscripcion_leida=leida,
-                invitado=pendiente is not None,
+                invitacion=pendiente,
             ):
                 raise CompetitionNotFoundError(
                     f"No existe competición con ID {competition_id.value}"

@@ -10,6 +10,8 @@ Quién ve un torneo privado por su id (decisión del dueño, 11 dic 2026; ADR-06
 | V4   | con una invitación pendiente a su cuenta o a su correo      | sí    |
 | V5   | quitado, rechazado, retirado o cancelado; sin nada          | no    |
 | V6   | con la invitación a un correo sin verificar (no es el suyo) | no    |
+| V10  | quitado o rechazado, con una invitación de antes            | no    |
+| V10b | quitado o rechazado, con una invitación de después          | sí    |
 """
 
 from datetime import date
@@ -25,6 +27,9 @@ from src.modules.competition.domain.value_objects.competition_id import Competit
 from src.modules.competition.domain.value_objects.competition_name import CompetitionName
 from src.modules.competition.domain.value_objects.date_range import DateRange
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.competition.domain.value_objects.invitacion_pendiente import (
+    InvitacionPendiente,
+)
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.competition.domain.value_objects.location import Location
 from src.modules.competition.domain.value_objects.visibility import Visibility
@@ -168,8 +173,6 @@ async def test_what_the_caller_already_read_is_not_read_again():
     """
     from unittest.mock import AsyncMock
 
-    from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
-
     uow = InMemoryUnitOfWork()
     competicion = await _torneo(uow)
     uow.enrollments.find_by_user_and_competition = AsyncMock(side_effect=AssertionError)
@@ -180,10 +183,16 @@ async def test_what_the_caller_already_read_is_not_read_again():
             uow,
             competicion,
             YO,
-            su_inscripcion=EnrollmentStatus.INVITED,
+            su_inscripcion=Enrollment.invite(EnrollmentId.generate(), competicion.id, YO),
             inscripcion_leida=True,
         )
-        con_invitacion = await la_ve(uow, competicion, YO, inscripcion_leida=True, invitado=True)
+        con_invitacion = await la_ve(
+            uow,
+            competicion,
+            YO,
+            inscripcion_leida=True,
+            invitacion=InvitacionPendiente(InvitationId.generate(), None, None),
+        )
 
     assert (invitada, con_invitacion) == (True, True)
 
@@ -229,3 +238,61 @@ async def test_an_invitation_to_another_tournament_does_not_open_this_one():
         )
 
     assert (await _ve(uow, competicion), await _ve(uow, otra)) == (False, True)
+
+
+def _invitacion(competicion) -> Invitation:
+    return Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=competicion.id,
+        inviter_id=ORGANIZADOR,
+        invitee_email="yo@test.com",
+        invitee_user_id=YO,
+    )
+
+
+@pytest.mark.parametrize("estado", ["QUITADO", "REJECTED"])
+async def test_an_invitation_from_before_the_removal_does_not_open_it(estado):
+    """
+    V10. Given una invitación viva suya y, después, el organizador le quita o rechaza
+    When: lo mira, con la invitación leída o sin leer
+    Then: no lo ve: esa invitación ya la tenía cuando le quitó
+    """
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    invitacion = _invitacion(competicion)
+    async with uow:
+        await uow.invitations.add(invitacion)
+    await _con(uow, competicion, estado)
+    async with uow:
+        suya = await uow.enrollments.find_by_user_and_competition(YO, competicion.id)
+    leida = InvitacionPendiente(invitacion.id, invitacion.expires_at, invitacion.created_at)
+
+    assert await _ve(uow, competicion) is False
+    assert await _ve(uow, competicion, su_inscripcion=suya, inscripcion_leida=True) is False
+    assert (
+        await _ve(uow, competicion, su_inscripcion=suya, inscripcion_leida=True, invitacion=leida)
+        is False
+    )
+
+
+@pytest.mark.parametrize("estado", ["QUITADO", "REJECTED"])
+async def test_an_invitation_from_after_the_removal_opens_it(estado):
+    """
+    V10b. Given quitado o rechazado y, después, una invitación nueva del organizador
+    When: lo mira, con la invitación leída o sin leer
+    Then: lo ve
+    """
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    await _con(uow, competicion, estado)
+    invitacion = _invitacion(competicion)
+    async with uow:
+        await uow.invitations.add(invitacion)
+        suya = await uow.enrollments.find_by_user_and_competition(YO, competicion.id)
+    leida = InvitacionPendiente(invitacion.id, invitacion.expires_at, invitacion.created_at)
+
+    assert await _ve(uow, competicion) is True
+    assert (
+        await _ve(uow, competicion, su_inscripcion=suya, inscripcion_leida=True, invitacion=leida)
+        is True
+    )

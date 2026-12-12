@@ -1,0 +1,133 @@
+"""
+Al quitar o rechazar a alguien, sus invitaciones pendientes a ese torneo se retiran, y una
+invitación de antes de quitarle no le readmite ni le abre el torneo (11 dic 2026;
+ADR-066).
+
+| Caso | Situación                                                  | Resultado                     |
+|------|------------------------------------------------------------|-------------------------------|
+| Q1   | Bea, con una invitación pendiente, quitada por Ana         | la invitación, retirada       |
+| Q2   | Carla, con su solicitud y una invitación, rechazada        | la invitación, retirada       |
+| Q3   | Una invitación de antes de quitarla (de datos de antes)    | aceptarla da 409; no abre la  |
+|      |                                                            | ficha                         |
+"""
+
+import uuid
+
+import pytest
+from httpx import AsyncClient
+
+from tests.conftest import set_auth_cookies, sql_en_la_bd_de_test
+from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
+    ENLACES,
+    _enlace,
+    _entra,
+    _persona,
+    _torneo,
+)
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+
+
+async def _invitacion_pendiente(torneo, ana, persona, *, minutos: int = 0) -> str:
+    """Una invitación pendiente a la cuenta de `persona` (como las de antes, sin la API)."""
+    invitacion_id = str(uuid.uuid4())
+    await sql_en_la_bd_de_test(
+        "insert into invitations (id, competition_id, inviter_id, invitee_email, "
+        "invitee_user_id, status, expires_at, created_at, updated_at, sent_by_email) values "
+        "(:i, :c, :a, :e, :u, 'PENDING', now() + interval '7 days', now() - make_interval(mins => :h), now(), false)",
+        i=invitacion_id,
+        c=torneo["id"],
+        a=ana["user"]["id"],
+        e=persona["user"]["email"],
+        u=persona["user"]["id"],
+        h=minutos,
+    )
+    return invitacion_id
+
+
+async def _estado_de(invitacion_id) -> str:
+    fila = await sql_en_la_bd_de_test(
+        "select status from invitations where id = :i", i=invitacion_id
+    )
+    return fila.scalar_one()
+
+
+async def _inscripcion_id(torneo, persona) -> str:
+    fila = await sql_en_la_bd_de_test(
+        "select id from enrollments where competition_id = :c and user_id = :u",
+        c=torneo["id"],
+        u=persona["user"]["id"],
+    )
+    return str(fila.scalar_one())
+
+
+class TestQuitarRetiraSusInvitaciones:
+    async def test_removing_withdraws_the_pending_invitation(self, client: AsyncClient):
+        """Q1. Given Bea dentro, con una invitación pendiente / When Ana la quita / Then retirada."""
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        invitacion = await _invitacion_pendiente(torneo, ana, bea)
+
+        set_auth_cookies(client, ana["cookies"])
+        quitar = await client.post(
+            f"/api/v1/enrollments/{await _inscripcion_id(torneo, bea)}/remove"
+        )
+
+        assert quitar.status_code == 200, quitar.text
+        assert await _estado_de(invitacion) == "CANCELLED"
+
+    async def test_rejecting_withdraws_the_pending_invitation(self, client: AsyncClient):
+        """
+        Q2. Given Carla con su solicitud por el enlace y una invitación de Ana
+        When: Ana rechaza su solicitud
+        Then: la invitación, retirada: no le readmite después
+        """
+        ana, carla = await _persona(client, "Ana"), await _persona(client, "Carla")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{ENLACES}/{enlace['id']}/approval", json={"requires_approval": True})
+        assert (await _entra(client, carla, enlace["token"])).json()["pending_approval"]
+        invitacion = await _invitacion_pendiente(torneo, ana, carla)
+
+        set_auth_cookies(client, ana["cookies"])
+        rechazar = await client.post(
+            f"/api/v1/enrollments/{await _inscripcion_id(torneo, carla)}/reject"
+        )
+
+        assert rechazar.status_code == 200, rechazar.text
+        assert await _estado_de(invitacion) == "CANCELLED"
+
+
+class TestInvitacionDeAntesDeQuitar:
+    async def test_an_invitation_from_before_the_removal_neither_readmits_nor_opens(
+        self, client: AsyncClient
+    ):
+        """
+        Q3. Given Bea quitada por Ana, con una invitación pendiente de antes de quitarla
+            (de antes de que quitar las retirara)
+        When: Bea la acepta, y pide la ficha
+        Then: 409 al aceptarla; la ficha, 404: no le readmite ni le abre el torneo
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        quitar = await client.post(
+            f"/api/v1/enrollments/{await _inscripcion_id(torneo, bea)}/remove"
+        )
+        assert quitar.status_code == 200, quitar.text
+        invitacion = await _invitacion_pendiente(torneo, ana, bea, minutos=60)
+
+        set_auth_cookies(client, bea["cookies"])
+        aceptar = await client.post(
+            f"/api/v1/invitations/{invitacion}/respond", json={"action": "ACCEPT"}
+        )
+        set_auth_cookies(client, bea["cookies"])
+        ficha = await client.get(f"/api/v1/competitions/{torneo['id']}")
+
+        assert aceptar.status_code == 409, aceptar.text
+        assert ficha.status_code == 404, ficha.text
