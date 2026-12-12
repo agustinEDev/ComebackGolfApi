@@ -92,7 +92,9 @@ class ReleaseReservedSlotUseCase:
                 raise SlotNotClaimedViolation(f"{objetivo} did not claim a reserved slot.")
             hueco_id = ocupado.claimed_slot.slot_id
 
-            jugador = partida.release_slot(objetivo, self._reloj())
+            # El último hoyo anotado al liberar: lo de su cola, como mucho uno más (ADR-066)
+            ultimo = await self._uow.quick_match_hole_scores.last_scored_hole(partida.id)
+            jugador = partida.release_slot(objetivo, self._reloj(), last_hole=ultimo)
             # Auditoría: solo ids
             logger.info(
                 "Quick match %s: reserved slot %s released by creator %s (was user %s)",

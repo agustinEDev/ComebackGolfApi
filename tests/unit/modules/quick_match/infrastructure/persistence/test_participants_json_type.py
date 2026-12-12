@@ -158,8 +158,15 @@ def test_claimed_at_and_released_claim_round_trip():
     assert _ida_y_vuelta(otra).claimed_slot.released_before == datetime(2026, 12, 12, 11, 0)
     assert _ida_y_vuelta(ocupado).claimed_slot.released_before is None
     assert _ida_y_vuelta(liberado).released_claim == ReleasedClaim(
-        juan, datetime(2026, 12, 12, 11, 0), True
+        juan, datetime(2026, 12, 12, 11, 0), True, claimed_at=ocupado_en, max_hole=None
     )
+    # Con el último hoyo anotado al ocupar y al liberar (ADR-066)
+    con_hoyo = hueco.claimed_by(
+        juan, uuid4(), keep_handicap=True, claimed_at=ocupado_en, max_hole=4
+    )
+    assert _ida_y_vuelta(con_hoyo).claimed_slot.max_hole == 4
+    suelto = con_hoyo.released(datetime(2026, 12, 12, 11, 0), was_scorer=True, max_hole=7)
+    assert _ida_y_vuelta(suelto).released_claim.max_hole == 7
 
 
 def test_old_rows_without_claimed_at_nor_released_claim_still_read():

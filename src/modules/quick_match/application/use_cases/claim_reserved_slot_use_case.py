@@ -110,7 +110,9 @@ class ClaimReservedSlotUseCase:
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
             if partida.status.is_pending():
                 await self._exige_el_perfil(partida, hueco, user_id)
-            partida.claim_slot(hueco_id, user_id, request.invite_link_id, ahora)
+            # El último hoyo anotado al ocupar: lo de la cola del anotador, como mucho uno más
+            ultimo = await self._uow.quick_match_hole_scores.last_scored_hole(partida.id)
+            partida.claim_slot(hueco_id, user_id, request.invite_link_id, ahora, last_hole=ultimo)
             # Lo anotado del invitado pasa a ser suyo
             await self._uow.quick_match_hole_scores.reassign_participant(partida.id, hueco_id, yo)
             await self._uow.quick_matches.update(partida)

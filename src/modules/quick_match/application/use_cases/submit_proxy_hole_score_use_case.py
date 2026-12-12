@@ -12,13 +12,12 @@ from src.modules.quick_match.application.exceptions import (
     QuickMatchNotFoundError,
     TargetParticipantNotFoundError,
 )
-from src.modules.quick_match.application.services.hora_de_anotar import (
-    anotado_antes_del_cambio,
+from src.modules.quick_match.application.services.guardado_del_golpe import (
+    exigir_la_raya,
     guardar_el_golpe,
 )
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
-    InvalidHoleScoreViolation,
     InvalidQuickMatchStatusViolation,
     NotAssignedScorerViolation,
 )
@@ -35,7 +34,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 )
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona, en_utc_sin_zona
 
 
 class SubmitProxyHoleScoreUseCase:
@@ -98,20 +97,22 @@ class SubmitProxyHoleScoreUseCase:
                     f"{target_participant_id} is not assigned to this scorer."
                 )
 
-            if request.score is None and not quick_match.allows_picked_up_holes():
-                raise InvalidHoleScoreViolation(
-                    "A picked-up hole cannot be recorded in a Medal match: "
-                    "stroke play requires holing out on every hole."
-                )
+            exigir_la_raya(quick_match, request.score)
 
+            # Lo de la cola tras un cambio de manos, o anotado antes del último cambio de ese
+            # hueco, solo rellena hoyos vacíos (ADR-066)
             hole_score = await guardar_el_golpe(
                 self._uow,
-                quick_match_id,
+                quick_match,
                 request.hole_number,
                 ocupante.participant_id if ocupante is not None else target_participant_id,
                 request.score,
                 anotado_por=scorer_participant_id,
-                solo_si_esta_vacio=ocupante is not None,
+                solo_si_esta_vacio=ocupante is not None
+                or self._anotado_antes_del_ultimo_cambio(
+                    quick_match, target_participant_id, request
+                ),
+                por_la_cola=ocupante is not None,
             )
 
         return HoleScoreResponseDTO(
@@ -156,19 +157,31 @@ class SubmitProxyHoleScoreUseCase:
         request: SubmitProxyHoleScoreRequestDTO,
     ) -> QuickMatchParticipant | None:
         """
-        Quien ocupó el hueco al que va el golpe (su id de invitado), si el golpe vale para él
-        (`anotado_antes_del_cambio`: antes de ocuparlo, dentro del margen de la cola, no antes
-        de empezar). Si no, ninguno: el creador ya no le anota golpes nuevos.
+        Quien ocupó el hueco al que va el golpe (su id de invitado), si el golpe cae en su
+        tramo (`ClaimedSlot.tramo`: tras la última liberación y hasta ocuparlo, como mucho un
+        hoyo más que el último anotado entonces, dentro del margen de la cola). Si no,
+        ninguno: el creador ya no le anota golpes nuevos.
         """
         ocupante = quick_match.claimer_of_slot(target_participant_id)
-        if ocupante is None or ocupante.claimed_slot is None:
+        if ocupante is None or ocupante.claimed_slot is None or request.annotated_at is None:
             return None
-        vale = anotado_antes_del_cambio(
-            request.annotated_at,
-            ocupante.claimed_slot.claimed_at,
-            quick_match.started_at,
-            self._reloj(),
-            # Si otro lo tuvo antes, solo lo anotado tras liberarlo (el hueco era suyo)
-            desde=ocupante.claimed_slot.released_before,
+        vale = ocupante.claimed_slot.tramo().admite(
+            request.annotated_at, request.hole_number, quick_match.started_at, self._reloj()
         )
         return ocupante if vale else None
+
+    @staticmethod
+    def _anotado_antes_del_ultimo_cambio(
+        quick_match: QuickMatch,
+        target_participant_id: ParticipantId,
+        request: SubmitProxyHoleScoreRequestDTO,
+    ) -> bool:
+        """
+        Si el golpe al hueco (ya libre otra vez) trae una hora anterior a su última
+        liberación: entonces no pisa lo que haya, como lo de la cola (ADR-066).
+        """
+        objetivo = quick_match.find_participant(target_participant_id)
+        liberado = objetivo.released_claim if objetivo is not None else None
+        if liberado is None or request.annotated_at is None:
+            return False
+        return en_utc_sin_zona(request.annotated_at) < liberado.released_at

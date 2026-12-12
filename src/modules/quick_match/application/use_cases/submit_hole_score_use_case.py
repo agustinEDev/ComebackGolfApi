@@ -12,15 +12,13 @@ from src.modules.quick_match.application.exceptions import (
     NotQuickMatchParticipantError,
     QuickMatchNotFoundError,
 )
-from src.modules.quick_match.application.services.hora_de_anotar import (
-    anotado_antes_del_cambio,
+from src.modules.quick_match.application.services.guardado_del_golpe import (
+    exigir_en_juego,
+    exigir_la_raya,
     guardar_el_golpe,
 )
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
-from src.modules.quick_match.domain.exceptions.quick_match_violations import (
-    InvalidHoleScoreViolation,
-    InvalidQuickMatchStatusViolation,
-)
+from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -63,46 +61,65 @@ class SubmitQuickMatchHoleScoreUseCase:
             if not quick_match:
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
 
-            # Lo que anotó sin cobertura en el hueco que el creador le liberó, antes de
-            # liberarlo, entra en el hueco (2.ª pasada del Kind, ADR-066)
+            if quick_match.is_participant(participant_id):
+                self._exigir_que_anota(quick_match, participant_id, request)
+                exigir_en_juego(quick_match)
+                exigir_la_raya(quick_match, request.score)
+                hole_score = await guardar_el_golpe(
+                    self._uow,
+                    quick_match,
+                    request.hole_number,
+                    participant_id,
+                    request.score,
+                    anotado_por=participant_id,
+                )
+                return _respuesta(hole_score)
+
+            # Ya no juega: lo que anotó sin cobertura en el hueco que el creador le liberó,
+            # antes de liberarlo, rellena el hueco (2.ª pasada del Kind, ADR-066)
             hueco = self._hueco_liberado(quick_match, player_id, request)
             if hueco is None:
-                self._exigir_que_anota(quick_match, participant_id, request)
-            self._exigir_el_golpe(quick_match, request)
+                raise NotQuickMatchParticipantError(
+                    "You are not a participant of this quick match."
+                )
+            exigir_en_juego(quick_match)
+            exigir_la_raya(quick_match, request.score)
             hole_score = await guardar_el_golpe(
                 self._uow,
-                quick_match_id,
+                quick_match,
                 request.hole_number,
-                hueco.participant_id if hueco is not None else participant_id,
+                hueco.participant_id,
                 request.score,
                 anotado_por=participant_id,
-                solo_si_esta_vacio=hueco is not None,
+                solo_si_esta_vacio=True,
+                por_la_cola=True,
             )
 
-        return HoleScoreResponseDTO(
-            hole_number=hole_score.hole_number,
-            participant_id=hole_score.participant_id.value,
-            score=hole_score.score,
-            recorded_by_participant_id=hole_score.recorded_by_participant_id.value,
-        )
+        if hole_score.recorded_by_participant_id != participant_id:
+            # No entró (el hoyo ya tenía golpe): a quien ya no está, nada del golpe ajeno
+            return HoleScoreResponseDTO(
+                hole_number=hole_score.hole_number,
+                participant_id=hole_score.participant_id.value,
+                score=None,
+                recorded_by_participant_id=None,
+            )
+        return _respuesta(hole_score)
 
     @staticmethod
     def _exigir_que_anota(
         quick_match: QuickMatch, participant_id: ParticipantId, request: SubmitHoleScoreRequestDTO
     ) -> None:
         """
-        Que juegue en ella, la vea y anote.
+        Que la vea y anote (ya juega en ella).
 
         Raises:
-            NotQuickMatchParticipantError, QuickMatchNotFoundError, NotAScorerError
+            QuickMatchNotFoundError, NotAScorerError
         """
-        if not quick_match.is_participant(participant_id):
-            raise NotQuickMatchParticipantError("You are not a participant of this quick match.")
         # Para quien la tiró a su papelera ya no existe, también para anotar (una
         # reabierta vuelve a estar en juego; revisión de seguridad, API #146)
         if quick_match.is_hidden_for(participant_id):
             raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
-        # Fuera de juego manda el error de estado (`_exigir_el_golpe`), como siempre
+        # Fuera de juego manda el error de estado (`exigir_en_juego`), como siempre
         if quick_match.status == QuickMatchStatus.IN_PROGRESS and not quick_match.is_scorer(
             participant_id
         ):
@@ -111,37 +128,33 @@ class SubmitQuickMatchHoleScoreUseCase:
                 "Ask a scorer to record it for you."
             )
 
-    @staticmethod
-    def _exigir_el_golpe(quick_match: QuickMatch, request: SubmitHoleScoreRequestDTO) -> None:
-        """
-        En juego, y la raya solo donde se puede recoger. Los mismos para el hueco liberado.
-
-        Raises:
-            InvalidQuickMatchStatusViolation, InvalidHoleScoreViolation
-        """
-        if quick_match.status != QuickMatchStatus.IN_PROGRESS:
-            raise InvalidQuickMatchStatusViolation(
-                "Scores can only be submitted while the quick match is IN_PROGRESS."
-            )
-        if request.score is None and not quick_match.allows_picked_up_holes():
-            raise InvalidHoleScoreViolation(
-                "A picked-up hole cannot be recorded in a Medal match: "
-                "stroke play requires holing out on every hole."
-            )
-
     def _hueco_liberado(
         self, quick_match: QuickMatch, player_id: UserId, request: SubmitHoleScoreRequestDTO
     ) -> QuickMatchParticipant | None:
         """
-        El hueco que el creador le liberó, si se anotaba mientras lo ocupaba y el golpe vale
-        para él (`anotado_antes_del_cambio`: antes de liberarlo o justo entonces, dentro del
-        margen de la cola y no antes de empezar). Si no, ninguno.
+        El hueco que el creador le liberó, si se anotaba mientras lo ocupaba y el golpe cae en
+        su tramo (`ReleasedClaim.tramo`: de ocuparlo a liberarlo, como mucho un hoyo más que
+        el último anotado entonces, dentro del margen de la cola). Si no, ninguno.
         """
         hueco = quick_match.slot_released_from(player_id)
         liberado = hueco.released_claim if hueco is not None else None
-        if hueco is None or liberado is None or not liberado.was_scorer:
+        if (
+            hueco is None
+            or liberado is None
+            or not liberado.was_scorer
+            or request.annotated_at is None
+        ):
             return None
-        vale = anotado_antes_del_cambio(
-            request.annotated_at, liberado.released_at, quick_match.started_at, self._reloj()
+        vale = liberado.tramo().admite(
+            request.annotated_at, request.hole_number, quick_match.started_at, self._reloj()
         )
         return hueco if vale else None
+
+
+def _respuesta(hole_score: QuickMatchHoleScore) -> HoleScoreResponseDTO:
+    return HoleScoreResponseDTO(
+        hole_number=hole_score.hole_number,
+        participant_id=hole_score.participant_id.value,
+        score=hole_score.score,
+        recorded_by_participant_id=hole_score.recorded_by_participant_id.value,
+    )

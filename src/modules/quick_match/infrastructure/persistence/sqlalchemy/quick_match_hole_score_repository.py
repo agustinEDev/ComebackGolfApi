@@ -67,6 +67,11 @@ class SQLAlchemyQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInter
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def last_scored_hole(self, quick_match_id: QuickMatchId) -> int:
+        tabla = quick_match_hole_scores_table.c
+        stmt = select(func.max(tabla.hole_number)).where(tabla.quick_match_id == quick_match_id)
+        return int((await self._session.execute(stmt)).scalar() or 0)
+
     async def reassign_participant(
         self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
     ) -> None:

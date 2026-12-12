@@ -148,6 +148,7 @@ def _hueco_a_json(hueco: ClaimedSlot | None) -> dict[str, Any] | None:
         "handicap": hueco.handicap,
         "claimed_at": hueco.claimed_at.isoformat() if hueco.claimed_at else None,
         "released_before": hueco.released_before.isoformat() if hueco.released_before else None,
+        "max_hole": hueco.max_hole,
     }
 
 
@@ -159,6 +160,8 @@ def _liberado_a_json(liberado: ReleasedClaim | None) -> dict[str, Any] | None:
         "user_id": str(liberado.user_id.value),
         "released_at": liberado.released_at.isoformat(),
         "was_scorer": liberado.was_scorer,
+        "claimed_at": liberado.claimed_at.isoformat() if liberado.claimed_at else None,
+        "max_hole": liberado.max_hole,
     }
 
 
@@ -170,6 +173,10 @@ def _liberado_de_json(liberado: dict[str, Any] | None) -> ReleasedClaim | None:
         user_id=UserId(liberado["user_id"]),
         released_at=datetime.fromisoformat(liberado["released_at"]),
         was_scorer=bool(liberado.get("was_scorer", False)),
+        claimed_at=(
+            datetime.fromisoformat(liberado["claimed_at"]) if liberado.get("claimed_at") else None
+        ),
+        max_hole=liberado.get("max_hole"),
     )
 
 
@@ -190,6 +197,7 @@ def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
             if hueco.get("released_before")
             else None
         ),
+        max_hole=hueco.get("max_hole"),
     )
 
 
@@ -213,8 +221,9 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
         "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at",
-                         "released_before"} | null
-        "released_claim": {"user_id", "released_at", "was_scorer"} | null
+                         "released_before", "max_hole"} | null
+        "released_claim": {"user_id", "released_at", "was_scorer", "claimed_at", "max_hole"}
+                          | null
                                                 # el hueco que ocupó con su cuenta (ADR-066)
     }
     """

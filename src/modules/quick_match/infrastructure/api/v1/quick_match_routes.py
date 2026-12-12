@@ -9,7 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
-from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.config.dependencies import (
     get_add_friend_to_quick_match_use_case,
@@ -35,6 +35,7 @@ from src.config.dependencies import (
     get_submit_quick_match_proxy_hole_score_use_case,
 )
 from src.config.rate_limit import limiter
+from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.application.dto.quick_match_dto import (
     MAX_HANDICAP,
     MAX_NAME_LENGTH,
@@ -284,7 +285,7 @@ class SubmitHoleScoreBody(BaseModel):
 
     score: int | None = Field(..., ge=1, le=15)
     # La hora de la cola sin cobertura (ADR-066)
-    annotated_at: AwareDatetime | None = Field(
+    annotated_at: HoraDeLaCola | None = Field(
         None,
         description=(
             "Cuándo se anotó en el móvil (ISO 8601 con zona, p. ej. `Z`; sin zona, 422). "
@@ -292,7 +293,9 @@ class SubmitHoleScoreBody(BaseModel):
             "para un hueco que cambió de manos mientras el golpe esperaba en la cola. A otro, "
             "al id de un hueco ya ocupado: entra a nombre de quien lo ocupó si se anotó antes. "
             "Lo propio de quien ocupaba un hueco que el creador liberó: entra en el hueco si "
-            "se anotó antes de liberarlo. En los dos, gana el último que anota."
+            "se anotó antes de liberarlo. En los dos solo rellena un hoyo vacío (como mucho "
+            "uno más que el último anotado al cambiar de manos): si ya tiene golpe, 200 con el "
+            "que había (por delegación) o sin datos del golpe (lo propio); el cliente compara."
         ),
     )
 

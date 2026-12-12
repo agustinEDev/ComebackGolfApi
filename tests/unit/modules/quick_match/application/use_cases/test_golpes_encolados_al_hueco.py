@@ -4,14 +4,15 @@ Golpes anotados sin cobertura a un hueco que alguien ocupa antes de que la cola 
 
 La cola de la web manda cada golpe con la hora a la que se anotó en el móvil
 (`annotated_at`). Uno dirigido al id viejo del hueco entra como de quien lo ocupó si se
-anotó ANTES de ocuparlo y quien lo manda le anotaba entonces; el último que anota gana.
+anotó ANTES de ocuparlo y quien lo manda le anotaba entonces. Tras un cambio de manos solo
+rellena hoyos vacíos: si el hoyo ya tiene golpe, 200 con el que había (el cliente compara).
 
 | Caso | Golpe al id viejo del hueco, de quien le anotaba             | Resultado                     |
 |------|--------------------------------------------------------------|-------------------------------|
 | C1   | anotado antes de ocupar, hoyo sin anotar                     | entra, a nombre del que ocupó |
 | C2   | anotado antes de ocupar; el que ocupó ya anotó ese hoyo      | se queda lo del que ocupó     |
 |      | después                                                      | (200, sin pisarlo)            |
-| C3   | anotado antes de ocupar; el hoyo tenía un golpe más viejo    | entra (es más nuevo)          |
+| C3   | anotado antes de ocupar; el hoyo tenía un golpe más viejo    | se queda el que había (200)   |
 | C4   | anotado DESPUÉS de ocupar                                    | 404 como siempre              |
 | C5   | sin `annotated_at` (un envío normal, o una web de antes)     | 404 como siempre              |
 | C6   | de quien NO le anotaba (otro anotador)                       | 403                           |
@@ -247,7 +248,7 @@ async def test_c8_a_regular_guest_keeps_last_arrival_wins(
     """
     C8. Given un invitado normal (no hueco) con su golpe del hoyo ya anotado
     When Ana le manda otro, con una hora de anotar más vieja que ese golpe o sin hora
-    Then lo pisa, como siempre: la regla del último que anota es solo la del hueco ocupado
+    Then lo pisa, como siempre: «solo rellena vacíos» es solo lo del hueco que cambió de manos
     """
     e = await _escena(qm_uow, golf_course_uow, user_uow)
     await _envia(qm_uow, e, e.ana, e.pepe, golpes=4)
@@ -318,7 +319,10 @@ async def test_l1_a_score_queued_before_the_release_lands_on_the_slot(
 
 
 async def test_l2_a_later_score_on_the_slot_wins(qm_uow, golf_course_uow, user_uow):
-    """L2. Given el creador anotó el hueco tras liberar / When llega el de Juan / Then gana el de Ana."""
+    """
+    L2. Given el creador anotó el hueco tras liberar / When llega el de Juan / Then se queda el de
+    Ana, y a Juan (que ya no está) se le contesta 200 sin los datos del golpe ajeno
+    """
     e = await _liberado(qm_uow, golf_course_uow, user_uow)
     de_ana = QuickMatchHoleScore.create(
         id=QuickMatchHoleScoreId.generate(),
@@ -336,7 +340,8 @@ async def test_l2_a_later_score_on_the_slot_wins(qm_uow, golf_course_uow, user_u
         qm_uow, e, e.juan, golpes=7, anotado=e.liberado - timedelta(minutes=5)
     )
 
-    assert respuesta.score == 4
+    # A quien ya no está, nada del golpe ajeno: 200 sin sus datos
+    assert (respuesta.score, respuesta.recorded_by_participant_id) == (None, None)
     assert (await _golpe_de(qm_uow, e, e.hueco)).score == 4
 
 
@@ -367,7 +372,10 @@ async def test_l4_another_account_cannot_use_the_slot(qm_uow, golf_course_uow, u
 
 
 async def test_l5_even_an_older_score_on_the_slot_is_kept(qm_uow, golf_course_uow, user_uow):
-    """L5. Given un golpe del hueco, aunque más viejo / When llega el de Juan / Then se queda."""
+    """
+    L5. Given un golpe del hueco, aunque más viejo / When llega el de Juan / Then se queda: tras
+    un cambio de manos la cola solo rellena hoyos vacíos; a Juan, 200 sin el golpe ajeno
+    """
     e = await _liberado(qm_uow, golf_course_uow, user_uow)
     viejo = QuickMatchHoleScore.create(
         id=QuickMatchHoleScoreId.generate(),
@@ -386,7 +394,7 @@ async def test_l5_even_an_older_score_on_the_slot_is_kept(qm_uow, golf_course_uo
     )
 
     golpe = await _golpe_de(qm_uow, e, e.hueco)
-    assert respuesta.score == 9
+    assert (respuesta.score, respuesta.recorded_by_participant_id) == (None, None)
     assert (golpe.score, golpe.recorded_by_participant_id) == (9, e.partida.creator_participant_id)
 
 
@@ -639,3 +647,221 @@ async def test_c10_a_score_from_while_the_previous_claimer_held_the_slot_is_not_
         e.partida.find_participant(ParticipantId(rosa.value)).claimed_slot.released_before
         == liberado
     )
+
+
+# --- Revisión de seguridad y arquitectura (12 dic 2026) -----------------------------------
+#
+# | Caso | Situación                                                       | Resultado            |
+# |------|-----------------------------------------------------------------|----------------------|
+# | S1   | último hoyo al ocupar, el 3: golpe del 4 / del 5                 | entra / 404          |
+# | S2   | último hoyo al liberar, el 3: golpe propio del 4 / del 5         | entra / rechazo      |
+# | S3   | golpe propio anotado antes de ocupar / justo al ocupar           | rechazo / entra      |
+# | S4   | el liberado vuelve a jugar: su golpe va a él, no al hueco        | su camino normal     |
+# | S5   | ocupaba el hueco con la partida en su papelera: no anotaba       | rechazo al liberar   |
+# | S6   | al hueco ya libre, por la vía normal, con hora anterior a        | no pisa; rellena el  |
+# |      | liberarlo                                                       | vacío; después, pisa |
+# | S7   | el golpe que entra por la cola deja constancia (solo ids)        | log info             |
+
+
+async def _escena_con_hoyos(qm_uow, golf_course_uow, user_uow, ultimo):
+    """Juan ocupa el hueco cuando el último hoyo anotado en la partida es `ultimo`."""
+    from dataclasses import replace
+
+    e = await _escena(qm_uow, golf_course_uow, user_uow)
+    juan = ParticipantId(e.juan.value)
+    e.partida._participants = [
+        replace(p, claimed_slot=replace(p.claimed_slot, max_hole=ultimo))
+        if p.participant_id == juan
+        else p
+        for p in e.partida._participants
+    ]
+    async with qm_uow:
+        await qm_uow.quick_matches.update(e.partida)
+    return e
+
+
+async def _manda_hoyo(qm_uow, e, hoyo, anotado):
+    return await SubmitProxyHoleScoreUseCase(
+        qm_uow, ScoringCoverageService(), reloj=lambda: e.ocupado + timedelta(minutes=1)
+    ).execute(
+        SubmitProxyHoleScoreRequestDTO(
+            quick_match_id=e.partida.id.value,
+            scorer_user_id=e.ana.value,
+            target_participant_id=e.hueco.value,
+            hole_number=hoyo,
+            score=5,
+            annotated_at=_con_zona(anotado),
+        )
+    )
+
+
+async def test_s1_by_proxy_at_most_one_hole_after_the_last_at_the_claim(
+    qm_uow, golf_course_uow, user_uow
+):
+    """S1. Given el último hoyo anotado al ocupar, el 3 / Then el 4 entra; el 5, 404."""
+    e = await _escena_con_hoyos(qm_uow, golf_course_uow, user_uow, 3)
+    antes = e.ocupado - timedelta(minutes=3)
+
+    entra = await _manda_hoyo(qm_uow, e, 4, antes)
+    with pytest.raises(TargetParticipantNotFoundError):
+        await _manda_hoyo(qm_uow, e, 5, antes)
+
+    assert entra.participant_id == e.juan.value
+
+
+async def test_s2_own_at_most_one_hole_after_the_last_at_the_release(
+    qm_uow, golf_course_uow, user_uow
+):
+    """S2. Given el último hoyo anotado al liberar, el 3 / Then su golpe del 4 entra; el 5, no."""
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        SubmitHoleScoreRequestDTO,
+    )
+    from src.modules.quick_match.application.exceptions import NotQuickMatchParticipantError
+    from src.modules.quick_match.application.use_cases.submit_hole_score_use_case import (
+        SubmitQuickMatchHoleScoreUseCase,
+    )
+
+    e = await _escena(qm_uow, golf_course_uow, user_uow)
+    e.liberado = e.ocupado + timedelta(minutes=30)
+    e.partida.release_slot(ParticipantId(e.juan.value), e.liberado, last_hole=3)
+    async with qm_uow:
+        await qm_uow.quick_matches.update(e.partida)
+
+    def _lo_suyo(hoyo):
+        return SubmitQuickMatchHoleScoreUseCase(
+            qm_uow, reloj=lambda: e.liberado + timedelta(minutes=1)
+        ).execute(
+            SubmitHoleScoreRequestDTO(
+                quick_match_id=e.partida.id.value,
+                player_user_id=e.juan.value,
+                hole_number=hoyo,
+                score=5,
+                annotated_at=_con_zona(e.liberado - timedelta(minutes=3)),
+            )
+        )
+
+    entra = await _lo_suyo(4)
+    with pytest.raises(NotQuickMatchParticipantError):
+        await _lo_suyo(5)
+
+    assert entra.participant_id == e.hueco.value
+
+
+async def test_s3_own_from_before_the_claim_is_rejected_and_from_the_claim_on_enters(
+    qm_uow, golf_course_uow, user_uow
+):
+    """S3. Given Juan liberado / When llega lo suyo anotado antes de ocupar / Then rechazo; al ocupar, entra."""
+    from src.modules.quick_match.application.exceptions import NotQuickMatchParticipantError
+
+    e = await _liberado(qm_uow, golf_course_uow, user_uow)
+
+    with pytest.raises(NotQuickMatchParticipantError):
+        await _anota_lo_suyo(qm_uow, e, e.juan, anotado=e.ocupado - timedelta(microseconds=1))
+    justo = await _anota_lo_suyo(qm_uow, e, e.juan, anotado=e.ocupado)
+
+    assert justo.participant_id == e.hueco.value
+
+
+async def test_s4_a_released_player_back_in_the_match_takes_his_normal_path(
+    qm_uow, golf_course_uow, user_uow
+):
+    """S4. Given Juan liberado y vuelto a la partida (anota) / When anota lo suyo / Then va a él."""
+    e = await _liberado(qm_uow, golf_course_uow, user_uow)
+    juan = ParticipantId(e.juan.value)
+    e.partida._participants = [*e.partida._participants, QuickMatchParticipant.for_user(e.juan)]
+    e.partida._scorer_ids = [*e.partida._scorer_ids, juan]
+    async with qm_uow:
+        await qm_uow.quick_matches.update(e.partida)
+
+    respuesta = await _anota_lo_suyo(qm_uow, e, e.juan, anotado=e.liberado - timedelta(minutes=3))
+
+    assert respuesta.participant_id == juan.value
+    assert await _golpe_de(qm_uow, e, e.hueco) is None
+
+
+async def test_s5_holding_the_slot_with_the_match_in_his_trash_he_was_not_scoring(
+    qm_uow, golf_course_uow, user_uow
+):
+    """S5. Given Juan tenía la partida en su papelera mientras ocupaba / Then no anotaba: rechazo."""
+    from src.modules.quick_match.application.exceptions import NotQuickMatchParticipantError
+
+    e = await _escena(qm_uow, golf_course_uow, user_uow)
+    juan = ParticipantId(e.juan.value)
+    e.partida._hidden_by_participant_ids = [*e.partida._hidden_by_participant_ids, juan]
+    e.liberado = e.ocupado + timedelta(minutes=30)
+    e.partida.release_slot(juan, e.liberado)
+    async with qm_uow:
+        await qm_uow.quick_matches.update(e.partida)
+
+    assert e.partida.find_participant(e.hueco).released_claim.was_scorer is False
+    with pytest.raises(NotQuickMatchParticipantError):
+        await _anota_lo_suyo(qm_uow, e, e.juan, anotado=e.liberado - timedelta(minutes=3))
+
+
+async def test_s6_to_the_freed_slot_a_score_from_before_the_release_only_fills(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    S6. Given el hueco liberado con su golpe del hoyo 1 (de Juan)
+    When Ana le manda, por la vía normal, un golpe con hora anterior a liberarlo, y otro
+         posterior
+    Then el primero no pisa (se queda el de Juan, 200 con él); el posterior, sí
+    """
+    e = await _liberado(qm_uow, golf_course_uow, user_uow)
+    await _anota_lo_suyo(qm_uow, e, e.juan, golpes=4, anotado=e.liberado - timedelta(minutes=8))
+    servidor = e.liberado + timedelta(minutes=2)
+
+    viejo = await _envia(
+        qm_uow,
+        e,
+        e.ana,
+        e.hueco,
+        golpes=8,
+        anotado=e.liberado - timedelta(minutes=1),
+        ahora=servidor,
+    )
+    assert (viejo.score, (await _golpe_de(qm_uow, e, e.hueco)).score) == (4, 4)
+    nuevo = await _envia(
+        qm_uow,
+        e,
+        e.ana,
+        e.hueco,
+        golpes=6,
+        anotado=e.liberado + timedelta(minutes=1),
+        ahora=servidor,
+    )
+
+    assert (nuevo.score, (await _golpe_de(qm_uow, e, e.hueco)).score) == (6, 6)
+
+
+async def test_s7_a_score_entering_through_the_queue_is_logged_with_ids(
+    qm_uow, golf_course_uow, user_uow, caplog
+):
+    """S7. Given un golpe de la cola que entra / Then un log info con los ids (A09)."""
+    import logging
+
+    e = await _escena(qm_uow, golf_course_uow, user_uow)
+
+    with caplog.at_level(logging.INFO):
+        await _envia(qm_uow, e, e.ana, e.hueco, anotado=e.ocupado - timedelta(minutes=3))
+
+    assert "queued score for hole 1" in caplog.text
+    assert str(e.partida.id.value) in caplog.text and str(e.juan.value) in caplog.text
+
+
+def test_s8_annotated_at_out_of_range_is_invalid():
+    """S8. Given `annotated_at` del año 1900 o del 2200 / Then inválido (422), no un 500."""
+    from datetime import datetime
+
+    from pydantic import ValidationError
+
+    for anno in (1900, 2200):
+        with pytest.raises(ValidationError):
+            SubmitProxyHoleScoreRequestDTO(
+                quick_match_id=uuid4(),
+                scorer_user_id=uuid4(),
+                target_participant_id=uuid4(),
+                hole_number=1,
+                score=5,
+                annotated_at=datetime(anno, 1, 1, tzinfo=UTC),
+            )

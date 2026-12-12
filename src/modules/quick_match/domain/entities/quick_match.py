@@ -734,7 +734,12 @@ class QuickMatch:
         return plazo is not None and now <= plazo
 
     def claim_slot(
-        self, slot_id: ParticipantId, user_id: UserId, link_id: UUID, now: datetime
+        self,
+        slot_id: ParticipantId,
+        user_id: UserId,
+        link_id: UUID,
+        now: datetime,
+        last_hole: int = 0,
     ) -> None:
         """
         Esa cuenta ocupa el hueco: entra en su sitio, con su equipo y sus barras. Empezada,
@@ -752,7 +757,9 @@ class QuickMatch:
         if hueco is None or not hueco.is_open_slot:
             raise SlotNotAvailableViolation("This reserved slot is not available.")
         empezada = not self._status.is_pending()
-        ocupado = hueco.claimed_by(user_id, link_id, keep_handicap=empezada, claimed_at=now)
+        ocupado = hueco.claimed_by(
+            user_id, link_id, keep_handicap=empezada, claimed_at=now, max_hole=last_hole
+        )
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants
         ]
@@ -762,7 +769,9 @@ class QuickMatch:
             self._scorer_ids = [*self._scorer_ids, nuevo]
         self._updated_at = ahora_utc_sin_zona()
 
-    def release_slot(self, participant_id: ParticipantId, now: datetime) -> UserId:
+    def release_slot(
+        self, participant_id: ParticipantId, now: datetime, last_hole: int = 0
+    ) -> UserId:
         """
         El creador libera el hueco que ocupó una cuenta: vuelve el invitado, con lo anotado,
         y quien lo ocupó sale quitado por el creador (el enlace no le deja volver). Devuelve
@@ -775,7 +784,7 @@ class QuickMatch:
             raise SlotClaimWindowClosedViolation(
                 f"Reserved slots cannot be released in this quick match ({self._status.value})."
             )
-        self._vuelve_el_hueco(ocupado, by_creator=True, released_at=now)
+        self._vuelve_el_hueco(ocupado, by_creator=True, released_at=now, last_hole=last_hole)
         self._updated_at = ahora_utc_sin_zona()
         return ocupado.user_id
 
@@ -784,6 +793,7 @@ class QuickMatch:
         ocupado: QuickMatchParticipant,
         by_creator: bool,
         released_at: datetime | None = None,
+        last_hole: int = 0,
     ) -> None:
         """
         Quien ocupaba el hueco sale y vuelve el invitado, con su id (lo anotado lo pasa
@@ -791,12 +801,11 @@ class QuickMatch:
         recuerda (el enlace no le deja volver).
         """
         quien = ocupado.participant_id
-        era_anotador = quien in self._scorer_ids
+        vuelve = ocupado.released(
+            released_at, was_scorer=quien in self.active_scorer_ids(), max_hole=last_hole
+        )
         self._participants = [
-            ocupado.released(released_at, was_scorer=era_anotador)
-            if p.participant_id == quien
-            else p
-            for p in self._participants
+            vuelve if p.participant_id == quien else p for p in self._participants
         ]
         self._scorer_ids = [s for s in self._scorer_ids if s != quien]
         self._hidden_by_participant_ids = [i for i in self._hidden_by_participant_ids if i != quien]

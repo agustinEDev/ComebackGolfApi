@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.domain.entities.quick_match import MAX_NAME_LENGTH, MAX_SCORERS
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     MAX_HANDICAP,
@@ -267,7 +268,7 @@ class SubmitHoleScoreRequestDTO(BaseModel):
     score: int | None = Field(..., ge=1, le=15)
     # Cuándo se anotó en el móvil (la cola sin cobertura): con ella, lo que anotó quien ocupaba
     # un hueco antes de que el creador lo liberara entra en el hueco (ADR-066)
-    annotated_at: AwareDatetime | None = None
+    annotated_at: HoraDeLaCola | None = None
 
 
 class SubmitProxyHoleScoreRequestDTO(BaseModel):
@@ -280,7 +281,7 @@ class SubmitProxyHoleScoreRequestDTO(BaseModel):
     score: int | None = Field(..., ge=1, le=15)
     # Cuándo se anotó en el móvil (la hora de la cola sin cobertura): con ella, lo anotado a
     # un hueco antes de que lo ocuparan entra a nombre de quien lo ocupó (ADR-066)
-    annotated_at: AwareDatetime | None = None
+    annotated_at: HoraDeLaCola | None = None
 
 
 class QuickMatchParticipantDTO(BaseModel):
@@ -447,12 +448,12 @@ class PaginatedQuickMatchResponseDTO(BaseModel):
 
 
 class HoleScoreResponseDTO(BaseModel):
-    """DTO de un score de hoyo registrado. `score` nulo es la raya."""
+    """De un hoyo registrado: `score` nulo es la raya; sin `recorded_by`, no entró (ADR-066)."""
 
     hole_number: int
     participant_id: UUID
     score: int | None
-    recorded_by_participant_id: UUID
+    recorded_by_participant_id: UUID | None
 
 
 class QuickMatchStandingResponseDTO(BaseModel):
