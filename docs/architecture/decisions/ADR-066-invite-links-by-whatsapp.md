@@ -55,9 +55,9 @@ rejecting withdraws his open invitations** there (account; email if verified) as
 a new invitation, and accepting one withdraws it: 409 `INVITATION_SUPERSEDED`. **Notice to the
 creator.** `INVITE_LINK_JOINED` + ALERT, grouped («Juan y 3 más»); coming back replaces it silently.
 
-**Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
-inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLOSED`, `FULL`),
-`reserved_slots`, canonical token; revoked: only `target_kind`, `REVOKED`; bad MAC or id: 404.
+**Preview.** `GET /invite-links/{token}`: inviter's `display_name` (null if inactive), target name,
+date, course, format, free places, `state` (`OPEN`, `CLOSED` — also for a removed signed-in viewer
+—, `FULL`), `reserved_slots`, canonical token; revoked: only `target_kind`, `REVOKED`; bad id: 404.
 **A private tournament by id** (card, schedule, draft...) is only for its organiser, an admin, an
 approved or invited enrolment (a request alone: no) or a live invitation (sent after any removal);
 others get the 404 of a missing one. **Listings** (`GET /competitions`, mine) apply it once, in
@@ -77,21 +77,21 @@ token over 64 characters: 404 or the generic card, never a 422 echoing it. Creat
 
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked `reserved_for_link`
 (first name enough; also when creating and starting at once; names cleaned like a tournament's). The
-preview lists unclaimed ones as `reserved_slots` («Juan P.»: first name and initial) while
-claimable: pending, in progress or up to 7x24 h after finishing (ADR-065), one clock read per
-request. `POST /invite-links/{token}/claim {participant_id}` (join's gates; a tournament link is
-`CLOSED`; pending, 400 `HANDICAP_REQUIRED` in a handicap stroke play if neither slot nor account has
-one, and `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under the
-match's row lock: same place, team and tees, its scores move in one UPDATE, a started match keeps
-its frozen index (pending: his own, else the slot's) and he scores only himself (in a finished one,
-from its reopening): the others keep whom they scored, minus him. 409 `SLOT_TAKEN` /
-`ALREADY_PLAYING`. After finishing, once committed: his result and achievements only for him
-(match's date, no ALERT, only if he still holds the slot); the others' results rewritten in place.
-The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; it rings also after finishing; it and
-`INVITE_LINK_JOINED` replace each other). The creator **releases** it
-(`.../participants/{id}/release`, same window): the guest returns with the scores, the claimer is
-`removed_by_creator`, what was published for him is withdrawn and the others' results rewritten.
-Leaving or a removal brings the slot back; only a removal marks him.
+preview lists unclaimed ones as `reserved_slots` («Juan P.») while claimable: pending, in progress
+or up to 48 h after finishing (its own window, not ADR-065's; `slots_claimable_until`), one clock
+read per request. `POST /invite-links/{token}/claim {participant_id}` (join's gates; a tournament
+link is `CLOSED`; pending, 400 `HANDICAP_REQUIRED` in a handicap stroke play if neither slot nor
+account has one, `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under
+the match's row lock: same place, team and tees, scores moved in one UPDATE, a started match keeps
+its frozen index (pending: his own, else the slot's) and he scores only himself (finished: from its
+reopening). A score queued offline to the slot's old id, with `annotated_at` before `claimed_at`
+and from whoever scored the slot, still lands on him unless he scored that hole later. 409
+`SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and achievements only
+for him (match's date, no ALERT, if he still holds the slot); the others' results rewritten.
+The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; rings after finishing too; replaces and is
+replaced by `INVITE_LINK_JOINED`). He **releases** it (`.../participants/{id}/release`, same
+window): the guest returns with the scores, the claimer is `removed_by_creator`, his publications
+withdrawn, the others' results rewritten. Leaving or a removal brings the slot back.
 
 ## Consequences
 

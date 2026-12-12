@@ -94,6 +94,32 @@ creador saca el suyo otra vez).
     y nunca sale un 409 sin nada. Los avisos «X pide entrar» de esa cuenta se borran. Igual
     al borrarla un admin, al avisar Apple y en el repaso diario de borrados de Apple.
 
+### Fixed (tras la segunda pasada en el Kind del 12 dic 2026)
+
+- **Golpes sin cobertura a un hueco que se ocupa antes de enviarlos**: ya no se pierden.
+  `POST /api/v1/quick-matches/{id}/participants/{pid}/holes/{n}/score` acepta un
+  `annotated_at` opcional (la hora a la que se anotó en el móvil, la de la cola). Un golpe al
+  id viejo de un hueco ya ocupado, anotado antes de ocuparlo y de quien le anotaba entonces,
+  entra a nombre de quien lo ocupó, salvo que este anotara después ese hoyo (gana el último).
+  Sin `annotated_at`, o con una hora posterior, el 404 de siempre: el creador no le anota
+  golpes nuevos. La hora de ocupar se guarda desde ahora (`claimed_slot.claimed_at`, en el
+  JSONB, sin migración): un hueco ocupado antes no la tiene y no entra nada. **La web tiene
+  que mandar `annotated_at` desde la cola.**
+- Ocupar o liberar un hueco de una partida rápida terminada: hasta **48 h** después de
+  terminarla (antes, los 7 días de reabrir), con un plazo propio. El detalle lo da en
+  `slots_claimable_until` (aparte de `reopen_until`).
+- `GET /users/me/stats`: los torneos (total y activos) cuentan solo las inscripciones
+  APPROVED; ni solicitudes (la tarjeta reducida), ni invitaciones sin aceptar, ni
+  canceladas, rechazadas o retiradas. Total y activos quedan iguales.
+- El aviso convertido en «se ha unido» al apagar la aprobación conserva también la hora de
+  la solicitud (`occurred_at`), no la de apagar.
+- El aviso de Actividad de una invitación superada (anterior a una baja) no cuenta como
+  novedad, ni en el número.
+- `GET /competitions/rounds/{id}/groups` de una privada que no es una franja: 403
+  `PRIVATE_COMPETITION` a quien no ve lo jugado, antes del 400 `NOT_A_TEE_WINDOW`.
+- La vista previa del enlace de un torneo dice `CLOSED` a quien el organizador quitó o
+  rechazó (con sesión y sin invitación nueva), antes de pulsar «Entrar».
+
 ### Added
 
 - Aprobar cada entrada del enlace de un torneo **privado** (ADR-066). Migración aditiva
@@ -198,7 +224,7 @@ creador saca el suyo otra vez).
     `GUEST` con `reserved_for_link: true`), para empezar sin Juan.
   - La vista previa de una partida lista `reserved_slots` (`participant_id` y `name`, con el
     nombre y la inicial del apellido: «Juan P.») de los huecos sin ocupar mientras se pueden
-    ocupar: sin empezar, en juego y hasta 7x24 h después de terminar. `state` sigue diciendo
+    ocupar: sin empezar, en juego y hasta 48 h después de terminar. `state` sigue diciendo
     solo si hay plaza libre (`OPEN`); los huecos van aparte. La tarjeta de WhatsApp no nombra
     huecos. Anulado o con el creador desactivado, ninguno.
   - `POST /api/v1/invite-links/{token}/claim` (`{"participant_id"}`), con sesión, CSRF y sin
