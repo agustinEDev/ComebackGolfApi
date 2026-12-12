@@ -75,17 +75,17 @@ reach logs (`[token]`). Account deletion revokes the creator's links (ADR-059).
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked `reserved_for_link`
 (first name enough; also when creating and starting at once; names cleaned like a tournament's). The
 preview lists unclaimed ones as `reserved_slots` («Juan P.») while claimable: pending, in progress
-or up to 48 h after finishing (its own window, not ADR-065's; `slots_claimable_until`), one clock
+or up to 48 h after finishing (own window; `slots_claimable_until`, null without slots), one clock
 read per request. `POST /invite-links/{token}/claim {participant_id}` (join's gates; a tournament
 link is `CLOSED`; pending, 400 `HANDICAP_REQUIRED` in a handicap stroke play if neither slot nor
 account has one, `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under
 the match's row lock: same place, team and tees, scores moved in one UPDATE, a started match keeps
 its frozen index (pending: his own, else the slot's) and he scores only himself (finished: from its
-reopening). **Offline queue** (`annotated_at`, phone vs server clock): a score to the slot's old id
-by whoever scored it before `claimed_at` lands on him; his own (if he scored) from before a release
-lands on the slot; only if sent within 6 h of the change and not before `started_at` (bounds abuse).
-Last writer wins (the existing score comes back, 200); «recorded by» may be someone gone; leaving on
-his own loses his queue. 409
+reopening). **Offline queue** (`annotated_at` with zone, phone vs server clock): a score to the
+slot's old id by whoever scored it, after the previous release and up to `claimed_at`, lands on him;
+his own (if he scored) up to a release lands on the slot; only if sent within 6 h of the change and
+not before `started_at`, and **only filling an empty hole** (the existing score comes back, 200).
+«Recorded by» may be someone gone; leaving on his own loses his queue. 409
 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and achievements only
 for him (match's date, no ALERT, if he still holds the slot); the others' results rewritten.
 The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; rings after finishing too; replaces and is

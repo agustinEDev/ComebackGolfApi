@@ -113,12 +113,14 @@ creador saca el suyo otra vez).
 - `annotated_at` lo pone el móvil, así que se acota en los dos casos: solo vale si la
   petición llega como mucho **6 h** después de ocupar o liberar (hora del servidor), si no es
   anterior al inicio de la partida, y, tras liberar, si quien lo manda se anotaba mientras
-  ocupaba el hueco (por delegación, si anotaba el hueco antes de ocuparlo). «El último que
-  anota gana» compara el reloj del móvil con el del servidor. Si gana el golpe que ya había,
-  se devuelve ese con 200. Quien deja un hueco por su cuenta (no liberado) pierde su cola.
+  ocupaba el hueco (por delegación, si anotaba el hueco antes de ocuparlo, y solo lo anotado
+  después de la última liberación, si otra cuenta lo tuvo antes). **Lo que entra así solo
+  rellena hoyos vacíos**: nunca pisa un golpe, aunque sea más viejo; entonces se devuelve el
+  que había con 200. `annotated_at` exige zona horaria (sin zona, 422). Quien deja un hueco
+  por su cuenta (no liberado) pierde su cola.
 - Ocupar o liberar un hueco de una partida rápida terminada: hasta **48 h** después de
   terminarla (antes, los 7 días de reabrir), con un plazo propio. El detalle lo da en
-  `slots_claimable_until` (aparte de `reopen_until`).
+  `slots_claimable_until` (aparte de `reopen_until`; null si no hay huecos libres ni ocupados).
 - `GET /users/me/stats`: los torneos (total y activos) cuentan solo las inscripciones
   APPROVED; ni solicitudes (la tarjeta reducida), ni invitaciones sin aceptar, ni
   canceladas, rechazadas o retiradas, ni las de torneos borrados. Activos, de esas, las de
