@@ -19,6 +19,9 @@ from src.modules.quick_match.application.services.guardado_del_golpe import (
 )
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
+from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+    HoleAlreadyScoredViolation,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -96,13 +99,9 @@ class SubmitQuickMatchHoleScoreUseCase:
             )
 
         if hole_score.recorded_by_participant_id != participant_id:
-            # No entró (el hoyo ya tenía golpe): a quien ya no está, nada del golpe ajeno
-            return HoleScoreResponseDTO(
-                hole_number=hole_score.hole_number,
-                participant_id=hole_score.participant_id.value,
-                score=None,
-                recorded_by_participant_id=None,
-            )
+            # No entró (el hoyo ya tenía golpe): a quien ya no está, un error claro y nada
+            # del golpe ajeno (decisión del dueño, 12 dic 2026)
+            raise HoleAlreadyScoredViolation()
         return _respuesta(hole_score)
 
     @staticmethod

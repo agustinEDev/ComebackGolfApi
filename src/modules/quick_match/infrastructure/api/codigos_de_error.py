@@ -27,6 +27,7 @@ from src.modules.quick_match.application.exceptions import (
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     CreatorCannotBeRemovedViolation,
     DuplicateParticipantViolation,
+    HoleAlreadyScoredViolation,
     IncompleteRosterViolation,
     InvalidAllowanceViolation,
     InvalidHoleScoreViolation,
@@ -75,6 +76,8 @@ CODIGOS: dict[type[Exception], int] = {
     # Huecos reservados para el enlace (ADR-066): con su código en la raíz
     SlotClaimWindowClosedViolation: status.HTTP_409_CONFLICT,
     SlotNotClaimedViolation: status.HTTP_409_CONFLICT,
+    # Lo de la cola de un liberado a un hoyo con golpe (ADR-066): con su código
+    HoleAlreadyScoredViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
     IncompleteRosterViolation: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # Alguien entró por el enlace sin equipo (ADR-066): ver CON_SU_CODIGO
@@ -100,5 +103,6 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         # Liberar un hueco reservado (ADR-066)
         SlotClaimWindowClosedViolation,
         SlotNotClaimedViolation,
+        HoleAlreadyScoredViolation,
     }
 )

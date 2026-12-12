@@ -5,7 +5,8 @@ Golpes anotados sin cobertura a un hueco que alguien ocupa antes de que la cola 
 La cola de la web manda cada golpe con la hora a la que se anotó en el móvil
 (`annotated_at`). Uno dirigido al id viejo del hueco entra como de quien lo ocupó si se
 anotó ANTES de ocuparlo y quien lo manda le anotaba entonces. Tras un cambio de manos solo
-rellena hoyos vacíos: si el hoyo ya tiene golpe, 200 con el que había (el cliente compara).
+rellena hoyos vacíos: si el hoyo ya tiene golpe, 200 con el que había por delegación (el
+cliente compara) y, a un liberado, 409 HOLE_ALREADY_SCORED.
 
 | Caso | Golpe al id viejo del hueco, de quien le anotaba             | Resultado                     |
 |------|--------------------------------------------------------------|-------------------------------|
@@ -265,7 +266,7 @@ async def test_c8_a_regular_guest_keeps_last_arrival_wins(
 # | Caso | Golpe propio de Juan (ya liberado), con su hora de anotar     | Resultado              |
 # |------|---------------------------------------------------------------|------------------------|
 # | L1   | anotado antes de liberar, hoyo sin anotar                     | entra, en el hueco     |
-# | L2   | anotado antes de liberar; el hueco tiene un golpe posterior   | se queda el posterior  |
+# | L2   | anotado antes de liberar; el hueco tiene un golpe posterior   | 409, se queda el otro  |
 # | L3   | anotado DESPUÉS de liberar, o sin hora                        | el rechazo de siempre  |
 # | L4   | de otra cuenta que nunca ocupó el hueco                       | el rechazo de siempre  |
 
@@ -321,7 +322,7 @@ async def test_l1_a_score_queued_before_the_release_lands_on_the_slot(
 async def test_l2_a_later_score_on_the_slot_wins(qm_uow, golf_course_uow, user_uow):
     """
     L2. Given el creador anotó el hueco tras liberar / When llega el de Juan / Then se queda el de
-    Ana, y a Juan (que ya no está) se le contesta 200 sin los datos del golpe ajeno
+    Ana, y a Juan (que ya no está) 409 HOLE_ALREADY_SCORED, sin datos del golpe ajeno
     """
     e = await _liberado(qm_uow, golf_course_uow, user_uow)
     de_ana = QuickMatchHoleScore.create(
@@ -336,12 +337,13 @@ async def test_l2_a_later_score_on_the_slot_wins(qm_uow, golf_course_uow, user_u
     async with qm_uow:
         await qm_uow.quick_match_hole_scores.add(de_ana)
 
-    respuesta = await _anota_lo_suyo(
-        qm_uow, e, e.juan, golpes=7, anotado=e.liberado - timedelta(minutes=5)
+    from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+        HoleAlreadyScoredViolation,
     )
 
-    # A quien ya no está, nada del golpe ajeno: 200 sin sus datos
-    assert (respuesta.score, respuesta.recorded_by_participant_id) == (None, None)
+    with pytest.raises(HoleAlreadyScoredViolation):
+        await _anota_lo_suyo(qm_uow, e, e.juan, golpes=7, anotado=e.liberado - timedelta(minutes=5))
+
     assert (await _golpe_de(qm_uow, e, e.hueco)).score == 4
 
 
@@ -374,7 +376,7 @@ async def test_l4_another_account_cannot_use_the_slot(qm_uow, golf_course_uow, u
 async def test_l5_even_an_older_score_on_the_slot_is_kept(qm_uow, golf_course_uow, user_uow):
     """
     L5. Given un golpe del hueco, aunque más viejo / When llega el de Juan / Then se queda: tras
-    un cambio de manos la cola solo rellena hoyos vacíos; a Juan, 200 sin el golpe ajeno
+    un cambio de manos la cola solo rellena hoyos vacíos; a Juan, 409 HOLE_ALREADY_SCORED
     """
     e = await _liberado(qm_uow, golf_course_uow, user_uow)
     viejo = QuickMatchHoleScore.create(
@@ -389,12 +391,15 @@ async def test_l5_even_an_older_score_on_the_slot_is_kept(qm_uow, golf_course_uo
     async with qm_uow:
         await qm_uow.quick_match_hole_scores.add(viejo)
 
-    respuesta = await _anota_lo_suyo(
-        qm_uow, e, e.juan, golpes=5, anotado=e.liberado - timedelta(minutes=5)
+    from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+        HoleAlreadyScoredViolation,
     )
 
+    with pytest.raises(HoleAlreadyScoredViolation) as error:
+        await _anota_lo_suyo(qm_uow, e, e.juan, golpes=5, anotado=e.liberado - timedelta(minutes=5))
+
     golpe = await _golpe_de(qm_uow, e, e.hueco)
-    assert (respuesta.score, respuesta.recorded_by_participant_id) == (None, None)
+    assert error.value.error_code == "HOLE_ALREADY_SCORED"
     assert (golpe.score, golpe.recorded_by_participant_id) == (9, e.partida.creator_participant_id)
 
 

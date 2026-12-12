@@ -147,6 +147,7 @@ CODIGOS_DE_DEVELOP = {
     # Liberar un hueco reservado para el enlace (ADR-066)
     "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotClaimWindowClosedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.HoleAlreadyScoredViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotQuickMatchParticipantViolation": 404,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.QuickMatchFullViolation": 422,
@@ -458,6 +459,9 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "SlotClaimWindowClosedViolation",
         "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation",
+        # HOLE_ALREADY_SCORED: lo de la cola de un liberado a un hoyo con golpe (ADR-066)
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "HoleAlreadyScoredViolation",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

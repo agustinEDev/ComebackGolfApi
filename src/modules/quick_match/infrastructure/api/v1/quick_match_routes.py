@@ -295,7 +295,8 @@ class SubmitHoleScoreBody(BaseModel):
             "Lo propio de quien ocupaba un hueco que el creador liberó: entra en el hueco si "
             "se anotó antes de liberarlo. En los dos solo rellena un hoyo vacío (como mucho "
             "uno más que el último anotado al cambiar de manos): si ya tiene golpe, 200 con el "
-            "que había (por delegación) o sin datos del golpe (lo propio); el cliente compara."
+            "que había (por delegación; el cliente compara) o 409 `HOLE_ALREADY_SCORED` (lo "
+            "propio de quien ya no juega)."
         ),
     )
 

@@ -131,6 +131,18 @@ class SlotNotAvailableViolation(BusinessRuleViolation):
     """
 
 
+class HoleAlreadyScoredViolation(BusinessRuleViolation):
+    """
+    Lo que esperaba en la cola de quien ocupaba un hueco ya liberado va a un hoyo que ya
+    tiene golpe: no lo pisa (ADR-066). Sin datos del golpe que hay: ya no juega.
+    """
+
+    error_code = "HOLE_ALREADY_SCORED"
+
+    def __init__(self) -> None:
+        super().__init__("Ese hoyo ya tiene golpe.")
+
+
 class SlotNotClaimedViolation(BusinessRuleViolation):
     """Ese participante no ocupó un hueco reservado: no hay nada que liberar (ADR-066)."""
 

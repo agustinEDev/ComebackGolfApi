@@ -117,8 +117,8 @@ creador saca el suyo otra vez).
   hueco antes de ocuparlo (y solo lo anotado después de la última liberación, si otra cuenta
   lo tuvo antes). Como mucho, un hoyo más que el último anotado en la partida al cambiar de
   manos. **Lo que entra así solo rellena hoyos vacíos**: nunca pisa un golpe, aunque sea más
-  viejo; entonces responde 200 con el que había (por delegación) o sin datos del golpe (a
-  quien ya no está). Tampoco pisa un golpe al hueco ya libre que traiga una hora anterior a
+  viejo; entonces responde 200 con el que había (por delegación) o, a quien ya no está, 409
+  `HOLE_ALREADY_SCORED` («Ese hoyo ya tiene golpe»), sin datos del golpe. Tampoco pisa un golpe al hueco ya libre que traiga una hora anterior a
   su liberación. `annotated_at` exige zona horaria y un año entre 2000 y 2100 (si no, 422).
   Cada golpe que entra así deja un registro con los ids. Quien deja un hueco por su cuenta
   (no liberado) pierde su cola.

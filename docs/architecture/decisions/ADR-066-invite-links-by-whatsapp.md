@@ -84,7 +84,7 @@ reopening). **Offline queue** (`annotated_at`: zone, 2000–2100; phone vs serve
 to the slot's old id from its scorer, after the previous release and up to `claimed_at`, lands on
 him; his own (if he scored) from `claimed_at` to a release, on the slot. Only within 6 h of the
 change, not before `started_at`, up to the last scored hole then + 1, **only filling an empty hole**
-(else 200: the existing score by proxy, no data to the released); a proxy score to a freed slot from
+(else 200 with it by proxy, 409 `HOLE_ALREADY_SCORED` to the released); to a freed slot, one from
 before its release doesn't overwrite. Logged (ids); «recorded by» may be gone; leaving loses it. 409
 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and achievements only
 for him (match's date, no ALERT, if he still holds the slot); the others' results rewritten.

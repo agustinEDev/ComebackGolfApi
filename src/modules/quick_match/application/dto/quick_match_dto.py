@@ -448,12 +448,12 @@ class PaginatedQuickMatchResponseDTO(BaseModel):
 
 
 class HoleScoreResponseDTO(BaseModel):
-    """De un hoyo registrado: `score` nulo es la raya; sin `recorded_by`, no entró (ADR-066)."""
+    """DTO de un score de hoyo registrado. `score` nulo es la raya."""
 
     hole_number: int
     participant_id: UUID
     score: int | None
-    recorded_by_participant_id: UUID | None
+    recorded_by_participant_id: UUID
 
 
 class QuickMatchStandingResponseDTO(BaseModel):

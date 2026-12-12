@@ -17,6 +17,7 @@ Kind, 12 dic 2026; ADR-066): por la API, con la hora de anotar de la cola.
 |      | el hoyo 4 y el 5                                               |                             |
 | K8   | Juan anotó los hoyos 1-3 y Ana le libera: de su cola, el 4 y   | el 4 entra; el 5, 403       |
 |      | el 5                                                           |                             |
+| K9   | de su cola, a un hoyo del hueco que ya tiene golpe             | 409 HOLE_ALREADY_SCORED     |
 """
 
 from datetime import UTC, datetime
@@ -172,3 +173,22 @@ async def test_after_a_release_his_queue_reaches_at_most_one_hole_after_the_last
     assert cuarto.status_code == 200, cuarto.text
     assert cuarto.json()["participant_id"] == hueco
     assert quinto.status_code == 403, quinto.text
+
+
+async def test_after_a_release_his_queue_to_a_scored_hole_is_a_clear_409(client: AsyncClient):
+    """K9. Given Ana anotó el hoyo 1 del hueco tras liberar a Juan / When llega el de Juan / Then 409."""
+    ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+    partida, hueco, token = await _partida_con_hueco(client, ana)
+    await _empieza(client, ana, partida)
+    assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+    antes = datetime.now(UTC)
+    set_auth_cookies(client, ana["cookies"])
+    liberar = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
+    assert liberar.status_code == 200, liberar.text
+    assert (await _manda(client, ana, partida, hueco, 1)).status_code == 200
+
+    r = await _lo_suyo(client, juan, partida, 1, anotado=antes)
+
+    assert r.status_code == 409, r.text
+    assert r.json()["error_code"] == "HOLE_ALREADY_SCORED"
+    assert "score" not in r.json()
