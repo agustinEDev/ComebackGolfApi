@@ -72,15 +72,19 @@ creador saca el suyo otra vez).
     solo la inscripción aprobada (y la llave), y los inscritos, su alcance.
   - **El resumen público (`/summary`) de un privado**, a quien no lo ve (ni por esa regla
     ni por la llave de lo jugado), solo trae `visibility`, `tournament_type`, `has_teams`
-    y `status`: sin id, nombre ni fechas. Mira la sesión si vale; una caducada o inválida
-    sigue siendo como un visitante, nunca un 401; cualquier otro fallo al leerla, también
-    (con un aviso en el log), nunca un 500. Con la llave, entero.
+    y `status`: sin id, nombre ni fechas. Con su solicitud pendiente, entero (lo mismo que
+    su tarjeta reducida); con la llave, también. Mira la sesión: con el token caducado o
+    inválido, el 401 de siempre (la web refresca y repite, como con la clasificación de la
+    misma página); sin token, sin los Términos aceptados o con un fallo inesperado al
+    leerla (con un aviso en el log), como un visitante, nunca un 500.
   - **Quitar o rechazar a alguien retira sus invitaciones abiertas** (pendientes o en
     espera) a ese torneo, a su cuenta y, si lo ha verificado, a su correo, igual que las
     retira quien invita: una ya vencida queda EXPIRED, su aviso de invitado sale de
     Actividad y se encola su número. Una invitación de antes de quitarle (de datos de
-    antes) no le abre la ficha ni el listado, no sale en sus invitaciones ni en el número,
-    y al aceptarla se retira y da 409 `INVITATION_SUPERSEDED` (código propio). Tras un
+    antes) no le abre la ficha ni el listado, no sale en sus invitaciones (si ya venció, sí,
+    como caducada), ni en el número ni en las que el feed de Actividad da por abiertas,
+    y al aceptarla se retira y da 409 `INVITATION_SUPERSEDED` (código propio; si ya había
+    vencido, queda caducada y da el error de siempre). Tras un
     rechazo, el enlace da CLOSED haya o no invitación previa.
   - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
     no trae `requested`); se retiran solas (CANCELLED) en la misma transacción, releídas

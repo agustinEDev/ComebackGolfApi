@@ -62,10 +62,10 @@ inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLO
 approved or invited enrolment (a request alone: no) or a live invitation (sent after any removal);
 others get the 404 of a missing one. **Listings** (`GET /competitions`, mine) apply it once, in
 batch; a request alone is `limited: true` (discriminator; name, `organizer_name`, dates, type,
-status, `my_enrollment_id` to cancel it). **`/summary`** stays public (a failing session: visitor);
-of a private one, without that rule or the friends' key, only `visibility`, `tournament_type`,
-`has_teams`, `status`. Played results keep their rule (403, friends' key; inside = APPROVED) and
-enrolment lists their scope: both differ on purpose.
+status, `my_enrollment_id` to cancel it). **`/summary`** stays public (expired token: 401; no
+token, terms or a DB failure: visitor); of a private one, without that rule, a request or the
+friends' key, only `visibility`, `tournament_type`, `has_teams`, `status`. Played results keep
+their rule (403, key; inside = APPROVED), enrolment lists their scope: both differ on purpose.
 **WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`:
 escaped Open Graph, no script, strict CSP, no cache, never naming slots; bad token: generic card.
 
