@@ -275,6 +275,9 @@ class SubmitProxyHoleScoreRequestDTO(BaseModel):
     target_participant_id: UUID
     hole_number: int = Field(..., ge=1, le=18)
     score: int | None = Field(..., ge=1, le=15)
+    # Cuándo se anotó en el móvil (la hora de la cola sin cobertura): con ella, lo anotado a
+    # un hueco antes de que lo ocuparan entra a nombre de quien lo ocupó (ADR-066)
+    annotated_at: datetime | None = None
 
 
 class QuickMatchParticipantDTO(BaseModel):
@@ -376,6 +379,14 @@ class QuickMatchResponseDTO(BaseModel):
         description=(
             "Hasta cuando se puede reabrir (7 dias desde el ultimo fin), en UTC con su "
             "zona. Null si no hay ventana."
+        ),
+    )
+    slots_claimable_until: datetime | None = Field(
+        default=None,
+        description=(
+            "Hasta cuando se ocupa o se libera un hueco reservado de la terminada (48 h "
+            "desde el ultimo fin; ya no sigue a `reopen_until`), en UTC con su zona. Null "
+            "sin terminar (se puede siempre) o sin fin guardado (ADR-066)."
         ),
     )
     can_reopen: bool = Field(
@@ -559,6 +570,8 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
     # Los de reabrir (API #146), como en el detalle
     finished_at: datetime | None = None
     reopen_until: datetime | None = None
+    # El de ocupar un hueco, aparte (48 h; ADR-066)
+    slots_claimable_until: datetime | None = None
     can_reopen: bool = False
     reopens_left: int = 0
     reopened_at: datetime | None = None

@@ -5,6 +5,7 @@ Endpoints FastAPI para gestion de partidas rapidas siguiendo Clean Architecture.
 """
 
 import logging
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -283,6 +284,22 @@ class SubmitHoleScoreBody(BaseModel):
     """
 
     score: int | None = Field(..., ge=1, le=15)
+
+
+class SubmitProxyHoleScoreBody(SubmitHoleScoreBody):
+    """
+    El de anotar a otro, con la hora a la que se anotó en el móvil (la cola sin cobertura):
+    con ella, un golpe al hueco anotado antes de que alguien lo ocupara entra a nombre de
+    quien lo ocupó, si gana al que ya haya (ADR-066).
+    """
+
+    annotated_at: datetime | None = Field(
+        None,
+        description=(
+            "Cuándo se anotó en el móvil (ISO 8601, mejor con zona). Opcional: solo cuenta "
+            "para lo dirigido al id de un hueco que ya se ocupó."
+        ),
+    )
 
 
 # ======================================================================================
@@ -720,7 +737,7 @@ async def submit_proxy_hole_score(
     quick_match_id: UUID,
     target_participant_id: UUID,
     hole_number: Annotated[int, Path(ge=1, le=18)],
-    body: SubmitHoleScoreBody,
+    body: SubmitProxyHoleScoreBody,
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: SubmitProxyHoleScoreUseCase = Depends(
         get_submit_quick_match_proxy_hole_score_use_case
@@ -732,6 +749,7 @@ async def submit_proxy_hole_score(
         target_participant_id=target_participant_id,
         hole_number=hole_number,
         score=body.score,
+        annotated_at=body.annotated_at,
     )
     return await use_case.execute(request_dto)
 

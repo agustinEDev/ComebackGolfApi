@@ -7,6 +7,7 @@ Tablas:
 """
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy.types
@@ -144,6 +145,7 @@ def _hueco_a_json(hueco: ClaimedSlot | None) -> dict[str, Any] | None:
         "first_name": hueco.first_name,
         "last_name": hueco.last_name,
         "handicap": hueco.handicap,
+        "claimed_at": hueco.claimed_at.isoformat() if hueco.claimed_at else None,
     }
 
 
@@ -157,6 +159,8 @@ def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
         # Opcionales, como en el participante: un hueco basta con el nombre
         last_name=hueco.get("last_name"),
         handicap=hueco.get("handicap"),
+        # Los ocupados antes de guardarlo no lo tienen
+        claimed_at=datetime.fromisoformat(hueco["claimed_at"]) if hueco.get("claimed_at") else None,
     )
 
 
@@ -179,7 +183,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
-        "claimed_slot": {"slot_id", "first_name", "last_name", "handicap"} | null
+        "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at"} | null
                                                 # el hueco que ocupó con su cuenta (ADR-066)
     }
     """

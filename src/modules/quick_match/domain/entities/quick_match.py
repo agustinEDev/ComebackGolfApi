@@ -54,6 +54,10 @@ MAX_FREE_PLAY_PLAYERS = 4
 REOPEN_WINDOW = timedelta(days=7)
 # Y como mucho 3 veces en total (decisión del dueño, 8 dic 2026)
 MAX_REOPENS = 3
+# Un hueco reservado se ocupa (o se libera) hasta 48 h después de terminarla, con el
+# reloj de la aplicación: un plazo propio, que ya no sigue al de reabrir (decisión del
+# dueño, 12 dic 2026; ADR-066)
+SLOT_CLAIM_WINDOW = timedelta(hours=48)
 
 
 class QuickMatch:
@@ -660,6 +664,26 @@ class QuickMatch:
     # HUECOS RESERVADOS PARA EL ENLACE (ADR-066)
     # ===========================================
 
+    def claimer_of_slot(self, slot_id: ParticipantId) -> QuickMatchParticipant | None:
+        """Quien ocupó ese hueco reservado (por el id que tenía el invitado), si alguien."""
+        return next(
+            (
+                p
+                for p in self._participants
+                if p.claimed_slot is not None and p.claimed_slot.slot_id == slot_id
+            ),
+            None,
+        )
+
+    def participants_before_claim(
+        self, ocupante: QuickMatchParticipant
+    ) -> list[QuickMatchParticipant]:
+        """Los jugadores como estaban antes de que `ocupante` ocupara su hueco."""
+        return [
+            ocupante.released() if p.participant_id == ocupante.participant_id else p
+            for p in self._participants
+        ]
+
     def claimed_slot_ids(self) -> list[ParticipantId]:
         """Quienes ocuparon un hueco reservado: si anotan, solo se anotan a sí mismos."""
         return [p.participant_id for p in self._participants if p.claimed_slot is not None]
@@ -668,18 +692,25 @@ class QuickMatch:
         """Los huecos reservados que nadie ha ocupado, en su orden."""
         return [p for p in self._participants if p.is_open_slot]
 
+    @property
+    def slot_claim_deadline(self) -> datetime | None:
+        """
+        Hasta cuándo se ocupa o se libera un hueco de la terminada: 48 h desde el último fin
+        (`SLOT_CLAIM_WINDOW`). Sin terminar (se puede siempre) o sin fin guardado, ninguno.
+        """
+        if self._status != QuickMatchStatus.COMPLETED or self._finished_at is None:
+            return None
+        return self._finished_at + SLOT_CLAIM_WINDOW
+
     def slots_claimable_at(self, now: datetime) -> bool:
         """
         Si en `now` un hueco reservado se puede ocupar (o liberar): sin empezar, en juego,
-        o terminada dentro de los 7x24 h de la reapertura (ADR-065). Cancelada, no.
+        o terminada dentro de las 48 h (`slot_claim_deadline`). Cancelada, no.
         """
         if self._status.is_pending() or self._status.is_in_progress():
             return True
-        return (
-            self._status == QuickMatchStatus.COMPLETED
-            and self._finished_at is not None
-            and now <= self._finished_at + REOPEN_WINDOW
-        )
+        plazo = self.slot_claim_deadline
+        return plazo is not None and now <= plazo
 
     def claim_slot(
         self, slot_id: ParticipantId, user_id: UserId, link_id: UUID, now: datetime
@@ -700,7 +731,7 @@ class QuickMatch:
         if hueco is None or not hueco.is_open_slot:
             raise SlotNotAvailableViolation("This reserved slot is not available.")
         empezada = not self._status.is_pending()
-        ocupado = hueco.claimed_by(user_id, link_id, keep_handicap=empezada)
+        ocupado = hueco.claimed_by(user_id, link_id, keep_handicap=empezada, claimed_at=now)
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants
         ]

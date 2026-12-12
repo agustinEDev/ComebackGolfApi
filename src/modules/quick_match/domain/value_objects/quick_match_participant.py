@@ -13,6 +13,7 @@ listar, eliminar y asignar anotador independientemente del tipo.
 """
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
@@ -52,6 +53,9 @@ class ClaimedSlot:
     # Un hueco basta con el nombre (decisión del dueño, 10 dic 2026)
     last_name: str | None
     handicap: float | None = None
+    # Cuándo lo ocupó (UTC sin zona): lo anotado sin cobertura al hueco antes de esa hora
+    # sigue entrando, a su nombre (2.ª pasada del Kind). Ausente en los de antes
+    claimed_at: datetime | None = None
 
     @property
     def name(self) -> str:
@@ -168,7 +172,11 @@ class QuickMatchParticipant:
         return self.is_guest and self.reserved_for_link
 
     def claimed_by(
-        self, user_id: UserId, link_id: UUID, keep_handicap: bool
+        self,
+        user_id: UserId,
+        link_id: UUID,
+        keep_handicap: bool,
+        claimed_at: datetime | None = None,
     ) -> "QuickMatchParticipant":
         """
         El hueco, ocupado por esa cuenta (ADR-066): mismo equipo y barras, y el invitado
@@ -194,6 +202,7 @@ class QuickMatchParticipant:
                 first_name=self.first_name or "",
                 last_name=self.last_name,
                 handicap=self.handicap,
+                claimed_at=claimed_at,
             ),
         )
 

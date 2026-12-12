@@ -1,5 +1,8 @@
 """Caso de Uso: Registrar por delegacion el score de otro participante."""
 
+from datetime import UTC, datetime
+from typing import cast
+
 from src.modules.quick_match.application.dto.quick_match_dto import (
     HoleScoreResponseDTO,
     SubmitProxyHoleScoreRequestDTO,
@@ -9,6 +12,7 @@ from src.modules.quick_match.application.exceptions import (
     QuickMatchNotFoundError,
     TargetParticipantNotFoundError,
 )
+from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     InvalidHoleScoreViolation,
@@ -26,6 +30,9 @@ from src.modules.quick_match.domain.value_objects.quick_match_hole_score_id impo
     QuickMatchHoleScoreId,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    QuickMatchParticipant,
+)
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -71,24 +78,43 @@ class SubmitProxyHoleScoreUseCase:
             if not quick_match.is_scorer(scorer_participant_id):
                 raise NotAScorerError("Only a configured scorer can record scores by proxy.")
 
-            if not quick_match.is_participant(target_participant_id):
+            # Lo anotado sin cobertura al hueco antes de que lo ocuparan entra a nombre de
+            # quien lo ocupó, si quien lo manda le anotaba entonces (2.ª pasada, ADR-066)
+            ocupante = self._ocupante_del_hueco(quick_match, target_participant_id, request)
+            if ocupante is None and not quick_match.is_participant(target_participant_id):
                 raise TargetParticipantNotFoundError(
                     f"{target_participant_id} is not a participant of this quick match."
                 )
 
+            participantes = (
+                quick_match.participants
+                if ocupante is None
+                else quick_match.participants_before_claim(ocupante)
+            )
             assignments = self._coverage_service.compute_assignments(
-                participants=quick_match.participants,
-                # Sin quien la tiró: lo suyo pasa a los que la ven, igual que en el detalle
-                scorer_ids=quick_match.active_scorer_ids(),
+                participants=participantes,
+                # Sin quien la tiró: lo suyo pasa a los que la ven, igual que en el detalle.
+                # Antes de ocupar, el que ocupó no anotaba
+                scorer_ids=[
+                    s
+                    for s in quick_match.active_scorer_ids()
+                    if ocupante is None or s != ocupante.participant_id
+                ],
                 creator_participant_id=quick_match.creator_participant_id,
                 match_format=quick_match.match_format,
                 # Quien ocupó un hueco solo se anota a sí mismo (ADR-066)
-                self_scorers=quick_match.claimed_slot_ids(),
+                self_scorers=[
+                    s
+                    for s in quick_match.claimed_slot_ids()
+                    if ocupante is None or s != ocupante.participant_id
+                ],
             )
             if target_participant_id not in assignments.get(scorer_participant_id, []):
                 raise NotAssignedScorerViolation(
                     f"{target_participant_id} is not assigned to this scorer."
                 )
+            if ocupante is not None:
+                target_participant_id = ocupante.participant_id
 
             if request.score is None and not quick_match.allows_picked_up_holes():
                 raise InvalidHoleScoreViolation(
@@ -100,7 +126,10 @@ class SubmitProxyHoleScoreUseCase:
                 quick_match_id, request.hole_number, target_participant_id
             )
 
-            if existing:
+            if existing and ocupante is not None and existing.updated_at > _en_utc(request):
+                # El último que anota gana: quien ocupó lo anotó después
+                hole_score = existing
+            elif existing:
                 existing.update_score(
                     request.score, recorded_by_participant_id=scorer_participant_id
                 )
@@ -123,3 +152,30 @@ class SubmitProxyHoleScoreUseCase:
             score=hole_score.score,
             recorded_by_participant_id=hole_score.recorded_by_participant_id.value,
         )
+
+    @staticmethod
+    def _ocupante_del_hueco(
+        quick_match: QuickMatch,
+        target_participant_id: ParticipantId,
+        request: SubmitProxyHoleScoreRequestDTO,
+    ) -> QuickMatchParticipant | None:
+        """
+        Quien ocupó el hueco al que va el golpe (su id de invitado), si se anotó ANTES de
+        ocuparlo (`annotated_at`, la hora de la cola). Sin hora, después, o sin hora de
+        ocupar (de antes de guardarla), ninguno: el creador ya no le anota golpes nuevos.
+        """
+        ocupante = quick_match.claimer_of_slot(target_participant_id)
+        if ocupante is None or ocupante.claimed_slot is None:
+            return None
+        ocupado = ocupante.claimed_slot.claimed_at
+        if request.annotated_at is None or ocupado is None:
+            return None
+        return ocupante if _en_utc(request) <= ocupado else None
+
+
+def _en_utc(request: SubmitProxyHoleScoreRequestDTO) -> datetime:
+    """La hora de anotar en UTC sin zona, como las del servidor."""
+    anotado = cast(datetime, request.annotated_at)
+    if anotado.tzinfo is None:
+        return anotado
+    return anotado.astimezone(UTC).replace(tzinfo=None)

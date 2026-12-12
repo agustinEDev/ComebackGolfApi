@@ -706,7 +706,7 @@ async def test_claim_first_name_only_slot_answers_its_name(qm_uow, golf_course_u
 async def test_claim_at_exact_limit_and_one_second_after(qm_uow, golf_course_uow, user_uow):
     """
     Given: dos partidas terminadas en FIN, cada una con su hueco
-    When: se ocupan a FIN + 7x24 h justas y a FIN + 7x24 h + 1 s
+    When: se ocupan a FIN + 47 h 59 min y a FIN + 48 h + 1 s (decisión del dueño, 12 dic)
     Then: la primera sí; la segunda CLOSED; el reloj se lee una vez por petición (C11)
     """
     creador = await create_user(user_uow, "c11@test.com")
@@ -720,11 +720,11 @@ async def test_claim_at_exact_limit_and_one_second_after(qm_uow, golf_course_uow
         partidas.append((partida, hueco))
     lecturas: list[int] = []
 
-    dentro = await _ocupar(qm_uow, ahora=fin + timedelta(days=7), lecturas=lecturas).execute(
-        _pide(partidas[0][0], UserId(uuid4()), partidas[0][1])
-    )
+    dentro = await _ocupar(
+        qm_uow, ahora=fin + timedelta(hours=47, minutes=59), lecturas=lecturas
+    ).execute(_pide(partidas[0][0], UserId(uuid4()), partidas[0][1]))
     with pytest.raises(EntradaPorEnlaceNoDisponibleError) as fuera:
-        await _ocupar(qm_uow, ahora=fin + timedelta(days=7, seconds=1)).execute(
+        await _ocupar(qm_uow, ahora=fin + timedelta(hours=48, seconds=1)).execute(
             _pide(partidas[1][0], UserId(uuid4()), partidas[1][1])
         )
 

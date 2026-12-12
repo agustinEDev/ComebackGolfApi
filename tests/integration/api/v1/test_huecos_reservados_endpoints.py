@@ -25,7 +25,7 @@ Huecos reservados de una partida rápida, de punta a punta sobre PostgreSQL (ADR
 | N4   | Liberar en juego a quien anotaba                       | Reparto recalculado; se sigue anotando |
 |      |                                                        | al invitado; lo que él apuntó se lee   |
 | N5   | Crear y empezar con un hueco                           | En juego, con el hueco libre           |
-| N6   | Terminada hace más de 7x24 h, por la ruta del enlace   | 409 CLOSED                             |
+| N6   | Terminada hace más de 48 h, por la ruta del enlace     | 409 CLOSED                             |
 | C1   | Liberar mientras se publica lo de quien ocupó          | No se le escribe nada                  |
 | C2   | Ocupar sin hándicap un Stableford sin empezar          | 400 HANDICAP_REQUIRED                  |
 | C3   | Liberar en una reabierta                               | Se va su «reabierta»                   |
@@ -641,9 +641,9 @@ class TestRevisionDeLaRama:
         assert [p["name"] for p in partida["participants"] if p["reserved_for_link"]] == ["Juan"]
         assert [h["name"] for h in vista["reserved_slots"]] == ["Juan"]
 
-    async def test_claim_after_seven_days_through_the_link_is_closed(self, client: AsyncClient):
+    async def test_claim_after_48_hours_through_the_link_is_closed(self, client: AsyncClient):
         """
-        Given: la partida de Ana terminada hace 7 días y 1 minuto, con el hueco libre
+        Given: la partida de Ana terminada hace 48 h y 1 minuto (aún reabrible), hueco libre
         When: Juan intenta ocuparlo con el enlace
         Then: 409 INVITE_LINK_NOT_AVAILABLE con CLOSED, y el enlace ya no lo lista (N6)
         """
@@ -654,7 +654,7 @@ class TestRevisionDeLaRama:
         assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
         await sql_en_la_bd_de_test(
             "update quick_matches set finished_at = timezone('utc', now()) "
-            "- interval '7 days 1 minute' where id = :id",
+            "- interval '48 hours 1 minute' where id = :id",
             id=partida,
         )
 
@@ -668,6 +668,11 @@ class TestRevisionDeLaRama:
             "CLOSED",
         )
         assert vista["reserved_slots"] == []
+        # El plazo de ocupar se expone aparte del de reabrir (decisión del dueño, 12 dic)
+        set_auth_cookies(client, ana["cookies"])
+        detalle = (await client.get(f"{PARTIDAS}/{partida}")).json()
+        assert detalle["can_reopen"] is True
+        assert detalle["slots_claimable_until"] < detalle["reopen_until"]
 
 
 async def _resultado_de(persona, partida):
