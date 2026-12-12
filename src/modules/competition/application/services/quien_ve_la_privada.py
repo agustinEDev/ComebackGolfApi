@@ -3,14 +3,20 @@ Quién ve un torneo privado por su id: su ficha y lo que cuelga de ella (decisi�
 dueño, 11 dic 2026; ADR-066). Al resto, como si no existiera (404).
 
 Lo ven el organizador, un admin, quien tiene una inscripción aprobada o invitada y quien
-tiene una invitación pendiente o en espera, a su cuenta o a su correo verificado. Quien solo
-pidió entrar, no (decisión del dueño, 11 dic 2026). Uno público lo ve cualquiera con sesión. Lo jugado (clasificaciones y
-partidas) sigue su propia regla, con su llave (`lo_jugado_de_una_privada`).
+tiene una invitación pendiente o en espera (de después de una baja, si la hubo), a su cuenta
+o a su correo verificado. Quien solo pidió entrar, no: ve lo de su tarjeta «Solicitud
+enviada» (decisión del dueño, 11 dic 2026). Uno público lo ve cualquiera con sesión. Lo
+jugado (clasificaciones y partidas) sigue su propia regla, con su llave
+(`lo_jugado_de_una_privada`).
+
+Una sola decisión (`_vista`) para la ficha (`la_ve`), el resumen (`la_ve_o_la_pidio`) y los
+listados (`en_lote`).
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
@@ -31,6 +37,105 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 _VIVAS = frozenset({EnrollmentStatus.APPROVED, EnrollmentStatus.INVITED})
 
 
+class Vista(Enum):
+    """Lo que ve de un privado quien mira."""
+
+    # Todo: la ficha, la tarjeta entera, el resumen entero
+    ENTERA = "ENTERA"
+    # Solo pidió entrar: su tarjeta «Solicitud enviada» y el resumen con nombre y fechas
+    SOLICITUD = "SOLICITUD"
+    # Nada: el 404, fuera del listado, el resumen mínimo
+    NADA = "NADA"
+
+
+def _de_dentro(competition: Competition, quien: UserId | None, es_admin: bool) -> bool:
+    """Público, admin u organizador: sin leer nada más."""
+    return (
+        competition.visibility is Visibility.PUBLIC
+        or es_admin
+        or (quien is not None and competition.is_creator(quien))
+    )
+
+
+def _vista(suya: Enrollment | None, invitado: bool) -> Vista:
+    """La decisión, para quien no es de dentro: su inscripción y si tiene invitación viva."""
+    if (suya is not None and suya.status in _VIVAS) or invitado:
+        return Vista.ENTERA
+    if suya is not None and suya.status is EnrollmentStatus.REQUESTED:
+        return Vista.SOLICITUD
+    return Vista.NADA
+
+
+async def que_ve(
+    uow: CompetitionUnitOfWorkInterface,
+    competition: Competition,
+    quien: UserId,
+    *,
+    es_admin: bool = False,
+    email: str | None = None,
+    su_inscripcion: Enrollment | None = None,
+    inscripcion_leida: bool = False,
+    invitacion: InvitacionPendiente | None = None,
+) -> Vista:
+    """
+    Con el `uow` abierto y la competición ya leída. `email`, su correo solo si lo ha
+    verificado: sin verificar, una invitación a esa dirección no es suya (F-07).
+
+    Lo que quien llama ya haya leído no se vuelve a pedir: su inscripción
+    (`su_inscripcion`, con `inscripcion_leida`) y su invitación pendiente (`invitacion`,
+    que el repositorio ya da sin las anteriores a una baja); sin ella, se miran las vivas y
+    en espera, también sin las anteriores a una baja.
+    """
+    if _de_dentro(competition, quien, es_admin):
+        return Vista.ENTERA
+    if not inscripcion_leida:
+        su_inscripcion = await uow.enrollments.find_by_user_and_competition(quien, competition.id)
+    if _vista(su_inscripcion, invitacion is not None) is Vista.ENTERA:
+        return Vista.ENTERA
+    # Una consulta por esta competición, no las de todas las suyas
+    invitado = await uow.invitations.tiene_invitacion_viva(
+        quien, email, competition.id, ahora_utc_sin_zona()
+    )
+    return _vista(su_inscripcion, invitado)
+
+
+async def la_ve(
+    uow: CompetitionUnitOfWorkInterface,
+    competition: Competition,
+    quien: UserId,
+    *,
+    es_admin: bool = False,
+    email: str | None = None,
+    su_inscripcion: Enrollment | None = None,
+    inscripcion_leida: bool = False,
+    invitacion: InvitacionPendiente | None = None,
+) -> bool:
+    """La ficha y lo que cuelga de ella: solo con la vista entera (`que_ve`)."""
+    vista = await que_ve(
+        uow,
+        competition,
+        quien,
+        es_admin=es_admin,
+        email=email,
+        su_inscripcion=su_inscripcion,
+        inscripcion_leida=inscripcion_leida,
+        invitacion=invitacion,
+    )
+    return vista is Vista.ENTERA
+
+
+async def la_ve_o_la_pidio(
+    uow: CompetitionUnitOfWorkInterface,
+    competition: Competition,
+    quien: UserId,
+    *,
+    es_admin: bool = False,
+    email: str | None = None,
+) -> bool:
+    """El resumen público entero: la vista entera o su solicitud (`que_ve`), como su tarjeta."""
+    return await que_ve(uow, competition, quien, es_admin=es_admin, email=email) is not Vista.NADA
+
+
 async def la_ve_si_existe(
     uow: CompetitionUnitOfWorkInterface,
     competition: Competition | None,
@@ -45,43 +150,6 @@ async def la_ve_si_existe(
     return await la_ve(uow, competition, quien, es_admin=es_admin, email=email)
 
 
-async def la_ve(
-    uow: CompetitionUnitOfWorkInterface,
-    competition: Competition,
-    quien: UserId,
-    *,
-    es_admin: bool = False,
-    email: str | None = None,
-    su_inscripcion: Enrollment | None = None,
-    inscripcion_leida: bool = False,
-    invitacion: InvitacionPendiente | None = None,
-) -> bool:
-    """
-    Con el `uow` abierto y la competición ya leída. `email`, su correo solo si lo ha
-    verificado: sin verificar, una invitación a esa dirección no es suya (F-07).
-
-    Lo que quien llama ya haya leído no se vuelve a pedir: su inscripción
-    (`su_inscripcion`, con `inscripcion_leida`) y su invitación pendiente (`invitacion`);
-    sin ella, se miran las vivas y en espera.
-
-    Si el organizador le quitó o rechazó (`removed_at`), solo cuenta una invitación de
-    después: la de antes no le abre la puerta (11 dic 2026).
-    """
-    if competition.visibility is Visibility.PUBLIC or es_admin or competition.is_creator(quien):
-        return True
-    if not inscripcion_leida:
-        su_inscripcion = await uow.enrollments.find_by_user_and_competition(quien, competition.id)
-    if su_inscripcion is not None and su_inscripcion.status in _VIVAS:
-        return True
-    quitado_en = su_inscripcion.removed_at if su_inscripcion is not None else None
-    if invitacion is not None and posterior(invitacion.created_at, quitado_en):
-        return True
-    # Una consulta por esta competición, no las de todas las suyas
-    return await uow.invitations.tiene_invitacion_viva(
-        quien, email, competition.id, ahora_utc_sin_zona(), creada_despues_de=quitado_en
-    )
-
-
 def posterior(creada: datetime | None, quitado_en: datetime | None) -> bool:
     """Si una invitación cuenta: sin baja del organizador, sí; con ella, si es de después."""
     return quitado_en is None or (creada is not None and creada > quitado_en)
@@ -90,10 +158,8 @@ def posterior(creada: datetime | None, quitado_en: datetime | None) -> bool:
 @dataclass(frozen=True)
 class EnLote:
     """
-    Lo que ve de cada competición de un listado quien mira. `enteras`, las que ve por la
-    regla de `la_ve`; `solicitudes`, los privados en los que solo tiene su solicitud
-    (REQUESTED): salen como tarjeta «Solicitud enviada», con lo de la vista previa del
-    enlace y su inscripción para retirarla (decisión del dueño, 11 dic 2026). El resto, no.
+    Lo que ve de cada competición de un listado quien mira: `enteras`, las de vista entera;
+    `solicitudes`, los privados en los que solo tiene su solicitud, con ella (para retirarla).
     """
 
     enteras: frozenset[CompetitionId] = frozenset()
@@ -113,57 +179,24 @@ async def en_lote(
     email: str | None = None,
 ) -> EnLote:
     """
-    La regla de `la_ve` para un listado, con el `uow` abierto: dos consultas por quien mira
-    (sus inscripciones y sus invitaciones vivas), no dos por competición. Sin saber quién
-    mira, solo lo público. Las mismas diferencias que `la_ve`: una invitación de antes de
-    que el organizador le quitara o rechazara no cuenta.
+    La misma decisión que `que_ve` para un listado, con el `uow` abierto: dos consultas por
+    quien mira (sus inscripciones y sus invitaciones vivas, sin las anteriores a una baja),
+    no dos por competición. Sin saber quién mira, solo lo público.
     """
-    if es_admin:
-        return EnLote(frozenset(c.id for c in competitions))
-    enteras = {
-        c.id
-        for c in competitions
-        if c.visibility is Visibility.PUBLIC or (quien is not None and c.is_creator(quien))
-    }
+    enteras = {c.id for c in competitions if _de_dentro(c, quien, es_admin)}
     privadas = [c for c in competitions if c.id not in enteras]
     if not privadas or quien is None:
         return EnLote(frozenset(enteras))
     suyas = {e.competition_id: e for e in await uow.enrollments.find_by_user(quien)}
-    invitaciones = await uow.invitations.vivas_por_competicion(quien, email, ahora_utc_sin_zona())
+    invitadas = await uow.invitations.competiciones_con_invitacion_pendiente(
+        quien, email, ahora_utc_sin_zona()
+    )
     solicitudes: dict[CompetitionId, Enrollment] = {}
     for competition in privadas:
         suya = suyas.get(competition.id)
-        if (suya is not None and suya.status in _VIVAS) or (
-            competition.id in invitaciones
-            and posterior(
-                invitaciones[competition.id], suya.removed_at if suya is not None else None
-            )
-        ):
+        vista = _vista(suya, competition.id in invitadas)
+        if vista is Vista.ENTERA:
             enteras.add(competition.id)
-        elif suya is not None and suya.status is EnrollmentStatus.REQUESTED:
+        elif vista is Vista.SOLICITUD and suya is not None:
             solicitudes[competition.id] = suya
     return EnLote(frozenset(enteras), solicitudes)
-
-
-class CompeticionesListadas(list[Competition]):
-    """
-    Las competiciones de un listado, ya con la regla aplicada, y las solicitudes de quien
-    mira en las que solo tiene eso (`solicitudes`): la vista las pinta reducidas sin volver
-    a calcular la regla (ADR-066). Es una lista: quien solo quiere las competiciones la usa
-    como tal.
-    """
-
-    def __init__(
-        self,
-        competiciones: Sequence[Competition] = (),
-        solicitudes: dict[CompetitionId, Enrollment] | None = None,
-    ):
-        super().__init__(competiciones)
-        dentro = {c.id for c in self}
-        self.solicitudes: dict[CompetitionId, Enrollment] = {
-            k: v for k, v in (solicitudes or {}).items() if k in dentro
-        }
-
-    def con(self, competiciones: Sequence[Competition]) -> "CompeticionesListadas":
-        """Otra selección de estas (filtrada u ordenada), con sus solicitudes."""
-        return CompeticionesListadas(competiciones, self.solicitudes)

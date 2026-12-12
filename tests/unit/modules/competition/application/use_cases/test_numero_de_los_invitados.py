@@ -882,3 +882,32 @@ async def test_v27_aceptar_una_de_antes_ya_vencida_da_caducada_no_superada():
     assert guardada.status is InvitationStatus.EXPIRED
     assert registro.avisos == [("invitations_closed", [(vencida.id, e.invitada.id)])]
     assert buzon.llamadas == []
+
+
+async def test_v28_aceptar_una_de_antes_a_su_correo_tambien_se_retira():
+    """
+    Given la invitada, con su invitación solo a su correo verificado, de ANTES de que la
+          quitaran (ADR-066)
+    When la acepta
+    Then INVITATION_SUPERSEDED y la invitación, retirada: por el correo también es suya
+    """
+    from src.modules.competition.domain.exceptions.competition_violations import (
+        InvitationSupersededViolation,
+    )
+    from src.modules.competition.domain.value_objects.invitation_status import (
+        InvitationStatus,
+    )
+
+    e = await _escena()
+    inscripcion = await create_approved_enrollment(e.uow, e.comp_id.value, e.invitada.id)
+    async with e.uow:
+        suya = await e.uow.enrollments.find_by_id(inscripcion.id)
+        suya.quitar_por_el_organizador()
+        await e.uow.enrollments.update(suya)
+
+    with pytest.raises(InvitationSupersededViolation):
+        await _responde(e, Buzon(e.uow), "ACCEPT")
+
+    async with e.uow:
+        invitacion = await e.uow.invitations.find_by_id(e.invitacion.id)
+    assert invitacion.status is InvitationStatus.CANCELLED

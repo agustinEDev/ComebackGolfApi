@@ -4,8 +4,9 @@ SQL de verdad.
 
 | Caso | Consulta                       | Qué cuenta                                          |
 |------|--------------------------------|-----------------------------------------------------|
-| S1   | `vivas_por_competicion`        | PENDING sin caducar u ON_HOLD, por cuenta o correo  |
-|      |                                | (sin mayúsculas ni espacios); la más reciente       |
+| S1   | `competiciones_con_invitacion_ | PENDING sin caducar u ON_HOLD, por cuenta o correo  |
+|      | pendiente`, `tiene_invitacion_ | (sin mayúsculas ni espacios); sin las anteriores a  |
+|      | viva`                          | una baja suya                                       |
 | S2   | `abiertas_de_para_actualizar`  | PENDING u ON_HOLD de esa persona en ese torneo      |
 """
 
@@ -48,35 +49,47 @@ async def _invitacion(repo, competicion, quien, *, correo="yo@test.com", estado=
     return invitacion
 
 
-async def test_s1_live_invitations_per_tournament_keep_the_latest(
+async def test_s1_live_invitations_per_tournament_without_superseded_ones(
     db_session,
     creator_id,  # noqa: F811
     golf_course_id,  # noqa: F811
 ):
     """
     Given invitaciones en varios torneos: dos vivas en uno, una en espera solo al correo,
-          una retirada, una caducada y una de otra persona
-    When se piden las vivas por torneo con su correo en mayúsculas y con espacios
-    Then el de dos, con la más reciente; el de la espera; nada de los demás
+          una retirada, una caducada, una de otra persona y una viva en un torneo del que
+          el organizador le quitó DESPUÉS de mandarla (ADR-066)
+    When se piden sus torneos con invitación viva, con su correo en mayúsculas y espacios
+    Then el de dos y el de la espera; ni los demás ni el de la baja (tampoco por id)
     """
+    from src.modules.competition.domain.entities.enrollment import Enrollment
+    from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.enrollment_repository import (
+        SQLAlchemyEnrollmentRepository,
+    )
+
     repo = SQLAlchemyInvitationRepository(db_session)
-    dos, espera, retirada, caducada, de_otro = [
-        await _competicion_con_campo(db_session, creator_id, golf_course_id) for _ in range(5)
+    dos, espera, retirada, caducada, de_otro, quitado = [
+        await _competicion_con_campo(db_session, creator_id, golf_course_id) for _ in range(6)
     ]
     await _invitacion(repo, dos, creator_id, creada=AHORA - timedelta(days=2))
-    reciente = await _invitacion(repo, dos, creator_id, creada=AHORA - timedelta(hours=1))
-    en_espera = await _invitacion(repo, espera, None, estado=InvitationStatus.ON_HOLD)
+    await _invitacion(repo, dos, creator_id, creada=AHORA - timedelta(hours=1))
+    await _invitacion(repo, espera, None, estado=InvitationStatus.ON_HOLD)
     await _invitacion(repo, retirada, creator_id, estado=InvitationStatus.CANCELLED)
     await _invitacion(repo, caducada, creator_id, caduca=AHORA - timedelta(seconds=1))
     await _invitacion(repo, de_otro, None, correo="otro@test.com")
+    await _invitacion(repo, quitado, creator_id)
+    inscripcion = Enrollment.request(EnrollmentId.generate(), quitado.id, creator_id)
+    inscripcion.approve()
+    inscripcion.quitar_por_el_organizador()
+    await SQLAlchemyEnrollmentRepository(db_session).add(inscripcion)
     await db_session.commit()
 
-    vivas = await repo.vivas_por_competicion(creator_id, "  Yo@Test.COM ", AHORA)
+    vivas = await repo.competiciones_con_invitacion_pendiente(creator_id, "  Yo@Test.COM ", AHORA)
 
-    assert vivas == {dos.id: reciente.created_at, espera.id: en_espera.created_at}
-    assert await repo.vivas_por_competicion(creator_id, None, AHORA) == {
-        dos.id: reciente.created_at
-    }
+    assert vivas == {dos.id, espera.id}
+    assert await repo.competiciones_con_invitacion_pendiente(creator_id, None, AHORA) == {dos.id}
+    assert await repo.tiene_invitacion_viva(creator_id, None, dos.id, AHORA) is True
+    assert await repo.tiene_invitacion_viva(creator_id, None, quitado.id, AHORA) is False
 
 
 async def test_s2_open_ones_of_that_person_in_that_tournament(

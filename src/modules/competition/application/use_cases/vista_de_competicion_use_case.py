@@ -20,10 +20,10 @@ from src.modules.competition.application.services.invitacion_de_la_ficha import 
     invitacion_pendiente,
     se_le_ofrece_aceptar,
 )
-from src.modules.competition.application.services.quien_ve_la_privada import (
-    CompeticionesListadas,
-    la_ve,
+from src.modules.competition.application.services.listado_de_competiciones import (
+    ListadoDeCompeticiones,
 )
+from src.modules.competition.application.services.quien_ve_la_privada import la_ve
 from src.modules.competition.application.services.quien_ve_los_inscritos import (
     VISIBILIDAD_DE_LOS_INSCRITOS,
     alcance_de,
@@ -159,7 +159,7 @@ class VistaDeCompeticionUseCase:
 
     async def de_varias(
         self,
-        competiciones: CompeticionesListadas,
+        listado: ListadoDeCompeticiones,
         quien: UserId,
         *,
         es_admin: bool = False,
@@ -167,9 +167,9 @@ class VistaDeCompeticionUseCase:
         """
         Las de un listado, en el mismo orden: los campos de todas en una sola lectura (FE
         #846). La regla común ya la aplicó el listado (ADR-066), y no se repite: las que
-        trae con su solicitud (`competiciones.solicitudes`) van como tarjeta reducida.
+        trae con su solicitud (`listado.solicitudes`) van como tarjeta reducida.
         """
-        solicitudes = competiciones.solicitudes
+        competiciones, solicitudes = listado.competiciones, listado.solicitudes
         async with self._uow, self._user_uow:
             enteras = [c for c in competiciones if c.id not in solicitudes]
             dtos = await CompetitionDTOMapper.to_response_dtos(

@@ -64,7 +64,8 @@ def _sin_baja_posterior(quien: UserId | ColumnElement[Any]) -> ColumnElement[boo
 def _suya_y_viva(user_id: UserId, email: str | None, now: datetime) -> ColumnElement[bool]:
     """
     Las vivas: PENDING sin caducar en `now`, o en espera (ON_HOLD) de que se
-    reabra la inscripción, que esperando no caduca (15 nov 2026).
+    reabra la inscripción, que esperando no caduca (15 nov 2026). Sin las anteriores a
+    una baja suya (ADR-066): no le abren el torneo ni cuentan para lo que ve.
     """
     tabla = invitations_table.c
     return and_(
@@ -73,6 +74,7 @@ def _suya_y_viva(user_id: UserId, email: str | None, now: datetime) -> ColumnEle
             and_(tabla.status == InvitationStatus.PENDING, tabla.expires_at > now),
             tabla.status == InvitationStatus.ON_HOLD,
         ),
+        _sin_baja_posterior(user_id),
     )
 
 
@@ -193,33 +195,16 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         result = await self._session.execute(stmt)
         return set(result.scalars().all())
 
-    async def vivas_por_competicion(
-        self, user_id: UserId, email: str | None, now: datetime
-    ) -> dict[CompetitionId, datetime]:
-        tabla = invitations_table.c
-        stmt = (
-            select(tabla.competition_id, func.max(tabla.created_at))
-            .where(_suya_y_viva(user_id, email, now))
-            .group_by(tabla.competition_id)
-        )
-        return {fila[0]: fila[1] for fila in (await self._session.execute(stmt)).all()}
-
     async def tiene_invitacion_viva(
-        self,
-        user_id: UserId,
-        email: str | None,
-        competition_id: CompetitionId,
-        now: datetime,
-        creada_despues_de: datetime | None = None,
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
     ) -> bool:
         """Una consulta por esa competición: si existe una suya y viva."""
-        condicion = and_(
-            _suya_y_viva(user_id, email, now),
-            invitations_table.c.competition_id == competition_id,
+        stmt = select(
+            exists().where(
+                _suya_y_viva(user_id, email, now),
+                invitations_table.c.competition_id == competition_id,
+            )
         )
-        if creada_despues_de is not None:
-            condicion = and_(condicion, invitations_table.c.created_at > creada_despues_de)
-        stmt = select(exists().where(condicion))
         return bool((await self._session.execute(stmt)).scalar())
 
     async def pendiente_de(

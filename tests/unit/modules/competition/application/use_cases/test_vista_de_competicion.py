@@ -208,12 +208,12 @@ class TestDeVarias:
         comps = [_competicion(), _competicion()]
         uow, user_uow = _uows(None)
 
-        from src.modules.competition.application.services.quien_ve_la_privada import (
-            CompeticionesListadas,
+        from src.modules.competition.application.services.listado_de_competiciones import (
+            ListadoDeCompeticiones,
         )
 
         dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias(
-            CompeticionesListadas(comps), YO, es_admin=es_admin
+            ListadoDeCompeticiones(comps), YO, es_admin=es_admin
         )
 
         assert dtos == ["dto", "dto"]
@@ -232,8 +232,8 @@ class TestDeVariasConSusSolicitudes:
         from src.modules.competition.application.dto.competition_dto import (
             LimitedCompetitionCardDTO,
         )
-        from src.modules.competition.application.services.quien_ve_la_privada import (
-            CompeticionesListadas,
+        from src.modules.competition.application.services.listado_de_competiciones import (
+            ListadoDeCompeticiones,
         )
 
         monkeypatch.setattr(
@@ -249,7 +249,7 @@ class TestDeVariasConSusSolicitudes:
         uow.enrollments.find_by_user = AsyncMock(side_effect=AssertionError)
         organizador = SimpleNamespace(id=pedida.creator_id, display_name="Anita")
         user_uow.users.find_by_ids = AsyncMock(return_value=[organizador])
-        listadas = CompeticionesListadas([primera, pedida, ultima], {pedida.id: solicitud})
+        listadas = ListadoDeCompeticiones([primera, pedida, ultima], {pedida.id: solicitud})
 
         dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias(listadas, YO)
 

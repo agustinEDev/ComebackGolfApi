@@ -22,6 +22,22 @@ def _sin_quitar(_competition_id: CompetitionId, _user_id: UserId) -> datetime | 
     return None
 
 
+def _correo(email: str | None) -> str | None:
+    """El correo como se guarda (sin mayúsculas ni espacios); vacío, ninguno."""
+    return email.strip().lower() if email and email.strip() else None
+
+
+def _para_quien(inv: Invitation, user_id: UserId, email: str | None) -> bool:
+    """A su usuario o al correo al que se mandó antes de su alta."""
+    correo = _correo(email)
+    return inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo)
+
+
+def _viva(inv: Invitation, now: datetime) -> bool:
+    """Pendiente sin caducar, o en espera de que se reabra, que esperando no caduca."""
+    return inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at)
+
+
 class InMemoryInvitationRepository(InvitationRepositoryInterface):
     """Implementacion en memoria del repositorio de invitaciones para testing."""
 
@@ -42,11 +58,10 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
         self, inv: Invitation, user_id: UserId, email: str | None, now: datetime
     ) -> bool:
         """PENDING, sin caducar en `now` y sin baja posterior, a su usuario o a su correo."""
-        correo = email.strip().lower() if email and email.strip() else None
         return (
             inv.status == InvitationStatus.PENDING
             and now < inv.expires_at
-            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            and _para_quien(inv, user_id, email)
             and self._sin_baja_posterior(inv, user_id)
         )
 
@@ -87,7 +102,7 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
         limit: int = 20,
         offset: int = 0,
     ) -> list[Invitation]:
-        normalized_email = email.strip().lower()
+        normalized_email = _correo(email)
         results = [
             inv
             for inv in self._invitations.values()
@@ -126,45 +141,28 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
     async def competiciones_con_invitacion_pendiente(
         self, user_id: UserId, email: str | None, now: datetime
     ) -> set[CompetitionId]:
-        """Las competiciones con una invitación suya aún aceptable, por su usuario o su correo."""
-        correo = email.strip().lower() if email and email.strip() else None
+        """Las competiciones con una invitación suya viva, sin las anteriores a una baja suya."""
         return {
             inv.competition_id
             for inv in self._invitations.values()
-            # Viva: pendiente sin caducar, o en espera de que se reabra, que
-            # esperando no caduca (15 nov 2026)
-            if (inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at))
-            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            if self._suya_y_viva(inv, user_id, email, now)
         }
 
-    async def vivas_por_competicion(
-        self, user_id: UserId, email: str | None, now: datetime
-    ) -> dict[CompetitionId, datetime]:
-        correo = email.strip().lower() if email and email.strip() else None
-        vivas: dict[CompetitionId, datetime] = {}
-        for inv in self._invitations.values():
-            if (inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at)) and (
-                inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo)
-            ):
-                anterior = vivas.get(inv.competition_id)
-                if anterior is None or inv.created_at > anterior:
-                    vivas[inv.competition_id] = inv.created_at
-        return vivas
+    def _suya_y_viva(
+        self, inv: Invitation, user_id: UserId, email: str | None, now: datetime
+    ) -> bool:
+        """Como `_suya_y_viva` del SQL (ADR-066)."""
+        return (
+            _viva(inv, now)
+            and _para_quien(inv, user_id, email)
+            and self._sin_baja_posterior(inv, user_id)
+        )
 
     async def tiene_invitacion_viva(
-        self,
-        user_id: UserId,
-        email: str | None,
-        competition_id: CompetitionId,
-        now: datetime,
-        creada_despues_de: datetime | None = None,
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
     ) -> bool:
-        correo = email.strip().lower() if email and email.strip() else None
         return any(
-            inv.competition_id == competition_id
-            and (creada_despues_de is None or inv.created_at > creada_despues_de)
-            and (inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at))
-            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            inv.competition_id == competition_id and self._suya_y_viva(inv, user_id, email, now)
             for inv in self._invitations.values()
         )
 
@@ -184,12 +182,10 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
     async def la_ultima_esta_retirada(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId
     ) -> bool:
-        correo = email.strip().lower() if email and email.strip() else None
         suyas = [
             inv
             for inv in self._invitations.values()
-            if inv.competition_id == competition_id
-            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            if inv.competition_id == competition_id and _para_quien(inv, user_id, email)
         ]
         ultima = max(suyas, key=lambda inv: inv.created_at, default=None)
         return ultima is not None and ultima.status == InvitationStatus.CANCELLED
@@ -197,13 +193,12 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
     async def abiertas_de_para_actualizar(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId
     ) -> list[Invitation]:
-        correo = email.strip().lower() if email and email.strip() else None
         return [
             inv
             for inv in self._invitations.values()
             if inv.competition_id == competition_id
             and inv.status in (InvitationStatus.PENDING, InvitationStatus.ON_HOLD)
-            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            and _para_quien(inv, user_id, email)
         ]
 
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
@@ -225,7 +220,7 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
     async def find_by_email_competition_and_status(
         self, email: str, competition_id: CompetitionId, status: InvitationStatus
     ) -> Invitation | None:
-        correo = email.strip().lower()
+        correo = _correo(email)
         return next(
             (
                 inv
@@ -240,7 +235,7 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
     async def find_pending_by_email_and_competition(
         self, email: str, competition_id: CompetitionId
     ) -> Invitation | None:
-        normalized_email = email.strip().lower()
+        normalized_email = _correo(email)
         for inv in self._invitations.values():
             if (
                 inv.invitee_email == normalized_email

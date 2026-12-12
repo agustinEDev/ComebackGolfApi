@@ -20,13 +20,11 @@ from src.modules.competition.application.ports.eventos_de_amigos_interface impor
     EventosDeAmigosInterface,
 )
 from src.modules.competition.application.services.lo_jugado_de_una_privada import con_la_llave
-from src.modules.competition.application.services.quien_ve_la_privada import la_ve
-from src.modules.competition.domain.entities.competition import Competition
+from src.modules.competition.application.services.quien_ve_la_privada import la_ve_o_la_pidio
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
-from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.visibility import Visibility
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -47,31 +45,6 @@ class GetCompetitionSummaryUseCase:
         self._uow = uow
         self._eventos = eventos
 
-    async def _la_ve_o_lo_pidio(
-        self, competicion: Competition, quien: UserId, request: GetCompetitionSummaryRequestDTO
-    ) -> bool:
-        """
-        Con el uow abierto: la regla de la ficha (`la_ve`) o su solicitud pendiente. Quien
-        pidió entrar ya ve nombre, organizador y fechas en su tarjeta «Solicitud enviada»: el
-        resumen le enseña lo mismo (ADR-066). Su inscripción se lee una vez, para las dos.
-        """
-        suya = (
-            None
-            if request.is_admin or competicion.is_creator(quien)
-            else await self._uow.enrollments.find_by_user_and_competition(quien, competicion.id)
-        )
-        if suya is not None and suya.status is EnrollmentStatus.REQUESTED:
-            return True
-        return await la_ve(
-            self._uow,
-            competicion,
-            quien,
-            es_admin=request.is_admin,
-            email=request.viewer_email,
-            su_inscripcion=suya,
-            inscripcion_leida=True,
-        )
-
     async def execute(self, request: GetCompetitionSummaryRequestDTO) -> CompetitionSummaryDTO:
         """
         Raises:
@@ -84,21 +57,27 @@ class GetCompetitionSummaryUseCase:
             if competicion is None:
                 raise CompetitionNotFoundError(f"No existe la competición {competition_id}")
             entero = competicion.visibility is Visibility.PUBLIC or (
-                quien is not None and await self._la_ve_o_lo_pidio(competicion, quien, request)
+                quien is not None
+                and await la_ve_o_la_pidio(
+                    self._uow,
+                    competicion,
+                    quien,
+                    es_admin=request.is_admin,
+                    email=request.viewer_email,
+                )
             )
         if not entero and quien is not None:
             # La llave de lo jugado, fuera del uow: la clasificación que ya ve, con su nombre
             llave = await con_la_llave(False, competicion.id, quien, self._eventos)
             entero = llave.ve_la_clasificacion
-        resumen = CompetitionSummaryDTO(
+        # De una vez: lo que lee la página siempre; id, nombre y fechas, solo a quien lo ve
+        return CompetitionSummaryDTO(
             tournament_type=competicion.tournament_type.value,
             has_teams=competicion.tournament_type.has_teams,
             status=competicion.status.value,
             visibility=competicion.visibility.value,
+            id=competicion.id.value if entero else None,
+            name=str(competicion.name) if entero else None,
+            start_date=competicion.dates.start_date if entero else None,
+            end_date=competicion.dates.end_date if entero else None,
         )
-        if entero:
-            resumen.id = competicion.id.value
-            resumen.name = str(competicion.name)
-            resumen.start_date = competicion.dates.start_date
-            resumen.end_date = competicion.dates.end_date
-        return resumen

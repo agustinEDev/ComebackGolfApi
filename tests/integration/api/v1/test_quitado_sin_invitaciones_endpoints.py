@@ -15,6 +15,8 @@ ADR-066).
 | Q4   | Rechazada, con o sin invitación previa: vuelve al enlace   | 409 CLOSED en los dos         |
 | Q5   | Una de antes de quitarla y ya vencida                      | sale en sus invitaciones como |
 |      |                                                            | EXPIRED (historial)           |
+| Q6   | Ana vuelve a invitar a Bea, quitada con una de antes       | 201; la vieja, CANCELLED      |
+| Q7   | Y la invita una tercera vez (la nueva, de después, sigue)  | 409: ya hay una pendiente     |
 """
 
 import uuid
@@ -227,3 +229,39 @@ class TestSuHistorial:
         assert mias.status_code == 200, mias.text
         estados = {i["id"]: i["status"] for i in mias.json()["invitations"]}
         assert estados.get(vencida) == "EXPIRED"
+
+
+class TestVolverAInvitar:
+    async def test_the_organiser_can_invite_again_over_a_superseded_one(self, client: AsyncClient):
+        """
+        Q6. Given Bea quitada, con una invitación pendiente de antes de quitarla
+        When: Ana la vuelve a invitar
+        Then: 201 (la vieja no cuenta como «ya hay una pendiente») y la vieja, retirada
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        quitar = await client.post(
+            f"/api/v1/enrollments/{await _inscripcion_id(torneo, bea)}/remove"
+        )
+        assert quitar.status_code == 200, quitar.text
+        vieja = await _invitacion_pendiente(torneo, ana, bea, minutos=60)
+
+        set_auth_cookies(client, ana["cookies"])
+        otra = await client.post(
+            f"/api/v1/competitions/{torneo['id']}/invitations",
+            json={"invitee_user_id": bea["user"]["id"]},
+        )
+
+        assert otra.status_code == 201, otra.text
+        assert await _estado_de(vieja) == "CANCELLED"
+
+        # Q7: la nueva es de después de quitarla: esa sí impide mandar otra
+        set_auth_cookies(client, ana["cookies"])
+        tercera = await client.post(
+            f"/api/v1/competitions/{torneo['id']}/invitations",
+            json={"invitee_user_id": bea["user"]["id"]},
+        )
+        assert tercera.status_code == 409, tercera.text

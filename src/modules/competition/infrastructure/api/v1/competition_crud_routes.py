@@ -236,8 +236,9 @@ async def list_competitions(
     description=(
         "Sin sesión: nombre, tipo, estado, visibilidad y fechas, para la página de su "
         "clasificación (release social 3). De una privada, a quien no la ve (ni la "
-        "regla de la ficha ni la llave de lo jugado), solo visibilidad, tipo, "
-        "`has_teams` y estado."
+        "regla de la ficha, ni su solicitud, ni la llave de lo jugado), solo visibilidad, "
+        "tipo, `has_teams` y estado. Con un token caducado o inválido, 401 (la web "
+        "refresca y repite); sin token, como un visitante."
     ),
     tags=["Competitions"],
     # Lo recortado no sale, ni como null
@@ -251,9 +252,11 @@ async def get_competition_summary(
     use_case: GetCompetitionSummaryUseCase = Depends(get_competition_summary_use_case),
 ):
     """
-    200 con el resumen; 404 si no existe. Con una sesión que no vale sale igual, como a
-    un visitante (code-review). El límite sí cuenta por usuario si hay un token válido
-    (`get_rate_limit_key` lo verifica por su cuenta).
+    200 con el resumen; 404 si no existe; 401 con un token caducado o inválido, como la
+    clasificación de la misma página (ADR-066). Sin token, sin los Términos aceptados o si
+    falla leer la sesión, como un visitante (`get_current_user_si_vale`); un fallo de la BD
+    al leer la competición es un error como en cualquier ruta. El límite cuenta por usuario
+    si hay un token válido (`get_rate_limit_key` lo verifica por su cuenta).
     """
     try:
         return await use_case.execute(

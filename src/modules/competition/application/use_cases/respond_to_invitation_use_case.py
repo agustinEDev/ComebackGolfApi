@@ -25,6 +25,7 @@ from src.modules.competition.application.services.entrada_aprobada import (
     inscribir_aprobado,
 )
 from src.modules.competition.application.services.inscripcion_que_vuelve import viva
+from src.modules.competition.application.services.invitacion_superada import retirar_si_superada
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     AlLlenarse,
     avisar_al_llenarse,
@@ -41,12 +42,6 @@ from src.modules.competition.application.services.numero_del_icono import los_qu
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
-from src.modules.competition.application.services.quien_ve_la_privada import posterior
-from src.modules.competition.application.services.retirar_la_invitacion import (
-    avisar_de_las_retiradas,
-    encolar_sus_numeros,
-    retirar_la_invitacion,
-)
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -54,7 +49,6 @@ from src.modules.competition.domain.exceptions.competition_violations import (
     InvalidInvitationStatusViolation,
     InvitationNoRoomViolation,
     InvitationOnHoldViolation,
-    InvitationSupersededViolation,
 )
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -113,7 +107,16 @@ class RespondToInvitationUseCase:
             )
 
         # Fase 0: una de antes de que le quitaran o rechazaran no le readmite (ADR-066)
-        await self._retirar_si_superada(invitation_id, action, current_user_id, current_user_email)
+        await retirar_si_superada(
+            self._uow,
+            self._user_uow.users,
+            self._buzon,
+            self._actividad,
+            invitation_id,
+            action,
+            current_user_id,
+            current_user_email,
+        )
 
         # Fase 1: Verificar expiracion y persistir si cambio
         non_pending_status, sin_plaza = await self._cerrar_si_toca(
@@ -273,40 +276,6 @@ class RespondToInvitationUseCase:
         if cerrada_ahora is not None:
             await self._actividad.invitations_closed([cerrada_ahora])
         return non_pending_status, sin_plaza
-
-    async def _retirar_si_superada(
-        self, invitation_id: InvitationId, action: str, user_id: UserId, email: str | None
-    ) -> None:
-        """
-        Al aceptar, una invitación suya de antes de que el organizador le quitara o rechazara
-        (`removed_at`) se retira, como la retira quien invita (si ya venció, queda EXPIRED),
-        y se dice con su código (ADR-066). Con la competición y la invitación bloqueadas, en
-        el orden de siempre. La de otro sigue su camino (el 404 de la fase 1).
-
-        Raises:
-            InvitationSupersededViolation: Si lo era y estaba viva (ya guardada la retirada)
-        """
-        if action != "ACCEPT":
-            return
-        async with self._uow:
-            leida = await self._uow.invitations.find_by_id(invitation_id)
-            if leida is None or not self._es_el_invitado(leida, user_id, email):
-                return
-            await self._uow.competitions.find_by_id_for_update(leida.competition_id)
-            invitation = await self._uow.invitations.find_by_id_for_update(invitation_id)
-            if invitation is None or not invitation.is_open():
-                return
-            suya = await self._uow.enrollments.find_by_user_and_competition(
-                user_id, invitation.competition_id
-            )
-            if suya is None or posterior(invitation.created_at, suya.removed_at):
-                return
-            superada = await retirar_la_invitacion(self._uow, invitation)
-            await encolar_sus_numeros(self._buzon, self._user_uow.users, [superada])
-        await avisar_de_las_retiradas(self._actividad, [superada])
-        # Si ya había vencido queda EXPIRED, y la fase 1 lo dice como caducada
-        if superada.retirada:
-            raise InvitationSupersededViolation()
 
     async def _avisar_si_entro(self, inscrito: tuple[Competition, Enrollment] | None) -> None:
         """

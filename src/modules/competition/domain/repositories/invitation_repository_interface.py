@@ -97,28 +97,13 @@ class InvitationRepositoryInterface(ABC):
         pass
 
     @abstractmethod
-    async def vivas_por_competicion(
-        self, user_id: UserId, email: str | None, now: datetime
-    ) -> dict[CompetitionId, datetime]:
-        """
-        Las competiciones con una invitación suya viva (la regla de
-        `competiciones_con_invitacion_pendiente`), con cuándo se mandó la más reciente:
-        el listado la compara con cuándo le quitó el organizador (ADR-066). Una consulta.
-        """
-
-    @abstractmethod
     async def tiene_invitacion_viva(
-        self,
-        user_id: UserId,
-        email: str | None,
-        competition_id: CompetitionId,
-        now: datetime,
-        creada_despues_de: datetime | None = None,
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
     ) -> bool:
         """
         Si tiene una invitación viva a esa competición (la misma regla que
-        `competiciones_con_invitacion_pendiente`), con una sola consulta por ella. Con
-        `creada_despues_de` (cuando el organizador le quitó), solo cuentan las de después.
+        `competiciones_con_invitacion_pendiente`, sin las anteriores a una baja suya), con
+        una sola consulta por ella.
         """
         pass
 
@@ -131,7 +116,8 @@ class InvitationRepositoryInterface(ABC):
         caducar en `now`, o en espera (ON_HOLD) de que se reabra, que no caduca
         (15 nov 2026)—, por
         su usuario o por su correo. Con ella, una privada se le enseña (release
-        social 2, 27 oct 2026): en espera la sigue viendo.
+        social 2, 27 oct 2026): en espera la sigue viendo. Sin las anteriores a una baja
+        suya en esa competición (`removed_at`, ADR-066).
         """
         pass
 

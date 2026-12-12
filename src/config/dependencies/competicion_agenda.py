@@ -301,7 +301,8 @@ async def get_current_user_si_vale(
     `get_current_user_optional`: la web refresca la sesión y repite, igual que con la
     clasificación de la misma página. Sin los Términos vigentes aceptados, un visitante (el
     resumen no es de la cuenta). Un fallo inesperado al leerla (la BD), también un
-    visitante, con un aviso en el log: el resumen nunca es un 500 por la sesión.
+    visitante, con un aviso en el log: leer la sesión no convierte el resumen en un 500 (el
+    resto de la petición, como leer la competición, puede fallar como en cualquier ruta).
     """
     try:
         return await get_current_user_optional(request, credentials, uow)

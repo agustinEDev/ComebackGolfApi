@@ -20,7 +20,11 @@ from uuid import uuid4
 
 import pytest
 
-from src.modules.competition.application.services.quien_ve_la_privada import en_lote, la_ve
+from src.modules.competition.application.services.quien_ve_la_privada import (
+    en_lote,
+    la_ve,
+    la_ve_o_la_pidio,
+)
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -270,10 +274,11 @@ async def test_an_invitation_from_before_the_removal_does_not_open_it(estado):
 
     assert await _ve(uow, competicion) is False
     assert await _ve(uow, competicion, su_inscripcion=suya, inscripcion_leida=True) is False
-    assert (
-        await _ve(uow, competicion, su_inscripcion=suya, inscripcion_leida=True, invitacion=leida)
-        is False
-    )
+    # La que pasa quien llama sale de `pendiente_de`, que ya no la da
+    async with uow:
+        assert (
+            await uow.invitations.pendiente_de(YO, None, competicion.id, leida.expires_at) is None
+        )
 
 
 @pytest.mark.parametrize("estado", ["QUITADO", "REJECTED"])
@@ -377,24 +382,6 @@ async def test_in_batch_an_invitation_to_the_verified_email_counts():
     assert (con_correo.enteras, sin_correo.enteras) == (frozenset({privada.id}), frozenset())
 
 
-async def test_in_memory_the_live_invitations_keep_the_latest_one():
-    """L1. Given dos invitaciones vivas al mismo privado, la nueva guardada antes / Then la nueva."""
-    from datetime import timedelta
-
-    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-
-    uow = InMemoryUnitOfWork()
-    privada = await _torneo(uow)
-    nueva, vieja = _invitacion(privada), _invitacion(privada)
-    vieja._created_at = nueva.created_at - timedelta(hours=1)
-    async with uow:
-        await uow.invitations.add(nueva)
-        await uow.invitations.add(vieja)
-        vivas = await uow.invitations.vivas_por_competicion(YO, None, ahora_utc_sin_zona())
-
-    assert vivas == {privada.id: nueva.created_at}
-
-
 async def test_in_memory_an_invitation_older_than_a_removal_is_not_acceptable():
     """
     M1. Given una invitación pendiente suya y, después, el organizador le quita (ADR-066)
@@ -422,3 +409,45 @@ async def test_in_memory_an_invitation_older_than_a_removal_is_not_acceptable():
     assert (antes, aceptables) == (None, set())
     assert despues is not None and despues.id == nueva.id
     assert aceptables_despues == {nueva.id}
+
+
+async def test_in_memory_live_invitations_leave_out_the_superseded_and_so_does_the_scope():
+    """
+    M2. Given una invitación viva suya y, después, el organizador le quita (ADR-066)
+    When se piden sus torneos con invitación viva, si tiene una, y lo que ve de los inscritos
+    Then ni el torneo ni la invitación cuentan, y no ve a nadie (NADA)
+    """
+    from src.modules.competition.application.services.quien_ve_los_inscritos import (
+        Alcance,
+        alcance_de,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    uow = InMemoryUnitOfWork()
+    privada = await _torneo(uow)
+    async with uow:
+        await uow.invitations.add(_invitacion(privada))
+    await _con(uow, privada, "QUITADO")
+    ahora = ahora_utc_sin_zona()
+
+    async with uow:
+        torneos = await uow.invitations.competiciones_con_invitacion_pendiente(YO, None, ahora)
+        tiene = await uow.invitations.tiene_invitacion_viva(YO, None, privada.id, ahora)
+        alcance = await alcance_de(uow, privada, YO, ahora=ahora)
+
+    assert (torneos, tiene, alcance) == (set(), False, Alcance.NADA)
+
+
+@pytest.mark.parametrize(
+    ("estado", "esperado"),
+    [("REQUESTED", True), ("APPROVED", True), ("QUITADO", False), (None, False)],
+)
+async def test_the_summary_rule_sees_the_whole_or_the_request(estado, esperado):
+    """L2. Given su inscripción / When la regla del resumen / Then la ve o la pidió."""
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    if estado is not None:
+        await _con(uow, competicion, estado)
+
+    async with uow:
+        assert await la_ve_o_la_pidio(uow, competicion, YO) is esperado
