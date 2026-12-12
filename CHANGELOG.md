@@ -110,13 +110,19 @@ creador saca el suyo otra vez).
   `annotated_at`: lo anotado antes de liberar (o justo entonces) entra en el hueco, salvo que
   haya en ese hoyo un golpe posterior; después, o sin hora, el rechazo de siempre. La hora de
   liberar se guarda en el hueco (`released_claim`, en el JSONB).
+- `annotated_at` lo pone el móvil, así que se acota en los dos casos: solo vale si la
+  petición llega como mucho **6 h** después de ocupar o liberar (hora del servidor), si no es
+  anterior al inicio de la partida, y, tras liberar, si quien lo manda se anotaba mientras
+  ocupaba el hueco (por delegación, si anotaba el hueco antes de ocuparlo). «El último que
+  anota gana» compara el reloj del móvil con el del servidor. Si gana el golpe que ya había,
+  se devuelve ese con 200. Quien deja un hueco por su cuenta (no liberado) pierde su cola.
 - Ocupar o liberar un hueco de una partida rápida terminada: hasta **48 h** después de
   terminarla (antes, los 7 días de reabrir), con un plazo propio. El detalle lo da en
   `slots_claimable_until` (aparte de `reopen_until`).
 - `GET /users/me/stats`: los torneos (total y activos) cuentan solo las inscripciones
   APPROVED; ni solicitudes (la tarjeta reducida), ni invitaciones sin aceptar, ni
-  canceladas, rechazadas o retiradas. Activos, de esas, las de torneos que aún no han
-  terminado (ni COMPLETED ni CANCELLED).
+  canceladas, rechazadas o retiradas, ni las de torneos borrados. Activos, de esas, las de
+  torneos que aún no han terminado (ni COMPLETED ni CANCELLED; un DRAFT cuenta).
 - El aviso convertido en «se ha unido» al apagar la aprobación conserva también la hora de
   la solicitud (`occurred_at`), no la de apagar.
 - El aviso de Actividad de una invitación superada (anterior a una baja) no cuenta como
@@ -124,7 +130,8 @@ creador saca el suyo otra vez).
 - `GET /competitions/rounds/{id}/groups` de una privada que no es una franja: 403
   `PRIVATE_COMPETITION` a quien no ve lo jugado, antes del 400 `NOT_A_TEE_WINDOW`.
 - La vista previa del enlace de un torneo dice `CLOSED` a quien el organizador quitó o
-  rechazó (con sesión y sin invitación nueva), antes de pulsar «Entrar».
+  rechazó (con sesión y sin invitación nueva), antes de pulsar «Entrar». A quien ya está
+  dentro, no (entrar le dice `already_in`).
 
 ### Added
 

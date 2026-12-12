@@ -4,8 +4,7 @@
 **Date:** December 10, 2026
 **Version:** Unreleased
 **Context:** WhatsApp integration, phase 1 (tournaments and quick matches); OWASP A01, A04, A07
-**Related:** ADR-053 (email invitations), ADR-045/048 (verification, enumeration), ADR-059, ADR-063,
-ADR-055, ADR-038 / BE #466 (client IP)
+**Related:** ADR-053 (email invites), ADR-045/048, ADR-059, ADR-063, ADR-055, ADR-038 / BE #466
 
 ## Context
 
@@ -66,14 +65,12 @@ status, `my_enrollment_id` to cancel it). **`/summary`** stays public (expired t
 token, terms or a DB failure: visitor); of a private one, without that rule, a request or the
 friends' key, only `visibility`, `tournament_type`, `has_teams`, `status`. Played results keep
 their rule (403, key; inside = APPROVED), enrolment lists their scope: both differ on purpose.
-**WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`:
-escaped Open Graph, no script, strict CSP, no cache, never naming slots; bad token: generic card.
+**WhatsApp card.** Crawlers on `www…/i/*` get `GET /invite-links/{token}/card` (escaped, CSP).
 
-**Limits.** Preview, join and claim: the public limiter per user (per network for visitors, BE
-#466); rotate and approval: 10/minute and 100/day per user (fixed scopes); the card, per token. A
-token over 64 characters: 404 or the generic card, never a 422 echoing it. Create and rotate share
-100 new rows per user in 24 h (429 `INVITE_LINK_LIMIT_REACHED`). The token never reaches logs
-(access log, Sentry: `[token]`). Account deletion revokes the creator's links (ADR-059).
+**Limits.** Preview, join, claim: public limiter per user (per network for visitors, BE #466);
+rotate, approval: 10/min and 100/day per user; card, per token. Token over 64 chars: 404 or generic
+card. Create+rotate: 100 rows per user per 24 h (429 `INVITE_LINK_LIMIT_REACHED`). Tokens never
+reach logs (`[token]`). Account deletion revokes the creator's links (ADR-059).
 
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked `reserved_for_link`
 (first name enough; also when creating and starting at once; names cleaned like a tournament's). The
@@ -84,8 +81,11 @@ link is `CLOSED`; pending, 400 `HANDICAP_REQUIRED` in a handicap stroke play if 
 account has one, `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under
 the match's row lock: same place, team and tees, scores moved in one UPDATE, a started match keeps
 its frozen index (pending: his own, else the slot's) and he scores only himself (finished: from its
-reopening). Offline queue (`annotated_at`): a score to the slot's old id from before `claimed_at`,
-by whoever scored it, lands on him; his own from before a release lands on the slot; last wins. 409
+reopening). **Offline queue** (`annotated_at`, phone vs server clock): a score to the slot's old id
+by whoever scored it before `claimed_at` lands on him; his own (if he scored) from before a release
+lands on the slot; only if sent within 6 h of the change and not before `started_at` (bounds abuse).
+Last writer wins (the existing score comes back, 200); «recorded by» may be someone gone; leaving on
+his own loses his queue. 409
 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and achievements only
 for him (match's date, no ALERT, if he still holds the slot); the others' results rewritten.
 The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; rings after finishing too; replaces and is
@@ -95,5 +95,5 @@ withdrawn, the others' results rewritten. Leaving or a removal brings the slot b
 
 ## Consequences
 
-- Sign-up keeps ADR-048. A leaked link lets strangers in until revoked (accepted by the owner).
-- **Rollback**: an older API cannot read a guest without `last_name` (a slot with first name only).
+- Sign-up keeps ADR-048; a leaked link lets strangers in until revoked. **Rollback**: an older API
+  cannot read a guest without `last_name` (a slot with first name only).
