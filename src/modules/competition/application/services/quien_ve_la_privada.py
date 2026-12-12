@@ -8,6 +8,8 @@ pidió entrar, no (decisión del dueño, 11 dic 2026). Uno público lo ve cualqu
 partidas) sigue su propia regla, con su llave (`lo_jugado_de_una_privada`).
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.modules.competition.domain.entities.competition import Competition
@@ -15,6 +17,7 @@ from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
+from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.invitacion_pendiente import (
     InvitacionPendiente,
@@ -82,3 +85,61 @@ async def la_ve(
 def posterior(creada: datetime | None, quitado_en: datetime | None) -> bool:
     """Si una invitación cuenta: sin baja del organizador, sí; con ella, si es de después."""
     return quitado_en is None or (creada is not None and creada > quitado_en)
+
+
+@dataclass(frozen=True)
+class EnLote:
+    """
+    Lo que ve de cada competición de un listado quien mira. `enteras`, las que ve por la
+    regla de `la_ve`; `solicitudes`, los privados en los que solo tiene su solicitud
+    (REQUESTED): salen como tarjeta «Solicitud enviada», con lo de la vista previa del
+    enlace y su inscripción para retirarla (decisión del dueño, 11 dic 2026). El resto, no.
+    """
+
+    enteras: frozenset[CompetitionId] = frozenset()
+    solicitudes: dict[CompetitionId, Enrollment] = field(default_factory=dict)
+
+    def sale(self, competition: Competition) -> bool:
+        """Si sale en el listado, entera o como solicitud."""
+        return competition.id in self.enteras or competition.id in self.solicitudes
+
+
+async def en_lote(
+    uow: CompetitionUnitOfWorkInterface,
+    competitions: Sequence[Competition],
+    quien: UserId | None,
+    *,
+    es_admin: bool = False,
+    email: str | None = None,
+) -> EnLote:
+    """
+    La regla de `la_ve` para un listado, con el `uow` abierto: dos consultas por quien mira
+    (sus inscripciones y sus invitaciones vivas), no dos por competición. Sin saber quién
+    mira, solo lo público. Las mismas diferencias que `la_ve`: una invitación de antes de
+    que el organizador le quitara o rechazara no cuenta.
+    """
+    if es_admin:
+        return EnLote(frozenset(c.id for c in competitions))
+    enteras = {
+        c.id
+        for c in competitions
+        if c.visibility is Visibility.PUBLIC or (quien is not None and c.is_creator(quien))
+    }
+    privadas = [c for c in competitions if c.id not in enteras]
+    if not privadas or quien is None:
+        return EnLote(frozenset(enteras))
+    suyas = {e.competition_id: e for e in await uow.enrollments.find_by_user(quien)}
+    invitaciones = await uow.invitations.vivas_por_competicion(quien, email, ahora_utc_sin_zona())
+    solicitudes: dict[CompetitionId, Enrollment] = {}
+    for competition in privadas:
+        suya = suyas.get(competition.id)
+        if (suya is not None and suya.status in _VIVAS) or (
+            competition.id in invitaciones
+            and posterior(
+                invitaciones[competition.id], suya.removed_at if suya is not None else None
+            )
+        ):
+            enteras.add(competition.id)
+        elif suya is not None and suya.status is EnrollmentStatus.REQUESTED:
+            solicitudes[competition.id] = suya
+    return EnLote(frozenset(enteras), solicitudes)

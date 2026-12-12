@@ -96,6 +96,16 @@ class InvitationRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def vivas_por_competicion(
+        self, user_id: UserId, email: str | None, now: datetime
+    ) -> dict[CompetitionId, datetime]:
+        """
+        Las competiciones con una invitación suya viva (la regla de
+        `competiciones_con_invitacion_pendiente`), con cuándo se mandó la más reciente:
+        el listado la compara con cuándo le quitó el organizador (ADR-066). Una consulta.
+        """
+
+    @abstractmethod
     async def tiene_invitacion_viva(
         self,
         user_id: UserId,

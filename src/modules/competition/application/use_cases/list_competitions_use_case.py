@@ -10,6 +10,7 @@ from src.modules.competition.application.ports.competition_timezone import (
 from src.modules.competition.application.services.enrollment_opener import (
     EnrollmentOpener,
 )
+from src.modules.competition.application.services.quien_ve_la_privada import en_lote
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -21,15 +22,6 @@ from src.modules.competition.domain.value_objects.competition_status import (
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-
-# Quien tiene una invitacion o una solicitud en marcha necesita poder mirar la
-# competicion antes de decidir. Quien fue rechazado, se retiro o cancelo, no:
-# su fila sigue en la tabla, pero ya no esta dentro (BE #318)
-ESTADOS_QUE_DEJAN_VER = {
-    EnrollmentStatus.APPROVED,
-    EnrollmentStatus.REQUESTED,
-    EnrollmentStatus.INVITED,
-}
 
 
 class ListCompetitionsUseCase:
@@ -322,46 +314,27 @@ class ListCompetitionsUseCase:
         *,
         viewer_email: str | None = None,
     ) -> list[Competition]:
-        """Aparta las privadas de quien no esta dentro (BE #318).
+        """Aparta las privadas de quien no las ve (BE #318), con la regla común (ADR-066).
 
-        Lo usan `execute` y `mis_competiciones`, que añade las competiciones
-        que salen de tus inscripciones. Ese camino se saltó el filtro cuando
-        vivía en la ruta y dejaba al expulsado recuperando la privada de la
-        que acababan de echarlo.
+        Lo usan `execute` y `mis_competiciones`, que añade las competiciones que salen de
+        tus inscripciones e invitaciones: sin el filtro, el expulsado recuperaba la privada
+        de la que acababan de echarlo.
 
-        Una privada la ve su creador, quien esta dentro y quien tiene una
-        invitacion o una solicitud en marcha — ese necesita mirarla antes de
-        decidir. La invitacion vive en su tabla, sin fila de inscripcion hasta
-        que se acepta: cuenta la pendiente y sin caducar, por su usuario o por
-        su correo (release social 2). No la ve quien fue rechazado, se retiro o cancelo: su fila
-        sigue en la tabla, pero ya no esta dentro.
-
-        Un admin lo ve todo: puede editarla y borrarla, asi que no verla en el
-        listado le dejaria con el permiso y sin la puerta.
-
-        Sin saber quien mira, solo se ensena lo publico.
+        La regla es la de la ficha (`quien_ve_la_privada.en_lote`): su creador, un admin,
+        quien tiene su inscripción aprobada o invitada y quien tiene una invitación viva (de
+        después de que el organizador le quitara, si le quitó). Además, quien solo tiene su
+        solicitud: sale como tarjeta «Solicitud enviada» (`de_varias` la recorta). Sin
+        saber quién mira, solo lo público.
         """
-        if is_admin:
-            return competitions
-
-        publicas = [c for c in competitions if c.visibility.is_discoverable()]
-        privadas = [c for c in competitions if not c.visibility.is_discoverable()]
-        if not privadas or viewer_id is None:
-            return publicas
-
-        quien = UserId(viewer_id)
-        # UNA consulta por quien mira, no una por competicion: el listado trae
-        # hasta 100 por estado pedido
-        inscripciones = await self._uow.enrollments.find_by_user(quien)
-        dentro_de = {e.competition_id for e in inscripciones if e.status in ESTADOS_QUE_DEJAN_VER}
-        dentro_de |= await self._uow.invitations.competiciones_con_invitacion_pendiente(
-            quien, viewer_email, ahora_utc_sin_zona()
+        lote = await en_lote(
+            self._uow,
+            competitions,
+            UserId(viewer_id) if viewer_id is not None else None,
+            es_admin=is_admin,
+            email=viewer_email,
         )
-
-        visibles = {c.id for c in publicas}
-        visibles |= {c.id for c in privadas if c.creator_id == quien or c.id in dentro_de}
         # En el orden en que venian, que es el que decidio la consulta
-        return [c for c in competitions if c.id in visibles]
+        return [c for c in competitions if lote.sale(c)]
 
     async def _fetch_filtered_competitions(
         self,

@@ -28,18 +28,22 @@ from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 
-async def _invitacion_pendiente(torneo, ana, persona, *, minutos: int = 0) -> str:
-    """Una invitación pendiente a la cuenta de `persona` (como las de antes, sin la API)."""
+async def _invitacion_pendiente(
+    torneo, ana, persona, *, minutos: int = 0, estado: str = "PENDING", a_su_cuenta: bool = True
+) -> str:
+    """Una invitación a `persona` (a su cuenta o solo a su correo), como las de antes, sin la API."""
     invitacion_id = str(uuid.uuid4())
     await sql_en_la_bd_de_test(
         "insert into invitations (id, competition_id, inviter_id, invitee_email, "
         "invitee_user_id, status, expires_at, created_at, updated_at, sent_by_email) values "
-        "(:i, :c, :a, :e, :u, 'PENDING', now() + interval '7 days', now() - make_interval(mins => :h), now(), false)",
+        "(:i, :c, :a, :e, :u, :s, now() + interval '7 days', "
+        "now() - make_interval(mins => :h), now(), false)",
         i=invitacion_id,
         c=torneo["id"],
         a=ana["user"]["id"],
         e=persona["user"]["email"],
-        u=persona["user"]["id"],
+        u=persona["user"]["id"] if a_su_cuenta else None,
+        s=estado,
         h=minutos,
     )
     return invitacion_id
@@ -63,12 +67,25 @@ async def _inscripcion_id(torneo, persona) -> str:
 
 class TestQuitarRetiraSusInvitaciones:
     async def test_removing_withdraws_the_pending_invitation(self, client: AsyncClient):
-        """Q1. Given Bea dentro, con una invitación pendiente / When Ana la quita / Then retirada."""
+        """
+        Q1. Given Bea dentro, con invitaciones abiertas (a su cuenta, a su correo, en espera)
+        When: Ana la quita
+        Then: retiradas; la de otra persona y la suya a otro torneo, igual
+        """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         torneo = await _torneo(client, ana)
         enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
         assert (await _entra(client, bea, enlace["token"])).status_code == 200
-        invitacion = await _invitacion_pendiente(torneo, ana, bea)
+        suyas = [
+            await _invitacion_pendiente(torneo, ana, bea),
+            await _invitacion_pendiente(torneo, ana, bea, a_su_cuenta=False),
+            await _invitacion_pendiente(torneo, ana, bea, estado="ON_HOLD"),
+        ]
+        carla, dani = await _persona(client, "Carla"), await _persona(client, "Dani")
+        otras = [
+            await _invitacion_pendiente(torneo, ana, carla),
+            await _invitacion_pendiente(await _torneo(client, dani), dani, bea),
+        ]
 
         set_auth_cookies(client, ana["cookies"])
         quitar = await client.post(
@@ -76,7 +93,8 @@ class TestQuitarRetiraSusInvitaciones:
         )
 
         assert quitar.status_code == 200, quitar.text
-        assert await _estado_de(invitacion) == "CANCELLED"
+        assert [await _estado_de(i) for i in suyas] == ["CANCELLED"] * 3
+        assert [await _estado_de(i) for i in otras] == ["PENDING"] * 2
 
     async def test_rejecting_withdraws_the_pending_invitation(self, client: AsyncClient):
         """

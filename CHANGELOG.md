@@ -59,8 +59,23 @@ creador saca el suyo otra vez).
     exige la puerta, o un motivo, en cada ruta GET por el id de un torneo, una ronda o una
     inscripción. Lo jugado (clasificaciones y partidas) sigue
     con su regla (403 `PRIVATE_COMPETITION` y la llave de la Actividad); la lista de
-    inscritos ya no enseñaba a nadie a quien está fuera; la vista previa, la tarjeta y el
-    resumen público no cambian.
+    inscritos ya no enseñaba a nadie a quien está fuera; la vista previa y la tarjeta no
+    cambian.
+  - **El listado (`GET /competitions`, también «Mis competiciones») usa la misma regla**,
+    en lote (dos consultas por quien mira). Un privado en el que solo se tiene una
+    solicitud sale como tarjeta reducida «Solicitud enviada», con `limited: true` y solo
+    `id`, `name`, `organizer_name` (como en el enlace), `start_date`, `end_date`,
+    `tournament_type`, `status`, `visibility`, `user_enrollment_status` (`REQUESTED`) y
+    `my_enrollment_id` (para retirarla con `POST /enrollments/{id}/cancel`). Las tarjetas
+    enteras llevan `limited: false`. Diferencias que se quedan a propósito: lo jugado mira
+    solo la inscripción aprobada (y la llave), y los inscritos, su alcance.
+  - **El resumen público (`/summary`) de un privado**, a quien no lo ve (ni por esa regla
+    ni por la llave de lo jugado), solo trae `visibility`, `tournament_type`, `has_teams`
+    y `status`: sin id, nombre ni fechas. Mira la sesión si vale; una caducada o inválida
+    sigue siendo como un visitante, nunca un 401. Con la llave, entero.
+  - **Quitar o rechazar a alguien retira sus invitaciones abiertas** (pendientes o en
+    espera) a ese torneo, a su cuenta y a su correo, sin aviso. Una invitación de antes de
+    quitarle ya no le readmite al aceptarla (409) ni le abre la ficha ni el listado.
   - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
     no trae `requested`); se retiran solas (CANCELLED) en la misma transacción, releídas
     con su fila bloqueada (si la aprobaron a la vez, 409 con lo que la retiene ahora), y se

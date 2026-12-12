@@ -12,6 +12,7 @@ Quién ve un torneo privado por su id (decisión del dueño, 11 dic 2026; ADR-06
 | V6   | con la invitación a un correo sin verificar (no es el suyo) | no    |
 | V10  | quitado o rechazado, con una invitación de antes            | no    |
 | V10b | quitado o rechazado, con una invitación de después          | sí    |
+| L1   | en lote: la misma regla, y la solicitud aparte              |       |
 """
 
 from datetime import date
@@ -19,7 +20,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.modules.competition.application.services.quien_ve_la_privada import la_ve
+from src.modules.competition.application.services.quien_ve_la_privada import en_lote, la_ve
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -296,3 +297,99 @@ async def test_an_invitation_from_after_the_removal_opens_it(estado):
         await _ve(uow, competicion, su_inscripcion=suya, inscripcion_leida=True, invitacion=leida)
         is True
     )
+
+
+async def _lote(uow, competiciones, quien=YO, **kwargs):
+    async with uow:
+        return await en_lote(uow, competiciones, quien, **kwargs)
+
+
+async def test_in_batch_the_same_rule_with_the_request_apart():
+    """
+    L1. Given privados con cada situación y uno público
+    When: se aplica la regla en lote
+    Then: enteras las que ve por `la_ve`; la de solo su solicitud, aparte; el resto, nada
+    """
+    uow = InMemoryUnitOfWork()
+    publica, mia = await _torneo(uow, Visibility.PUBLIC), await _torneo(uow)
+    aprobada, invitada, pedida, nada = [await _torneo(uow) for _ in range(4)]
+    pedida_e_invitada, quitada_vieja, quitada_nueva = [await _torneo(uow) for _ in range(3)]
+    mia_id = mia.id
+    for competicion, estado in (
+        (aprobada, "APPROVED"),
+        (invitada, "INVITED"),
+        (pedida, "REQUESTED"),
+        (pedida_e_invitada, "REQUESTED"),
+        (quitada_nueva, "QUITADO"),
+    ):
+        await _con(uow, competicion, estado)
+    async with uow:
+        for competicion in (pedida_e_invitada, quitada_vieja, quitada_nueva):
+            await uow.invitations.add(_invitacion(competicion))
+    await _con(uow, quitada_vieja, "QUITADO")
+    todas = [publica, aprobada, invitada, pedida, nada, pedida_e_invitada]
+    todas += [quitada_vieja, quitada_nueva]
+
+    de_otro = await _lote(uow, [*todas, mia], ORGANIZADOR)
+    lote = await _lote(uow, todas)
+    async with uow:
+        solicitud = await uow.enrollments.find_by_user_and_competition(YO, pedida.id)
+
+    assert mia_id in de_otro.enteras
+    assert lote.enteras == frozenset(
+        c.id for c in (publica, aprobada, invitada, pedida_e_invitada, quitada_nueva)
+    )
+    assert lote.solicitudes == {pedida.id: solicitud}
+    assert [c.id for c in todas if lote.sale(c)] == [
+        c.id for c in (publica, aprobada, invitada, pedida, pedida_e_invitada, quitada_nueva)
+    ]
+
+
+async def test_in_batch_an_admin_sees_all_and_nobody_only_the_public():
+    """L1. Given un público y un privado / When un admin, o sin saber quién / Then todo, o lo público."""
+    uow = InMemoryUnitOfWork()
+    publica, privada = await _torneo(uow, Visibility.PUBLIC), await _torneo(uow)
+
+    de_admin = await _lote(uow, [publica, privada], es_admin=True)
+    de_nadie = await _lote(uow, [publica, privada], None)
+
+    assert de_admin.enteras == frozenset({publica.id, privada.id})
+    assert (de_nadie.enteras, de_nadie.solicitudes) == (frozenset({publica.id}), {})
+
+
+async def test_in_batch_an_invitation_to_the_verified_email_counts():
+    """L1. Given una invitación a su correo verificado / When en lote con el correo / Then entera."""
+    uow = InMemoryUnitOfWork()
+    privada = await _torneo(uow)
+    async with uow:
+        await uow.invitations.add(
+            Invitation.create(
+                id=InvitationId.generate(),
+                competition_id=privada.id,
+                inviter_id=ORGANIZADOR,
+                invitee_email="yo@test.com",
+            )
+        )
+
+    con_correo = await _lote(uow, [privada], email="yo@test.com")
+    sin_correo = await _lote(uow, [privada])
+
+    assert (con_correo.enteras, sin_correo.enteras) == (frozenset({privada.id}), frozenset())
+
+
+async def test_in_memory_the_live_invitations_keep_the_latest_one():
+    """L1. Given dos invitaciones vivas al mismo privado, la nueva guardada antes / Then la nueva."""
+    from datetime import timedelta
+
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    uow = InMemoryUnitOfWork()
+    privada = await _torneo(uow)
+    nueva, vieja = _invitacion(privada), _invitacion(privada)
+    vieja._created_at = nueva.created_at - timedelta(hours=1)
+    async with uow:
+        await uow.invitations.add(nueva)
+        await uow.invitations.add(vieja)
+        vivas = await uow.invitations.vivas_por_competicion(YO, None, ahora_utc_sin_zona())
+
+    assert vivas == {privada.id: nueva.created_at}

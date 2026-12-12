@@ -109,3 +109,23 @@ async def test_without_the_key_only_the_minimum():
     assert (visitante.visibility, visitante.status) == ("PRIVATE", competicion.status.value)
     assert visitante.tournament_type == competicion.tournament_type.value
     assert visitante.has_teams is competicion.tournament_type.has_teams
+
+
+async def test_an_invitation_to_the_verified_email_gets_it_all():
+    """U1. Given una invitación a su correo verificado / When lo pide con él / Then entero."""
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    async with uow:
+        await uow.invitations.add(
+            Invitation.create(
+                id=InvitationId.generate(),
+                competition_id=competicion.id,
+                inviter_id=ORGANIZADOR,
+                invitee_email="yo@test.com",
+            )
+        )
+
+    con_correo = await _pide(uow, competicion, viewer_id=YO.value, viewer_email="yo@test.com")
+    sin_correo = await _pide(uow, competicion, viewer_id=YO.value)
+
+    assert _entero(con_correo) and _minimo(sin_correo)

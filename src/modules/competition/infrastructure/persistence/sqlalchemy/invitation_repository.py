@@ -173,6 +173,17 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         result = await self._session.execute(stmt)
         return set(result.scalars().all())
 
+    async def vivas_por_competicion(
+        self, user_id: UserId, email: str | None, now: datetime
+    ) -> dict[CompetitionId, datetime]:
+        tabla = invitations_table.c
+        stmt = (
+            select(tabla.competition_id, func.max(tabla.created_at))
+            .where(_suya_y_viva(user_id, email, now))
+            .group_by(tabla.competition_id)
+        )
+        return {fila[0]: fila[1] for fila in (await self._session.execute(stmt)).all()}
+
     async def tiene_invitacion_viva(
         self,
         user_id: UserId,

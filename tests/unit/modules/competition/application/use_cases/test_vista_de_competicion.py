@@ -218,6 +218,34 @@ class TestDeVarias:
         user_uow.__aenter__.assert_awaited()
 
 
+class TestDeVariasConLaRegla:
+    async def test_a_private_one_it_cannot_see_is_left_out(self, monkeypatch):
+        """
+        Given: una pública y una privada sin nada suyo en ella (ADR-066)
+        When: se pide la vista de las dos
+        Then: solo la pública; la privada no se pinta entera aunque llegue
+        """
+        monkeypatch.setattr(
+            CompetitionDTOMapper,
+            "to_response_dtos",
+            staticmethod(lambda competitions, *_a, **_k: _dtos(competitions)),
+        )
+        publica = _competicion()
+        privada = _competicion()
+        privada.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(None)
+        uow.enrollments.find_by_user = AsyncMock(return_value=[])
+        uow.invitations.vivas_por_competicion = AsyncMock(return_value={})
+
+        dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias([publica, privada], YO)
+
+        assert dtos == [publica.id]
+
+
+async def _dtos(competitions):
+    return [c.id for c in competitions]
+
+
 class TestFichaDeUnaPrivada:
     async def test_outsider_gets_not_found_and_an_on_hold_invitee_sees_it(self, mapper):
         """

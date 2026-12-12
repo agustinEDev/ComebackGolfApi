@@ -117,6 +117,20 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
             and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
         }
 
+    async def vivas_por_competicion(
+        self, user_id: UserId, email: str | None, now: datetime
+    ) -> dict[CompetitionId, datetime]:
+        correo = email.strip().lower() if email and email.strip() else None
+        vivas: dict[CompetitionId, datetime] = {}
+        for inv in self._invitations.values():
+            if (inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at)) and (
+                inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo)
+            ):
+                anterior = vivas.get(inv.competition_id)
+                if anterior is None or inv.created_at > anterior:
+                    vivas[inv.competition_id] = inv.created_at
+        return vivas
+
     async def tiene_invitacion_viva(
         self,
         user_id: UserId,

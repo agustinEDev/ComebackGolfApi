@@ -974,6 +974,13 @@ class CompetitionResponseDTO(BaseModel):
         None,
         description="Estado de inscripción del usuario actual (REQUESTED, APPROVED, REJECTED, etc.). None si no está inscrito.",
     )
+    limited: Literal[False] = Field(
+        False,
+        description=(
+            "Siempre False: la tarjeta entera. En el listado, la de un privado en el que "
+            "solo tiene su solicitud es `LimitedCompetitionCardDTO`, con True (ADR-066)."
+        ),
+    )
 
     # La tarjeta de «Mis competiciones» (FE #846)
     golf_courses: list[CompetitionCourseSummaryDTO] = Field(
@@ -1585,6 +1592,29 @@ class CompetitionGolfCourseResponseDTO(BaseModel):
     golf_course: GolfCourseDetailDTO = Field(..., description="Detalles completos del campo")
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LimitedCompetitionCardDTO(BaseModel):
+    """
+    La tarjeta «Solicitud enviada» del listado (11 dic 2026, ADR-066): un privado en el que
+    quien mira solo tiene su solicitud. Lo básico de la vista previa del enlace y su
+    inscripción para retirarla (`POST /enrollments/{my_enrollment_id}/cancel`); nada de
+    dentro (inscritos, plazas, capitanes, campos).
+    """
+
+    limited: Literal[True] = Field(True, description="Siempre True: la tarjeta reducida.")
+    id: UUID = Field(..., description=COMPETITION_ID_DESC)
+    name: str = Field(..., description=COMPETITION_NAME_DESC)
+    organizer_name: str | None = Field(
+        None, description="El organizador como se le ve (su alias si tiene), como en el enlace."
+    )
+    start_date: date = Field(..., description="Fecha de inicio.")
+    end_date: date = Field(..., description="Fecha de fin.")
+    tournament_type: str = Field(..., description="RYDER_CUP, STABLEFORD o MEDAL.")
+    status: str = Field(..., description="Estado del torneo, para las pestañas por estado.")
+    visibility: str = Field(..., description="PRIVATE.")
+    user_enrollment_status: str = Field(..., description="REQUESTED: su solicitud.")
+    my_enrollment_id: UUID = Field(..., description="Su solicitud, para retirarla.")
 
 
 class GetCompetitionSummaryRequestDTO(BaseModel):
