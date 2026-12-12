@@ -393,3 +393,32 @@ async def test_in_memory_the_live_invitations_keep_the_latest_one():
         vivas = await uow.invitations.vivas_por_competicion(YO, None, ahora_utc_sin_zona())
 
     assert vivas == {privada.id: nueva.created_at}
+
+
+async def test_in_memory_an_invitation_older_than_a_removal_is_not_acceptable():
+    """
+    M1. Given una invitación pendiente suya y, después, el organizador le quita (ADR-066)
+    When el repositorio en memoria responde lo mismo que el SQL
+    Then ni `pendiente_de` ni `find_acceptable_ids` la dan; una de después, sí
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    uow = InMemoryUnitOfWork()
+    privada = await _torneo(uow)
+    vieja = _invitacion(privada)
+    async with uow:
+        await uow.invitations.add(vieja)
+    await _con(uow, privada, "QUITADO")
+    nueva = _invitacion(privada)
+    ahora = ahora_utc_sin_zona()
+
+    async with uow:
+        antes = await uow.invitations.pendiente_de(YO, None, privada.id, ahora)
+        aceptables = await uow.invitations.find_acceptable_ids([vieja.id], ahora)
+        await uow.invitations.add(nueva)
+        despues = await uow.invitations.pendiente_de(YO, None, privada.id, ahora)
+        aceptables_despues = await uow.invitations.find_acceptable_ids([vieja.id, nueva.id], ahora)
+
+    assert (antes, aceptables) == (None, set())
+    assert despues is not None and despues.id == nueva.id
+    assert aceptables_despues == {nueva.id}

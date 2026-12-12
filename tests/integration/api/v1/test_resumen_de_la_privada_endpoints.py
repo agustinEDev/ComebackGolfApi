@@ -4,8 +4,10 @@ ADR-066): sin nombre ni fechas, solo lo que lee la página de la clasificación.
 
 | Caso | Quien pide el resumen de un PRIVADO                         | Le sale                   |
 |------|-------------------------------------------------------------|---------------------------|
-| R1   | sin sesión; con una sesión caducada o inválida              | lo mínimo (4 campos)      |
-| R2   | con sesión, sin nada en él; con solo su solicitud           | lo mínimo                 |
+| R1   | sin sesión                                                  | lo mínimo (4 campos)      |
+| R1b  | con un token caducado o inválido                            | 401 (la web refresca)     |
+| R2   | con sesión, sin nada en él                                  | lo mínimo                 |
+| R2b  | con su solicitud pendiente (como su tarjeta reducida)       | entero                    |
 | R3   | el organizador; un inscrito aprobado                        | entero                    |
 | R4   | de fuera, con la llave de lo jugado (un amigo con evento)   | entero                    |
 | R6   | un admin; con una invitación pendiente o en espera          | entero                    |
@@ -58,8 +60,8 @@ class TestQuienNoLaVe:
             "status": "ACTIVE",
         }
 
-    async def test_with_an_invalid_session_only_the_minimum_and_no_401(self, client: AsyncClient):
-        """R1. Given un privado / When lo pide con un token inválido / Then 200 y lo mínimo."""
+    async def test_with_an_invalid_token_it_is_the_usual_401(self, client: AsyncClient):
+        """R1b. Given un privado / When lo pide con un token inválido / Then 401, para refrescar."""
         ana = await _persona(client, "Ana")
         torneo = await _torneo(client, ana)
         client.cookies.clear()
@@ -67,11 +69,10 @@ class TestQuienNoLaVe:
 
         r = await client.get(f"/api/v1/competitions/{torneo['id']}/summary")
 
-        assert r.status_code == 200, r.text
-        assert set(r.json()) == MINIMO
+        assert r.status_code == 401, r.text
 
-    async def test_an_outsider_and_a_mere_request_get_only_the_minimum(self, client: AsyncClient):
-        """R2. Given un privado / When lo piden uno de fuera y uno con solo su solicitud / Then lo mínimo."""
+    async def test_an_outsider_gets_the_minimum_and_a_request_the_whole(self, client: AsyncClient):
+        """R2, R2b. Given un privado / When uno de fuera y uno con su solicitud / Then mínimo, entero."""
         ana, bea, carla = (
             await _persona(client, "Ana"),
             await _persona(client, "Bea"),
@@ -84,7 +85,8 @@ class TestQuienNoLaVe:
         assert (await _entra(client, carla, enlace["token"])).json()["pending_approval"]
 
         assert set(await _resumen(client, torneo, bea)) == MINIMO
-        assert set(await _resumen(client, torneo, carla)) == MINIMO
+        # Con su solicitud ve lo de su tarjeta reducida: nombre y fechas (ADR-066)
+        assert set(await _resumen(client, torneo, carla)) == ENTERO
 
 
 class TestQuienLaVe:

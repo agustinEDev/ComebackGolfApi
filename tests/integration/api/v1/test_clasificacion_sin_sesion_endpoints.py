@@ -142,11 +142,15 @@ async def test_en_stroke_play_un_token_que_no_vale_es_un_401(client: AsyncClient
         assert respuesta.status_code == 401, (ruta, respuesta.text)
 
 
-async def test_el_resumen_no_mira_la_sesion(client: AsyncClient):
-    """/code-review: con una cookie que no vale, el resumen sale igual (no pide sesión)."""
+async def test_el_resumen_con_un_token_que_no_vale_es_un_401(client: AsyncClient):
+    """
+    ADR-066 (/code-review, 12 dic 2026): el resumen mira ya la sesión, y con una cookie que no
+    vale da el 401 de siempre, como la clasificación de la misma página: la web refresca y
+    repite. Sin cookie sigue saliendo (L5).
+    """
     competicion = await _competicion(client, "PUBLIC", stroke_play=True)
     client.cookies.set("access_token", "no-es-un-token")
 
     respuesta = await client.get(f"/api/v1/competitions/{competicion['id']}/summary")
 
-    assert respuesta.status_code == 200, respuesta.text
+    assert respuesta.status_code == 401, respuesta.text

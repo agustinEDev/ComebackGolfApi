@@ -284,7 +284,7 @@ class RespondToInvitationUseCase:
         el orden de siempre. La de otro sigue su camino (el 404 de la fase 1).
 
         Raises:
-            InvitationSupersededViolation: Si lo era (ya guardada la retirada)
+            InvitationSupersededViolation: Si lo era y estaba viva (ya guardada la retirada)
         """
         if action != "ACCEPT":
             return
@@ -304,7 +304,9 @@ class RespondToInvitationUseCase:
             superada = await retirar_la_invitacion(self._uow, invitation)
             await encolar_sus_numeros(self._buzon, self._user_uow.users, [superada])
         await avisar_de_las_retiradas(self._actividad, [superada])
-        raise InvitationSupersededViolation()
+        # Si ya había vencido queda EXPIRED, y la fase 1 lo dice como caducada
+        if superada.retirada:
+            raise InvitationSupersededViolation()
 
     async def _avisar_si_entro(self, inscrito: tuple[Competition, Enrollment] | None) -> None:
         """

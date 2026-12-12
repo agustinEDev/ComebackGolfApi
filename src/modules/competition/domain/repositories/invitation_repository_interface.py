@@ -88,8 +88,9 @@ class InvitationRepositoryInterface(ABC):
         self, invitation_ids: list[InvitationId], now: datetime
     ) -> set[InvitationId]:
         """
-        De esas, las que aun se pueden aceptar: PENDING y sin caducar en `now`
-        (la misma regla que `Invitation.is_expired`). Una sola lectura ligera,
+        De esas, las que aun se pueden aceptar: PENDING, sin caducar en `now`
+        (la misma regla que `Invitation.is_expired`) y sin una baja de su invitado
+        posterior (ADR-066). Una sola lectura ligera,
         sin cargar las invitaciones: lo usa el feed para no enseñar avisos de
         invitaciones que ya no valen (22 oct 2026).
         """

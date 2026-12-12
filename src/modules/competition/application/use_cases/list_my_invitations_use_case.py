@@ -90,14 +90,15 @@ class ListMyInvitationsUseCase:
             seen_ids = set()
             all_invitations = []
             for inv in invitations_by_email + invitations_by_user_id:
+                # Check expiration on-read: antes del filtro, para que una ya vencida salga
+                # como caducada en su historial y no se esconda como abierta
+                inv.check_expiration()
                 if inv.is_open() and not posterior(
                     inv.created_at, quitado_en.get(inv.competition_id)
                 ):
                     continue
                 if inv.id not in seen_ids:
                     seen_ids.add(inv.id)
-                    # Check expiration on-read
-                    inv.check_expiration()
                     # Si filtramos por status, verificar despues de expiracion
                     if status_vo and inv.status != status_vo:
                         continue

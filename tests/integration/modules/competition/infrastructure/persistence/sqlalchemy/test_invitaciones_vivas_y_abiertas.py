@@ -106,3 +106,35 @@ async def test_s2_open_ones_of_that_person_in_that_tournament(
 
     assert {i.id for i in abiertas} == {pendiente.id, en_espera.id}
     assert {i.id for i in sin_correo} == {pendiente.id}
+
+
+async def test_s3_acceptable_ids_leave_out_one_older_than_a_removal(
+    db_session,
+    creator_id,  # noqa: F811
+    golf_course_id,  # noqa: F811
+):
+    """
+    Given dos invitaciones pendientes a su cuenta en torneos distintos, y en uno el
+          organizador le quitó DESPUÉS de mandarla (ADR-066)
+    When se piden las que aún se pueden aceptar
+    Then solo la del otro torneo
+    """
+    from src.modules.competition.domain.entities.enrollment import Enrollment
+    from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.enrollment_repository import (
+        SQLAlchemyEnrollmentRepository,
+    )
+
+    repo = SQLAlchemyInvitationRepository(db_session)
+    quitado, otro = [
+        await _competicion_con_campo(db_session, creator_id, golf_course_id) for _ in range(2)
+    ]
+    vieja = await _invitacion(repo, quitado, creator_id)
+    viva = await _invitacion(repo, otro, creator_id)
+    inscripcion = Enrollment.request(EnrollmentId.generate(), quitado.id, creator_id)
+    inscripcion.approve()
+    inscripcion.quitar_por_el_organizador()
+    await SQLAlchemyEnrollmentRepository(db_session).add(inscripcion)
+    await db_session.commit()
+
+    assert await repo.find_acceptable_ids([vieja.id, viva.id], AHORA) == {viva.id}

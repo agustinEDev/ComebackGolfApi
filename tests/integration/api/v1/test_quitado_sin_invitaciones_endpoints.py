@@ -13,6 +13,8 @@ ADR-066).
 |      |                                                            | INVITATION_SUPERSEDED y queda |
 |      |                                                            | retirada                      |
 | Q4   | Rechazada, con o sin invitación previa: vuelve al enlace   | 409 CLOSED en los dos         |
+| Q5   | Una de antes de quitarla y ya vencida                      | sale en sus invitaciones como |
+|      |                                                            | EXPIRED (historial)           |
 """
 
 import uuid
@@ -195,3 +197,33 @@ class TestElEnlaceTrasRechazar:
 
         assert otra_vez.status_code == 409, otra_vez.text
         assert otra_vez.json()["reason"] == "CLOSED"
+
+
+class TestSuHistorial:
+    async def test_an_older_one_already_due_shows_as_expired(self, client: AsyncClient):
+        """
+        Q5. Given Bea quitada, con una invitación de antes de quitarla que ya venció
+        When: pide sus invitaciones
+        Then: sale como EXPIRED: caducada en su historial, no escondida como abierta
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        quitar = await client.post(
+            f"/api/v1/enrollments/{await _inscripcion_id(torneo, bea)}/remove"
+        )
+        assert quitar.status_code == 200, quitar.text
+        vencida = await _invitacion_pendiente(torneo, ana, bea, minutos=60)
+        await sql_en_la_bd_de_test(
+            "update invitations set expires_at = now() - interval '1 minute' where id = :i",
+            i=vencida,
+        )
+
+        set_auth_cookies(client, bea["cookies"])
+        mias = await client.get("/api/v1/invitations/me")
+
+        assert mias.status_code == 200, mias.text
+        estados = {i["id"]: i["status"] for i in mias.json()["invitations"]}
+        assert estados.get(vencida) == "EXPIRED"

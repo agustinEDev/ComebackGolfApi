@@ -826,3 +826,59 @@ async def test_v26_aceptar_una_de_antes_de_quitarla_la_retira_con_numero_y_aviso
     assert invitacion.status is InvitationStatus.CANCELLED
     assert buzon.una_dentro == {e.invitada.id}
     assert registro.avisos == [("invitation_withdrawn", a_su_cuenta.id, e.invitada.id)]
+
+
+async def test_v27_aceptar_una_de_antes_ya_vencida_da_caducada_no_superada():
+    """
+    Given la invitada, con una invitación a su cuenta de antes de que la quitaran y ya
+          vencida sin pasar a EXPIRED (ADR-066)
+    When la acepta
+    Then queda EXPIRED, se retira su aviso de invitado (`invitations_closed`) y el error es
+         el de caducada (estado), no INVITATION_SUPERSEDED; su número no cambia
+    """
+    from datetime import timedelta
+
+    from src.modules.competition.domain.exceptions.competition_violations import (
+        InvalidInvitationStatusViolation,
+        InvitationSupersededViolation,
+    )
+    from src.modules.competition.domain.value_objects.invitation_status import (
+        InvitationStatus,
+    )
+    from tests.unit.modules.competition.application.use_cases.test_avisos_de_actividad import (
+        _Registro,
+    )
+
+    e = await _escena()
+    vencida = Invitation.create(
+        id=InvitationId.generate(),
+        competition_id=e.comp_id,
+        inviter_id=e.organizador,
+        invitee_email=str(e.invitada.email),
+        invitee_user_id=e.invitada.id,
+    )
+    vencida._expires_at = vencida.created_at + timedelta(microseconds=1)
+    async with e.uow:
+        await e.uow.invitations.add(vencida)
+    inscripcion = await create_approved_enrollment(e.uow, e.comp_id.value, e.invitada.id)
+    async with e.uow:
+        suya = await e.uow.enrollments.find_by_id(inscripcion.id)
+        suya.quitar_por_el_organizador()
+        await e.uow.enrollments.update(suya)
+    buzon, registro = Buzon(e.uow), _Registro()
+
+    with pytest.raises(InvalidInvitationStatusViolation) as error:
+        await RespondToInvitationUseCase(
+            e.uow, e.usuarios, actividad=registro, buzon=buzon
+        ).execute(
+            RespondInvitationRequestDTO(
+                invitation_id=vencida.id.value, user_id=e.invitada.id.value, action="ACCEPT"
+            )
+        )
+
+    assert not isinstance(error.value, InvitationSupersededViolation)
+    async with e.uow:
+        guardada = await e.uow.invitations.find_by_id(vencida.id)
+    assert guardada.status is InvitationStatus.EXPIRED
+    assert registro.avisos == [("invitations_closed", [(vencida.id, e.invitada.id)])]
+    assert buzon.llamadas == []

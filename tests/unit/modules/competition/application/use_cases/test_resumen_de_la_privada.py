@@ -129,3 +129,16 @@ async def test_an_invitation_to_the_verified_email_gets_it_all():
     sin_correo = await _pide(uow, competicion, viewer_id=YO.value)
 
     assert _entero(con_correo) and _minimo(sin_correo)
+
+
+async def test_a_pending_request_gets_name_and_dates_like_its_card():
+    """U4. Given su solicitud pendiente (REQUESTED) / Then entero, como su tarjeta reducida."""
+    from src.modules.competition.domain.entities.enrollment import Enrollment
+    from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+
+    uow = InMemoryUnitOfWork()
+    competicion = await _torneo(uow)
+    async with uow:
+        await uow.enrollments.add(Enrollment.request(EnrollmentId.generate(), competicion.id, YO))
+
+    assert _entero(await _pide(uow, competicion, viewer_id=YO.value))

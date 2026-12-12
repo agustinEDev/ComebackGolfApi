@@ -20,6 +20,7 @@ from src.config.dependencies.comun import (
     get_uow,
     security,
 )
+from src.config.terms_guard import TermsNotAcceptedError
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
@@ -295,14 +296,18 @@ async def get_current_user_si_vale(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
 ) -> UserResponseDTO | None:
     """
-    El usuario de la sesión, si la hay y vale; si no, None. Para el resumen público
-    (`/summary`): con una sesión caducada, inválida o sin Términos aceptados no es un 401,
-    sale como a un visitante (code-review; 11 dic 2026, ADR-066); y cualquier otro fallo al
-    leerla, también, con un aviso en el log.
+    El usuario de la sesión para el resumen público (`/summary`, ADR-066). Sin token, un
+    visitante (None). Con un token caducado o inválido, el 401 de siempre, como
+    `get_current_user_optional`: la web refresca la sesión y repite, igual que con la
+    clasificación de la misma página. Sin los Términos vigentes aceptados, un visitante (el
+    resumen no es de la cuenta). Un fallo inesperado al leerla (la BD), también un
+    visitante, con un aviso en el log: el resumen nunca es un 500 por la sesión.
     """
     try:
         return await get_current_user_optional(request, credentials, uow)
     except HTTPException:
+        raise
+    except TermsNotAcceptedError:
         return None
     except Exception as fallo:
         # Solo el tipo: el mensaje podría llevar algo de la cookie

@@ -1,5 +1,6 @@
 """In-Memory Invitation Repository para testing."""
 
+from collections.abc import Callable
 from datetime import datetime
 
 from src.modules.competition.domain.entities.invitation import Invitation
@@ -14,22 +15,40 @@ from src.modules.competition.domain.value_objects.invitation_id import Invitatio
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
 from src.modules.user.domain.value_objects.user_id import UserId
 
+QuitadoEn = Callable[[CompetitionId, UserId], datetime | None]
 
-def _suya_y_aceptable(inv: Invitation, user_id: UserId, email: str | None, now: datetime) -> bool:
-    """PENDING y sin caducar en `now`, a su usuario o a su correo (sin mayúsculas ni espacios)."""
-    correo = email.strip().lower() if email and email.strip() else None
-    return (
-        inv.status == InvitationStatus.PENDING
-        and now < inv.expires_at
-        and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
-    )
+
+def _sin_quitar(_competition_id: CompetitionId, _user_id: UserId) -> datetime | None:
+    return None
 
 
 class InMemoryInvitationRepository(InvitationRepositoryInterface):
     """Implementacion en memoria del repositorio de invitaciones para testing."""
 
-    def __init__(self):
+    def __init__(self, quitado_en: QuitadoEn = _sin_quitar):
+        """
+        Args:
+            quitado_en: Cuándo le quitó o rechazó el organizador (ADR-066), como lo mira el
+                SQL: una invitación de antes ya no se puede aceptar. Suelto, nunca.
+        """
         self._invitations: dict[InvitationId, Invitation] = {}
+        self._quitado_en = quitado_en
+
+    def _sin_baja_posterior(self, inv: Invitation, user_id: UserId | None) -> bool:
+        quitado = self._quitado_en(inv.competition_id, user_id) if user_id else None
+        return quitado is None or quitado < inv.created_at
+
+    def _suya_y_aceptable(
+        self, inv: Invitation, user_id: UserId, email: str | None, now: datetime
+    ) -> bool:
+        """PENDING, sin caducar en `now` y sin baja posterior, a su usuario o a su correo."""
+        correo = email.strip().lower() if email and email.strip() else None
+        return (
+            inv.status == InvitationStatus.PENDING
+            and now < inv.expires_at
+            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            and self._sin_baja_posterior(inv, user_id)
+        )
 
     async def add(self, invitation: Invitation) -> None:
         self._invitations[invitation.id] = invitation
@@ -101,6 +120,7 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
             if (inv := self._invitations.get(i)) is not None
             and inv.status == InvitationStatus.PENDING
             and now < inv.expires_at
+            and self._sin_baja_posterior(inv, inv.invitee_user_id)
         }
 
     async def competiciones_con_invitacion_pendiente(
@@ -155,7 +175,8 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
         suyas = [
             inv
             for inv in self._invitations.values()
-            if inv.competition_id == competition_id and _suya_y_aceptable(inv, user_id, email, now)
+            if inv.competition_id == competition_id
+            and self._suya_y_aceptable(inv, user_id, email, now)
         ]
         inv = max(suyas, key=lambda inv: inv.created_at, default=None)
         return InvitacionPendiente(inv.id, inv.expires_at, inv.created_at) if inv else None

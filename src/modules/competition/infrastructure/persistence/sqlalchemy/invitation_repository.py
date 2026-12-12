@@ -1,6 +1,7 @@
 """Invitation Repository - SQLAlchemy Implementation."""
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,16 +47,16 @@ def suya_y_aceptable(user_id: UserId, email: str | None, now: datetime) -> Colum
     )
 
 
-def _sin_baja_posterior(user_id: UserId) -> ColumnElement[bool]:
+def _sin_baja_posterior(quien: UserId | ColumnElement[Any]) -> ColumnElement[bool]:
     """
     Que el organizador no le quitara ni rechazara después de mandarla (`removed_at`): una
     de antes ya no se puede aceptar (ADR-066). Para las que quedaron de antes de retirarlas
-    al quitar, sin migración.
+    al quitar, sin migración. `quien`, el usuario que mira o la columna de su cuenta.
     """
     inscripcion = enrollments_table.c
     return ~exists().where(
         inscripcion.competition_id == invitations_table.c.competition_id,
-        inscripcion.user_id == user_id,
+        inscripcion.user_id == quien,
         inscripcion.removed_at >= invitations_table.c.created_at,
     )
 
@@ -177,6 +178,9 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
             tabla.id.in_(invitation_ids),
             tabla.status == InvitationStatus.PENDING,
             tabla.expires_at > now,
+            # Las de antes de una baja, tampoco (ADR-066). Por su cuenta: el aviso de
+            # Actividad solo existe si la tenía al invitarle
+            _sin_baja_posterior(tabla.invitee_user_id),
         )
         result = await self._session.execute(stmt)
         return set(result.scalars().all())
