@@ -8,9 +8,8 @@
 
 ## Context
 
-Golf groups organise themselves in WhatsApp. The owner decided (10 Dec 2026) that the creator
-invites with one button and whoever taps the link signs up and is **inside** at once. ADR-053 («no
-token in the link») holds for email; here **a forwarded link also lets people in**.
+Golf groups live in WhatsApp: the creator invites with one button and whoever taps the link is
+**inside** at once (owner, 10 Dec 2026). ADR-053 holds for email; **a forwarded link lets in**.
 
 ## Decision
 
@@ -81,11 +80,12 @@ link is `CLOSED`; pending, 400 `HANDICAP_REQUIRED` in a handicap stroke play if 
 account has one, `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under
 the match's row lock: same place, team and tees, scores moved in one UPDATE, a started match keeps
 its frozen index (pending: his own, else the slot's) and he scores only himself (finished: from its
-reopening). **Offline queue** (`annotated_at` with zone, phone vs server clock): a score to the
-slot's old id by whoever scored it, after the previous release and up to `claimed_at`, lands on him;
-his own (if he scored) up to a release lands on the slot; only if sent within 6 h of the change and
-not before `started_at`, and **only filling an empty hole** (the existing score comes back, 200).
-«Recorded by» may be someone gone; leaving on his own loses his queue. 409
+reopening). **Offline queue** (`annotated_at`: zone, 2000–2100; phone vs server clock): a score
+to the slot's old id from its scorer, after the previous release and up to `claimed_at`, lands on
+him; his own (if he scored) from `claimed_at` to a release, on the slot. Only within 6 h of the
+change, not before `started_at`, up to the last scored hole then + 1, **only filling an empty hole**
+(else 200: the existing score by proxy, no data to the released); a proxy score to a freed slot from
+before its release doesn't overwrite. Logged (ids); «recorded by» may be gone; leaving loses it. 409
 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and achievements only
 for him (match's date, no ALERT, if he still holds the slot); the others' results rewritten.
 The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; rings after finishing too; replaces and is

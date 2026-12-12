@@ -113,11 +113,15 @@ creador saca el suyo otra vez).
 - `annotated_at` lo pone el móvil, así que se acota en los dos casos: solo vale si la
   petición llega como mucho **6 h** después de ocupar o liberar (hora del servidor), si no es
   anterior al inicio de la partida, y, tras liberar, si quien lo manda se anotaba mientras
-  ocupaba el hueco (por delegación, si anotaba el hueco antes de ocuparlo, y solo lo anotado
-  después de la última liberación, si otra cuenta lo tuvo antes). **Lo que entra así solo
-  rellena hoyos vacíos**: nunca pisa un golpe, aunque sea más viejo; entonces se devuelve el
-  que había con 200. `annotated_at` exige zona horaria (sin zona, 422). Quien deja un hueco
-  por su cuenta (no liberado) pierde su cola.
+  ocupaba el hueco (y solo lo anotado desde que lo ocupó); por delegación, si anotaba el
+  hueco antes de ocuparlo (y solo lo anotado después de la última liberación, si otra cuenta
+  lo tuvo antes). Como mucho, un hoyo más que el último anotado en la partida al cambiar de
+  manos. **Lo que entra así solo rellena hoyos vacíos**: nunca pisa un golpe, aunque sea más
+  viejo; entonces responde 200 con el que había (por delegación) o sin datos del golpe (a
+  quien ya no está). Tampoco pisa un golpe al hueco ya libre que traiga una hora anterior a
+  su liberación. `annotated_at` exige zona horaria y un año entre 2000 y 2100 (si no, 422).
+  Cada golpe que entra así deja un registro con los ids. Quien deja un hueco por su cuenta
+  (no liberado) pierde su cola.
 - Ocupar o liberar un hueco de una partida rápida terminada: hasta **48 h** después de
   terminarla (antes, los 7 días de reabrir), con un plazo propio. El detalle lo da en
   `slots_claimable_until` (aparte de `reopen_until`; null si no hay huecos libres ni ocupados).
