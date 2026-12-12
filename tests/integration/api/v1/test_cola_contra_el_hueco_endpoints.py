@@ -7,6 +7,11 @@ Kind, 12 dic 2026; ADR-066): por la API, con la hora de anotar de la cola.
 | K1   | el hoyo 2, anotado (en la cola) un minuto antes de ocupar      | 200, de Juan, en su tarjeta |
 | K2   | el hoyo 3, sin hora (un envío normal tras ocupar)              | 404 como siempre            |
 | K3   | el hoyo 3, con la hora de ahora (anotado tras ocupar)          | 404                         |
+
+| Caso | Juan manda lo suyo, tras liberarle Ana el hueco                | Resultado                   |
+|------|----------------------------------------------------------------|-----------------------------|
+| K4   | el hoyo 2, anotado (en la cola) antes de liberar               | 200, en el hueco            |
+| K5   | el hoyo 3, sin hora, o con la de ahora                         | el rechazo de siempre (403) |
 """
 
 from datetime import UTC, datetime, timedelta
@@ -59,3 +64,39 @@ async def test_a_queued_score_from_before_the_claim_reaches_the_claimer(client: 
         if h["participant_id"] == juan["user"]["id"]
     ]
     assert suyos == [(2, 5)]
+
+
+async def _lo_suyo(client, juan, partida, hoyo, anotado=None):
+    set_auth_cookies(client, juan["cookies"])
+    cuerpo = {"score": 6}
+    if anotado is not None:
+        cuerpo["annotated_at"] = anotado.isoformat()
+    return await client.post(f"{PARTIDAS}/{partida}/holes/{hoyo}/score", json=cuerpo)
+
+
+async def test_a_queued_own_score_from_before_the_release_lands_on_the_slot(client: AsyncClient):
+    """K4, K5. Given Ana libera a Juan del hueco / When Juan vacía su cola / Then solo lo de antes."""
+    ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+    partida, hueco, token = await _partida_con_hueco(client, ana)
+    await _empieza(client, ana, partida)
+    assert (await _ocupa(client, juan, token, hueco)).status_code == 200
+    antes = datetime.now(UTC)
+    set_auth_cookies(client, ana["cookies"])
+    liberar = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
+    assert liberar.status_code == 200, liberar.text
+
+    de_antes = await _lo_suyo(client, juan, partida, 2, anotado=antes)
+    sin_hora = await _lo_suyo(client, juan, partida, 3)
+    de_ahora = await _lo_suyo(client, juan, partida, 3, anotado=datetime.now(UTC))
+
+    assert de_antes.status_code == 200, de_antes.text
+    assert de_antes.json()["participant_id"] == hueco
+    assert sin_hora.status_code == de_ahora.status_code == 403, (sin_hora.text, de_ahora.text)
+    set_auth_cookies(client, ana["cookies"])
+    detalle = (await client.get(f"{PARTIDAS}/{partida}")).json()
+    del_hueco = [
+        (h["hole_number"], h["score"])
+        for h in detalle["hole_scores"]
+        if h["participant_id"] == hueco
+    ]
+    assert del_hueco == [(2, 6)]

@@ -265,6 +265,9 @@ class SubmitHoleScoreRequestDTO(BaseModel):
     player_user_id: UUID
     hole_number: int = Field(..., ge=1, le=18)
     score: int | None = Field(..., ge=1, le=15)
+    # Cuándo se anotó en el móvil (la cola sin cobertura): con ella, lo que anotó quien ocupaba
+    # un hueco antes de que el creador lo liberara entra en el hueco (ADR-066)
+    annotated_at: datetime | None = None
 
 
 class SubmitProxyHoleScoreRequestDTO(BaseModel):

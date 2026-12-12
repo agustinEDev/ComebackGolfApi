@@ -42,6 +42,17 @@ MAX_HANDICAP = 54.0
 
 
 @dataclass(frozen=True)
+class ReleasedClaim:
+    """
+    Quién ocupaba el hueco cuando el creador lo liberó, y cuándo (UTC sin zona): lo que
+    anotó sin cobertura antes de esa hora sigue entrando, en el hueco (2.ª pasada, ADR-066).
+    """
+
+    user_id: UserId
+    released_at: datetime
+
+
+@dataclass(frozen=True)
 class ClaimedSlot:
     """
     El hueco reservado que ocupó un jugador con su cuenta (ADR-066): el id y los datos del
@@ -99,6 +110,8 @@ class QuickMatchParticipant:
     reserved_for_link: bool = False
     # El hueco reservado que ocupó este jugador con su cuenta (ADR-066)
     claimed_slot: ClaimedSlot | None = None
+    # El hueco liberado por el creador: quién lo ocupaba y cuándo (ADR-066)
+    released_claim: ReleasedClaim | None = None
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
@@ -204,12 +217,15 @@ class QuickMatchParticipant:
                 handicap=self.handicap,
                 claimed_at=claimed_at,
             ),
+            # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
+            released_claim=None,
         )
 
-    def released(self) -> "QuickMatchParticipant":
+    def released(self, released_at: datetime | None = None) -> "QuickMatchParticipant":
         """
         El invitado que era antes de que lo ocupara (ADR-066), con el índice fijado si lo
-        había: lo anotado se jugó con él.
+        había: lo anotado se jugó con él. Con `released_at` (lo liberó el creador), quién lo
+        ocupaba y cuándo, para lo que anotó sin cobertura antes.
         """
         hueco = self.claimed_slot
         if hueco is None:
@@ -225,6 +241,11 @@ class QuickMatchParticipant:
             joined_via_link_id=None,
             reserved_for_link=True,
             claimed_slot=None,
+            released_claim=(
+                ReleasedClaim(self.user_id, released_at)
+                if released_at is not None and self.user_id is not None
+                else None
+            ),
         )
 
     def effective_handicap(self, profile_handicap: float | None) -> float | None:

@@ -1,6 +1,6 @@
 """Caso de Uso: Registrar por delegacion el score de otro participante."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import cast
 
 from src.modules.quick_match.application.dto.quick_match_dto import (
@@ -11,6 +11,10 @@ from src.modules.quick_match.application.exceptions import (
     NotAScorerError,
     QuickMatchNotFoundError,
     TargetParticipantNotFoundError,
+)
+from src.modules.quick_match.application.services.hora_de_anotar import (
+    en_utc_sin_zona,
+    gana_el_que_hay,
 )
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
@@ -126,7 +130,11 @@ class SubmitProxyHoleScoreUseCase:
                 quick_match_id, request.hole_number, target_participant_id
             )
 
-            if existing and ocupante is not None and existing.updated_at > _en_utc(request):
+            if (
+                existing is not None
+                and ocupante is not None
+                and gana_el_que_hay(existing, cast(datetime, request.annotated_at))
+            ):
                 # El último que anota gana: quien ocupó lo anotó después
                 hole_score = existing
             elif existing:
@@ -170,12 +178,4 @@ class SubmitProxyHoleScoreUseCase:
         ocupado = ocupante.claimed_slot.claimed_at
         if request.annotated_at is None or ocupado is None:
             return None
-        return ocupante if _en_utc(request) <= ocupado else None
-
-
-def _en_utc(request: SubmitProxyHoleScoreRequestDTO) -> datetime:
-    """La hora de anotar en UTC sin zona, como las del servidor."""
-    anotado = cast(datetime, request.annotated_at)
-    if anotado.tzinfo is None:
-        return anotado
-    return anotado.astimezone(UTC).replace(tzinfo=None)
+        return ocupante if en_utc_sin_zona(request.annotated_at) <= ocupado else None

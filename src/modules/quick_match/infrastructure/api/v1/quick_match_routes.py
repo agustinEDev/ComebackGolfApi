@@ -284,20 +284,15 @@ class SubmitHoleScoreBody(BaseModel):
     """
 
     score: int | None = Field(..., ge=1, le=15)
-
-
-class SubmitProxyHoleScoreBody(SubmitHoleScoreBody):
-    """
-    El de anotar a otro, con la hora a la que se anotó en el móvil (la cola sin cobertura):
-    con ella, un golpe al hueco anotado antes de que alguien lo ocupara entra a nombre de
-    quien lo ocupó, si gana al que ya haya (ADR-066).
-    """
-
+    # La hora de la cola sin cobertura (ADR-066)
     annotated_at: datetime | None = Field(
         None,
         description=(
             "Cuándo se anotó en el móvil (ISO 8601, mejor con zona). Opcional: solo cuenta "
-            "para lo dirigido al id de un hueco que ya se ocupó."
+            "para un hueco que cambió de manos mientras el golpe esperaba en la cola. A otro, "
+            "al id de un hueco ya ocupado: entra a nombre de quien lo ocupó si se anotó antes. "
+            "Lo propio de quien ocupaba un hueco que el creador liberó: entra en el hueco si "
+            "se anotó antes de liberarlo. En los dos, gana el último que anota."
         ),
     )
 
@@ -719,6 +714,7 @@ async def submit_hole_score(
         player_user_id=current_user.id,
         hole_number=hole_number,
         score=body.score,
+        annotated_at=body.annotated_at,
     )
     return await use_case.execute(request_dto)
 
@@ -737,7 +733,7 @@ async def submit_proxy_hole_score(
     quick_match_id: UUID,
     target_participant_id: UUID,
     hole_number: Annotated[int, Path(ge=1, le=18)],
-    body: SubmitProxyHoleScoreBody,
+    body: SubmitHoleScoreBody,
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: SubmitProxyHoleScoreUseCase = Depends(
         get_submit_quick_match_proxy_hole_score_use_case

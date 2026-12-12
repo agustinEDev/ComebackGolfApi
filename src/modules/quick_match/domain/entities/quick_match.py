@@ -675,6 +675,17 @@ class QuickMatch:
             None,
         )
 
+    def slot_released_from(self, user_id: UserId) -> QuickMatchParticipant | None:
+        """El hueco que el creador liberó a esa cuenta, si sigue libre de otra (ADR-066)."""
+        return next(
+            (
+                p
+                for p in self._participants
+                if p.released_claim is not None and p.released_claim.user_id == user_id
+            ),
+            None,
+        )
+
     def participants_before_claim(
         self, ocupante: QuickMatchParticipant
     ) -> list[QuickMatchParticipant]:
@@ -754,11 +765,16 @@ class QuickMatch:
             raise SlotClaimWindowClosedViolation(
                 f"Reserved slots cannot be released in this quick match ({self._status.value})."
             )
-        self._vuelve_el_hueco(ocupado, by_creator=True)
+        self._vuelve_el_hueco(ocupado, by_creator=True, released_at=now)
         self._updated_at = ahora_utc_sin_zona()
         return ocupado.user_id
 
-    def _vuelve_el_hueco(self, ocupado: QuickMatchParticipant, by_creator: bool) -> None:
+    def _vuelve_el_hueco(
+        self,
+        ocupado: QuickMatchParticipant,
+        by_creator: bool,
+        released_at: datetime | None = None,
+    ) -> None:
         """
         Quien ocupaba el hueco sale y vuelve el invitado, con su id (lo anotado lo pasa
         quien llama). Fuera de los anotadores y de sus marcas; si le quitó el creador, se
@@ -766,7 +782,8 @@ class QuickMatch:
         """
         quien = ocupado.participant_id
         self._participants = [
-            ocupado.released() if p.participant_id == quien else p for p in self._participants
+            ocupado.released(released_at) if p.participant_id == quien else p
+            for p in self._participants
         ]
         self._scorer_ids = [s for s in self._scorer_ids if s != quien]
         self._hidden_by_participant_ids = [i for i in self._hidden_by_participant_ids if i != quien]
