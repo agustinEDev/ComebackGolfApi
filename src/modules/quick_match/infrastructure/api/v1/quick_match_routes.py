@@ -35,6 +35,7 @@ from src.config.dependencies import (
     get_submit_quick_match_proxy_hole_score_use_case,
 )
 from src.config.rate_limit import limiter
+from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.application.dto.quick_match_dto import (
     MAX_HANDICAP,
     MAX_NAME_LENGTH,
@@ -283,6 +284,21 @@ class SubmitHoleScoreBody(BaseModel):
     """
 
     score: int | None = Field(..., ge=1, le=15)
+    # La hora de la cola sin cobertura (ADR-066)
+    annotated_at: HoraDeLaCola | None = Field(
+        None,
+        description=(
+            "Cuándo se anotó en el móvil (ISO 8601 con zona, p. ej. `Z`; sin zona, 422). "
+            "Opcional: solo cuenta "
+            "para un hueco que cambió de manos mientras el golpe esperaba en la cola. A otro, "
+            "al id de un hueco ya ocupado: entra a nombre de quien lo ocupó si se anotó antes. "
+            "Lo propio de quien ocupaba un hueco que el creador liberó: entra en el hueco si "
+            "se anotó antes de liberarlo. En los dos solo rellena un hoyo vacío (como mucho "
+            "uno más que el último anotado al cambiar de manos): si ya tiene golpe, 200 con el "
+            "que había (por delegación; el cliente compara) o 409 `HOLE_ALREADY_SCORED` (lo "
+            "propio de quien ya no juega)."
+        ),
+    )
 
 
 # ======================================================================================
@@ -428,7 +444,7 @@ async def add_guest_participant(
     description=(
         "Creator only (ADR-066): the reserved slot goes back to the guest with its scores, and "
         "whoever claimed it leaves the match, marked as removed by the creator. 409 "
-        "SLOT_NOT_CLAIMED or SLOT_CLAIM_WINDOW_CLOSED (cancelled, or finished over 7 days ago)."
+        "SLOT_NOT_CLAIMED or SLOT_CLAIM_WINDOW_CLOSED (cancelled, or finished over 48 hours ago)."
     ),
 )
 async def release_reserved_slot(
@@ -702,6 +718,7 @@ async def submit_hole_score(
         player_user_id=current_user.id,
         hole_number=hole_number,
         score=body.score,
+        annotated_at=body.annotated_at,
     )
     return await use_case.execute(request_dto)
 
@@ -732,6 +749,7 @@ async def submit_proxy_hole_score(
         target_participant_id=target_participant_id,
         hole_number=hole_number,
         score=body.score,
+        annotated_at=body.annotated_at,
     )
     return await use_case.execute(request_dto)
 

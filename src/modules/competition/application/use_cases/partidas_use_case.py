@@ -19,6 +19,7 @@ Con la competición bloqueada, como las plazas: dos a la vez, una sola.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import NoReturn
 from uuid import UUID
 
 from src.modules.competition.application.dto.partidas_dto import (
@@ -46,8 +47,12 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.jugadores_de_la_partida import (
     JugadoresDeLaPartida,
 )
-from src.modules.competition.application.services.lo_jugado_de_una_privada import con_la_llave
+from src.modules.competition.application.services.lo_jugado_de_una_privada import (
+    NoPuedeVerloError,
+    con_la_llave,
+)
 from src.modules.competition.application.services.player_names import PlayerNames
+from src.modules.competition.application.services.quien_ve_la_privada import la_ve
 from src.modules.competition.application.services.quien_ve_los_inscritos import (
     alcance_de,
     lo_que_ve,
@@ -483,37 +488,46 @@ class VerPartidasUseCase:
 
         Raises:
             RoundNotFoundError, CompetitionNotFoundError: Si no existen
+            NoPuedeVerloError: Si no es una franja, de una privada que no ve (lo jugado)
             PartidasError: Si no es una franja de stroke play
         """
         async with self._uow:
             franja = await self._uow.rounds.find_by_id(RoundId(round_id))
             if franja is None:
                 raise RoundNotFoundError(f"No existe la franja {round_id}")
-            if franja.hoja_de_salidas is None:
-                raise PartidasError(SOLO_EN_FRANJAS)
             competicion = await self._uow.competitions.find_by_id(franja.competition_id)
             if competicion is None:
                 raise CompetitionNotFoundError(f"No existe la competición {franja.competition_id}")
-            partidas = await self._uow.partidas.de_la_franja(franja.id)
-            # Una lectura de los aprobados para la vista y para la regla (PR 2)
-            aprobados = await self._uow.enrollments.find_by_competition_and_status(
-                competicion.id, EnrollmentStatus.APPROVED
-            )
-            vista = await vista_de_la_franja(
-                self._uow,
-                competicion,
-                franja,
-                partidas,
-                self._zonas,
-                self._usuarios,
-                self._reloj(),
-                plazas=await con_plaza_y_aprobados(self._uow, franja, aprobados),
-            )
-            if is_admin or competicion.is_creator(quien):
-                return vista
-            alcance = await alcance_de(
-                self._uow, competicion, quien, email=email, aprobados=aprobados
-            )
+            # Una sesión que no es franja: quién la ve se decide en la misma transacción, y
+            # la llave de lo jugado después, fuera (2.ª pasada del Kind)
+            no_es_franja = franja.hoja_de_salidas is None
+            if no_es_franja:
+                la_ve_ya = await la_ve(
+                    self._uow, competicion, quien, es_admin=is_admin, email=email
+                )
+            else:
+                partidas = await self._uow.partidas.de_la_franja(franja.id)
+                # Una lectura de los aprobados para la vista y para la regla (PR 2)
+                aprobados = await self._uow.enrollments.find_by_competition_and_status(
+                    competicion.id, EnrollmentStatus.APPROVED
+                )
+                vista = await vista_de_la_franja(
+                    self._uow,
+                    competicion,
+                    franja,
+                    partidas,
+                    self._zonas,
+                    self._usuarios,
+                    self._reloj(),
+                    plazas=await con_plaza_y_aprobados(self._uow, franja, aprobados),
+                )
+                if is_admin or competicion.is_creator(quien):
+                    return vista
+                alcance = await alcance_de(
+                    self._uow, competicion, quien, email=email, aprobados=aprobados
+                )
+        if no_es_franja:
+            await self._no_es_una_franja(competicion.id, quien, la_ve_ya)
         ve = await lo_que_ve(alcance, quien, self._amigos)
         # En una privada, sus partidas solo las ve quien está dentro; de fuera,
         # con la llave, la de su amigo (27 oct 2026)
@@ -538,6 +552,27 @@ class VerPartidasUseCase:
                 ],
             }
         )
+
+    async def _no_es_una_franja(
+        self, competition_id: CompetitionId, quien: UserId, dentro: bool
+    ) -> NoReturn:
+        """
+        Una sesión de Ryder no tiene partidas de franja: 400 `NOT_A_TEE_WINDOW`. Pero de una
+        privada que no ve (ni por la regla de la ficha, `la_ve`, que también deja a quien
+        tiene una invitación viva, ni con la llave de su Actividad), antes el 403 de lo
+        jugado, como sus hermanas: el 400 diría que existe y que es una Ryder (2.ª pasada del
+        Kind). Una franja de stroke play de una privada, en cambio, responde 200 con lo que ve
+        (vacío, de fuera y sin llave): se deja así a propósito.
+
+        Raises:
+            NoPuedeVerloError: Si no está dentro ni tiene la llave
+            PartidasError: Si no es una franja
+        """
+        if not (
+            await con_la_llave(dentro, competition_id, quien, self._eventos)
+        ).ve_la_clasificacion:
+            raise NoPuedeVerloError
+        raise PartidasError(SOLO_EN_FRANJAS)
 
 
 class MisPartidasUseCase:

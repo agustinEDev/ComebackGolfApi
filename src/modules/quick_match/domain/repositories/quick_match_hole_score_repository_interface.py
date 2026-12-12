@@ -45,6 +45,11 @@ class QuickMatchHoleScoreRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def last_scored_hole(self, quick_match_id: QuickMatchId) -> int:
+        """El último hoyo con algún golpe en esa partida, de cualquiera; 0 sin golpes (ADR-066)."""
+        pass
+
+    @abstractmethod
     async def reassign_participant(
         self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
     ) -> None:

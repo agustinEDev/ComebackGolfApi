@@ -156,6 +156,14 @@ class ActivityEvent:
     def is_from(self, match_id: str) -> bool:
         return self._source_match_id == match_id
 
+    def keep_dates_of(self, previo: "ActivityEvent") -> None:
+        """
+        Conserva las fechas del aviso al que sustituye en silencio (cuándo pasó y cuándo se
+        publicó): ni sube en Actividad ni cambia de hora (ADR-066, 2.ª pasada del Kind).
+        """
+        self._occurred_at = previo.occurred_at
+        self._published_at = previo.published_at
+
     def keep_published_at(self, published_at: datetime) -> None:
         """
         Conserva la fecha con la que se publico la primera vez: el mismo logro

@@ -13,9 +13,11 @@ listar, eliminar y asignar anotador independientemente del tipo.
 """
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.quick_match.domain.services.cola_sin_cobertura import TramoDelHueco
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.value_objects.gender import Gender
@@ -41,6 +43,34 @@ MAX_HANDICAP = 54.0
 
 
 @dataclass(frozen=True)
+class ReleasedClaim:
+    """
+    Quién ocupaba el hueco cuando el creador lo liberó, y cuándo (UTC sin zona): lo que
+    anotó sin cobertura antes de esa hora sigue entrando, en el hueco (2.ª pasada, ADR-066).
+    """
+
+    user_id: UserId
+    released_at: datetime
+    # Si se anotaba él mientras lo ocupaba: si no, lo de su cola no entra
+    was_scorer: bool = False
+    # Cuándo lo había ocupado y el último hoyo con golpe en la partida al liberarlo
+    claimed_at: datetime | None = None
+    max_hole: int | None = None
+
+    def tramo(self) -> TramoDelHueco:
+        """
+        Lo suyo vale de cuando lo ocupó (incluido) a cuando se liberó (ADR-066). Sin la hora
+        de ocupar (un registro de antes), nada: no se sabe desde cuándo era suyo.
+        """
+        return TramoDelHueco(
+            hasta=self.released_at if self.claimed_at is not None else None,
+            ultimo_hoyo=self.max_hole,
+            desde=self.claimed_at,
+            desde_incluido=True,
+        )
+
+
+@dataclass(frozen=True)
 class ClaimedSlot:
     """
     El hueco reservado que ocupó un jugador con su cuenta (ADR-066): el id y los datos del
@@ -52,6 +82,23 @@ class ClaimedSlot:
     # Un hueco basta con el nombre (decisión del dueño, 10 dic 2026)
     last_name: str | None
     handicap: float | None = None
+    # Cuándo lo ocupó (UTC sin zona): lo anotado sin cobertura al hueco antes de esa hora
+    # sigue entrando, a su nombre (2.ª pasada del Kind). Ausente en los de antes
+    claimed_at: datetime | None = None
+    # Cuándo lo liberó el creador la última vez antes de que lo ocupara esta cuenta (si lo
+    # ocupó otra antes): lo anotado entonces era de la otra, no entra (ADR-066)
+    released_before: datetime | None = None
+    # El último hoyo con golpe en la partida al ocuparlo (ADR-066)
+    max_hole: int | None = None
+    # Quién anotaba el hueco al ocuparlo (el reparto de ese momento): solo lo suyo de la
+    # cola entra a nombre de quien lo ocupó (ADR-066). Ausente en los de antes
+    covered_by: ParticipantId | None = None
+
+    def tramo(self) -> TramoDelHueco:
+        """Lo del anotador del hueco vale de la última liberación (excluida) a ocuparlo."""
+        return TramoDelHueco(
+            hasta=self.claimed_at, ultimo_hoyo=self.max_hole, desde=self.released_before
+        )
 
     @property
     def name(self) -> str:
@@ -95,6 +142,8 @@ class QuickMatchParticipant:
     reserved_for_link: bool = False
     # El hueco reservado que ocupó este jugador con su cuenta (ADR-066)
     claimed_slot: ClaimedSlot | None = None
+    # El hueco liberado por el creador: quién lo ocupaba y cuándo (ADR-066)
+    released_claim: ReleasedClaim | None = None
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
@@ -168,7 +217,13 @@ class QuickMatchParticipant:
         return self.is_guest and self.reserved_for_link
 
     def claimed_by(
-        self, user_id: UserId, link_id: UUID, keep_handicap: bool
+        self,
+        user_id: UserId,
+        link_id: UUID,
+        keep_handicap: bool,
+        claimed_at: datetime | None = None,
+        max_hole: int | None = None,
+        covered_by: ParticipantId | None = None,
     ) -> "QuickMatchParticipant":
         """
         El hueco, ocupado por esa cuenta (ADR-066): mismo equipo y barras, y el invitado
@@ -194,13 +249,28 @@ class QuickMatchParticipant:
                 first_name=self.first_name or "",
                 last_name=self.last_name,
                 handicap=self.handicap,
+                claimed_at=claimed_at,
+                released_before=(
+                    self.released_claim.released_at if self.released_claim is not None else None
+                ),
+                max_hole=max_hole,
+                covered_by=covered_by,
             ),
+            # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
+            released_claim=None,
         )
 
-    def released(self) -> "QuickMatchParticipant":
+    def released(
+        self,
+        released_at: datetime | None = None,
+        was_scorer: bool = False,
+        max_hole: int | None = None,
+    ) -> "QuickMatchParticipant":
         """
         El invitado que era antes de que lo ocupara (ADR-066), con el índice fijado si lo
-        había: lo anotado se jugó con él.
+        había: lo anotado se jugó con él. Con `released_at` (lo liberó el creador), quién lo
+        ocupaba, cuándo y si se anotaba (`was_scorer`), para lo que anotó sin cobertura
+        antes. Si lo deja él (o le quitan), nada: lo de su cola se pierde.
         """
         hueco = self.claimed_slot
         if hueco is None:
@@ -216,6 +286,17 @@ class QuickMatchParticipant:
             joined_via_link_id=None,
             reserved_for_link=True,
             claimed_slot=None,
+            released_claim=(
+                ReleasedClaim(
+                    self.user_id,
+                    released_at,
+                    was_scorer,
+                    claimed_at=hueco.claimed_at,
+                    max_hole=max_hole,
+                )
+                if released_at is not None and self.user_id is not None
+                else None
+            ),
         )
 
     def effective_handicap(self, profile_handicap: float | None) -> float | None:

@@ -25,6 +25,13 @@ def en_utc(instante: datetime | None) -> datetime | None:
     return instante.astimezone(UTC)
 
 
+def en_utc_sin_zona(instante: datetime) -> datetime:
+    """En UTC y sin zona, como se guardan las fechas: sin zona se entiende ya UTC."""
+    if instante.tzinfo is None:
+        return instante
+    return instante.astimezone(UTC).replace(tzinfo=None)
+
+
 def ahora_utc_sin_zona() -> datetime:
     """
     Ahora, en UTC y sin zona: como se guardan las fechas de la partida rápida

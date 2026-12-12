@@ -54,6 +54,10 @@ MAX_FREE_PLAY_PLAYERS = 4
 REOPEN_WINDOW = timedelta(days=7)
 # Y como mucho 3 veces en total (decisión del dueño, 8 dic 2026)
 MAX_REOPENS = 3
+# Un hueco reservado se ocupa (o se libera) hasta 48 h después de terminarla, con el
+# reloj de la aplicación: un plazo propio, que ya no sigue al de reabrir (decisión del
+# dueño, 12 dic 2026; ADR-066)
+SLOT_CLAIM_WINDOW = timedelta(hours=48)
 
 
 class QuickMatch:
@@ -660,6 +664,28 @@ class QuickMatch:
     # HUECOS RESERVADOS PARA EL ENLACE (ADR-066)
     # ===========================================
 
+    def claimer_of_slot(self, slot_id: ParticipantId) -> QuickMatchParticipant | None:
+        """Quien ocupó ese hueco reservado (por el id que tenía el invitado), si alguien."""
+        return next(
+            (
+                p
+                for p in self._participants
+                if p.claimed_slot is not None and p.claimed_slot.slot_id == slot_id
+            ),
+            None,
+        )
+
+    def slot_released_from(self, user_id: UserId) -> QuickMatchParticipant | None:
+        """El hueco que el creador liberó a esa cuenta, si sigue libre de otra (ADR-066)."""
+        return next(
+            (
+                p
+                for p in self._participants
+                if p.released_claim is not None and p.released_claim.user_id == user_id
+            ),
+            None,
+        )
+
     def claimed_slot_ids(self) -> list[ParticipantId]:
         """Quienes ocuparon un hueco reservado: si anotan, solo se anotan a sí mismos."""
         return [p.participant_id for p in self._participants if p.claimed_slot is not None]
@@ -668,21 +694,37 @@ class QuickMatch:
         """Los huecos reservados que nadie ha ocupado, en su orden."""
         return [p for p in self._participants if p.is_open_slot]
 
+    @property
+    def slot_claim_deadline(self) -> datetime | None:
+        """
+        Hasta cuándo se ocupa o se libera un hueco de la terminada: 48 h desde el último fin
+        (`SLOT_CLAIM_WINDOW`). Ninguno sin terminar (se puede siempre), sin fin guardado, o
+        sin huecos: ni libres que ocupar ni ocupados que liberar.
+        """
+        if self._status != QuickMatchStatus.COMPLETED or self._finished_at is None:
+            return None
+        if not self.open_slots() and not self.claimed_slot_ids():
+            return None
+        return self._finished_at + SLOT_CLAIM_WINDOW
+
     def slots_claimable_at(self, now: datetime) -> bool:
         """
         Si en `now` un hueco reservado se puede ocupar (o liberar): sin empezar, en juego,
-        o terminada dentro de los 7x24 h de la reapertura (ADR-065). Cancelada, no.
+        o terminada dentro de las 48 h (`slot_claim_deadline`). Cancelada, no.
         """
         if self._status.is_pending() or self._status.is_in_progress():
             return True
-        return (
-            self._status == QuickMatchStatus.COMPLETED
-            and self._finished_at is not None
-            and now <= self._finished_at + REOPEN_WINDOW
-        )
+        plazo = self.slot_claim_deadline
+        return plazo is not None and now <= plazo
 
     def claim_slot(
-        self, slot_id: ParticipantId, user_id: UserId, link_id: UUID, now: datetime
+        self,
+        slot_id: ParticipantId,
+        user_id: UserId,
+        link_id: UUID,
+        now: datetime,
+        last_hole: int = 0,
+        covered_by: ParticipantId | None = None,
     ) -> None:
         """
         Esa cuenta ocupa el hueco: entra en su sitio, con su equipo y sus barras. Empezada,
@@ -700,7 +742,14 @@ class QuickMatch:
         if hueco is None or not hueco.is_open_slot:
             raise SlotNotAvailableViolation("This reserved slot is not available.")
         empezada = not self._status.is_pending()
-        ocupado = hueco.claimed_by(user_id, link_id, keep_handicap=empezada)
+        ocupado = hueco.claimed_by(
+            user_id,
+            link_id,
+            keep_handicap=empezada,
+            claimed_at=now,
+            max_hole=last_hole,
+            covered_by=covered_by,
+        )
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants
         ]
@@ -710,7 +759,9 @@ class QuickMatch:
             self._scorer_ids = [*self._scorer_ids, nuevo]
         self._updated_at = ahora_utc_sin_zona()
 
-    def release_slot(self, participant_id: ParticipantId, now: datetime) -> UserId:
+    def release_slot(
+        self, participant_id: ParticipantId, now: datetime, last_hole: int = 0
+    ) -> UserId:
         """
         El creador libera el hueco que ocupó una cuenta: vuelve el invitado, con lo anotado,
         y quien lo ocupó sale quitado por el creador (el enlace no le deja volver). Devuelve
@@ -723,19 +774,28 @@ class QuickMatch:
             raise SlotClaimWindowClosedViolation(
                 f"Reserved slots cannot be released in this quick match ({self._status.value})."
             )
-        self._vuelve_el_hueco(ocupado, by_creator=True)
+        self._vuelve_el_hueco(ocupado, by_creator=True, released_at=now, last_hole=last_hole)
         self._updated_at = ahora_utc_sin_zona()
         return ocupado.user_id
 
-    def _vuelve_el_hueco(self, ocupado: QuickMatchParticipant, by_creator: bool) -> None:
+    def _vuelve_el_hueco(
+        self,
+        ocupado: QuickMatchParticipant,
+        by_creator: bool,
+        released_at: datetime | None = None,
+        last_hole: int = 0,
+    ) -> None:
         """
         Quien ocupaba el hueco sale y vuelve el invitado, con su id (lo anotado lo pasa
         quien llama). Fuera de los anotadores y de sus marcas; si le quitó el creador, se
         recuerda (el enlace no le deja volver).
         """
         quien = ocupado.participant_id
+        vuelve = ocupado.released(
+            released_at, was_scorer=quien in self.active_scorer_ids(), max_hole=last_hole
+        )
         self._participants = [
-            ocupado.released() if p.participant_id == quien else p for p in self._participants
+            vuelve if p.participant_id == quien else p for p in self._participants
         ]
         self._scorer_ids = [s for s in self._scorer_ids if s != quien]
         self._hidden_by_participant_ids = [i for i in self._hidden_by_participant_ids if i != quien]

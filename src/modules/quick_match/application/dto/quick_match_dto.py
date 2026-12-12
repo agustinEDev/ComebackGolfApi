@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.domain.entities.quick_match import MAX_NAME_LENGTH, MAX_SCORERS
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     MAX_HANDICAP,
@@ -265,6 +266,9 @@ class SubmitHoleScoreRequestDTO(BaseModel):
     player_user_id: UUID
     hole_number: int = Field(..., ge=1, le=18)
     score: int | None = Field(..., ge=1, le=15)
+    # Cuándo se anotó en el móvil (la cola sin cobertura): con ella, lo que anotó quien ocupaba
+    # un hueco antes de que el creador lo liberara entra en el hueco (ADR-066)
+    annotated_at: HoraDeLaCola | None = None
 
 
 class SubmitProxyHoleScoreRequestDTO(BaseModel):
@@ -275,6 +279,9 @@ class SubmitProxyHoleScoreRequestDTO(BaseModel):
     target_participant_id: UUID
     hole_number: int = Field(..., ge=1, le=18)
     score: int | None = Field(..., ge=1, le=15)
+    # Cuándo se anotó en el móvil (la hora de la cola sin cobertura): con ella, lo anotado a
+    # un hueco antes de que lo ocuparan entra a nombre de quien lo ocupó (ADR-066)
+    annotated_at: HoraDeLaCola | None = None
 
 
 class QuickMatchParticipantDTO(BaseModel):
@@ -376,6 +383,15 @@ class QuickMatchResponseDTO(BaseModel):
         description=(
             "Hasta cuando se puede reabrir (7 dias desde el ultimo fin), en UTC con su "
             "zona. Null si no hay ventana."
+        ),
+    )
+    slots_claimable_until: datetime | None = Field(
+        default=None,
+        description=(
+            "Hasta cuando se ocupa o se libera un hueco reservado de la terminada (48 h "
+            "desde el ultimo fin; ya no sigue a `reopen_until`), en UTC con su zona. Null "
+            "sin terminar (se puede siempre), sin fin guardado, o sin huecos libres ni "
+            "ocupados (ADR-066)."
         ),
     )
     can_reopen: bool = Field(
@@ -559,6 +575,8 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
     # Los de reabrir (API #146), como en el detalle
     finished_at: datetime | None = None
     reopen_until: datetime | None = None
+    # El de ocupar un hueco, aparte (48 h; ADR-066)
+    slots_claimable_until: datetime | None = None
     can_reopen: bool = False
     reopens_left: int = 0
     reopened_at: datetime | None = None

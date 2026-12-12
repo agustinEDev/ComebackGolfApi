@@ -43,7 +43,7 @@ class ReleaseReservedSlotUseCase:
     """
     Vuelve el invitado («Juan Pérez») con lo anotado, y quien lo ocupó sale de la partida
     marcado como quitado por el creador: el enlace ya no le deja volver. Mientras se puede
-    ocupar un hueco (sin empezar, en juego o hasta 7x24 h después de terminar).
+    ocupar un hueco (sin empezar, en juego o hasta 48 h después de terminar).
 
     En una sola transacción con la partida bloqueada: sus golpes vuelven al invitado y, si
     estaba terminada, se retira de Actividad lo que publicó para él (si falla, no se
@@ -74,7 +74,7 @@ class ReleaseReservedSlotUseCase:
             QuickMatchNotFoundError: Si no existe, o quien pide no está en ella (o la tiró)
             NotQuickMatchCreatorError: Si no es el creador
             SlotNotClaimedViolation: Si ese participante no ocupó un hueco
-            SlotClaimWindowClosedViolation: Cancelada, o terminada hace más de 7x24 h
+            SlotClaimWindowClosedViolation: Cancelada, o terminada hace más de 48 h
         """
         requester_id = UserId(request.requester_id)
         yo = ParticipantId(requester_id.value)
@@ -92,7 +92,9 @@ class ReleaseReservedSlotUseCase:
                 raise SlotNotClaimedViolation(f"{objetivo} did not claim a reserved slot.")
             hueco_id = ocupado.claimed_slot.slot_id
 
-            jugador = partida.release_slot(objetivo, self._reloj())
+            # El último hoyo anotado al liberar: lo de su cola, como mucho uno más (ADR-066)
+            ultimo = await self._uow.quick_match_hole_scores.last_scored_hole(partida.id)
+            jugador = partida.release_slot(objetivo, self._reloj(), last_hole=ultimo)
             # Auditoría: solo ids
             logger.info(
                 "Quick match %s: reserved slot %s released by creator %s (was user %s)",

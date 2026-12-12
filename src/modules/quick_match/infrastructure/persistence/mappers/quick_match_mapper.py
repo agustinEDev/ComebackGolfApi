@@ -7,6 +7,7 @@ Tablas:
 """
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy.types
@@ -34,6 +35,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMat
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     ClaimedSlot,
     QuickMatchParticipant,
+    ReleasedClaim,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -144,7 +146,39 @@ def _hueco_a_json(hueco: ClaimedSlot | None) -> dict[str, Any] | None:
         "first_name": hueco.first_name,
         "last_name": hueco.last_name,
         "handicap": hueco.handicap,
+        "claimed_at": hueco.claimed_at.isoformat() if hueco.claimed_at else None,
+        "released_before": hueco.released_before.isoformat() if hueco.released_before else None,
+        "max_hole": hueco.max_hole,
+        "covered_by": str(hueco.covered_by.value) if hueco.covered_by else None,
     }
+
+
+def _liberado_a_json(liberado: ReleasedClaim | None) -> dict[str, Any] | None:
+    """Quién ocupaba el hueco liberado y cuándo, a JSONB (ADR-066)."""
+    if liberado is None:
+        return None
+    return {
+        "user_id": str(liberado.user_id.value),
+        "released_at": liberado.released_at.isoformat(),
+        "was_scorer": liberado.was_scorer,
+        "claimed_at": liberado.claimed_at.isoformat() if liberado.claimed_at else None,
+        "max_hole": liberado.max_hole,
+    }
+
+
+def _liberado_de_json(liberado: dict[str, Any] | None) -> ReleasedClaim | None:
+    """JSONB a quién ocupaba el hueco liberado; ausente en los de antes."""
+    if not liberado:
+        return None
+    return ReleasedClaim(
+        user_id=UserId(liberado["user_id"]),
+        released_at=datetime.fromisoformat(liberado["released_at"]),
+        was_scorer=bool(liberado.get("was_scorer", False)),
+        claimed_at=(
+            datetime.fromisoformat(liberado["claimed_at"]) if liberado.get("claimed_at") else None
+        ),
+        max_hole=liberado.get("max_hole"),
+    )
 
 
 def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
@@ -157,6 +191,15 @@ def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
         # Opcionales, como en el participante: un hueco basta con el nombre
         last_name=hueco.get("last_name"),
         handicap=hueco.get("handicap"),
+        # Los ocupados antes de guardarlo no lo tienen
+        claimed_at=datetime.fromisoformat(hueco["claimed_at"]) if hueco.get("claimed_at") else None,
+        released_before=(
+            datetime.fromisoformat(hueco["released_before"])
+            if hueco.get("released_before")
+            else None
+        ),
+        max_hole=hueco.get("max_hole"),
+        covered_by=ParticipantId(hueco["covered_by"]) if hueco.get("covered_by") else None,
     )
 
 
@@ -179,7 +222,10 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
-        "claimed_slot": {"slot_id", "first_name", "last_name", "handicap"} | null
+        "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at",
+                         "released_before", "max_hole", "covered_by"} | null
+        "released_claim": {"user_id", "released_at", "was_scorer", "claimed_at", "max_hole"}
+                          | null
                                                 # el hueco que ocupó con su cuenta (ADR-066)
     }
     """
@@ -207,6 +253,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "joined_via_link_id": (str(p.joined_via_link_id) if p.joined_via_link_id else None),
                 "reserved_for_link": p.reserved_for_link,
                 "claimed_slot": _hueco_a_json(p.claimed_slot),
+                "released_claim": _liberado_a_json(p.released_claim),
             }
             for p in value
         ]
@@ -235,6 +282,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                     ),
                     reserved_for_link=bool(p.get("reserved_for_link", False)),
                     claimed_slot=_hueco_de_json(p.get("claimed_slot")),
+                    released_claim=_liberado_de_json(p.get("released_claim")),
                 )
             )
         return participants

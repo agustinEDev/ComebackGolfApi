@@ -119,10 +119,10 @@ class PublishInviteLinkJoinedUseCase:
             await repo.delete_from_source(origen, _LOS_DEL_ENLACE, creador)
             repetidos = [e.id for e in eventos] if previos or request.silent else []
             if request.silent and previos:
-                # En silencio, con la fecha del que sustituye: ni sube en Actividad ni
-                # suena; su alerta pendiente se pierde con él (ya no es verdad)
+                # En silencio, con las fechas del que sustituye (la de la solicitud): ni
+                # sube en Actividad ni suena; su alerta pendiente se pierde con él
                 for evento in eventos:
-                    evento.keep_published_at(previos[0].published_at)
+                    evento.keep_dates_of(previos[0])
             nuevos = await publica_y_avisa(
                 self._social_uow, self._buzon, eventos, repetidos=repetidos
             )

@@ -60,6 +60,16 @@ class InMemoryQuickMatchHoleScoreRepository(QuickMatchHoleScoreRepositoryInterfa
         results.sort(key=lambda x: x.hole_number)
         return results
 
+    async def last_scored_hole(self, quick_match_id: QuickMatchId) -> int:
+        return max(
+            (
+                hs.hole_number
+                for hs in self._hole_scores.values()
+                if hs.quick_match_id == quick_match_id
+            ),
+            default=0,
+        )
+
     async def reassign_participant(
         self, quick_match_id: QuickMatchId, from_id: ParticipantId, to_id: ParticipantId
     ) -> None:

@@ -9,6 +9,7 @@ from src.modules.competition.application.dto.invite_link_entry_dto import (
 from src.modules.competition.application.exceptions import CompetitionNotFoundError
 from src.modules.competition.application.services.cupo_de_la_competicion import manda_el_maximo
 from src.modules.competition.application.services.entrada_aprobada import su_correo_verificado
+from src.modules.competition.application.services.entrada_cerrada_para_el import cerrada_para_el
 from src.modules.competition.application.services.invitado_por_el_organizador import (
     invitado_por_el_organizador,
 )
@@ -65,7 +66,7 @@ class GetCompetitionInviteCardUseCase:
                 else None
             )
             abierta = await abierta_al_enlace(self._uow, self._plazo, competicion)
-            invitado = await self._invitado(competicion.id, request.viewer_id)
+            invitado, cerrada = await self._de_quien_mira(competicion.id, request.viewer_id)
         campos = competicion.golf_courses
         return CompetitionInviteCardDTO(
             creator_id=competicion.creator_id.value,
@@ -74,22 +75,32 @@ class GetCompetitionInviteCardUseCase:
             golf_course_id=campos[0].golf_course_id.value if campos else None,
             tournament_type=competicion.tournament_type.value,
             free_places=libres,
-            state=estado_de_la_entrada(abierta=abierta, libres=libres),
+            # Para quien el organizador quitó (sin invitación nueva), cerrada ya en la vista
+            # previa, no al pulsar (2.ª pasada del Kind)
+            state=estado_de_la_entrada(abierta=abierta and not cerrada, libres=libres),
             is_private=not competicion.accepts_enrollment_requests(),
             viewer_invited=invitado,
         )
 
-    async def _invitado(self, competition_id: CompetitionId, viewer_id: UUID | None) -> bool:
-        """Si quien mira, con sesión, ya está invitado (la misma regla que al entrar)."""
+    async def _de_quien_mira(
+        self, competition_id: CompetitionId, viewer_id: UUID | None
+    ) -> tuple[bool, bool]:
+        """
+        Si quien mira, con sesión, ya está invitado y si el enlace está cerrado para él: las
+        mismas reglas que al entrar (`invitado_por_el_organizador`, `cerrada_para_el`).
+        """
         if viewer_id is None:
-            return False
+            return False, False
         user_id = UserId(viewer_id)
         suya = await self._uow.enrollments.find_by_user_and_competition(user_id, competition_id)
-        return await invitado_por_el_organizador(
+        correo = await su_correo_verificado(self._usuarios, user_id)
+        invitado = await invitado_por_el_organizador(
             self._uow,
             competition_id,
             user_id,
-            await su_correo_verificado(self._usuarios, user_id),
+            correo,
             suya if suya is not None and suya.is_pending() else None,
             quitado_en=suya.removed_at if suya is not None else None,
         )
+        cerrada = await cerrada_para_el(self._uow, competition_id, user_id, correo, suya, invitado)
+        return invitado, cerrada

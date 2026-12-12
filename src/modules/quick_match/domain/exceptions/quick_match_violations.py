@@ -118,7 +118,7 @@ class ReopenLimitReachedViolation(BusinessRuleViolation):
 class SlotClaimWindowClosedViolation(BusinessRuleViolation):
     """
     Ya no se ocupa ni se libera un hueco reservado (ADR-066): cancelada, o terminada hace
-    más de 7x24 h (el plazo de la reapertura, ADR-065).
+    más de 48 h (`SLOT_CLAIM_WINDOW`, un plazo propio, ya no el de reabrir).
     """
 
     error_code = "SLOT_CLAIM_WINDOW_CLOSED"
@@ -129,6 +129,18 @@ class SlotNotAvailableViolation(BusinessRuleViolation):
     Ese hueco reservado no está libre: ya lo ocupó otro, o no es un hueco (ADR-066). Quien
     ocupa lo mira antes (y responde SLOT_TAKEN por el enlace): aquí es la invariante.
     """
+
+
+class HoleAlreadyScoredViolation(BusinessRuleViolation):
+    """
+    Lo que esperaba en la cola de quien ocupaba un hueco ya liberado va a un hoyo que ya
+    tiene golpe: no lo pisa (ADR-066). Sin datos del golpe que hay: ya no juega.
+    """
+
+    error_code = "HOLE_ALREADY_SCORED"
+
+    def __init__(self) -> None:
+        super().__init__("Ese hoyo ya tiene golpe.")
 
 
 class SlotNotClaimedViolation(BusinessRuleViolation):

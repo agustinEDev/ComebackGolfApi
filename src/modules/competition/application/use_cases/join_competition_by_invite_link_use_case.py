@@ -27,6 +27,7 @@ from src.modules.competition.application.services.entrada_aprobada import (
     inscribir_aprobado,
     su_correo_verificado,
 )
+from src.modules.competition.application.services.entrada_cerrada_para_el import cerrada_para_el
 from src.modules.competition.application.services.genero_obligatorio import exigir_genero
 from src.modules.competition.application.services.handicap_obligatorio import exigir_handicap
 from src.modules.competition.application.services.inscripcion_que_vuelve import (
@@ -141,12 +142,11 @@ class JoinCompetitionByInviteLinkUseCase:
             )
             # A quien quitó o rechazó el organizador, el enlace no le deja volver; por otra
             # vía (le añade a mano, le invita), sí (Agustín, 10 dic 2026). Con una invitación
-            # nueva entra como cualquier invitado, y se le readmite (Agustín, 11 dic 2026)
-            if existente is not None and existente.removed_by_organizer and not invitado:
-                raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)
-            # Ni a quien le retiró su invitación (a su cuenta o a su correo verificado):
-            # cuenta como quitado hasta que le vuelva a invitar (B2)
-            if await self._uow.invitations.la_ultima_esta_retirada(user_id, correo, competition_id):
+            # nueva entra como cualquier invitado, y se le readmite (Agustín, 11 dic 2026). Ni
+            # a quien le retiró su invitación, hasta que le vuelva a invitar (B2)
+            if await cerrada_para_el(
+                self._uow, competition_id, user_id, correo, existente, invitado
+            ):
                 raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)
             # La misma regla que la ficha: abierta, en plazo, sin equipos formados (el enlace
             # no los deshace, a diferencia de una invitación, B3) y sin el draft abierto

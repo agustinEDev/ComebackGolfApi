@@ -174,11 +174,13 @@ def test_claim_started_slot_without_frozen_handicap_keeps_guest_handicap():
     assert yo is not None and yo.effective_handicap(2.0) == 18.4
 
 
-def test_claim_completed_slot_within_seven_days_and_not_after():
+def test_claim_completed_slot_within_48_hours_and_not_after():
     """
-    Given: la partida terminada
-    When: Juan la ocupa a los 7x24 h justos, y otra a los 7x24 h y un segundo
-    Then: dentro, sí; fuera, SlotClaimWindowClosedViolation (H6)
+    Given: la partida terminada (decisión del dueño, 12 dic 2026: 48 h, no los 7 días de
+           reabrir)
+    When: Juan la ocupa a las 47 h 59 min, y otra a las 48 h y un segundo
+    Then: dentro, sí; fuera, SlotClaimWindowClosedViolation; y el plazo que se expone es
+          el de 48 h, distinto del de reabrir
     """
     partida, hueco = _partida()
     _empezada(partida)
@@ -188,17 +190,30 @@ def test_claim_completed_slot_within_seven_days_and_not_after():
     _empezada(otra)
     otra.complete(fin)
 
-    partida.claim_slot(hueco.participant_id, UserId(uuid4()), ENLACE, fin + timedelta(days=7))
+    assert partida.slot_claim_deadline == fin + timedelta(hours=48)
+    assert partida.reopen_deadline == fin + timedelta(days=7)
+    partida.claim_slot(
+        hueco.participant_id, UserId(uuid4()), ENLACE, fin + timedelta(hours=47, minutes=59)
+    )
 
     assert partida.open_slots() == []
-    assert not otra.slots_claimable_at(fin + timedelta(days=7, seconds=1))
+    assert otra.slots_claimable_at(fin + timedelta(hours=48))
+    assert not otra.slots_claimable_at(fin + timedelta(hours=48, seconds=1))
     with pytest.raises(SlotClaimWindowClosedViolation):
         otra.claim_slot(
             hueco_otra.participant_id,
             UserId(uuid4()),
             ENLACE,
-            fin + timedelta(days=7, seconds=1),
+            fin + timedelta(hours=48, seconds=1),
         )
+
+
+def test_no_claim_deadline_while_not_completed():
+    """Given: en juego, sin terminar / Then: sin plazo de ocupar (se puede siempre)."""
+    partida, _hueco = _partida()
+    _empezada(partida)
+
+    assert partida.slot_claim_deadline is None
 
 
 def test_claim_cancelled_slot_is_closed():
@@ -306,7 +321,7 @@ def test_release_participant_without_claimed_slot_is_rejected():
 
 def test_release_after_window_is_rejected():
     """
-    Given: Juan en el hueco de una partida terminada hace más de 7x24 h
+    Given: Juan en el hueco de una partida terminada hace más de 48 h (aún reabrible)
     When: el creador lo libera
     Then: SlotClaimWindowClosedViolation (H12)
     """
@@ -318,7 +333,7 @@ def test_release_after_window_is_rejected():
     partida.complete(fin)
 
     with pytest.raises(SlotClaimWindowClosedViolation):
-        partida.release_slot(ParticipantId(juan.value), fin + timedelta(days=8))
+        partida.release_slot(ParticipantId(juan.value), fin + timedelta(hours=48, seconds=1))
 
 
 def test_claimed_slot_on_guest_is_rejected():
@@ -546,3 +561,29 @@ def test_claimed_slot_ids_are_who_claimed_one():
     partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
 
     assert partida.claimed_slot_ids() == [ParticipantId(juan.value)]
+
+
+def test_no_claim_deadline_without_slots():
+    """
+    Given una partida terminada sin huecos (ni libres ni ocupados)
+    Then sin plazo de ocupar: no hay nada que ocupar ni liberar
+    """
+    partida, hueco = _partida()
+    partida.remove_participant(hueco.participant_id)
+    _empezada(partida)
+    partida.complete(ahora_utc_sin_zona())
+
+    assert partida.open_slots() == [] and partida.claimed_slot_ids() == []
+    assert partida.slot_claim_deadline is None
+
+
+def test_claim_deadline_while_a_claimed_slot_can_be_released():
+    """Given terminada con el hueco ya ocupado (solo liberable) / Then sí hay plazo."""
+    partida, hueco = _partida()
+    _empezada(partida)
+    partida.claim_slot(hueco.participant_id, UserId(uuid4()), ENLACE, ahora_utc_sin_zona())
+    fin = ahora_utc_sin_zona()
+    partida.complete(fin)
+
+    assert partida.open_slots() == []
+    assert partida.slot_claim_deadline == fin + timedelta(hours=48)
