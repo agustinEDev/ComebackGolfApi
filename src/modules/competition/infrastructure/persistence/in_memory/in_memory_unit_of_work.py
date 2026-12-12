@@ -98,7 +98,10 @@ class InMemoryUnitOfWork(CompetitionUnitOfWorkInterface):
         self._team_assignments = InMemoryTeamAssignmentRepository()
         self._drafts = InMemoryDraftRepository()
         self._envelopes = InMemoryEnvelopeRepository()
-        self._invitations = InMemoryInvitationRepository()
+        # Lo mismo, para la baja posterior a una invitación (ADR-066)
+        self._invitations = InMemoryInvitationRepository(
+            lambda cid, uid: self._enrollments.quitado_en(cid, uid)  # noqa: PLW0108 - no se copia
+        )
         self._hole_scores = InMemoryHoleScoreRepository()
         self._handicap_updates = InMemoryHandicapUpdateRepository()
         self._plazas = InMemoryPlazaEnFranjaRepository()

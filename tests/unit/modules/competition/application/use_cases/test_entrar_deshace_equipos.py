@@ -31,7 +31,13 @@ pytestmark = pytest.mark.asyncio
 
 class _Usuarios:
     async def find_by_id(self, user_id):
-        return SimpleNamespace(id=user_id, gender=Gender.MALE, handicap=None)
+        return SimpleNamespace(
+            id=user_id,
+            gender=Gender.MALE,
+            handicap=None,
+            email=SimpleNamespace(value="jugador@test.com"),
+            email_verified=True,
+        )
 
 
 async def _reabierta():

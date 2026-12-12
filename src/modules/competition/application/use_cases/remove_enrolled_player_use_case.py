@@ -29,6 +29,13 @@ from src.modules.competition.application.services.baja_de_la_competicion import 
     exigir_sin_draft_abierto,
     sacar_de_la_competicion,
 )
+from src.modules.competition.application.services.retirar_la_invitacion import (
+    avisar_de_las_retiradas,
+    encolar_sus_numeros,
+)
+from src.modules.competition.application.services.retirar_sus_invitaciones import (
+    retirar_sus_invitaciones,
+)
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -36,6 +43,10 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.repositories.user_repository_interface import (
+    UserRepositoryInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
 
@@ -85,6 +96,8 @@ class RemoveEnrolledPlayerUseCase:
         zonas: ICompetitionTimezone | None = None,
         reloj: Callable[[], datetime] = ahora_en_utc,
         actividad: CompetitionActivityPublisherInterface | None = None,
+        usuarios: UserRepositoryInterface | None = None,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Args:
@@ -92,11 +105,16 @@ class RemoveEnrolledPlayerUseCase:
             zonas: Para saber qué partidas ya salieron por su hora (#251)
             reloj: El momento de la baja
             actividad: Los avisos de Actividad; sin ellos, no se avisa
+            usuarios: Para su correo, al retirar sus invitaciones; sin ellos, solo las
+                de su cuenta y sin número
+            buzon: Para el número del icono del quitado, si le contaba una invitación
         """
         self._uow = uow
         self._zonas = zonas
         self._reloj = reloj
         self._actividad = AvisosDeActividad(actividad)
+        self._usuarios = usuarios
+        self._buzon = buzon
 
     async def execute(
         self, request: RemoveEnrolledPlayerRequestDTO, quien: UserId, is_admin: bool = False
@@ -170,11 +188,16 @@ class RemoveEnrolledPlayerUseCase:
                 asignadas=asignadas,
             )
             await self._uow.enrollments.update(enrollment)
+            # Una invitación de antes no le readmite (ADR-066)
+            retiradas = await retirar_sus_invitaciones(self._uow, self._usuarios, enrollment)
+            if self._usuarios is not None:
+                await encolar_sus_numeros(self._buzon, self._usuarios, retiradas)
 
         # Ya guardado: primero se va lo de estar apuntado, y luego su aviso (si
         # fuera al revés, `left` no lo borra, pero el orden lo deja claro)
         await self._actividad.left(enrollment.competition_id, enrollment.user_id)
         await self._actividad.removed(competition, enrollment)
+        await avisar_de_las_retiradas(self._actividad, retiradas)
         for round_id, (antes, despues) in fotos.items():
             await self._actividad.salidas_cambiadas(competition, round_id, antes, despues)
         # Y a quien la lista dio su plaza (A3)

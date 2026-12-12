@@ -1,6 +1,7 @@
 """Invitation Repository - SQLAlchemy Implementation."""
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from src.modules.competition.domain.value_objects.invitacion_pendiente import (
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
 from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers import (
+    enrollments_table,
     invitations_table,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -33,21 +35,37 @@ def _para_quien(user_id: UserId, email: str | None) -> ColumnElement[bool]:
 
 def suya_y_aceptable(user_id: UserId, email: str | None, now: datetime) -> ColumnElement[bool]:
     """
-    Las que aún puede aceptar: PENDING y sin caducar en `now`. Pública: la usa también el
-    número del icono (ADR-063), con la misma regla.
+    Las que aún puede aceptar: PENDING, sin caducar en `now` y sin una baja posterior.
+    Pública: la usa también el número del icono (ADR-063), con la misma regla.
     """
     tabla = invitations_table.c
     return and_(
         _para_quien(user_id, email),
         tabla.status == InvitationStatus.PENDING,
         tabla.expires_at > now,
+        _sin_baja_posterior(user_id),
+    )
+
+
+def _sin_baja_posterior(quien: UserId | ColumnElement[Any]) -> ColumnElement[bool]:
+    """
+    Que el organizador no le quitara ni rechazara después de mandarla (`removed_at`): una
+    de antes ya no se puede aceptar (ADR-066). Para las que quedaron de antes de retirarlas
+    al quitar, sin migración. `quien`, el usuario que mira o la columna de su cuenta.
+    """
+    inscripcion = enrollments_table.c
+    return ~exists().where(
+        inscripcion.competition_id == invitations_table.c.competition_id,
+        inscripcion.user_id == quien,
+        inscripcion.removed_at >= invitations_table.c.created_at,
     )
 
 
 def _suya_y_viva(user_id: UserId, email: str | None, now: datetime) -> ColumnElement[bool]:
     """
     Las vivas: PENDING sin caducar en `now`, o en espera (ON_HOLD) de que se
-    reabra la inscripción, que esperando no caduca (15 nov 2026).
+    reabra la inscripción, que esperando no caduca (15 nov 2026). Sin las anteriores a
+    una baja suya (ADR-066): no le abren el torneo ni cuentan para lo que ve.
     """
     tabla = invitations_table.c
     return and_(
@@ -56,6 +74,7 @@ def _suya_y_viva(user_id: UserId, email: str | None, now: datetime) -> ColumnEle
             and_(tabla.status == InvitationStatus.PENDING, tabla.expires_at > now),
             tabla.status == InvitationStatus.ON_HOLD,
         ),
+        _sin_baja_posterior(user_id),
     )
 
 
@@ -161,6 +180,9 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
             tabla.id.in_(invitation_ids),
             tabla.status == InvitationStatus.PENDING,
             tabla.expires_at > now,
+            # Las de antes de una baja, tampoco (ADR-066). Por su cuenta: el aviso de
+            # Actividad solo existe si la tenía al invitarle
+            _sin_baja_posterior(tabla.invitee_user_id),
         )
         result = await self._session.execute(stmt)
         return set(result.scalars().all())
@@ -212,6 +234,22 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         )
         estado = (await self._session.execute(stmt)).scalar()
         return estado == InvitationStatus.CANCELLED.value
+
+    async def abiertas_de_para_actualizar(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> list[Invitation]:
+        tabla = invitations_table.c
+        stmt = (
+            select(Invitation)
+            .where(
+                _para_quien(user_id, email),
+                tabla.competition_id == competition_id,
+                tabla.status.in_([InvitationStatus.PENDING, InvitationStatus.ON_HOLD]),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
 
     async def find_pending_by_competition(self, competition_id: CompetitionId) -> list[Invitation]:
         stmt = select(Invitation).where(

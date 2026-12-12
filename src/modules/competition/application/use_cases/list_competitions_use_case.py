@@ -10,6 +10,10 @@ from src.modules.competition.application.ports.competition_timezone import (
 from src.modules.competition.application.services.enrollment_opener import (
     EnrollmentOpener,
 )
+from src.modules.competition.application.services.listado_de_competiciones import (
+    ListadoDeCompeticiones,
+)
+from src.modules.competition.application.services.quien_ve_la_privada import en_lote
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -21,15 +25,6 @@ from src.modules.competition.domain.value_objects.competition_status import (
 from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-
-# Quien tiene una invitacion o una solicitud en marcha necesita poder mirar la
-# competicion antes de decidir. Quien fue rechazado, se retiro o cancelo, no:
-# su fila sigue en la tabla, pero ya no esta dentro (BE #318)
-ESTADOS_QUE_DEJAN_VER = {
-    EnrollmentStatus.APPROVED,
-    EnrollmentStatus.REQUESTED,
-    EnrollmentStatus.INVITED,
-}
 
 
 class ListCompetitionsUseCase:
@@ -82,7 +77,7 @@ class ListCompetitionsUseCase:
         viewer_id: str | None = None,
         is_admin: bool = False,
         viewer_email: str | None = None,
-    ) -> list[Competition]:
+    ) -> ListadoDeCompeticiones:
         """
         Ejecuta el caso de uso de listado de competiciones.
 
@@ -107,24 +102,26 @@ class ListCompetitionsUseCase:
                     status=status,
                     creator_id=creator_id,
                 )
-                visibles = await self.visibles_para(
+                listado = await self.visibles_para(
                     encontradas, viewer_id, is_admin, viewer_email=viewer_email
                 )
                 await EnrollmentOpener.abrir_las_que_toquen(
-                    visibles, self._uow, self._zona_del_campo
+                    listado.competiciones, self._uow, self._zona_del_campo
                 )
-                return self._los_que_siguen_cumpliendo(visibles, status)
+                return listado.con(self._los_que_siguen_cumpliendo(listado.competiciones, status))
 
             # Si no hay búsqueda, usar el método antiguo (compatibilidad)
             competitions = await self._fetch_filtered_competitions(status, creator_id)
-            visibles = await self.visibles_para(
+            listado = await self.visibles_para(
                 competitions, viewer_id, is_admin, viewer_email=viewer_email
             )
 
             # Se abren DESPUES de filtrar la visibilidad: una privada que no se
             # le ensena a quien mira tampoco se le abre de paso (BE #318)
-            await EnrollmentOpener.abrir_las_que_toquen(visibles, self._uow, self._zona_del_campo)
-            return self._los_que_siguen_cumpliendo(visibles, status)
+            await EnrollmentOpener.abrir_las_que_toquen(
+                listado.competiciones, self._uow, self._zona_del_campo
+            )
+            return listado.con(self._los_que_siguen_cumpliendo(listado.competiciones, status))
 
     async def listar(
         self,
@@ -135,7 +132,7 @@ class ListCompetitionsUseCase:
         viewer_id: str | None = None,
         is_admin: bool = False,
         viewer_email: str | None = None,
-    ) -> list[Competition]:
+    ) -> ListadoDeCompeticiones:
         """
         Las competiciones de los estados pedidos, sin repetir, abriendo antes las que toquen.
 
@@ -184,11 +181,13 @@ class ListCompetitionsUseCase:
 
             # Se abren DESPUES de filtrar la visibilidad: una privada que no se le
             # ensena a quien mira tampoco se le abre de paso (BE #318)
-            visibles = await self.visibles_para(
+            listado = await self.visibles_para(
                 list(traidas.values()), viewer_id, is_admin, viewer_email=viewer_email
             )
-            await EnrollmentOpener.abrir_las_que_toquen(visibles, self._uow, self._zona_del_campo)
-            return [c for c in visibles if c.status.value in pedidos]
+            await EnrollmentOpener.abrir_las_que_toquen(
+                listado.competiciones, self._uow, self._zona_del_campo
+            )
+            return listado.con([c for c in listado.competiciones if c.status.value in pedidos])
 
     async def mis_competiciones(
         self,
@@ -197,9 +196,11 @@ class ListCompetitionsUseCase:
         search_name: str | None = None,
         search_creator: str | None = None,
         viewer_email: str | None = None,
-    ) -> list[Competition]:
+        is_admin: bool = False,
+    ) -> ListadoDeCompeticiones:
         """
-        «Mis competiciones»: las que creó y, detrás, en las que está.
+        «Mis competiciones»: las que creó y, detrás, en las que está. Un admin las ve todas
+        enteras, también un privado en el que solo pidió entrar (como en el listado).
 
         En las que está: sus inscripciones y las privadas a las que le han invitado y
         aún no ha contestado (la invitación no crea fila de inscripción hasta que se
@@ -220,7 +221,7 @@ class ListCompetitionsUseCase:
             )
             inscripciones = await self._uow.enrollments.find_by_user(quien)
             estado_de_la_inscripcion = {i.competition_id: i.status for i in inscripciones}
-            ids_creadas = {c.id for c in creadas}
+            ids_creadas = {c.id for c in creadas.competiciones}
             ids = {i.competition_id for i in inscripciones}
             ids |= set(
                 await self._uow.invitations.competiciones_con_invitacion_pendiente(
@@ -233,10 +234,18 @@ class ListCompetitionsUseCase:
                 if competition and competition.id not in ids_creadas:
                     candidatas.append(competition)
 
-            visibles = await self.visibles_para(candidatas, yo, viewer_email=viewer_email)
-            await EnrollmentOpener.abrir_las_que_toquen(visibles, self._uow, self._zona_del_campo)
-            return creadas + self._las_inscritas_que_quedan(
-                visibles, estados, estado_de_la_inscripcion
+            inscritas = await self.visibles_para(
+                candidatas, yo, is_admin, viewer_email=viewer_email
+            )
+            await EnrollmentOpener.abrir_las_que_toquen(
+                inscritas.competiciones, self._uow, self._zona_del_campo
+            )
+            # Las creadas no tienen solicitud suya: las solicitudes son las de las inscritas
+            return inscritas.con(
+                creadas.competiciones
+                + self._las_inscritas_que_quedan(
+                    inscritas.competiciones, estados, estado_de_la_inscripcion
+                )
             )
 
     async def las_de_los_demas(
@@ -248,7 +257,7 @@ class ListCompetitionsUseCase:
         search_creator: str | None = None,
         is_admin: bool = False,
         viewer_email: str | None = None,
-    ) -> list[Competition]:
+    ) -> ListadoDeCompeticiones:
         """
         El listado sin las suyas: ni las que creó, ni en las que tiene inscripción, ni
         a las que le han invitado. Esas ya salen en «Mis competiciones» (revisor de la
@@ -269,7 +278,9 @@ class ListCompetitionsUseCase:
             suyas |= await self._uow.invitations.competiciones_con_invitacion_pendiente(
                 quien, viewer_email, ahora_utc_sin_zona()
             )
-            return [c for c in todas if c.creator_id != quien and c.id not in suyas]
+            return todas.con(
+                [c for c in todas.competiciones if c.creator_id != quien and c.id not in suyas]
+            )
 
     @staticmethod
     def _las_inscritas_que_quedan(
@@ -321,47 +332,28 @@ class ListCompetitionsUseCase:
         is_admin: bool = False,
         *,
         viewer_email: str | None = None,
-    ) -> list[Competition]:
-        """Aparta las privadas de quien no esta dentro (BE #318).
+    ) -> ListadoDeCompeticiones:
+        """Aparta las privadas de quien no las ve (BE #318), con la regla común (ADR-066).
 
-        Lo usan `execute` y `mis_competiciones`, que añade las competiciones
-        que salen de tus inscripciones. Ese camino se saltó el filtro cuando
-        vivía en la ruta y dejaba al expulsado recuperando la privada de la
-        que acababan de echarlo.
+        Lo usan `execute` y `mis_competiciones`, que añade las competiciones que salen de
+        tus inscripciones e invitaciones: sin el filtro, el expulsado recuperaba la privada
+        de la que acababan de echarlo.
 
-        Una privada la ve su creador, quien esta dentro y quien tiene una
-        invitacion o una solicitud en marcha — ese necesita mirarla antes de
-        decidir. La invitacion vive en su tabla, sin fila de inscripcion hasta
-        que se acepta: cuenta la pendiente y sin caducar, por su usuario o por
-        su correo (release social 2). No la ve quien fue rechazado, se retiro o cancelo: su fila
-        sigue en la tabla, pero ya no esta dentro.
-
-        Un admin lo ve todo: puede editarla y borrarla, asi que no verla en el
-        listado le dejaria con el permiso y sin la puerta.
-
-        Sin saber quien mira, solo se ensena lo publico.
+        La regla es la de la ficha (`quien_ve_la_privada.en_lote`): su creador, un admin,
+        quien tiene su inscripción aprobada o invitada y quien tiene una invitación viva (de
+        después de que el organizador le quitara, si le quitó). Además, quien solo tiene su
+        solicitud: sale como tarjeta «Solicitud enviada» (`de_varias` la recorta). Sin
+        saber quién mira, solo lo público.
         """
-        if is_admin:
-            return competitions
-
-        publicas = [c for c in competitions if c.visibility.is_discoverable()]
-        privadas = [c for c in competitions if not c.visibility.is_discoverable()]
-        if not privadas or viewer_id is None:
-            return publicas
-
-        quien = UserId(viewer_id)
-        # UNA consulta por quien mira, no una por competicion: el listado trae
-        # hasta 100 por estado pedido
-        inscripciones = await self._uow.enrollments.find_by_user(quien)
-        dentro_de = {e.competition_id for e in inscripciones if e.status in ESTADOS_QUE_DEJAN_VER}
-        dentro_de |= await self._uow.invitations.competiciones_con_invitacion_pendiente(
-            quien, viewer_email, ahora_utc_sin_zona()
+        lote = await en_lote(
+            self._uow,
+            competitions,
+            UserId(viewer_id) if viewer_id is not None else None,
+            es_admin=is_admin,
+            email=viewer_email,
         )
-
-        visibles = {c.id for c in publicas}
-        visibles |= {c.id for c in privadas if c.creator_id == quien or c.id in dentro_de}
         # En el orden en que venian, que es el que decidio la consulta
-        return [c for c in competitions if c.id in visibles]
+        return ListadoDeCompeticiones([c for c in competitions if lote.sale(c)], lote.solicitudes)
 
     async def _fetch_filtered_competitions(
         self,

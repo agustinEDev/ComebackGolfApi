@@ -196,6 +196,20 @@ class InvitationNoRoomViolation(InvalidInvitationStatusViolation):
         super().__init__(self.MENSAJE)
 
 
+class InvitationSupersededViolation(InvalidInvitationStatusViolation):
+    """La invitación es de antes de que el organizador le quitara o rechazara (ADR-066).
+
+    Al intentar aceptarla se retira: ya la tenía cuando le quitó. Hija de la de estado,
+    como las demás: quien ya la capture no nota nada; la web la explica por su código.
+    """
+
+    error_code = "INVITATION_SUPERSEDED"
+    MENSAJE = "Esta invitación es de antes de que el organizador te quitara: ya no vale."
+
+    def __init__(self) -> None:
+        super().__init__(self.MENSAJE)
+
+
 class InvitationOnHoldViolation(InvalidInvitationStatusViolation):
     """La invitacion espera a que se reabra la inscripcion: no se acepta (P1, 15 nov 2026).
 

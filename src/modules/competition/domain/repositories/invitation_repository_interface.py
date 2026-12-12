@@ -88,8 +88,9 @@ class InvitationRepositoryInterface(ABC):
         self, invitation_ids: list[InvitationId], now: datetime
     ) -> set[InvitationId]:
         """
-        De esas, las que aun se pueden aceptar: PENDING y sin caducar en `now`
-        (la misma regla que `Invitation.is_expired`). Una sola lectura ligera,
+        De esas, las que aun se pueden aceptar: PENDING, sin caducar en `now`
+        (la misma regla que `Invitation.is_expired`) y sin una baja de su invitado
+        posterior (ADR-066). Una sola lectura ligera,
         sin cargar las invitaciones: lo usa el feed para no enseñar avisos de
         invitaciones que ya no valen (22 oct 2026).
         """
@@ -101,7 +102,8 @@ class InvitationRepositoryInterface(ABC):
     ) -> bool:
         """
         Si tiene una invitación viva a esa competición (la misma regla que
-        `competiciones_con_invitacion_pendiente`), con una sola consulta por ella.
+        `competiciones_con_invitacion_pendiente`, sin las anteriores a una baja suya), con
+        una sola consulta por ella.
         """
         pass
 
@@ -114,7 +116,8 @@ class InvitationRepositoryInterface(ABC):
         caducar en `now`, o en espera (ON_HOLD) de que se reabra, que no caduca
         (15 nov 2026)—, por
         su usuario o por su correo. Con ella, una privada se le enseña (release
-        social 2, 27 oct 2026): en espera la sigue viendo.
+        social 2, 27 oct 2026): en espera la sigue viendo. Sin las anteriores a una baja
+        suya en esa competición (`removed_at`, ADR-066).
         """
         pass
 
@@ -138,6 +141,15 @@ class InvitationRepositoryInterface(ABC):
         Si su invitación más reciente a esa competición (por su usuario o por su correo)
         la retiró el organizador (CANCELLED): hasta que le vuelva a invitar, el enlace de
         invitación no le deja entrar (ADR-066, B2).
+        """
+
+    @abstractmethod
+    async def abiertas_de_para_actualizar(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId
+    ) -> list[Invitation]:
+        """
+        Sus invitaciones a esa competición aún abiertas (PENDING u ON_HOLD), por su usuario o
+        por su correo, con sus filas bloqueadas: al quitarle o rechazarle se retiran (ADR-066).
         """
 
     @abstractmethod

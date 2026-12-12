@@ -36,10 +36,8 @@ a block with him, inactive. Same transaction, link then tournament locked (later
 failure undoes all); audited, `approved_count`; each «accepted», their notice turned
 `INVITE_LINK_JOINED` silently (`silent`: never counted as new).
 
-**Valid while the target is open** (`abierta_al_enlace`, preview and join): a competition `ACTIVE`,
-in its deadline, no teams formed nor draft room open (the link never undoes teams); a quick match
-`PENDING`. Places as invitations (`exigir_sitio`); a quick match, its format's capacity. Decided
-under the target's row lock with fresh reads (two for the last place see each other).
+**Valid while the target is open**: a competition `ACTIVE`, in its deadline, no teams nor draft;
+a match `PENDING`. Places as invitations, decided under the target's row lock with fresh reads.
 
 **Joining.** `POST /invite-links/{token}/join`, session + CSRF, **no verified email**. Link row
 re-read `FOR SHARE` (rotate, revoke, approval: `FOR UPDATE`). Competition: accepting-an-invitation
@@ -51,28 +49,31 @@ with `reason` `FULL`, `REVOKED`, `OWN_LINK` or `CLOSED`, which also covers, with
 block either way with the creator (in a quick match, with **any account player in**, checked under
 the match's lock); a deactivated creator; **whoever the organiser removed or rejected**, whose
 invitation he withdrew, or whom the match's creator removed (leaving on one's own does not count;
-readmission, or an invitation sent after the removal (`removed_at`), clears it). **Notice to the
-creator.** `INVITE_LINK_JOINED` + ALERT (player as actor), grouped («Juan y 3 más»); coming back
-replaces it silently (a pending alert takes the new text); the creator's lock makes two ring once.
+readmission, or an invitation sent after the removal (`removed_at`), clears it). **Removing or
+rejecting withdraws his open invitations** there (account; email if verified) as the inviter does
+(EXPIRED if due, notice, badge); older ones open nothing, leave his list and badge, do not block
+a new invitation, and accepting one withdraws it: 409 `INVITATION_SUPERSEDED`. **Notice to the
+creator.** `INVITE_LINK_JOINED` + ALERT, grouped («Juan y 3 más»); coming back replaces it silently.
 
 **Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
 inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLOSED`, `FULL`),
-`reserved_slots` and the canonical token. **Revoked: only `target_kind` and `REVOKED`.** Invalid MAC
-and unknown id: the same 404. **A private tournament by id** (its card, schedule, courses, draft,
-envelopes...) is only for its organiser, an admin, an approved or invited enrolment (a request
-alone: no) or a pending invitation; others get the same 404 as a missing one, which hides its data,
-not that it exists (the summary is public). Played results keep their rule (403, friends' key).
-**WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`: Open
-Graph («Ana te invita a Copa de Invierno», «Sáb 20 dic · La Reserva»), escaped, no script, strict
-CSP, no cache; never by `state`, never naming slots. Bad or revoked token: the generic card.
+`reserved_slots`, canonical token; revoked: only `target_kind`, `REVOKED`; bad MAC or id: 404.
+**A private tournament by id** (card, schedule, draft...) is only for its organiser, an admin, an
+approved or invited enrolment (a request alone: no) or a live invitation (sent after any removal);
+others get the 404 of a missing one. **Listings** (`GET /competitions`, mine) apply it once, in
+batch; a request alone is `limited: true` (discriminator; name, `organizer_name`, dates, type,
+status, `my_enrollment_id` to cancel it). **`/summary`** stays public (expired token: 401; no
+token, terms or a DB failure: visitor); of a private one, without that rule, a request or the
+friends' key, only `visibility`, `tournament_type`, `has_teams`, `status`. Played results keep
+their rule (403, key; inside = APPROVED), enrolment lists their scope: both differ on purpose.
+**WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`:
+escaped Open Graph, no script, strict CSP, no cache, never naming slots; bad token: generic card.
 
-**Limits.** Preview, join and claim: the public limiter, per user (per network for visitors,
-**pending BE #466**), across all tokens; rotate and approval: 10/minute and 100/day per user across
-links (fixed scopes: SlowAPI keys by URL); the card, per token (crawlers). A token over 64
-characters: 404, or the generic card, never a 422 echoing it. Revoked rows are kept, so **create and
-rotate share 100 new rows per user in 24 h** (account lock; 429 `INVITE_LINK_LIMIT_REACHED`). **The
-token never reaches logs**: `uvicorn.access` and Sentry (URL, Referer, message) see `[token]`.
-**Account deletion** revokes all the creator's links in the same transaction (ADR-059).
+**Limits.** Preview, join and claim: the public limiter per user (per network for visitors, BE
+#466); rotate and approval: 10/minute and 100/day per user (fixed scopes); the card, per token. A
+token over 64 characters: 404 or the generic card, never a 422 echoing it. Create and rotate share
+100 new rows per user in 24 h (429 `INVITE_LINK_LIMIT_REACHED`). The token never reaches logs
+(access log, Sentry: `[token]`). Account deletion revokes the creator's links (ADR-059).
 
 **Reserved slots (quick match).** The creator reserves «Juan» as a guest marked `reserved_for_link`
 (first name enough; also when creating and starting at once; names cleaned like a tournament's). The
@@ -94,6 +95,5 @@ Leaving or a removal brings the slot back; only a removal marks him.
 
 ## Consequences
 
-- Sign-up keeps ADR-048 (token in `sessionStorage`). A leaked link lets strangers in until revoked
-  (accepted by the owner: the creator removes or releases them). The app (phase 3) claims `/i/*`.
+- Sign-up keeps ADR-048. A leaked link lets strangers in until revoked (accepted by the owner).
 - **Rollback**: an older API cannot read a guest without `last_name` (a slot with first name only).

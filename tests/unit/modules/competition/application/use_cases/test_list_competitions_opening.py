@@ -65,7 +65,7 @@ class TestElListadoAbreLoQueToca:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona())
-        resultado = await use_case.execute(viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(viewer_id=str(uuid4()))).competiciones
 
         assert resultado[0].status == CompetitionStatus.ACTIVE
 
@@ -96,7 +96,7 @@ class TestElListadoAbreLoQueToca:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona())
-        resultado = await use_case.execute(viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(viewer_id=str(uuid4()))).competiciones
 
         assert resultado[0].status == CompetitionStatus.DRAFT
 
@@ -108,7 +108,7 @@ class TestElListadoAbreLoQueToca:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona(None))
-        resultado = await use_case.execute(viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(viewer_id=str(uuid4()))).competiciones
 
         assert resultado[0].status == CompetitionStatus.DRAFT
 
@@ -121,7 +121,7 @@ class TestElListadoAbreLoQueToca:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona())
-        resultado = await use_case.execute(viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(viewer_id=str(uuid4()))).competiciones
 
         assert resultado == []
 
@@ -134,7 +134,7 @@ class TestElListadoAbreLoQueToca:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow)
-        resultado = await use_case.execute(viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(viewer_id=str(uuid4()))).competiciones
 
         assert len(resultado) == 1
         assert resultado[0].status == CompetitionStatus.DRAFT
@@ -156,7 +156,7 @@ class TestElFiltroSeRespetaDespuesDeAbrir:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona())
-        resultado = await use_case.execute(status="DRAFT", viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(status="DRAFT", viewer_id=str(uuid4()))).competiciones
 
         assert resultado == []
         assert competition.status == CompetitionStatus.ACTIVE
@@ -175,7 +175,7 @@ class TestElFiltroSeRespetaDespuesDeAbrir:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona())
-        resultado = await use_case.execute(status="active", viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(status="active", viewer_id=str(uuid4()))).competiciones
 
         assert [c.id for c in resultado] == [competition.id]
 
@@ -187,6 +187,6 @@ class TestElFiltroSeRespetaDespuesDeAbrir:
             await uow.commit()
 
         use_case = ListCompetitionsUseCase(uow, zona_del_campo=FakeZona())
-        resultado = await use_case.execute(viewer_id=str(uuid4()))
+        resultado = (await use_case.execute(viewer_id=str(uuid4()))).competiciones
 
         assert len(resultado) == 1

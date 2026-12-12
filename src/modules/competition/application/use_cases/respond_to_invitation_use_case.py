@@ -25,6 +25,7 @@ from src.modules.competition.application.services.entrada_aprobada import (
     inscribir_aprobado,
 )
 from src.modules.competition.application.services.inscripcion_que_vuelve import viva
+from src.modules.competition.application.services.invitacion_superada import retirar_si_superada
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     AlLlenarse,
     avisar_al_llenarse,
@@ -104,6 +105,18 @@ class RespondToInvitationUseCase:
             current_user_email = correo_del_invitado(
                 str(current_user.email), current_user.email_verified
             )
+
+        # Fase 0: una de antes de que le quitaran o rechazaran no le readmite (ADR-066)
+        await retirar_si_superada(
+            self._uow,
+            self._user_uow.users,
+            self._buzon,
+            self._actividad,
+            invitation_id,
+            action,
+            current_user_id,
+            current_user_email,
+        )
 
         # Fase 1: Verificar expiracion y persistir si cambio
         non_pending_status, sin_plaza = await self._cerrar_si_toca(

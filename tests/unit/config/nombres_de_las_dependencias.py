@@ -325,6 +325,8 @@ NOMBRES_DE_ANTES = (
     "get_vista_de_competicion_use_case",
     # Quién ve un torneo privado por su id (11 dic 2026)
     "get_ve_la_competicion_use_case",
+    # La sesión del resumen público, si vale (ADR-066, 11 dic 2026)
+    "get_current_user_si_vale",
     "get_ve_la_inscripcion_use_case",
     "get_ve_la_ronda_use_case",
     "get_withdraw_enrollment_use_case",

@@ -32,6 +32,13 @@ from src.modules.competition.application.services.numero_del_icono import los_qu
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
 )
+from src.modules.competition.application.services.retirar_la_invitacion import (
+    InvitacionRetirada,
+    avisar_de_las_retiradas,
+)
+from src.modules.competition.application.services.retirar_sus_invitaciones import (
+    retirar_sus_invitaciones,
+)
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -146,6 +153,7 @@ class HandleEnrollmentUseCase:
             era_solicitud = enrollment.status == EnrollmentStatus.REQUESTED
             sin_plaza = AlLlenarse()
             deshechos = False
+            retiradas: list[InvitacionRetirada] = []
             if request.action == "APPROVE":
                 hecho = await aprobar_la_inscripcion(
                     self._uow, self._user_repo, self._plazo, competition, enrollment
@@ -153,6 +161,8 @@ class HandleEnrollmentUseCase:
                 sin_plaza, deshechos = hecho.sin_plaza, hecho.deshechos
             elif request.action == "REJECT":
                 enrollment.rechazar_por_el_organizador()
+                # Una invitación de antes no le readmite (ADR-066)
+                retiradas = await retirar_sus_invitaciones(self._uow, self._user_repo, enrollment)
             else:
                 raise InvalidActionError(
                     f"Acción no válida: {request.action}. Use 'APPROVE' o 'REJECT'"
@@ -164,7 +174,11 @@ class HandleEnrollmentUseCase:
             # el de los invitados que se quedaron sin plaza (ADR-063), una vez
             await self._buzon.encola(
                 await numeros_de_los_invitados(
-                    las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+                    [
+                        *las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+                        # Y el del rechazado, si le contaba una invitación retirada (ADR-066)
+                        *(r.invitacion for r in retiradas if r.contaba),
+                    ],
                     self._user_repo,
                     # Equipos deshechos: los sobres de los capitanes (ADR-063)
                     tambien=los_que_organizan(competition)
@@ -182,6 +196,7 @@ class HandleEnrollmentUseCase:
             await avisar_al_llenarse(self._actividad, competition, sin_plaza)
         elif era_solicitud:
             await self._actividad.request_rejected(competition, enrollment)
+        await avisar_de_las_retiradas(self._actividad, retiradas)
 
         # 7. Retornar DTO
         return HandleEnrollmentResponseDTO(

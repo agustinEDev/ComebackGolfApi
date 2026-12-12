@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from src.modules.competition.application.services.quien_ve_la_privada import posterior
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -35,6 +36,4 @@ async def invitado_por_el_organizador(
     )
     if invitacion is None:
         return False
-    return quitado_en is None or (
-        invitacion.created_at is not None and invitacion.created_at > quitado_en
-    )
+    return posterior(invitacion.created_at, quitado_en)

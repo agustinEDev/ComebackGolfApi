@@ -3,19 +3,25 @@ Los proveedores de la agenda, los sobres y la generación de partidos de la Ryde
 `competicion_juego` por el tope de líneas de cada submódulo.
 """
 
-from fastapi import Depends
+import contextlib
+import logging
+
+from fastapi import Depends, HTTPException, Request
 
 from src.config.dependencies.comun import (
     get_amigos,
     get_buzon_de_avisos,
     get_competition_activity_publisher,
     get_competition_uow,
+    get_current_user_optional,
     get_eventos_de_amigos,
     get_golf_course_uow,
     get_handicap_service,
     get_scoring_service,
     get_uow,
+    security,
 )
+from src.config.terms_guard import TermsNotAcceptedError
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
@@ -71,6 +77,7 @@ from src.modules.competition.infrastructure.services.competition_timezone_from_c
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
+from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -282,3 +289,37 @@ def get_ve_la_inscripcion_use_case(
 ) -> VeLaInscripcionUseCase:
     """Si quien mira ve el torneo de una inscripción (11 dic 2026)."""
     return VeLaInscripcionUseCase(uow)
+
+
+async def get_current_user_si_vale(
+    request: Request,
+    credentials: str | None = Depends(security),
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> UserResponseDTO | None:
+    """
+    El usuario de la sesión para el resumen público (`/summary`, ADR-066). Sin token, un
+    visitante (None). Con un token caducado o inválido, el 401 de siempre, como
+    `get_current_user_optional`: la web refresca la sesión y repite, igual que con la
+    clasificación de la misma página. Sin los Términos vigentes aceptados, un visitante (el
+    resumen no es de la cuenta). Un fallo inesperado al leerla (la BD), también un
+    visitante, con un aviso en el log y la sesión de BD de la petición deshecha: leer la
+    sesión no convierte el resumen en un 500 (el resto de la petición, como leer la
+    competición, puede fallar como en cualquier ruta).
+    """
+    try:
+        return await get_current_user_optional(request, credentials, uow)
+    except HTTPException:
+        raise
+    except TermsNotAcceptedError:
+        return None
+    except Exception as fallo:
+        # Solo el tipo: el mensaje podría llevar algo de la cookie
+        logging.getLogger(__name__).warning(
+            "No se pudo leer la sesión del resumen público (%s): como a un visitante",
+            type(fallo).__name__,
+        )
+        # La sesión de BD es la de toda la petición: sin deshacerla, el resumen caería
+        # luego con `PendingRollbackError`. Si deshacerla también falla, sigue sin sesión
+        with contextlib.suppress(Exception):
+            await uow.rollback()
+        return None

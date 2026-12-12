@@ -15,8 +15,10 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
     CompetitionActivityPublisherInterface,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
-from src.modules.competition.application.services.numero_de_los_invitados import (
-    numeros_de_los_invitados,
+from src.modules.competition.application.services.retirar_la_invitacion import (
+    avisar_de_las_retiradas,
+    encolar_sus_numeros,
+    retirar_la_invitacion,
 )
 from src.modules.competition.domain.entities.invitation import Invitation
 from src.modules.competition.domain.exceptions.competition_violations import (
@@ -66,7 +68,6 @@ class CancelInvitationUseCase:
                 quien la envio ni un admin
             InvalidInvitationStatusViolation: Si ya no esta pendiente ni en espera
         """
-        caducada_ahora = False
         async with self._uow:
             id_ = InvitationId(invitation_id)
             invitation = await self._uow.invitations.find_by_id(id_)
@@ -92,36 +93,14 @@ class CancelInvitationUseCase:
             if not is_admin and invitation.inviter_id != quien and not es_el_organizador:
                 raise InvitationNotFoundError(f"Invitation not found: {invitation_id}")
 
-            # Una que caduco sin que nadie la pasara a EXPIRED no se retira: se
-            # quedo sin respuesta, y asi debe constar. Una en espera de que se
-            # reabra la inscripcion se retira como una pendiente (15 nov 2026)
-            estaba_viva = invitation.is_open()
-            # Solo una pendiente contaba en el número; una en espera, no
-            contaba = invitation.is_pending()
-            invitation.check_expiration()
-            if not invitation.is_open():
-                await self._uow.invitations.update(invitation)
-                no_pendiente = invitation.status.value
-                caducada_ahora = estaba_viva
-            else:
-                invitation.cancel()
-                await self._uow.invitations.update(invitation)
-                no_pendiente = None
-            # Retirada, ya no le cuenta a su invitado. Una ya respondida, en espera o
-            # caducada por la hora no contaba: nada cambia
-            if contaba and no_pendiente is None:
-                await self._buzon.encola(
-                    await numeros_de_los_invitados([invitation], self._usuarios)
-                )
+            # La regla común (ADR-066): caducada, se queda EXPIRED; si no, retirada, y
+            # su número encolado si le contaba
+            hecho = await retirar_la_invitacion(self._uow, invitation)
+            await encolar_sus_numeros(self._buzon, self._usuarios, [hecho])
 
-        # Fuera del `async with`: el paso a EXPIRED se guarda, se retira su aviso
-        # de invitado (22 oct 2026) y luego se dice
-        if no_pendiente and caducada_ahora:
-            await self._actividad.invitations_closed([invitation])
-        if no_pendiente:
+        # Fuera del `async with`: lo guardado, y luego su aviso de Actividad y el error
+        await avisar_de_las_retiradas(self._actividad, [hecho])
+        if not hecho.retirada:
             raise InvalidInvitationStatusViolation(
-                f"Invitation is in status {no_pendiente}. Only PENDING or ON_HOLD invitations can be cancelled."
+                f"Invitation is in status {invitation.status.value}. Only PENDING or ON_HOLD invitations can be cancelled."
             )
-
-        # Retirada y guardada: su aviso desaparece de Actividad (BE-2)
-        await self._actividad.invitation_withdrawn(invitation)
