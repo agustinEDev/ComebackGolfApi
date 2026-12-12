@@ -4,7 +4,8 @@ un golpe en el móvil (`annotated_at`), sus límites y el guardado del golpe.
 
 `annotated_at` lo pone el cliente. Se compara con horas del servidor (cuándo se ocupó o se
 liberó el hueco, cuándo empezó la partida, el golpe que ya hay): un móvil con el reloj mal
-puede ganar o perder por unos minutos. Lo acotan el margen de la cola (la petición llega como
+puede ganar o perder por unos minutos en el corte. Por eso lo que entra así solo rellena hoyos
+vacíos (nunca pisa un golpe), y lo acotan el margen de la cola (la petición llega como
 mucho 6 h después de ocupar o liberar) y que no sea anterior al inicio de la partida
 (decisión del dueño, 12 dic 2026). Del futuro no puede venir: tiene que ser anterior al
 cambio, que ya pasó cuando llega la petición. Un margen de segundos en el corte no arreglaría
@@ -39,16 +40,24 @@ def anotado_antes_del_cambio(
     cambio: datetime | None,
     empezada: datetime | None,
     ahora: datetime,
+    desde: datetime | None = None,
 ) -> bool:
     """
     Si un golpe que esperaba en la cola vale para el hueco que cambió de manos en `cambio`
     (ocupar o liberar, hora del servidor): trae su hora; se anotó antes del cambio o justo
-    entonces y no antes de empezar la partida; y la petición llega dentro del margen de la
-    cola. Si falta alguna hora, no.
+    entonces y no antes de empezar la partida (ni antes de `desde`); y la petición llega
+    dentro del margen de la cola. Si falta alguna hora, no.
     """
     if anotado is None or cambio is None or empezada is None:
         return False
-    return empezada <= en_utc_sin_zona(anotado) <= cambio and ahora <= cambio + MARGEN_DE_LA_COLA
+    hora = en_utc_sin_zona(anotado)
+    # Con `desde` (la última vez que se liberó antes del cambio), solo lo de después: antes
+    # el hueco era de otro
+    return (
+        empezada <= hora <= cambio
+        and (desde is None or hora > desde)
+        and ahora <= cambio + MARGEN_DE_LA_COLA
+    )
 
 
 async def guardar_el_golpe(
@@ -58,14 +67,15 @@ async def guardar_el_golpe(
     objetivo: ParticipantId,
     score: int | None,
     anotado_por: ParticipantId,
-    llega_tarde: datetime | None = None,
+    solo_si_esta_vacio: bool = False,
 ) -> QuickMatchHoleScore:
     """
-    Con el uow abierto: crea o pisa el golpe del hoyo. Con `llega_tarde` (la hora de la
-    cola, en un hueco que cambió de manos), gana el último que anota: si el que hay es
-    posterior, se queda ese y se devuelve (quien llama contesta 200 con él, y la cola lo
-    descarta). `anotado_por` puede ser alguien que ya no está en la partida (quien ocupaba
-    el hueco que se liberó).
+    Con el uow abierto: crea o pisa el golpe del hoyo. Con `solo_si_esta_vacio` (lo que
+    llega de la cola tras un cambio de manos del hueco), solo rellena un hoyo sin golpe:
+    nunca pisa uno que ya haya, aunque sea más viejo, para que una hora inventada no pueda
+    cambiar nada (decisión conservadora, 12 dic 2026). Entonces se devuelve el que había:
+    quien llama contesta 200 con él y la cola lo descarta. `anotado_por` puede ser alguien
+    que ya no está en la partida (quien ocupaba el hueco que se liberó).
     """
     repo = uow.quick_match_hole_scores
     golpe = await repo.find_by_match_hole_and_participant(quick_match_id, hole_number, objetivo)
@@ -80,7 +90,7 @@ async def guardar_el_golpe(
         )
         await repo.add(golpe)
         return golpe
-    if llega_tarde is not None and golpe.updated_at > en_utc_sin_zona(llega_tarde):
+    if solo_si_esta_vacio:
         return golpe
     golpe.update_score(score, recorded_by_participant_id=anotado_por)
     await repo.update(golpe)

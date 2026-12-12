@@ -111,7 +111,7 @@ class SubmitProxyHoleScoreUseCase:
                 ocupante.participant_id if ocupante is not None else target_participant_id,
                 request.score,
                 anotado_por=scorer_participant_id,
-                llega_tarde=request.annotated_at if ocupante is not None else None,
+                solo_si_esta_vacio=ocupante is not None,
             )
 
         return HoleScoreResponseDTO(
@@ -168,5 +168,7 @@ class SubmitProxyHoleScoreUseCase:
             ocupante.claimed_slot.claimed_at,
             quick_match.started_at,
             self._reloj(),
+            # Si otro lo tuvo antes, solo lo anotado tras liberarlo (el hueco era suyo)
+            desde=ocupante.claimed_slot.released_before,
         )
         return ocupante if vale else None

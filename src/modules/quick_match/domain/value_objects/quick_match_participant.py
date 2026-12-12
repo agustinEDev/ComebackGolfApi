@@ -69,6 +69,9 @@ class ClaimedSlot:
     # Cuándo lo ocupó (UTC sin zona): lo anotado sin cobertura al hueco antes de esa hora
     # sigue entrando, a su nombre (2.ª pasada del Kind). Ausente en los de antes
     claimed_at: datetime | None = None
+    # Cuándo lo liberó el creador la última vez antes de que lo ocupara esta cuenta (si lo
+    # ocupó otra antes): lo anotado entonces era de la otra, no entra (ADR-066)
+    released_before: datetime | None = None
 
     @property
     def name(self) -> str:
@@ -218,6 +221,9 @@ class QuickMatchParticipant:
                 last_name=self.last_name,
                 handicap=self.handicap,
                 claimed_at=claimed_at,
+                released_before=(
+                    self.released_claim.released_at if self.released_claim is not None else None
+                ),
             ),
             # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
             released_claim=None,

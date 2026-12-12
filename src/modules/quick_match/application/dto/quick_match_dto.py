@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.domain.entities.quick_match import MAX_NAME_LENGTH, MAX_SCORERS
@@ -267,7 +267,7 @@ class SubmitHoleScoreRequestDTO(BaseModel):
     score: int | None = Field(..., ge=1, le=15)
     # Cuándo se anotó en el móvil (la cola sin cobertura): con ella, lo que anotó quien ocupaba
     # un hueco antes de que el creador lo liberara entra en el hueco (ADR-066)
-    annotated_at: datetime | None = None
+    annotated_at: AwareDatetime | None = None
 
 
 class SubmitProxyHoleScoreRequestDTO(BaseModel):
@@ -280,7 +280,7 @@ class SubmitProxyHoleScoreRequestDTO(BaseModel):
     score: int | None = Field(..., ge=1, le=15)
     # Cuándo se anotó en el móvil (la hora de la cola sin cobertura): con ella, lo anotado a
     # un hueco antes de que lo ocuparan entra a nombre de quien lo ocupó (ADR-066)
-    annotated_at: datetime | None = None
+    annotated_at: AwareDatetime | None = None
 
 
 class QuickMatchParticipantDTO(BaseModel):
@@ -389,7 +389,8 @@ class QuickMatchResponseDTO(BaseModel):
         description=(
             "Hasta cuando se ocupa o se libera un hueco reservado de la terminada (48 h "
             "desde el ultimo fin; ya no sigue a `reopen_until`), en UTC con su zona. Null "
-            "sin terminar (se puede siempre) o sin fin guardado (ADR-066)."
+            "sin terminar (se puede siempre), sin fin guardado, o sin huecos libres ni "
+            "ocupados (ADR-066)."
         ),
     )
     can_reopen: bool = Field(

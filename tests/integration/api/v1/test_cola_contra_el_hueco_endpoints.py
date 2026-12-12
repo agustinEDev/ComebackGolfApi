@@ -12,6 +12,7 @@ Kind, 12 dic 2026; ADR-066): por la API, con la hora de anotar de la cola.
 |------|----------------------------------------------------------------|-----------------------------|
 | K4   | el hoyo 2, anotado (en la cola) antes de liberar               | 200, en el hueco            |
 | K5   | el hoyo 3, sin hora, o con la de ahora                         | el rechazo de siempre (403) |
+| K6   | `annotated_at` sin zona                                        | 422                         |
 """
 
 from datetime import UTC, datetime
@@ -101,3 +102,23 @@ async def test_a_queued_own_score_from_before_the_release_lands_on_the_slot(clie
         if h["participant_id"] == hueco
     ]
     assert del_hueco == [(2, 6)]
+
+
+async def test_a_time_without_zone_is_a_422(client: AsyncClient):
+    """K6. Given un `annotated_at` sin zona horaria / Then 422: la cola la manda en UTC con `Z`."""
+    ana = await _persona(client, "Ana")
+    partida, hueco, _token = await _partida_con_hueco(client, ana)
+    await _empieza(client, ana, partida)
+
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        f"{PARTIDAS}/{partida}/participants/{hueco}/holes/1/score",
+        json={"score": 5, "annotated_at": "2026-12-12T10:00:00"},
+    )
+    con_z = await client.post(
+        f"{PARTIDAS}/{partida}/participants/{hueco}/holes/1/score",
+        json={"score": 5, "annotated_at": "2026-12-12T10:00:00Z"},
+    )
+
+    assert r.status_code == 422, r.text
+    assert con_z.status_code == 200, con_z.text

@@ -5,12 +5,11 @@ Endpoints FastAPI para gestion de partidas rapidas siguiendo Clean Architecture.
 """
 
 import logging
-from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from src.config.dependencies import (
     get_add_friend_to_quick_match_use_case,
@@ -285,10 +284,11 @@ class SubmitHoleScoreBody(BaseModel):
 
     score: int | None = Field(..., ge=1, le=15)
     # La hora de la cola sin cobertura (ADR-066)
-    annotated_at: datetime | None = Field(
+    annotated_at: AwareDatetime | None = Field(
         None,
         description=(
-            "Cuándo se anotó en el móvil (ISO 8601, mejor con zona). Opcional: solo cuenta "
+            "Cuándo se anotó en el móvil (ISO 8601 con zona, p. ej. `Z`; sin zona, 422). "
+            "Opcional: solo cuenta "
             "para un hueco que cambió de manos mientras el golpe esperaba en la cola. A otro, "
             "al id de un hueco ya ocupado: entra a nombre de quien lo ocupó si se anotó antes. "
             "Lo propio de quien ocupaba un hueco que el creador liberó: entra en el hueco si "

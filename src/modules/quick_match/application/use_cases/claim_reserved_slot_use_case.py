@@ -5,7 +5,7 @@ de invitación (ADR-066).
 El creador guardó el sitio de «Juan» (un invitado marcado); Juan lo ocupa y desde ahí es
 él: conserva lo anotado (sus golpes pasan a su cuenta), juega con el índice del hueco si
 ya empezó y anota él. Se puede sin empezar, en juego y hasta 48 h después de terminar
-(el plazo de la reapertura, ADR-065). Quien llama ya ha comprobado el enlace.
+(`SLOT_CLAIM_WINDOW`, un plazo propio; ADR-066). Quien llama ya ha comprobado el enlace.
 """
 
 from collections.abc import Callable

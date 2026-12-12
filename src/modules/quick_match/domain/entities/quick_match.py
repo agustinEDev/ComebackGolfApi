@@ -714,9 +714,12 @@ class QuickMatch:
     def slot_claim_deadline(self) -> datetime | None:
         """
         Hasta cuándo se ocupa o se libera un hueco de la terminada: 48 h desde el último fin
-        (`SLOT_CLAIM_WINDOW`). Sin terminar (se puede siempre) o sin fin guardado, ninguno.
+        (`SLOT_CLAIM_WINDOW`). Ninguno sin terminar (se puede siempre), sin fin guardado, o
+        sin huecos: ni libres que ocupar ni ocupados que liberar.
         """
         if self._status != QuickMatchStatus.COMPLETED or self._finished_at is None:
+            return None
+        if not self.open_slots() and not self.claimed_slot_ids():
             return None
         return self._finished_at + SLOT_CLAIM_WINDOW
 

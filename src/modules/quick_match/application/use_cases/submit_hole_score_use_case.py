@@ -76,7 +76,7 @@ class SubmitQuickMatchHoleScoreUseCase:
                 hueco.participant_id if hueco is not None else participant_id,
                 request.score,
                 anotado_por=participant_id,
-                llega_tarde=request.annotated_at if hueco is not None else None,
+                solo_si_esta_vacio=hueco is not None,
             )
 
         return HoleScoreResponseDTO(

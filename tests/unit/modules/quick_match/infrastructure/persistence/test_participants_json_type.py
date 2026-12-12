@@ -153,6 +153,10 @@ def test_claimed_at_and_released_claim_round_trip():
     liberado = ocupado.released(datetime(2026, 12, 12, 11, 0), was_scorer=True)
 
     assert _ida_y_vuelta(ocupado).claimed_slot.claimed_at == ocupado_en
+    # Y la última liberación de antes, si lo ocupa otra cuenta después
+    otra = liberado.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=True, claimed_at=ocupado_en)
+    assert _ida_y_vuelta(otra).claimed_slot.released_before == datetime(2026, 12, 12, 11, 0)
+    assert _ida_y_vuelta(ocupado).claimed_slot.released_before is None
     assert _ida_y_vuelta(liberado).released_claim == ReleasedClaim(
         juan, datetime(2026, 12, 12, 11, 0), True
     )

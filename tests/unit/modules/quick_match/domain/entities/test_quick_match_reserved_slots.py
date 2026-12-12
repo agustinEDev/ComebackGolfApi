@@ -561,3 +561,29 @@ def test_claimed_slot_ids_are_who_claimed_one():
     partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
 
     assert partida.claimed_slot_ids() == [ParticipantId(juan.value)]
+
+
+def test_no_claim_deadline_without_slots():
+    """
+    Given una partida terminada sin huecos (ni libres ni ocupados)
+    Then sin plazo de ocupar: no hay nada que ocupar ni liberar
+    """
+    partida, hueco = _partida()
+    partida.remove_participant(hueco.participant_id)
+    _empezada(partida)
+    partida.complete(ahora_utc_sin_zona())
+
+    assert partida.open_slots() == [] and partida.claimed_slot_ids() == []
+    assert partida.slot_claim_deadline is None
+
+
+def test_claim_deadline_while_a_claimed_slot_can_be_released():
+    """Given terminada con el hueco ya ocupado (solo liberable) / Then sí hay plazo."""
+    partida, hueco = _partida()
+    _empezada(partida)
+    partida.claim_slot(hueco.participant_id, UserId(uuid4()), ENLACE, ahora_utc_sin_zona())
+    fin = ahora_utc_sin_zona()
+    partida.complete(fin)
+
+    assert partida.open_slots() == []
+    assert partida.slot_claim_deadline == fin + timedelta(hours=48)
