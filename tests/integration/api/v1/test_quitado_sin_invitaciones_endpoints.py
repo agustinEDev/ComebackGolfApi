@@ -307,6 +307,8 @@ class TestElAvisoDeLaSuperada:
         assert (await client.get("/api/v1/users/me/feed/unseen-count")).json()[
             "unseen_count"
         ] == nuevo
+        # Y su número tampoco cambia: la invitación de Bea sigue pendiente
+        assert (await client.get("/api/v1/users/me/badge")).json()["count"] == numero
         await sql_en_la_bd_de_test(
             "insert into enrollments (id, competition_id, user_id, status, created_at, "
             "updated_at, removed_at) values (:i, :c, :u, 'WITHDRAWN', now(), now(), now())",

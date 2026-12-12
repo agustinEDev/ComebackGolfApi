@@ -101,7 +101,7 @@ class SubmitProxyHoleScoreUseCase:
 
             # Lo de la cola tras un cambio de manos, o anotado antes del último cambio de ese
             # hueco, solo rellena hoyos vacíos (ADR-066)
-            hole_score = await guardar_el_golpe(
+            guardado = await guardar_el_golpe(
                 self._uow,
                 quick_match,
                 request.hole_number,
@@ -114,6 +114,7 @@ class SubmitProxyHoleScoreUseCase:
                 ),
                 por_la_cola=ocupante is not None,
             )
+            hole_score = guardado.golpe
 
         return HoleScoreResponseDTO(
             hole_number=hole_score.hole_number,
@@ -130,23 +131,21 @@ class SubmitProxyHoleScoreUseCase:
         ocupante: QuickMatchParticipant | None,
     ) -> bool:
         """
-        Si `scorer` anota a `target` según el reparto (`ScoringCoverageService`): el de ahora,
-        o, para un golpe al hueco de antes de ocuparlo, el de entonces (ADR-066).
+        Si `scorer` anota a `target` según el reparto (`ScoringCoverageService`) de ahora. Para
+        un golpe al hueco de antes de ocuparlo, el de entonces: quien lo anotaba al ocuparlo
+        (`ClaimedSlot.covered_by`), que no cambia aunque luego se oculte o se reabra (ADR-066).
         """
-        if ocupante is None:
-            jugadores = quick_match.participants
-            # Sin quien la tiró: lo suyo pasa a los que la ven, igual que en el detalle
-            anotadores = quick_match.active_scorer_ids()
-            # Quien ocupó un hueco solo se anota a sí mismo (ADR-066)
-            solos = quick_match.claimed_slot_ids()
-        else:
-            jugadores, anotadores, solos = quick_match.scoring_roster_before_claim(ocupante)
+        if ocupante is not None:
+            hueco = ocupante.claimed_slot
+            return hueco is not None and hueco.covered_by == scorer
         reparto = self._coverage_service.compute_assignments(
-            participants=jugadores,
-            scorer_ids=anotadores,
+            participants=quick_match.participants,
+            # Sin quien la tiró: lo suyo pasa a los que la ven, igual que en el detalle
+            scorer_ids=quick_match.active_scorer_ids(),
             creator_participant_id=quick_match.creator_participant_id,
             match_format=quick_match.match_format,
-            self_scorers=solos,
+            # Quien ocupó un hueco solo se anota a sí mismo (ADR-066)
+            self_scorers=quick_match.claimed_slot_ids(),
         )
         return target in reparto.get(scorer, [])
 

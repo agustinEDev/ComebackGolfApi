@@ -58,9 +58,12 @@ class ReleasedClaim:
     max_hole: int | None = None
 
     def tramo(self) -> TramoDelHueco:
-        """Lo suyo vale de cuando lo ocupó (incluido) a cuando se liberó (ADR-066)."""
+        """
+        Lo suyo vale de cuando lo ocupó (incluido) a cuando se liberó (ADR-066). Sin la hora
+        de ocupar (un registro de antes), nada: no se sabe desde cuándo era suyo.
+        """
         return TramoDelHueco(
-            hasta=self.released_at,
+            hasta=self.released_at if self.claimed_at is not None else None,
             ultimo_hoyo=self.max_hole,
             desde=self.claimed_at,
             desde_incluido=True,
@@ -87,6 +90,9 @@ class ClaimedSlot:
     released_before: datetime | None = None
     # El último hoyo con golpe en la partida al ocuparlo (ADR-066)
     max_hole: int | None = None
+    # Quién anotaba el hueco al ocuparlo (el reparto de ese momento): solo lo suyo de la
+    # cola entra a nombre de quien lo ocupó (ADR-066). Ausente en los de antes
+    covered_by: ParticipantId | None = None
 
     def tramo(self) -> TramoDelHueco:
         """Lo del anotador del hueco vale de la última liberación (excluida) a ocuparlo."""
@@ -217,6 +223,7 @@ class QuickMatchParticipant:
         keep_handicap: bool,
         claimed_at: datetime | None = None,
         max_hole: int | None = None,
+        covered_by: ParticipantId | None = None,
     ) -> "QuickMatchParticipant":
         """
         El hueco, ocupado por esa cuenta (ADR-066): mismo equipo y barras, y el invitado
@@ -247,6 +254,7 @@ class QuickMatchParticipant:
                     self.released_claim.released_at if self.released_claim is not None else None
                 ),
                 max_hole=max_hole,
+                covered_by=covered_by,
             ),
             # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
             released_claim=None,

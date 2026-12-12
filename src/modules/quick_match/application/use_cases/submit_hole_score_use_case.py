@@ -68,7 +68,7 @@ class SubmitQuickMatchHoleScoreUseCase:
                 self._exigir_que_anota(quick_match, participant_id, request)
                 exigir_en_juego(quick_match)
                 exigir_la_raya(quick_match, request.score)
-                hole_score = await guardar_el_golpe(
+                guardado = await guardar_el_golpe(
                     self._uow,
                     quick_match,
                     request.hole_number,
@@ -76,7 +76,7 @@ class SubmitQuickMatchHoleScoreUseCase:
                     request.score,
                     anotado_por=participant_id,
                 )
-                return _respuesta(hole_score)
+                return _respuesta(guardado.golpe)
 
             # Ya no juega: lo que anotó sin cobertura en el hueco que el creador le liberó,
             # antes de liberarlo, rellena el hueco (2.ª pasada del Kind, ADR-066)
@@ -87,7 +87,7 @@ class SubmitQuickMatchHoleScoreUseCase:
                 )
             exigir_en_juego(quick_match)
             exigir_la_raya(quick_match, request.score)
-            hole_score = await guardar_el_golpe(
+            guardado = await guardar_el_golpe(
                 self._uow,
                 quick_match,
                 request.hole_number,
@@ -98,11 +98,11 @@ class SubmitQuickMatchHoleScoreUseCase:
                 por_la_cola=True,
             )
 
-        if hole_score.recorded_by_participant_id != participant_id:
-            # No entró (el hoyo ya tenía golpe): a quien ya no está, un error claro y nada
-            # del golpe ajeno (decisión del dueño, 12 dic 2026)
+        if not guardado.entro:
+            # El hoyo ya tenía golpe (de quien sea, también suyo): a quien ya no está, un
+            # error claro y nada del golpe (decisión del dueño, 12 dic 2026)
             raise HoleAlreadyScoredViolation()
-        return _respuesta(hole_score)
+        return _respuesta(guardado.golpe)
 
     @staticmethod
     def _exigir_que_anota(

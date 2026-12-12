@@ -686,22 +686,6 @@ class QuickMatch:
             None,
         )
 
-    def scoring_roster_before_claim(
-        self, ocupante: QuickMatchParticipant
-    ) -> tuple[list[QuickMatchParticipant], list[ParticipantId], list[ParticipantId]]:
-        """
-        Lo que decide quién anotaba a quién antes de que `ocupante` ocupara su hueco: los
-        jugadores (con el invitado en su sitio), los anotadores activos sin él (anota desde
-        que ocupa) y los que se anotan solo a sí mismos, sin él (ADR-066).
-        """
-        quien = ocupante.participant_id
-        jugadores = [
-            ocupante.released() if p.participant_id == quien else p for p in self._participants
-        ]
-        anotadores = [s for s in self.active_scorer_ids() if s != quien]
-        solos = [s for s in self.claimed_slot_ids() if s != quien]
-        return jugadores, anotadores, solos
-
     def claimed_slot_ids(self) -> list[ParticipantId]:
         """Quienes ocuparon un hueco reservado: si anotan, solo se anotan a sí mismos."""
         return [p.participant_id for p in self._participants if p.claimed_slot is not None]
@@ -740,6 +724,7 @@ class QuickMatch:
         link_id: UUID,
         now: datetime,
         last_hole: int = 0,
+        covered_by: ParticipantId | None = None,
     ) -> None:
         """
         Esa cuenta ocupa el hueco: entra en su sitio, con su equipo y sus barras. Empezada,
@@ -758,7 +743,12 @@ class QuickMatch:
             raise SlotNotAvailableViolation("This reserved slot is not available.")
         empezada = not self._status.is_pending()
         ocupado = hueco.claimed_by(
-            user_id, link_id, keep_handicap=empezada, claimed_at=now, max_hole=last_hole
+            user_id,
+            link_id,
+            keep_handicap=empezada,
+            claimed_at=now,
+            max_hole=last_hole,
+            covered_by=covered_by,
         )
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants

@@ -149,6 +149,7 @@ def _hueco_a_json(hueco: ClaimedSlot | None) -> dict[str, Any] | None:
         "claimed_at": hueco.claimed_at.isoformat() if hueco.claimed_at else None,
         "released_before": hueco.released_before.isoformat() if hueco.released_before else None,
         "max_hole": hueco.max_hole,
+        "covered_by": str(hueco.covered_by.value) if hueco.covered_by else None,
     }
 
 
@@ -198,6 +199,7 @@ def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
             else None
         ),
         max_hole=hueco.get("max_hole"),
+        covered_by=ParticipantId(hueco["covered_by"]) if hueco.get("covered_by") else None,
     )
 
 
@@ -221,7 +223,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
         "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at",
-                         "released_before", "max_hole"} | null
+                         "released_before", "max_hole", "covered_by"} | null
         "released_claim": {"user_id", "released_at", "was_scorer", "claimed_at", "max_hole"}
                           | null
                                                 # el hueco que ocupó con su cuenta (ADR-066)

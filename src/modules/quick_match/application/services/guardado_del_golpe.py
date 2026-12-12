@@ -5,6 +5,7 @@ cobertura tras un cambio de manos del hueco (ADR-066; la regla, en
 """
 
 import logging
+from dataclasses import dataclass
 
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.entities.quick_match_hole_score import QuickMatchHoleScore
@@ -47,6 +48,14 @@ def exigir_la_raya(quick_match: QuickMatch, score: int | None) -> None:
         )
 
 
+@dataclass(frozen=True)
+class GolpeGuardado:
+    """El golpe del hoyo y si se escribió ahora (`entro`), o se quedó el que había."""
+
+    golpe: QuickMatchHoleScore
+    entro: bool
+
+
 async def guardar_el_golpe(
     uow: QuickMatchUnitOfWorkInterface,
     quick_match: QuickMatch,
@@ -56,18 +65,18 @@ async def guardar_el_golpe(
     anotado_por: ParticipantId,
     solo_si_esta_vacio: bool = False,
     por_la_cola: bool = False,
-) -> QuickMatchHoleScore:
+) -> GolpeGuardado:
     """
     Con el uow abierto: crea o pisa el golpe del hoyo. Con `solo_si_esta_vacio` (lo de la cola
     tras un cambio de manos, o anotado antes del último cambio), solo rellena un hoyo sin
-    golpe: nunca pisa uno que ya haya, aunque sea más viejo. Entonces se devuelve el que había
-    y quien llama decide qué contesta. `anotado_por` puede ser alguien que ya no está en la
+    golpe: nunca pisa uno que ya haya, aunque sea más viejo. Entonces se devuelve el que había,
+    sin escribir (`entro` falso), y quien llama decide qué contesta. `anotado_por` puede ser alguien que ya no está en la
     partida (quien ocupaba el hueco que se liberó). `por_la_cola`: deja constancia (ids).
     """
     repo = uow.quick_match_hole_scores
     golpe = await repo.find_by_match_hole_and_participant(quick_match.id, hole_number, objetivo)
     if golpe is not None and solo_si_esta_vacio:
-        return golpe
+        return GolpeGuardado(golpe, entro=False)
     if golpe is None:
         golpe = QuickMatchHoleScore.create(
             id=QuickMatchHoleScoreId.generate(),
@@ -90,4 +99,4 @@ async def guardar_el_golpe(
             objetivo.value,
             anotado_por.value,
         )
-    return golpe
+    return GolpeGuardado(golpe, entro=True)

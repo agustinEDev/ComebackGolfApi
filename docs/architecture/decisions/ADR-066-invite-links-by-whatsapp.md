@@ -81,7 +81,7 @@ account has one, `GENDER_REQUIRED` if the slot has no tees) turns the guest into
 the match's row lock: same place, team and tees, scores moved in one UPDATE, a started match keeps
 its frozen index (pending: his own, else the slot's) and he scores only himself (finished: from its
 reopening). **Offline queue** (`annotated_at`: zone, 2000–2100; phone vs server clock): a score
-to the slot's old id from its scorer, after the previous release and up to `claimed_at`, lands on
+to the slot's old id from its scorer at the claim, from the last release to `claimed_at`, lands on
 him; his own (if he scored) from `claimed_at` to a release, on the slot. Only within 6 h of the
 change, not before `started_at`, up to the last scored hole then + 1, **only filling an empty hole**
 (else 200 with it by proxy, 409 `HOLE_ALREADY_SCORED` to the released); to a freed slot, one from

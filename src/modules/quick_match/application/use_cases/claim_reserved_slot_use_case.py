@@ -29,6 +29,9 @@ from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
+from src.modules.quick_match.domain.services.scoring_coverage_service import (
+    ScoringCoverageService,
+)
 from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
@@ -68,8 +71,11 @@ class ClaimReservedSlotUseCase:
         bloqueos: IBloqueosConLosJugadores,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
+        cobertura: ScoringCoverageService | None = None,
     ):
         self._uow = uow
+        # El reparto de anotadores, para saber quién anotaba el hueco al ocuparlo (ADR-066)
+        self._cobertura = cobertura or ScoringCoverageService()
         self._user_uow = user_uow
         self._bloqueos = bloqueos
         self._buzon = buzon
@@ -112,7 +118,14 @@ class ClaimReservedSlotUseCase:
                 await self._exige_el_perfil(partida, hueco, user_id)
             # El último hoyo anotado al ocupar: lo de la cola del anotador, como mucho uno más
             ultimo = await self._uow.quick_match_hole_scores.last_scored_hole(partida.id)
-            partida.claim_slot(hueco_id, user_id, request.invite_link_id, ahora, last_hole=ultimo)
+            partida.claim_slot(
+                hueco_id,
+                user_id,
+                request.invite_link_id,
+                ahora,
+                last_hole=ultimo,
+                covered_by=self._quien_lo_anota(partida, hueco_id),
+            )
             # Lo anotado del invitado pasa a ser suyo
             await self._uow.quick_match_hole_scores.reassign_participant(partida.id, hueco_id, yo)
             await self._uow.quick_matches.update(partida)
@@ -125,6 +138,22 @@ class ClaimReservedSlotUseCase:
         return ClaimReservedSlotResponseDTO(
             already_in=False, slot_name=hueco.guest_name, finished=terminada
         )
+
+    def _quien_lo_anota(self, partida: QuickMatch, hueco_id: ParticipantId) -> ParticipantId | None:
+        """
+        En juego, quién anota el hueco ahora (el reparto de este momento): lo suyo de la cola
+        sigue entrando a nombre de quien lo ocupe (ADR-066). Sin empezar, nadie anota aún.
+        """
+        if not partida.status.is_in_progress():
+            return None
+        reparto = self._cobertura.compute_assignments(
+            participants=partida.participants,
+            scorer_ids=partida.active_scorer_ids(),
+            creator_participant_id=partida.creator_participant_id,
+            match_format=partida.match_format,
+            self_scorers=partida.claimed_slot_ids(),
+        )
+        return next((s for s, cubiertos in reparto.items() if hueco_id in cubiertos), None)
 
     async def _exige_el_perfil(
         self, partida: QuickMatch, hueco: QuickMatchParticipant, user_id: UserId

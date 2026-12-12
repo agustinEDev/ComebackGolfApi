@@ -381,10 +381,16 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         )
         # Una de antes de que el organizador le quitara o rechazara tampoco se puede
         # aceptar (ADR-066): su aviso no cuenta como novedad
-        superada = exists().where(
-            inscripciones.c.competition_id == invitaciones.c.competition_id,
-            inscripciones.c.user_id == tabla.user_id,
-            inscripciones.c.removed_at >= invitaciones.c.created_at,
+        superada = (
+            exists()
+            .where(
+                inscripciones.c.competition_id == invitaciones.c.competition_id,
+                inscripciones.c.user_id == tabla.user_id,
+                inscripciones.c.removed_at >= invitaciones.c.created_at,
+            )
+            # Con la invitación y el aviso de fuera, explícito: la baja es de quien recibe el
+            # aviso, en el torneo de esa invitación
+            .correlate(invitaciones, activity_events_table)
         )
         return and_(
             tabla.type.in_(

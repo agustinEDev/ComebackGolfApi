@@ -96,7 +96,10 @@ async def _escena(
     ocupado = ahora_utc_sin_zona()
     # Empezó dos horas antes: lo anotado en la cola tiene que ser de después de empezar
     partida._started_at = ocupado - timedelta(hours=2)
-    partida.claim_slot(hueco.participant_id, juan, ENLACE, ocupado)
+    # Ana anotaba el hueco al ocuparlo (el reparto de ese momento)
+    partida.claim_slot(
+        hueco.participant_id, juan, ENLACE, ocupado, covered_by=partida.creator_participant_id
+    )
     async with qm_uow:
         await qm_uow.quick_matches.add(partida)
     return SimpleNamespace(
@@ -605,19 +608,74 @@ async def test_b6_a_picked_up_hole_to_the_claimed_slot_in_a_medal_is_rejected(
         )
 
 
-async def test_c9_the_slot_coverage_before_the_claim_does_not_count_the_claimer(
+async def test_c9_who_scored_the_slot_is_the_one_saved_at_the_claim(
     qm_uow, golf_course_uow, user_uow
 ):
     """
-    C9. Given Pepe antes que el hueco: antes de ocupar, Ana anotaba a los dos
-    When llega el golpe de Ana al hueco, de antes de ocupar
-    Then entra: el reparto de entonces no cuenta a Juan como anotador (no lo era)
+    C9. Given Ana y Berta anotan; al ocupar, el hueco lo anotaba Berta (el reparto de ese
+        momento, que calcula el caso de uso), y luego Berta tira la partida a su papelera (con
+        el reparto de ahora, el hueco sería de Ana)
+    When llega un golpe de la cola de Ana al hueco, de antes de ocupar
+    Then 403: el reparto es el de ocupar (Berta), no el de ahora
     """
-    e = await _escena(qm_uow, golf_course_uow, user_uow, pepe_primero=True)
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        ClaimReservedSlotRequestDTO,
+    )
+    from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
+        ClaimReservedSlotUseCase,
+    )
+    from tests.unit.modules.quick_match.application.use_cases.test_reserved_slots_use_cases import (
+        _Bloqueos,
+        _Buzon,
+        _Cuentas,
+    )
 
-    respuesta = await _envia(qm_uow, e, e.ana, e.hueco, anotado=e.ocupado - timedelta(minutes=3))
+    ana = await create_user(user_uow, f"ana_{uuid4().hex[:6]}@test.com")
+    berta = await create_user(user_uow, f"berta_{uuid4().hex[:6]}@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=ana.id,
+        golf_course_id=campo.id,
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+    pepe = QuickMatchParticipant.for_guest("Pepe", "López", handicap=20.0)
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", handicap=18.4, reserved_for_link=True)
+    for jugador in (QuickMatchParticipant.for_user(berta.id), pepe, hueco):
+        partida.add_participant(jugador)
+    berta_id = ParticipantId(berta.id.value)
+    partida.start([partida.creator_participant_id, berta_id])
+    ocupado = ahora_utc_sin_zona()
+    partida._started_at = ocupado - timedelta(hours=2)
+    async with qm_uow:
+        await qm_uow.quick_matches.add(partida)
+    juan = UserId(uuid4())
+    await ClaimReservedSlotUseCase(
+        qm_uow,
+        SimpleNamespace(users=_Cuentas()),
+        bloqueos=_Bloqueos(),
+        buzon=_Buzon(),
+        reloj=lambda: ocupado,
+    ).execute(
+        ClaimReservedSlotRequestDTO(
+            quick_match_id=partida.id.value,
+            user_id=juan.value,
+            invite_link_id=ENLACE,
+            participant_id=hueco.participant_id.value,
+        )
+    )
+    async with qm_uow:
+        guardada = await qm_uow.quick_matches.find_by_id(partida.id)
+        guardada._hidden_by_participant_ids = [berta_id]
+        await qm_uow.quick_matches.update(guardada)
+    e = SimpleNamespace(partida=guardada, ocupado=ocupado)
 
-    assert respuesta.participant_id == e.juan.value
+    hueco_de = guardada.find_participant(ParticipantId(juan.value)).claimed_slot.covered_by
+    assert hueco_de == berta_id
+    with pytest.raises(NotAssignedScorerViolation):
+        await _envia(
+            qm_uow, e, ana.id, hueco.participant_id, anotado=ocupado - timedelta(minutes=3)
+        )
 
 
 async def test_c10_a_score_from_while_the_previous_claimer_held_the_slot_is_not_his(
@@ -634,7 +692,9 @@ async def test_c10_a_score_from_while_the_previous_claimer_held_the_slot_is_not_
     e.partida.release_slot(ParticipantId(e.juan.value), liberado)
     rosa = UserId(uuid4())
     ocupado_rosa = liberado + timedelta(minutes=20)
-    e.partida.claim_slot(e.hueco, rosa, ENLACE, ocupado_rosa)
+    e.partida.claim_slot(
+        e.hueco, rosa, ENLACE, ocupado_rosa, covered_by=e.partida.creator_participant_id
+    )
     async with qm_uow:
         await qm_uow.quick_matches.update(e.partida)
     servidor = ocupado_rosa + timedelta(minutes=1)
@@ -870,3 +930,49 @@ def test_s8_annotated_at_out_of_range_is_invalid():
                 score=5,
                 annotated_at=datetime(anno, 1, 1, tzinfo=UTC),
             )
+
+
+async def test_l8_after_a_release_any_score_on_the_hole_is_a_409_also_his_own(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    L8. Given Juan liberado; el hoyo 1 del hueco ya tiene un golpe suyo (de la cola, entró)
+    When llega otro golpe suyo de la cola a ese hoyo
+    Then 409 HOLE_ALREADY_SCORED: el hoyo ya tenía golpe, aunque fuera suyo
+    """
+    from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+        HoleAlreadyScoredViolation,
+    )
+
+    e = await _liberado(qm_uow, golf_course_uow, user_uow)
+    primero = await _anota_lo_suyo(
+        qm_uow, e, e.juan, golpes=5, anotado=e.liberado - timedelta(minutes=9)
+    )
+    assert primero.score == 5
+
+    with pytest.raises(HoleAlreadyScoredViolation):
+        await _anota_lo_suyo(qm_uow, e, e.juan, golpes=6, anotado=e.liberado - timedelta(minutes=4))
+
+    assert (await _golpe_de(qm_uow, e, e.hueco)).score == 5
+
+
+async def test_l9_an_old_release_without_claim_time_does_not_open_the_queue(
+    qm_uow, golf_course_uow, user_uow
+):
+    """L9. Given una liberación de antes, sin la hora de ocupar / Then su cola no entra."""
+    from dataclasses import replace
+
+    from src.modules.quick_match.application.exceptions import NotQuickMatchParticipantError
+
+    e = await _liberado(qm_uow, golf_course_uow, user_uow)
+    e.partida._participants = [
+        replace(p, released_claim=replace(p.released_claim, claimed_at=None))
+        if p.participant_id == e.hueco
+        else p
+        for p in e.partida._participants
+    ]
+    async with qm_uow:
+        await qm_uow.quick_matches.update(e.partida)
+
+    with pytest.raises(NotQuickMatchParticipantError):
+        await _anota_lo_suyo(qm_uow, e, e.juan, anotado=e.liberado - timedelta(minutes=3))

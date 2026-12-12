@@ -113,12 +113,14 @@ creador saca el suyo otra vez).
 - `annotated_at` lo pone el móvil, así que se acota en los dos casos: solo vale si la
   petición llega como mucho **6 h** después de ocupar o liberar (hora del servidor), si no es
   anterior al inicio de la partida, y, tras liberar, si quien lo manda se anotaba mientras
-  ocupaba el hueco (y solo lo anotado desde que lo ocupó); por delegación, si anotaba el
-  hueco antes de ocuparlo (y solo lo anotado después de la última liberación, si otra cuenta
-  lo tuvo antes). Como mucho, un hoyo más que el último anotado en la partida al cambiar de
+  ocupaba el hueco (y solo lo anotado desde que lo ocupó; una liberación de antes sin esa
+  hora no cuenta); por delegación, si era quien anotaba el hueco al ocuparlo (el reparto de
+  ese momento, que no cambia aunque luego se oculte o se reabra), y solo lo anotado después
+  de la última liberación, si otra cuenta lo tuvo antes. Como mucho, un hoyo más que el último anotado en la partida al cambiar de
   manos. **Lo que entra así solo rellena hoyos vacíos**: nunca pisa un golpe, aunque sea más
   viejo; entonces responde 200 con el que había (por delegación) o, a quien ya no está, 409
-  `HOLE_ALREADY_SCORED` («Ese hoyo ya tiene golpe»), sin datos del golpe. Tampoco pisa un golpe al hueco ya libre que traiga una hora anterior a
+  `HOLE_ALREADY_SCORED` («Ese hoyo ya tiene golpe»), sin datos del golpe, también si ese golpe
+  era suyo. Tampoco pisa un golpe al hueco ya libre que traiga una hora anterior a
   su liberación. `annotated_at` exige zona horaria y un año entre 2000 y 2100 (si no, 422).
   Cada golpe que entra así deja un registro con los ids. Quien deja un hueco por su cuenta
   (no liberado) pierde su cola.
