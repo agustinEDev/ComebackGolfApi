@@ -183,6 +183,25 @@ class TestMisCompeticiones:
         assert resultado == []
 
 
+class TestMisCompeticionesDeUnAdmin:
+    @pytest.mark.parametrize(("es_admin", "reducida"), [(True, False), (False, True)])
+    async def test_l8_a_request_alone_is_whole_for_an_admin(self, es_admin, reducida):
+        """
+        Given un privado ajeno en el que solo pedí entrar (ADR-066)
+        When pido las mías, como admin o no
+        Then sale; como admin, entera (sin solicitud); si no, reducida (con la solicitud)
+        """
+        pedida = _competicion(
+            "Pedida", visibility=Visibility.PRIVATE, estado=CompetitionStatus.ACTIVE
+        )
+        uow = await _bd(pedida, inscripciones=[(pedida, EnrollmentStatus.REQUESTED)])
+
+        listado = await ListCompetitionsUseCase(uow).mis_competiciones(YO, None, is_admin=es_admin)
+
+        assert _nombres(listado.competiciones) == ["Pedida"]
+        assert (pedida.id in listado.solicitudes) is reducida
+
+
 class TestLasDeLosDemas:
     async def test_l6_sin_las_mias_las_inscritas_ni_las_invitadas(self):
         """Given una mía, una inscrita, una invitada y otra, When pido las de los demás, Then solo la otra."""

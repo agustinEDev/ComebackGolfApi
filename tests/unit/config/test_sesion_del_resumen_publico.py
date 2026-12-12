@@ -15,14 +15,27 @@ from src.config.dependencies.competicion_agenda import get_current_user_si_vale
 pytestmark = pytest.mark.asyncio
 
 
-async def _con(monkeypatch, efecto):
+class _Uow:
+    """La unidad de trabajo de la petición: apunta si se deshizo."""
+
+    def __init__(self, falla_al_deshacer=False):
+        self.deshecha = False
+        self._falla = falla_al_deshacer
+
+    async def rollback(self):
+        self.deshecha = True
+        if self._falla:
+            raise RuntimeError("la BD sigue caída")
+
+
+async def _con(monkeypatch, efecto, uow=None):
     async def _optional(_request, _credentials, _uow):
         if isinstance(efecto, Exception):
             raise efecto
         return efecto
 
     monkeypatch.setattr(competicion_agenda, "get_current_user_optional", _optional)
-    return await get_current_user_si_vale(None, "cookie", None)
+    return await get_current_user_si_vale(None, "cookie", uow or _Uow())
 
 
 async def test_a_valid_session_gives_the_user(monkeypatch):
@@ -57,3 +70,28 @@ async def test_any_other_failure_is_a_visitor_with_a_warning(monkeypatch, caplog
     assert quien is None
     assert "RuntimeError" in caplog.text
     assert "secreto-de-la-cookie" not in caplog.text
+
+
+@pytest.mark.parametrize("falla_al_deshacer", [False, True])
+async def test_an_unexpected_failure_rolls_back_the_request_session(monkeypatch, falla_al_deshacer):
+    """
+    Given un fallo inesperado al leer la sesión (la BD)
+    When se lee para el resumen
+    Then visitante y la sesión de BD de la petición deshecha (aunque deshacerla falle)
+    """
+    uow = _Uow(falla_al_deshacer)
+
+    assert await _con(monkeypatch, RuntimeError("caída"), uow) is None
+    assert uow.deshecha is True
+
+
+async def test_the_401_and_terms_do_not_roll_back(monkeypatch):
+    """Given el 401 o los Términos / Then la sesión de BD no se toca: no hubo fallo de BD."""
+    from src.config.terms_guard import TermsNotAcceptedError
+
+    uow = _Uow()
+    with pytest.raises(HTTPException):
+        await _con(monkeypatch, HTTPException(status_code=401), uow)
+    await _con(monkeypatch, TermsNotAcceptedError(), uow)
+
+    assert uow.deshecha is False

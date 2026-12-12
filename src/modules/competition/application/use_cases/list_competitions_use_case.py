@@ -196,9 +196,11 @@ class ListCompetitionsUseCase:
         search_name: str | None = None,
         search_creator: str | None = None,
         viewer_email: str | None = None,
+        is_admin: bool = False,
     ) -> ListadoDeCompeticiones:
         """
-        «Mis competiciones»: las que creó y, detrás, en las que está.
+        «Mis competiciones»: las que creó y, detrás, en las que está. Un admin las ve todas
+        enteras, también un privado en el que solo pidió entrar (como en el listado).
 
         En las que está: sus inscripciones y las privadas a las que le han invitado y
         aún no ha contestado (la invitación no crea fila de inscripción hasta que se
@@ -232,7 +234,9 @@ class ListCompetitionsUseCase:
                 if competition and competition.id not in ids_creadas:
                     candidatas.append(competition)
 
-            inscritas = await self.visibles_para(candidatas, yo, viewer_email=viewer_email)
+            inscritas = await self.visibles_para(
+                candidatas, yo, is_admin, viewer_email=viewer_email
+            )
             await EnrollmentOpener.abrir_las_que_toquen(
                 inscritas.competiciones, self._uow, self._zona_del_campo
             )

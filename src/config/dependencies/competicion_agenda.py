@@ -3,6 +3,7 @@ Los proveedores de la agenda, los sobres y la generación de partidos de la Ryde
 `competicion_juego` por el tope de líneas de cada submódulo.
 """
 
+import contextlib
 import logging
 
 from fastapi import Depends, HTTPException, Request
@@ -301,8 +302,9 @@ async def get_current_user_si_vale(
     `get_current_user_optional`: la web refresca la sesión y repite, igual que con la
     clasificación de la misma página. Sin los Términos vigentes aceptados, un visitante (el
     resumen no es de la cuenta). Un fallo inesperado al leerla (la BD), también un
-    visitante, con un aviso en el log: leer la sesión no convierte el resumen en un 500 (el
-    resto de la petición, como leer la competición, puede fallar como en cualquier ruta).
+    visitante, con un aviso en el log y la sesión de BD de la petición deshecha: leer la
+    sesión no convierte el resumen en un 500 (el resto de la petición, como leer la
+    competición, puede fallar como en cualquier ruta).
     """
     try:
         return await get_current_user_optional(request, credentials, uow)
@@ -316,4 +318,8 @@ async def get_current_user_si_vale(
             "No se pudo leer la sesión del resumen público (%s): como a un visitante",
             type(fallo).__name__,
         )
+        # La sesión de BD es la de toda la petición: sin deshacerla, el resumen caería
+        # luego con `PendingRollbackError`. Si deshacerla también falla, sigue sin sesión
+        with contextlib.suppress(Exception):
+            await uow.rollback()
         return None

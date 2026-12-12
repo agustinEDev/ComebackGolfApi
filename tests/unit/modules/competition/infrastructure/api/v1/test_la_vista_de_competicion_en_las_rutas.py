@@ -299,7 +299,13 @@ FILTROS = {"search_name": "copa", "search_creator": "ana"}
     [
         (
             "?my_competitions=true&status=ACTIVE&search_name=copa&search_creator=ana",
-            ("mis_competiciones", QUIEN, ["ACTIVE"], {**FILTROS, "viewer_email": _Usuario.email}),
+            (
+                "mis_competiciones",
+                QUIEN,
+                ["ACTIVE"],
+                # Un admin ve enteras también las suyas (ADR-066)
+                {**FILTROS, "viewer_email": _Usuario.email, "is_admin": True},
+            ),
         ),
         (
             "?my_competitions=false&status=ACTIVE&creator_id=undefined&search_name=copa&search_creator=ana",
@@ -391,7 +397,12 @@ class _JugadorSinVerificar:
                 "mis_competiciones",
                 UUID(_JugadorSinVerificar.id),
                 None,
-                {"search_name": None, "search_creator": None, "viewer_email": None},
+                {
+                    "search_name": None,
+                    "search_creator": None,
+                    "viewer_email": None,
+                    "is_admin": False,
+                },
             ),
         ),
         (

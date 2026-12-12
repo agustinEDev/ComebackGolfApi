@@ -201,6 +201,7 @@ async def list_competitions(
                 search_name=search_name,
                 search_creator=search_creator,
                 viewer_email=correo,
+                is_admin=current_user.is_admin,
             )
         elif my_competitions is False:
             competitions = await use_case.las_de_los_demas(
