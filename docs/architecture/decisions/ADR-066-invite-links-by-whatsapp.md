@@ -36,8 +36,8 @@ a block with him, inactive. Same transaction, link then tournament locked (later
 failure undoes all); audited, `approved_count`; each «accepted», their notice turned
 `INVITE_LINK_JOINED` silently (`silent`: never counted as new).
 
-**Valid while the target is open**: a competition `ACTIVE`, in its deadline, no teams nor draft room
-open; a quick match `PENDING`. Places as invitations, under the target's row lock, fresh reads.
+**Valid while the target is open**: a competition `ACTIVE`, in its deadline, no teams nor draft;
+a match `PENDING`. Places as invitations, decided under the target's row lock with fresh reads.
 
 **Joining.** `POST /invite-links/{token}/join`, session + CSRF, **no verified email**. Link row
 re-read `FOR SHARE` (rotate, revoke, approval: `FOR UPDATE`). Competition: accepting-an-invitation
@@ -49,23 +49,23 @@ with `reason` `FULL`, `REVOKED`, `OWN_LINK` or `CLOSED`, which also covers, with
 block either way with the creator (in a quick match, with **any account player in**, checked under
 the match's lock); a deactivated creator; **whoever the organiser removed or rejected**, whose
 invitation he withdrew, or whom the match's creator removed (leaving on one's own does not count;
-readmission, or an invitation sent after the removal (`removed_at`), clears it; removing or
-rejecting cancels his open invitations there, account and email, and an older one cannot be
-accepted: 409). **Notice to the creator.** `INVITE_LINK_JOINED` + ALERT (player as actor),
-grouped («Juan y 3 más»); coming back replaces it silently; the creator's lock makes two ring once.
+readmission, or an invitation sent after the removal (`removed_at`), clears it). **Removing or
+rejecting withdraws his open invitations** there (account; email if verified) as the inviter does
+(EXPIRED if due, notice, badge); older ones leave his list and badge, and accepting one withdraws
+it: 409 `INVITATION_SUPERSEDED`. **Notice to the creator.** `INVITE_LINK_JOINED` + ALERT, grouped
+(«Juan y 3 más»); coming back replaces it silently; the creator's lock makes two ring once.
 
 **Preview without a session.** `GET /invite-links/{token}`: the inviter's `display_name` (null if
 inactive), target name, date, course, format, free places, `state` (`OPEN`, `CLOSED`, `FULL`),
-`reserved_slots` and the canonical token. **Revoked: only `target_kind` and `REVOKED`.** Invalid MAC
-and unknown id: the same 404. **A private tournament by id** (its card, schedule, courses, draft,
-envelopes...) is only for its organiser, an admin, an approved or invited enrolment (a request
-alone: no) or a live invitation (sent after a removal, if any); others get the same 404 as a
-missing one. **Listings** (`GET /competitions`, mine) apply that rule in batch; a request alone
-lists as `limited: true` («Solicitud enviada»: name, `organizer_name`, dates, type, status,
-`my_enrollment_id` to cancel it; full cards carry `limited: false`). **`/summary`** stays public;
-for a private one, whoever has neither that rule nor the friends' key gets only `visibility`,
-`tournament_type`, `has_teams`, `status`. Played results keep their rule (403, friends' key;
-inside = APPROVED), and enrolment lists their scope: both intentionally differ.
+`reserved_slots`, canonical token; revoked: only `target_kind`, `REVOKED`; bad MAC or id: 404.
+**A private tournament by id** (card, schedule, draft...) is only for its organiser, an admin, an
+approved or invited enrolment (a request alone: no) or a live invitation (sent after any removal);
+others get the 404 of a missing one. **Listings** (`GET /competitions`, mine) apply it once, in
+batch; a request alone is `limited: true` (discriminator; name, `organizer_name`, dates, type,
+status, `my_enrollment_id` to cancel it). **`/summary`** stays public (a failing session: visitor);
+of a private one, without that rule or the friends' key, only `visibility`, `tournament_type`,
+`has_teams`, `status`. Played results keep their rule (403, friends' key; inside = APPROVED) and
+enrolment lists their scope: both differ on purpose.
 **WhatsApp's card.** A Worker on `www…/i/*` sends crawlers to `GET /invite-links/{token}/card`:
 escaped Open Graph, no script, strict CSP, no cache, never naming slots; bad token: generic card.
 

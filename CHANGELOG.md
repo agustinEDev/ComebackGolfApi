@@ -62,8 +62,9 @@ creador saca el suyo otra vez).
     inscritos ya no enseñaba a nadie a quien está fuera; la vista previa y la tarjeta no
     cambian.
   - **El listado (`GET /competitions`, también «Mis competiciones») usa la misma regla**,
-    en lote (dos consultas por quien mira). Un privado en el que solo se tiene una
-    solicitud sale como tarjeta reducida «Solicitud enviada», con `limited: true` y solo
+    en lote y una sola vez por petición (el listado la pasa a la vista, que no la repite).
+    Un privado en el que solo se tiene una solicitud sale como tarjeta reducida «Solicitud
+    enviada», con `limited: true` (discriminador en el OpenAPI) y solo
     `id`, `name`, `organizer_name` (como en el enlace), `start_date`, `end_date`,
     `tournament_type`, `status`, `visibility`, `user_enrollment_status` (`REQUESTED`) y
     `my_enrollment_id` (para retirarla con `POST /enrollments/{id}/cancel`). Las tarjetas
@@ -72,10 +73,15 @@ creador saca el suyo otra vez).
   - **El resumen público (`/summary`) de un privado**, a quien no lo ve (ni por esa regla
     ni por la llave de lo jugado), solo trae `visibility`, `tournament_type`, `has_teams`
     y `status`: sin id, nombre ni fechas. Mira la sesión si vale; una caducada o inválida
-    sigue siendo como un visitante, nunca un 401. Con la llave, entero.
+    sigue siendo como un visitante, nunca un 401; cualquier otro fallo al leerla, también
+    (con un aviso en el log), nunca un 500. Con la llave, entero.
   - **Quitar o rechazar a alguien retira sus invitaciones abiertas** (pendientes o en
-    espera) a ese torneo, a su cuenta y a su correo, sin aviso. Una invitación de antes de
-    quitarle ya no le readmite al aceptarla (409) ni le abre la ficha ni el listado.
+    espera) a ese torneo, a su cuenta y, si lo ha verificado, a su correo, igual que las
+    retira quien invita: una ya vencida queda EXPIRED, su aviso de invitado sale de
+    Actividad y se encola su número. Una invitación de antes de quitarle (de datos de
+    antes) no le abre la ficha ni el listado, no sale en sus invitaciones ni en el número,
+    y al aceptarla se retira y da 409 `INVITATION_SUPERSEDED` (código propio). Tras un
+    rechazo, el enlace da CLOSED haya o no invitación previa.
   - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
     no trae `requested`); se retiran solas (CANCELLED) en la misma transacción, releídas
     con su fila bloqueada (si la aprobaron a la vez, 409 con lo que la retiene ahora), y se
