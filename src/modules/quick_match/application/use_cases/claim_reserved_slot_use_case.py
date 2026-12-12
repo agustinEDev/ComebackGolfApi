@@ -4,7 +4,7 @@ de invitación (ADR-066).
 
 El creador guardó el sitio de «Juan» (un invitado marcado); Juan lo ocupa y desde ahí es
 él: conserva lo anotado (sus golpes pasan a su cuenta), juega con el índice del hueco si
-ya empezó y anota él. Se puede sin empezar, en juego y hasta 7x24 h después de terminar
+ya empezó y anota él. Se puede sin empezar, en juego y hasta 48 h después de terminar
 (el plazo de la reapertura, ADR-065). Quien llama ya ha comprobado el enlace.
 """
 
@@ -53,7 +53,7 @@ class ClaimReservedSlotUseCase:
     Con la partida bloqueada (dos a la vez por el mismo hueco: ocupa uno):
 
     - Ya ocupó ese hueco: no cambia nada (`already_in`). Ya juega en ella: ALREADY_PLAYING.
-    - Le quitó el creador, fuera de plazo (cancelada, o terminada hace más de 7x24 h) o un
+    - Le quitó el creador, fuera de plazo (cancelada, o terminada hace más de 48 h) o un
       bloqueo con cualquier jugador con cuenta: CLOSED, sin decir por qué.
     - Ocupado por otro, o no es un hueco: SLOT_TAKEN.
 

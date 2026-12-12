@@ -440,7 +440,7 @@ async def add_guest_participant(
     description=(
         "Creator only (ADR-066): the reserved slot goes back to the guest with its scores, and "
         "whoever claimed it leaves the match, marked as removed by the creator. 409 "
-        "SLOT_NOT_CLAIMED or SLOT_CLAIM_WINDOW_CLOSED (cancelled, or finished over 7 days ago)."
+        "SLOT_NOT_CLAIMED or SLOT_CLAIM_WINDOW_CLOSED (cancelled, or finished over 48 hours ago)."
     ),
 )
 async def release_reserved_slot(

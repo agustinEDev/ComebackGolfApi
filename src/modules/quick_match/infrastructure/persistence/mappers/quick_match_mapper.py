@@ -154,7 +154,11 @@ def _liberado_a_json(liberado: ReleasedClaim | None) -> dict[str, Any] | None:
     """Quién ocupaba el hueco liberado y cuándo, a JSONB (ADR-066)."""
     if liberado is None:
         return None
-    return {"user_id": str(liberado.user_id.value), "released_at": liberado.released_at.isoformat()}
+    return {
+        "user_id": str(liberado.user_id.value),
+        "released_at": liberado.released_at.isoformat(),
+        "was_scorer": liberado.was_scorer,
+    }
 
 
 def _liberado_de_json(liberado: dict[str, Any] | None) -> ReleasedClaim | None:
@@ -164,6 +168,7 @@ def _liberado_de_json(liberado: dict[str, Any] | None) -> ReleasedClaim | None:
     return ReleasedClaim(
         user_id=UserId(liberado["user_id"]),
         released_at=datetime.fromisoformat(liberado["released_at"]),
+        was_scorer=bool(liberado.get("was_scorer", False)),
     )
 
 
@@ -202,7 +207,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
         "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at"} | null
-        "released_claim": {"user_id", "released_at"} | null
+        "released_claim": {"user_id", "released_at", "was_scorer"} | null
                                                 # el hueco que ocupó con su cuenta (ADR-066)
     }
     """

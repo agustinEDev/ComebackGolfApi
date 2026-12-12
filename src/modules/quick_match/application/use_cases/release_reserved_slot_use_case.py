@@ -43,7 +43,7 @@ class ReleaseReservedSlotUseCase:
     """
     Vuelve el invitado («Juan Pérez») con lo anotado, y quien lo ocupó sale de la partida
     marcado como quitado por el creador: el enlace ya no le deja volver. Mientras se puede
-    ocupar un hueco (sin empezar, en juego o hasta 7x24 h después de terminar).
+    ocupar un hueco (sin empezar, en juego o hasta 48 h después de terminar).
 
     En una sola transacción con la partida bloqueada: sus golpes vuelven al invitado y, si
     estaba terminada, se retira de Actividad lo que publicó para él (si falla, no se
@@ -74,7 +74,7 @@ class ReleaseReservedSlotUseCase:
             QuickMatchNotFoundError: Si no existe, o quien pide no está en ella (o la tiró)
             NotQuickMatchCreatorError: Si no es el creador
             SlotNotClaimedViolation: Si ese participante no ocupó un hueco
-            SlotClaimWindowClosedViolation: Cancelada, o terminada hace más de 7x24 h
+            SlotClaimWindowClosedViolation: Cancelada, o terminada hace más de 48 h
         """
         requester_id = UserId(request.requester_id)
         yo = ParticipantId(requester_id.value)

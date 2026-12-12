@@ -132,3 +132,70 @@ def test_claimed_slot_without_surname_or_handicap_keys_reads_them_as_none():
 
     assert leido.claimed_slot.name == "Juan"
     assert (leido.claimed_slot.last_name, leido.claimed_slot.handicap) == (None, None)
+
+
+def test_claimed_at_and_released_claim_round_trip():
+    """
+    Given un hueco ocupado (con su hora) y uno liberado (quién, cuándo y si se anotaba)
+    When se guardan y se leen por el JSONB (ADR-066)
+    Then vuelven igual
+    """
+    from datetime import datetime
+
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+        ReleasedClaim,
+    )
+
+    ocupado_en = datetime(2026, 12, 12, 10, 30, 15, 123456)
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", handicap=18.4, reserved_for_link=True)
+    juan = UserId(uuid4())
+    ocupado = hueco.claimed_by(juan, uuid4(), keep_handicap=True, claimed_at=ocupado_en)
+    liberado = ocupado.released(datetime(2026, 12, 12, 11, 0), was_scorer=True)
+
+    assert _ida_y_vuelta(ocupado).claimed_slot.claimed_at == ocupado_en
+    assert _ida_y_vuelta(liberado).released_claim == ReleasedClaim(
+        juan, datetime(2026, 12, 12, 11, 0), True
+    )
+
+
+def test_old_rows_without_claimed_at_nor_released_claim_still_read():
+    """El JSON de antes no trae `claimed_at` ni `released_claim`: se leen como ausentes."""
+    viejo = [
+        {
+            "participant_id": str(uuid4()),
+            "user_id": str(uuid4()),
+            "first_name": None,
+            "last_name": None,
+            "handicap": None,
+            "custom_handicap": None,
+            "team": None,
+            "tee_color": "YELLOW",
+            "tee_gender": "MALE",
+            "claimed_slot": {
+                "slot_id": str(uuid4()),
+                "first_name": "Juan",
+                "last_name": None,
+                "handicap": 18.4,
+            },
+        },
+        {
+            "participant_id": str(uuid4()),
+            "user_id": None,
+            "first_name": "Rosa",
+            "last_name": None,
+            "handicap": 10.0,
+            "custom_handicap": None,
+            "team": None,
+            "tee_color": None,
+            "tee_gender": None,
+            "reserved_for_link": True,
+            "released_claim": {"user_id": str(uuid4()), "released_at": "2026-12-12T11:00:00"},
+        },
+    ]
+
+    ocupado, liberado = TIPO.process_result_value(viejo, None)
+
+    assert ocupado.claimed_slot.claimed_at is None
+    assert ocupado.released_claim is None
+    # Uno de antes de guardar si se anotaba: no se anotaba (su cola no entra)
+    assert liberado.released_claim.was_scorer is False

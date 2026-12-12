@@ -686,14 +686,21 @@ class QuickMatch:
             None,
         )
 
-    def participants_before_claim(
+    def scoring_roster_before_claim(
         self, ocupante: QuickMatchParticipant
-    ) -> list[QuickMatchParticipant]:
-        """Los jugadores como estaban antes de que `ocupante` ocupara su hueco."""
-        return [
-            ocupante.released() if p.participant_id == ocupante.participant_id else p
-            for p in self._participants
+    ) -> tuple[list[QuickMatchParticipant], list[ParticipantId], list[ParticipantId]]:
+        """
+        Lo que decide quién anotaba a quién antes de que `ocupante` ocupara su hueco: los
+        jugadores (con el invitado en su sitio), los anotadores activos sin él (anota desde
+        que ocupa) y los que se anotan solo a sí mismos, sin él (ADR-066).
+        """
+        quien = ocupante.participant_id
+        jugadores = [
+            ocupante.released() if p.participant_id == quien else p for p in self._participants
         ]
+        anotadores = [s for s in self.active_scorer_ids() if s != quien]
+        solos = [s for s in self.claimed_slot_ids() if s != quien]
+        return jugadores, anotadores, solos
 
     def claimed_slot_ids(self) -> list[ParticipantId]:
         """Quienes ocuparon un hueco reservado: si anotan, solo se anotan a sí mismos."""
@@ -781,8 +788,11 @@ class QuickMatch:
         recuerda (el enlace no le deja volver).
         """
         quien = ocupado.participant_id
+        era_anotador = quien in self._scorer_ids
         self._participants = [
-            ocupado.released(released_at) if p.participant_id == quien else p
+            ocupado.released(released_at, was_scorer=era_anotador)
+            if p.participant_id == quien
+            else p
             for p in self._participants
         ]
         self._scorer_ids = [s for s in self._scorer_ids if s != quien]

@@ -14,7 +14,7 @@ Kind, 12 dic 2026; ADR-066): por la API, con la hora de anotar de la cola.
 | K5   | el hoyo 3, sin hora, o con la de ahora                         | el rechazo de siempre (403) |
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
@@ -46,7 +46,8 @@ async def test_a_queued_score_from_before_the_claim_reaches_the_claimer(client: 
     ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
     partida, hueco, token = await _partida_con_hueco(client, ana)
     await _empieza(client, ana, partida)
-    antes = datetime.now(UTC) - timedelta(minutes=1)
+    # Entre empezar y ocupar: anotado tras empezar la partida y antes de ocuparlo
+    antes = datetime.now(UTC)
     assert (await _ocupa(client, juan, token, hueco)).status_code == 200
 
     de_antes = await _manda(client, ana, partida, hueco, 2, anotado=antes)

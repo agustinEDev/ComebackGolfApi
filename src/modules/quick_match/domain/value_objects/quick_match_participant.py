@@ -50,6 +50,8 @@ class ReleasedClaim:
 
     user_id: UserId
     released_at: datetime
+    # Si se anotaba él mientras lo ocupaba: si no, lo de su cola no entra
+    was_scorer: bool = False
 
 
 @dataclass(frozen=True)
@@ -221,11 +223,14 @@ class QuickMatchParticipant:
             released_claim=None,
         )
 
-    def released(self, released_at: datetime | None = None) -> "QuickMatchParticipant":
+    def released(
+        self, released_at: datetime | None = None, was_scorer: bool = False
+    ) -> "QuickMatchParticipant":
         """
         El invitado que era antes de que lo ocupara (ADR-066), con el índice fijado si lo
         había: lo anotado se jugó con él. Con `released_at` (lo liberó el creador), quién lo
-        ocupaba y cuándo, para lo que anotó sin cobertura antes.
+        ocupaba, cuándo y si se anotaba (`was_scorer`), para lo que anotó sin cobertura
+        antes. Si lo deja él (o le quitan), nada: lo de su cola se pierde.
         """
         hueco = self.claimed_slot
         if hueco is None:
@@ -242,7 +247,7 @@ class QuickMatchParticipant:
             reserved_for_link=True,
             claimed_slot=None,
             released_claim=(
-                ReleasedClaim(self.user_id, released_at)
+                ReleasedClaim(self.user_id, released_at, was_scorer)
                 if released_at is not None and self.user_id is not None
                 else None
             ),

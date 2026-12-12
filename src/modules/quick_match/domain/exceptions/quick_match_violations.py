@@ -118,7 +118,7 @@ class ReopenLimitReachedViolation(BusinessRuleViolation):
 class SlotClaimWindowClosedViolation(BusinessRuleViolation):
     """
     Ya no se ocupa ni se libera un hueco reservado (ADR-066): cancelada, o terminada hace
-    más de 7x24 h (el plazo de la reapertura, ADR-065).
+    más de 48 h (`SLOT_CLAIM_WINDOW`, un plazo propio, ya no el de reabrir).
     """
 
     error_code = "SLOT_CLAIM_WINDOW_CLOSED"
