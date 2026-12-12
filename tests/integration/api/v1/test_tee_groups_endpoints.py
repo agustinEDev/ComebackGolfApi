@@ -680,3 +680,40 @@ async def test_in_the_schedule_a_window_opens_at_its_first_tee_time(client: Asyn
     assert franja["match_format"] is None
     assert franja["scoring_opens_at"][11:16] == primera[:5]
     assert franja["scoring_opens_at"][19:] in ("+01:00", "+02:00")
+
+
+async def test_groups_of_a_private_ryder_session_say_private_before_not_a_tee_window(
+    client: AsyncClient,
+):
+    """
+    Given una sesión de una Ryder PRIVADA (2.ª pasada del Kind, 12 dic 2026)
+    When piden sus partidas uno de fuera y su organizador
+    Then al de fuera, 403 PRIVATE_COMPETITION, como lo jugado de sus hermanas (no que es una
+         ronda de Ryder); al organizador, el 400 NOT_A_TEE_WINDOW de siempre
+    """
+    organizador, curioso = await _usuario(client), await _usuario(client)
+    start = ahora_utc_sin_zona().date() + timedelta(days=30)
+    ryder = await create_competition(
+        client,
+        organizador["cookies"],
+        {
+            "name": f"Ryder {uuid.uuid4().hex[:8]}",
+            "start_date": start.isoformat(),
+            "end_date": start.isoformat(),
+            "main_country": "ES",
+            "play_mode": "HANDICAP",
+            "visibility": "PRIVATE",
+        },
+    )
+    sesion = await add_one_session(client, organizador["cookies"], ryder)
+    ruta = f"/api/v1/competitions/rounds/{sesion['id']}/groups"
+
+    set_auth_cookies(client, curioso["cookies"])
+    de_fuera = await client.get(ruta)
+    set_auth_cookies(client, organizador["cookies"])
+    suya = await client.get(ruta)
+
+    assert de_fuera.status_code == 403, de_fuera.text
+    assert de_fuera.json()["error_code"] == "PRIVATE_COMPETITION"
+    assert suya.status_code == 400, suya.text
+    assert suya.json()["error_code"] == "NOT_A_TEE_WINDOW"

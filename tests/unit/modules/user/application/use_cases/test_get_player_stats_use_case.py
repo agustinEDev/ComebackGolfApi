@@ -323,6 +323,44 @@ class TestEmptyAccount:
 
 
 @pytest.mark.asyncio
+class TestTournamentCounters:
+    """Solo cuentan los torneos en los que está dentro (2.ª pasada del Kind, 12 dic 2026)."""
+
+    async def test_only_approved_enrolments_count_in_total_and_active(
+        self, user_uow, competition_uow, qm_uow, golf_course_uow
+    ):
+        """
+        Given una inscripción en cada estado: aprobada, solicitud, invitada, cancelada,
+              rechazada y retirada
+        When se piden sus estadísticas
+        Then el total y los activos cuentan solo la aprobada (una tarjeta reducida no
+             cuenta en Inicio ni en Perfil)
+        """
+        from src.modules.competition.domain.entities.enrollment import Enrollment
+        from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+        from src.modules.competition.domain.value_objects.enrollment_status import (
+            EnrollmentStatus,
+        )
+
+        user = await create_user(user_uow, unique_email("counters"))
+        async with competition_uow:
+            for estado in EnrollmentStatus:
+                await competition_uow.enrollments.save(
+                    Enrollment(
+                        id=EnrollmentId.generate(),
+                        competition_id=CompetitionId(uuid4()),
+                        user_id=user.id,
+                        status=estado,
+                    )
+                )
+            await competition_uow.commit()
+
+        stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
+
+        assert (stats.tournaments_total, stats.tournaments_active) == (1, 1)
+
+
+@pytest.mark.asyncio
 class TestHandicap:
     """El hándicap sale del perfil."""
 

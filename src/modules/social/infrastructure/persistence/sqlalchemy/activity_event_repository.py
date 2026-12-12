@@ -363,12 +363,29 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         """
         Un INVITED_TO_TOURNAMENT (o un INVITATION_ACCEPTABLE_AGAIN, 15 nov 2026)
         cuya invitacion (su origen) ya no se puede aceptar en `ahora`: no hay una
-        PENDING sin caducar con ese id. Como con
+        PENDING sin caducar con ese id, ni superada por una baja de quien la recibe. Como con
         los torneos, se mira la tabla `invitations` por su nombre y el id como
         texto.
         """
         tabla = activity_events_table.c
-        invitaciones = table("invitations", column("id"), column("status"), column("expires_at"))
+        invitaciones = table(
+            "invitations",
+            column("id"),
+            column("status"),
+            column("expires_at"),
+            column("competition_id"),
+            column("created_at"),
+        )
+        inscripciones = table(
+            "enrollments", column("competition_id"), column("user_id"), column("removed_at")
+        )
+        # Una de antes de que el organizador le quitara o rechazara tampoco se puede
+        # aceptar (ADR-066): su aviso no cuenta como novedad
+        superada = exists().where(
+            inscripciones.c.competition_id == invitaciones.c.competition_id,
+            inscripciones.c.user_id == tabla.user_id,
+            inscripciones.c.removed_at >= invitaciones.c.created_at,
+        )
         return and_(
             tabla.type.in_(
                 [
@@ -381,6 +398,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                     cast(invitaciones.c.id, String) == tabla.source_match_id,
                     invitaciones.c.status == "PENDING",
                     invitaciones.c.expires_at > ahora,
+                    not_(superada),
                 )
             ),
         )

@@ -247,6 +247,8 @@ async def test_silent_replacement_of_a_request_does_not_ring_nor_move_its_alert(
 
     (entro,) = await _del_creador(social)
     assert entro.published_at == pidio.published_at
+    # Y la hora a la que pasó: la de la solicitud, como dice el CHANGELOG (2.ª pasada)
+    assert entro.occurred_at == pidio.occurred_at
     # Marcado en silencio: no cuenta como novedad en el número (11 dic 2026)
     assert entro.payload["silent"] is True
     assert [a for a in buzon.avisos if a.kind is PushKind.ALERT] == []

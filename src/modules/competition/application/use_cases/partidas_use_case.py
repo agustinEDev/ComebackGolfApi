@@ -46,7 +46,11 @@ from src.modules.competition.application.services.avisos_de_actividad import Avi
 from src.modules.competition.application.services.jugadores_de_la_partida import (
     JugadoresDeLaPartida,
 )
-from src.modules.competition.application.services.lo_jugado_de_una_privada import con_la_llave
+from src.modules.competition.application.services.lo_jugado_de_una_privada import (
+    NoPuedeVerloError,
+    con_la_llave,
+    esta_dentro,
+)
 from src.modules.competition.application.services.player_names import PlayerNames
 from src.modules.competition.application.services.quien_ve_los_inscritos import (
     alcance_de,
@@ -483,17 +487,24 @@ class VerPartidasUseCase:
 
         Raises:
             RoundNotFoundError, CompetitionNotFoundError: Si no existen
+            NoPuedeVerloError: Si no es una franja, de una privada que no ve (lo jugado)
             PartidasError: Si no es una franja de stroke play
         """
         async with self._uow:
             franja = await self._uow.rounds.find_by_id(RoundId(round_id))
             if franja is None:
                 raise RoundNotFoundError(f"No existe la franja {round_id}")
-            if franja.hoja_de_salidas is None:
-                raise PartidasError(SOLO_EN_FRANJAS)
             competicion = await self._uow.competitions.find_by_id(franja.competition_id)
             if competicion is None:
                 raise CompetitionNotFoundError(f"No existe la competición {franja.competition_id}")
+            if franja.hoja_de_salidas is None:
+                # De una privada, lo jugado primero: a quien no lo ve, el 403 de sus
+                # hermanas y no que es una ronda de Ryder (2.ª pasada del Kind)
+                dentro = await esta_dentro(self._uow, competicion, quien, es_admin=is_admin)
+        if franja.hoja_de_salidas is None:
+            await self._exigir_lo_jugado(competicion.id, quien, dentro)
+            raise PartidasError(SOLO_EN_FRANJAS)
+        async with self._uow:
             partidas = await self._uow.partidas.de_la_franja(franja.id)
             # Una lectura de los aprobados para la vista y para la regla (PR 2)
             aprobados = await self._uow.enrollments.find_by_competition_and_status(
@@ -538,6 +549,21 @@ class VerPartidasUseCase:
                 ],
             }
         )
+
+    async def _exigir_lo_jugado(
+        self, competition_id: CompetitionId, quien: UserId, dentro: bool
+    ) -> None:
+        """
+        Fuera del uow: de dentro, o con la llave de su Actividad, sigue; si no, el 403 de lo
+        jugado de una privada.
+
+        Raises:
+            NoPuedeVerloError: Si no está dentro ni tiene la llave
+        """
+        if not (
+            await con_la_llave(dentro, competition_id, quien, self._eventos)
+        ).ve_la_clasificacion:
+            raise NoPuedeVerloError
 
 
 class MisPartidasUseCase:

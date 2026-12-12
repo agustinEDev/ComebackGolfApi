@@ -16,6 +16,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.estado_de_tarjeta import EstadoDeTarjeta
 from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_player import MatchPlayer
@@ -216,7 +217,10 @@ class GetPlayerStatsUseCase:
         self, user_id: UserId, golf_course_id: GolfCourseId | None
     ) -> tuple[int, int]:
         """
-        Torneos totales y activos del jugador.
+        Torneos totales y activos del jugador: solo en los que está dentro (inscripción
+        APPROVED). Una solicitud (su tarjeta reducida), una invitación sin aceptar o una
+        inscripción cancelada, rechazada o retirada no cuentan (2.ª pasada del Kind, 12 dic
+        2026). Activos, las mismas: lo de dentro es lo que sigue vivo para él.
 
         Con un campo elegido van a cero: son globales del jugador y repetirlos
         dentro de un desglose por campo daría a entender que jugó ahí esos
@@ -227,9 +231,9 @@ class GetPlayerStatsUseCase:
 
         async with self._competition_uow:
             enrollments = await self._competition_uow.enrollments.find_by_user(user_id)
-            active = await self._competition_uow.enrollments.count_active_by_user(user_id)
 
-        return len(enrollments), active
+        dentro = sum(1 for e in enrollments if e.status is EnrollmentStatus.APPROVED)
+        return dentro, dentro
 
     async def _collect_rounds(
         self,
