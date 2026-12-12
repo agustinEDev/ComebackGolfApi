@@ -86,7 +86,8 @@ async def test_ninguna_lectura_repite_consulta(client: AsyncClient, privada, qui
     repetidas = {}
     for nombre, ruta in privada["rutas"].items():
         estado, consultas = await _consultas(client, privada["quien"][quien], ruta)
-        assert estado in (200, 403), (nombre, estado)
+        # 404: lo de una privada que no existe para quien está fuera (11 dic 2026)
+        assert estado in (200, 403, 404), (nombre, estado)
         if sobran := _repetidas(consultas):
             repetidas[nombre] = sobran
 
@@ -103,11 +104,13 @@ async def test_ninguna_lectura_repite_consulta(client: AsyncClient, privada, qui
 # +1 en la ficha del aprobado desde B-17 (15 nov 2026): los usuarios de los tests ya
 # llegan verificados, como en producción, y con el correo verificado la ficha busca
 # además sus invitaciones por correo (`correo_de_quien_mira`, F-07). No es una de más
+# +1 en la agenda y en la lista de inscritos del aprobado desde el 11 dic 2026: la puerta
+# de la privada mira su inscripción antes (a quien está fuera, 404 sin leerlas)
 TOPES = {
     "R1 ficha": {"organizador": 23, "aprobado": 21, "fuera": 17},
-    "R2 agenda": {"organizador": 13, "aprobado": 16, "fuera": 18},
+    "R2 agenda": {"organizador": 13, "aprobado": 17, "fuera": 18},
     "R3 grupos": {"organizador": 15, "aprobado": 17, "fuera": 19},
-    "R4 inscritos": {"organizador": 9, "aprobado": 11, "fuera": 10},
+    "R4 inscritos": {"organizador": 9, "aprobado": 12, "fuera": 10},
     "R5 anotacion": {"organizador": 14, "aprobado": 14, "fuera": 13},
     "R6 general": {"organizador": 14, "aprobado": 15, "fuera": 10},
 }

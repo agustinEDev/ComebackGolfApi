@@ -110,6 +110,9 @@ from src.config.dependencies.competicion_agenda import (
     get_reset_envelopes_use_case,
     get_reveal_envelopes_use_case,
     get_submit_envelope_use_case,
+    get_ve_la_competicion_use_case,
+    get_ve_la_inscripcion_use_case,
+    get_ve_la_ronda_use_case,
 )
 from src.config.dependencies.competicion_juego import (
     _de_las_partidas,
@@ -661,6 +664,9 @@ __all__ = [
     "get_upload_profile_photo_use_case",
     "get_validar_lo_anotado_use_case",
     "get_validate_reset_token_use_case",
+    "get_ve_la_competicion_use_case",
+    "get_ve_la_inscripcion_use_case",
+    "get_ve_la_ronda_use_case",
     "get_ventana_de_actualizacion_use_case",
     "get_ver_anotacion_de_partida_use_case",
     "get_ver_partidas_use_case",

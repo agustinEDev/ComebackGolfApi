@@ -109,6 +109,10 @@ from src.modules.competition.infrastructure.api.v1.errores_de_barras import (
     ERRORES_DE_BARRAS,
     respuesta_de_barras,
 )
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+    la_inscripcion_se_ve,
+)
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.entities.user import User
@@ -366,6 +370,8 @@ async def request_enrollment(
 
 @router.get(
     "/competitions/{competition_id}/enrollments",
+    # Un privado, solo para quien lo ve: al resto, el 404 de un torneo que no existe
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=list[EnrollmentResponseDTO],
     summary="Listar inscripciones",
     description="Lista las inscripciones de una competición con filtros opcionales.",
@@ -727,6 +733,7 @@ async def change_enrollment_tee(
 
 @router.get(
     "/enrollments/{enrollment_id}/tees",
+    dependencies=[Depends(la_inscripcion_se_ve)],
     response_model=EnrollmentTeesResponseDTO,
     summary="Barras de una inscripción, campo a campo",
     description=(

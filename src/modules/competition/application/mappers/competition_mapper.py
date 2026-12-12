@@ -18,6 +18,7 @@ from src.modules.competition.application.services.resumen_de_la_competicion impo
     ResumenDeLaCompeticion,
 )
 from src.modules.competition.domain.entities.competition import Competition
+from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -63,6 +64,8 @@ class CompetitionDTOMapper:
         user_uow: UserUnitOfWorkInterface | None = None,
         is_admin: bool = False,
         campos: list[CampoDeLaCompeticion] | None = None,
+        su_inscripcion: Enrollment | None = None,
+        inscripcion_leida: bool = False,
     ) -> CompetitionResponseDTO:
         """
         Convierte una entidad Competition a CompetitionResponseDTO.
@@ -91,8 +94,11 @@ class CompetitionDTOMapper:
 
         # Obtener enrollment status del usuario actual (si existe)
         user_enrollment_status = None
-        user_enrollment = await uow.enrollments.find_by_user_and_competition(
-            current_user_id, competition.id
+        # La de quien mira; si quien llama ya la leyó (`inscripcion_leida`), no se repite
+        user_enrollment = (
+            su_inscripcion
+            if inscripcion_leida
+            else await uow.enrollments.find_by_user_and_competition(current_user_id, competition.id)
         )
         if user_enrollment:
             user_enrollment_status = (

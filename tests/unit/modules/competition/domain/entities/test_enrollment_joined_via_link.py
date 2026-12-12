@@ -183,19 +183,45 @@ class TestQuitadoPorElOrganizador:
 
 def test_request_through_link_marks_only_a_request_without_link():
     """
-    Given: una solicitud sin enlace, otra con uno y una aprobada sin enlace
-    When: se piden por un enlace nuevo
-    Then: la primera se queda con él; la segunda con el suyo; la aprobada, sin cambios
+    Given: una solicitud sin enlace, otra con uno viejo (sustituido), otra con el mismo y
+           una aprobada sin enlace
+    When: se piden por el enlace nuevo
+    Then: las dos primeras pasan al nuevo (decisión del dueño, 11 dic 2026); la del mismo y
+          la aprobada, sin cambios
     """
     nuevo, viejo = uuid4(), uuid4()
     sin = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
     con = Enrollment.request(
         EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()), joined_via_link_id=viejo
     )
+    misma = Enrollment.request(
+        EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()), joined_via_link_id=nuevo
+    )
     aprobada = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
     aprobada.approve()
+    todas = (sin, con, misma, aprobada)
 
-    cambiadas = [i.pedida_por_el_enlace(nuevo) for i in (sin, con, aprobada)]
+    cambiadas = [i.pedida_por_el_enlace(nuevo) for i in todas]
 
-    assert [i.joined_via_link_id for i in (sin, con, aprobada)] == [nuevo, viejo, None]
-    assert cambiadas == [True, False, False]
+    assert [i.joined_via_link_id for i in todas] == [nuevo, nuevo, nuevo, None]
+    assert cambiadas == [True, True, False, False]
+
+
+def test_removing_notes_when_and_readmitting_clears_it():
+    """
+    Given: una inscripción aprobada
+    When: el organizador la quita, y luego la readmite; otra, la rechaza
+    Then: al quitarla o rechazarla queda cuándo; al readmitirla, se borra
+    """
+    quitada = Enrollment.direct_enroll(
+        id=EnrollmentId.generate(), competition_id=CompetitionId(uuid4()), user_id=UserId(uuid4())
+    )
+    rechazada = Enrollment.request(EnrollmentId.generate(), CompetitionId(uuid4()), UserId(uuid4()))
+
+    quitada.quitar_por_el_organizador()
+    rechazada.rechazar_por_el_organizador()
+    cuando = quitada.removed_at
+    quitada.readmitida_por_el_organizador()
+
+    assert cuando is not None and rechazada.removed_at is not None
+    assert quitada.removed_at is None

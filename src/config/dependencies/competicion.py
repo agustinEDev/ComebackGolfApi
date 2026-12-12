@@ -272,9 +272,11 @@ def get_list_competitions_use_case(
 def get_vista_de_competicion_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    gc_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
 ) -> VistaDeCompeticionUseCase:
     """La vista de una competición: la respuesta tras escribir y la ficha (fase 5)."""
-    return VistaDeCompeticionUseCase(uow, user_uow)
+    zona = CompetitionTimezoneFromCourse(gc_uow.golf_courses, uow.competitions)
+    return VistaDeCompeticionUseCase(uow, user_uow, zona_del_campo=zona)
 
 
 def get_update_competition_use_case(

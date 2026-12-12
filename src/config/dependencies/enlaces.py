@@ -247,12 +247,13 @@ def get_set_invite_link_approval_use_case(
     firma: IInviteLinkSigner = Depends(get_invite_link_signer),
     sitio: str = Depends(get_sitio_de_los_enlaces),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    aviso: IAvisoDeEntradaPorEnlace = Depends(get_aviso_de_entrada_por_enlace),
 ) -> SetInviteLinkApprovalUseCase:
     """
     Pedir (o dejar de pedir) que el organizador apruebe cada entrada (ADR-066): solo en
     su torneo privado y con su cuenta bloqueada; al apagarla, las solicitudes entran solas.
     """
-    return SetInviteLinkApprovalUseCase(uow, destinos, firma, sitio, user_uow)
+    return SetInviteLinkApprovalUseCase(uow, destinos, firma, sitio, user_uow, aviso)
 
 
 def get_preview_invite_link_use_case(

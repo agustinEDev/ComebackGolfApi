@@ -29,6 +29,14 @@ _SOLICITUD = ActivityEventType.INVITE_LINK_ENTRY_REQUESTED
 _LOS_DEL_ENLACE = (_TIPO, _HUECO, _SOLICITUD)
 
 
+def _es_el_de_esa_solicitud(
+    previo: ActivityEvent, request: PublishInviteLinkJoinedRequestDTO
+) -> bool:
+    """Si el aviso que hay es el «pide entrar» de antes de la admisión que se avisa."""
+    admitido_en = request.silent_admitted_at
+    return previo.type is _SOLICITUD and (admitido_en is None or previo.published_at <= admitido_en)
+
+
 def origen_de_la_entrada(target_id: str, player_id: str) -> str:
     """
     El origen del aviso: uno por destino y jugador (la clave única es usuario, origen y
@@ -71,6 +79,9 @@ class PublishInviteLinkJoinedUseCase:
             "player_name": cuenta.display_name if cuenta is not None else None,
             # «Juan ha ocupado su hueco» (ADR-066)
             "slot_name": request.slot_name,
+            # Entró al apagar la aprobación: se resolvió, cuenta como visto en el número
+            # (decisión del dueño, 11 dic 2026)
+            "silent": True if request.silent else None,
         }
         origen = origen_de_la_entrada(destino, str(jugador.value))
         # Ocupar un hueco reservado tiene su propio aviso y su texto (ADR-066)
@@ -100,8 +111,18 @@ class PublishInviteLinkJoinedUseCase:
                 for e in await repo.find_from_source(origen, _LOS_DEL_ENLACE)
                 if e.user_id == creador
             ]
+            # En silencio solo sustituye el «pide entrar» de esa solicitud, de antes de su
+            # admisión, bajo el candado del creador: si lo que hay es más nuevo (volvió a
+            # pedir, o entró de otra forma), una admisión vieja no lo pisa
+            if request.silent and previos and not _es_el_de_esa_solicitud(previos[0], request):
+                return
             await repo.delete_from_source(origen, _LOS_DEL_ENLACE, creador)
-            repetidos = [e.id for e in eventos] if previos else []
+            repetidos = [e.id for e in eventos] if previos or request.silent else []
+            if request.silent and previos:
+                # En silencio, con la fecha del que sustituye: ni sube en Actividad ni
+                # suena; su alerta pendiente se pierde con él (ya no es verdad)
+                for evento in eventos:
+                    evento.keep_published_at(previos[0].published_at)
             nuevos = await publica_y_avisa(
                 self._social_uow, self._buzon, eventos, repetidos=repetidos
             )
@@ -109,7 +130,7 @@ class PublishInviteLinkJoinedUseCase:
             # perdería al borrarlo (como en los avisos de los torneos). Si cambia de tipo
             # («pide entrar» y luego «se ha unido»), pasa a decir lo nuevo (motivo, datos,
             # grupo); sin volver a sonar: si ya salió, no hay nada que cambiar
-            if previos and nuevos:
+            if previos and nuevos and not request.silent:
                 viejo, nuevo = previos[0], nuevos[0]
                 if viejo.type is nuevo.type:
                     await self._buzon.traslada_origenes({str(viejo.id): str(nuevo.id)})

@@ -1,6 +1,7 @@
 """Caso de Uso: el organizador pide (o deja de pedir) aprobar cada entrada (ADR-066)."""
 
 import logging
+from datetime import datetime
 
 from src.modules.invite_link.application.dto.invite_link_dto import (
     InviteLinkApprovalResponseDTO,
@@ -12,7 +13,13 @@ from src.modules.invite_link.application.exceptions import (
     InviteLinkNotFoundError,
     MotivoNoDisponible,
 )
-from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
+from src.modules.invite_link.application.ports.aviso_de_entrada_port import (
+    IAvisoDeEntradaPorEnlace,
+)
+from src.modules.invite_link.application.ports.destinos_port import (
+    FichaDelDestino,
+    IDestinosDeLosEnlaces,
+)
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
 from src.modules.invite_link.application.use_cases.enlace_del_creador import (
     como_dto,
@@ -29,6 +36,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +58,11 @@ class SetInviteLinkApprovalUseCase:
         firma: IInviteLinkSigner,
         sitio: str,
         user_uow: UserUnitOfWorkInterface,
+        aviso: IAvisoDeEntradaPorEnlace,
     ):
         self._uow = uow
+        # «Se ha unido» de quien entra al apagarla, ya guardado (ADR-066)
+        self._aviso = aviso
         self._destinos = destinos
         self._firma = firma
         self._sitio = sitio
@@ -83,7 +94,7 @@ class SetInviteLinkApprovalUseCase:
             raise InviteLinkNotFoundError("Invite link not found")
         if not apagar and not ficha.approval_allowed:
             raise InviteLinkApprovalNotSupportedError("PUBLIC_TOURNAMENT")
-        entraron = 0
+        entraron: list[UserId] = []
         async with self._uow:
             # Su cuenta primero (ADR-059), y luego la fila del enlace, como al sacar otro
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
@@ -106,11 +117,35 @@ class SetInviteLinkApprovalUseCase:
             # enlace aún bloqueado (luego el torneo): quien entre ya apagada espera y no
             # adelanta a una solicitud más antigua, y volver a encenderla espera al final.
             # Si falla, no se queda a medias: se deshace todo y el error sube
+            admitidos_en = ahora_utc_sin_zona()
             if estaba and apagar:
                 entraron = await self._destinos.aprueba_las_solicitudes(
                     kind, target_id, user_id, link.id.value
                 )
-        return self._respuesta(link, entraron)
+        await self._avisa_a_los_que_entraron(link, ficha, entraron, admitidos_en)
+        return self._respuesta(link, len(entraron))
+
+    async def _avisa_a_los_que_entraron(
+        self,
+        link: InviteLink,
+        ficha: FichaDelDestino,
+        entraron: list[UserId],
+        admitidos_en: datetime,
+    ) -> None:
+        """
+        Ya guardado, lo accesorio: el aviso «pide entrar» de cada uno pasa a «se ha unido»
+        sin sonar (decisión del dueño, 11 dic 2026). Con el momento de la admisión: un aviso
+        posterior (volvió a pedir, o entró de otra forma) no se pisa. Si falla, han entrado.
+        """
+        for jugador in entraron:
+            try:
+                await self._aviso.entro(
+                    link, ficha, jugador, silencioso=True, admitido_en=admitidos_en
+                )
+            except Exception:
+                logger.warning(
+                    "Could not notify a link entry on turning approval off", exc_info=True
+                )
 
     def _respuesta(self, link: InviteLink, entraron: int) -> InviteLinkApprovalResponseDTO:
         return InviteLinkApprovalResponseDTO(

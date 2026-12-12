@@ -115,16 +115,18 @@ def _casos(sesion) -> SimpleNamespace:
         get_social_uow(sesion),
     )
     uow, firma = get_invite_link_uow(sesion), get_invite_link_signer()
+    # Con sus piezas, no con los `Depends` de sus parámetros por defecto (CodeRabbit)
+    aviso = get_aviso_de_entrada_por_enlace(get_social_uow(sesion), users, SIN_AVISOS)
     return SimpleNamespace(
         mio=get_get_my_invite_link_use_case(uow, destinos, firma, SITIO, users),
         rotar=get_rotate_invite_link_use_case(uow, destinos, firma, SITIO, users),
-        aprobacion=get_set_invite_link_approval_use_case(uow, destinos, firma, SITIO, users),
+        aprobacion=get_set_invite_link_approval_use_case(uow, destinos, firma, SITIO, users, aviso),
         entrar=get_join_by_invite_link_use_case(
             uow,
             destinos,
             firma,
             get_bloqueos_de_los_enlaces(get_social_uow(sesion)),
-            get_aviso_de_entrada_por_enlace(),
+            aviso,
             users,
         ),
     )

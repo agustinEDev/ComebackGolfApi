@@ -98,6 +98,10 @@ async def _ficha(client: AsyncClient, jugador: dict, comp: dict) -> dict:
     """La ficha de la competición vista por ese jugador."""
     set_auth_cookies(client, jugador["cookies"])
     r = await client.get(f"/api/v1/competitions/{comp['id']}")
+    # Sin invitación suya (a un correo sin verificar no lo es) la ficha de una privada no
+    # existe para él (11 dic 2026): ni invitación ni nada
+    if r.status_code == 404:
+        return {"my_pending_invitation": None, "visible": False}
     assert r.status_code == 200, r.text
     return r.json()
 

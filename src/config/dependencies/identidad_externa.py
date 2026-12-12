@@ -282,7 +282,12 @@ def borrado_por_apple_en_sesiones_propias(
     uows = get_activity_units_of_work(sesion_de_actividad)
     return get_borrado_por_apple(
         anonimiza=get_anonimiza_la_cuenta(
-            get_actividad_de_la_cuenta(get_competition_uow(sesion), quick_match_uow), sesion
+            # Con el buzón de esta sesión: el número de quien organiza, al retirarle una
+            # solicitud (sin él quedaba el `Depends` del parámetro y el borrado fallaba)
+            get_actividad_de_la_cuenta(
+                get_competition_uow(sesion), quick_match_uow, buzon=get_buzon_de_avisos(sesion)
+            ),
+            sesion,
         ),
         email_service=get_email_service(),
         buzon=get_buzon_de_la_app(),

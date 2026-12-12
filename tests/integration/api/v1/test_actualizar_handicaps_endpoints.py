@@ -126,10 +126,12 @@ async def test_un_jugador_no_puede_y_no_ve_la_ventana(client: AsyncClient):
     await _usuario(client)
 
     respuesta = await client.post(_url(competicion))
-    ficha = (await client.get(f"/api/v1/competitions/{competicion['id']}")).json()
+    ficha = await client.get(f"/api/v1/competitions/{competicion['id']}")
 
     assert respuesta.status_code == 403, respuesta.text
-    assert ficha["handicap_update_window"] is None
+    # Ni la ventana ni la ficha: la de una privada no existe para quien está fuera
+    # (11 dic 2026)
+    assert ficha.status_code == 404, ficha.text
 
 
 async def test_un_administrador_tambien_puede(client: AsyncClient):

@@ -323,6 +323,10 @@ NOMBRES_DE_ANTES = (
     "get_ver_partidas_use_case",
     "get_verify_email_use_case",
     "get_vista_de_competicion_use_case",
+    # Quién ve un torneo privado por su id (11 dic 2026)
+    "get_ve_la_competicion_use_case",
+    "get_ve_la_inscripcion_use_case",
+    "get_ve_la_ronda_use_case",
     "get_withdraw_enrollment_use_case",
     "get_withdraw_match_player_use_case",
     # Los enlaces de invitación por WhatsApp (ADR-066, 10 dic 2026)

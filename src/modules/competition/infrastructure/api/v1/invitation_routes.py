@@ -59,6 +59,9 @@ from src.modules.competition.domain.services.competition_policy import (
     MAX_INVITATIONS_PER_USER_PER_HOUR,
 )
 from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+)
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.shared.domain.services.texto_sin_enlaces import contiene_enlace
 from src.shared.infrastructure.http.paginacion import parametro_page
@@ -352,6 +355,7 @@ async def cancel_invitation(
 
 @router.get(
     "/competitions/{competition_id}/invitations",
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=PaginatedInvitationResponseDTO,
     summary="List competition invitations",
     description="List invitations sent for a competition (creator/admin only).",

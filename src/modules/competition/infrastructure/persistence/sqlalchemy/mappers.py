@@ -762,6 +762,8 @@ enrollments_table = Table(
     ),
     # La cerró el organizador: con el enlace de invitación no vuelve (ADR-066)
     Column("removed_by_organizer", Boolean, nullable=False, server_default="false"),
+    # Cuándo: solo le readmite una invitación de después (11 dic 2026)
+    Column("removed_at", DateTime, nullable=True),
     # Para la clave ajena con ON DELETE SET NULL (migración e6b8d0f2a4c6)
     Index(
         "ix_enrollments_joined_via_link_id",
@@ -1488,6 +1490,7 @@ def start_competition_mappers():
                 "_entered_waiting": enrollments_table.c.entered_waiting,
                 "_joined_via_link_id": enrollments_table.c.joined_via_link_id,
                 "_removed_by_organizer": enrollments_table.c.removed_by_organizer,
+                "_removed_at": enrollments_table.c.removed_at,
                 "_created_at": enrollments_table.c.created_at,
                 "_updated_at": enrollments_table.c.updated_at,
                 # Composite VOs → private attrs

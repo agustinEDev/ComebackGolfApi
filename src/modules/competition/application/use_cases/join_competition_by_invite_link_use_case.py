@@ -128,13 +128,24 @@ class JoinCompetitionByInviteLinkUseCase:
             if existente is not None and existente.status is EnrollmentStatus.APPROVED:
                 return JoinCompetitionByLinkResponseDTO(already_in=True)
             pendiente = existente if existente is not None and existente.is_pending() else None
+            correo = await su_correo_verificado(usuarios, user_id)
+            # Si el organizador ya le invitó (inscripción INVITED o invitación viva a su cuenta
+            # o a su correo verificado): eso manda sobre todo lo demás que le cerraría
+            invitado = await invitado_por_el_organizador(
+                self._uow,
+                competition.id,
+                user_id,
+                correo,
+                pendiente,
+                quitado_en=existente.removed_at if existente is not None else None,
+            )
             # A quien quitó o rechazó el organizador, el enlace no le deja volver; por otra
-            # vía (le añade a mano, le invita), sí (Agustín, 10 dic 2026)
-            if existente is not None and existente.removed_by_organizer:
+            # vía (le añade a mano, le invita), sí (Agustín, 10 dic 2026). Con una invitación
+            # nueva entra como cualquier invitado, y se le readmite (Agustín, 11 dic 2026)
+            if existente is not None and existente.removed_by_organizer and not invitado:
                 raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)
             # Ni a quien le retiró su invitación (a su cuenta o a su correo verificado):
             # cuenta como quitado hasta que le vuelva a invitar (B2)
-            correo = await su_correo_verificado(usuarios, user_id)
             if await self._uow.invitations.la_ultima_esta_retirada(user_id, correo, competition_id):
                 raise EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED)
             # La misma regla que la ficha: abierta, en plazo, sin equipos formados (el enlace
@@ -155,9 +166,7 @@ class JoinCompetitionByInviteLinkUseCase:
             # (con la plaza mirada otra vez al aprobar). Si el organizador ya le invitó
             # (inscripción INVITED o invitación pendiente), eso ya es su aprobación
             aprobar = request.requires_approval and not competition.accepts_enrollment_requests()
-            if aprobar and not await invitado_por_el_organizador(
-                self._uow, competition.id, user_id, correo, pendiente
-            ):
+            if aprobar and not invitado:
                 # Ya la tenía: la misma, después de las puertas (cerrado o lleno se dice).
                 # No está dentro: `already_in` es solo eso. Si la pidió sin enlace, se
                 # queda con este: apagar la aprobación la incluye
@@ -186,6 +195,7 @@ class JoinCompetitionByInviteLinkUseCase:
                 existente,
                 pendiente,
                 joined_via_link_id=request.invite_link_id,
+                readmite=invitado,
             )
             aceptada = await aceptar_su_invitacion(self._uow, usuarios, competition, user_id)
             cerradas = await al_entrar_uno(self._uow, competition, aprobadas)

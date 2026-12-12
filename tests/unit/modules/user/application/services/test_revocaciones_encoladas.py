@@ -109,6 +109,9 @@ class _NadaLaRetiene:
     async def lo_que_la_retiene(self, user_id):
         return []
 
+    async def retira_sus_solicitudes(self, user_id):
+        return 0
+
 
 async def test_anonymize_with_apple_link_enqueues_before_deleting_personal_data():
     """
@@ -172,3 +175,36 @@ async def test_enqueued_revocation_keeps_the_apple_sub_of_the_link():
         (fila,) = uow.apple_revocations.todas()
 
     assert fila.subject == "a-1"
+
+
+async def test_borrar_con_una_solicitud_aprobada_a_la_vez_da_retenida():
+    """
+    Given: Al retirar sus solicitudes, una ya la retiene (la aprobaron a la vez)
+    When: Se anonimiza la cuenta
+    Then: AccountInActiveCompetitionError, y la cuenta no se toca
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.modules.user.application.exceptions import AccountInActiveCompetitionError
+    from src.modules.user.application.services.anonimiza_la_cuenta import AnonimizaLaCuenta
+    from src.modules.user.domain.value_objects.account_blocker import (
+        AccountBlocker,
+        BlockerRole,
+        BlockerType,
+    )
+
+    bloqueo = AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa", BlockerRole.ENROLLED)
+    actividad = MagicMock()
+    actividad.lo_que_la_retiene = AsyncMock(return_value=[])
+    actividad.retira_sus_solicitudes = AsyncMock(
+        side_effect=AccountInActiveCompetitionError([bloqueo])
+    )
+    user = MagicMock()
+
+    with pytest.raises(AccountInActiveCompetitionError) as error:
+        await AnonimizaLaCuenta(actividad, []).en_la_transaccion_abierta(
+            MagicMock(), user, ahora=None
+        )
+
+    assert list(error.value.blocking) == [bloqueo]
+    user.anonimiza.assert_not_called()

@@ -17,6 +17,7 @@ from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.value_objects.gender import Gender
 
 from .participant_id import ParticipantId
@@ -27,6 +28,12 @@ VALID_TEAMS = {"A", "B"}
 def _nombre(first_name: str | None, last_name: str | None) -> str:
     """«Juan Pérez», o «Juan» sin apellido."""
     return " ".join(parte for parte in (first_name, last_name) if parte)
+
+
+# Un nombre que solo eran etiquetas: lo que se dice, en vez de «requiere first_name»
+NOMBRE_VACIO_TRAS_LIMPIAR = (
+    "El nombre del invitado se queda vacío sin las etiquetas HTML: escribe un nombre."
+)
 
 
 MIN_HANDICAP = -10.0
@@ -151,8 +158,9 @@ class QuickMatchParticipant:
         El nombre con la inicial del apellido («Juan P.»): el que ve quien abre el enlace,
         sin sesión (decisión del dueño, 10 dic 2026).
         """
-        inicial = f"{self.last_name[0]}." if self.last_name else None
-        return _nombre(self.first_name, inicial)
+        # Su primera letra («<3 Pérez» → «P.»); sin ninguna, sin inicial (nunca «<.»)
+        letra = next((c for c in self.last_name or "" if c.isalpha()), None)
+        return _nombre(self.first_name, f"{letra}." if letra else None)
 
     @property
     def is_open_slot(self) -> bool:
@@ -285,13 +293,24 @@ class QuickMatchParticipant:
         tee_gender: Gender | None = None,
         reserved_for_link: bool = False,
     ) -> "QuickMatchParticipant":
-        """Crea un participante invitado (sin cuenta), o un hueco reservado para el enlace."""
+        """
+        Crea un participante invitado (sin cuenta), o un hueco reservado para el enlace.
+
+        Los nombres, limpios como el de un torneo (`limpia_texto`) al entrar, aquí: no al
+        leerlos de la base, donde un nombre de antes que quedara vacío rompería la partida.
+
+        Raises:
+            ValueError: Si el nombre se queda vacío sin las etiquetas («<Ana>»)
+        """
+        nombre = limpia_texto(first_name)
+        if not nombre and first_name.strip():
+            raise ValueError(NOMBRE_VACIO_TRAS_LIMPIAR)
         return cls(
             participant_id=ParticipantId.generate(),
             user_id=None,
-            first_name=first_name.strip(),
+            first_name=nombre,
             # Un apellido en blanco es no tenerlo (un hueco basta con el nombre)
-            last_name=(last_name or "").strip() or None,
+            last_name=limpia_texto(last_name or "") or None,
             handicap=handicap,
             team=team,
             tee_color=tee_color,

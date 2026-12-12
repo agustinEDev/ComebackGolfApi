@@ -70,6 +70,6 @@ class ApproveLinkRequestsRequestDTO(BaseModel):
 
 
 class ApproveLinkRequestsResponseDTO(BaseModel):
-    """Cuántas solicitudes por el enlace entraron solas."""
+    """Quiénes entraron solos por el enlace, por orden de llegada."""
 
-    approved: int
+    user_ids: list[UUID] = []

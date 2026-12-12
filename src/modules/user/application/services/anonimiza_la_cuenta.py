@@ -37,6 +37,10 @@ class LoQueLaRetiene(Protocol):
 
     async def lo_que_la_retiene(self, user_id: UserId) -> list[AccountBlocker]: ...
 
+    async def retira_sus_solicitudes(self, user_id: UserId) -> int:
+        """Sus solicitudes pendientes, retiradas: no retienen la cuenta (11 dic 2026)."""
+        ...
+
 
 class AnonimizaLaCuenta:
     """La regla común de los dos borrados: qué la retiene y quién borra sus datos."""
@@ -74,6 +78,10 @@ class AnonimizaLaCuenta:
         retenida = await self._actividad.lo_que_la_retiene(user.id)
         if retenida:
             raise AccountInActiveCompetitionError(retenida)
+        # Sus solicitudes pendientes se retiran solas (decisión del dueño, 11 dic 2026). Si
+        # una dejó de estarlo mientras (la aprobaron), lo que la retiene ya es otro
+        # Si una la retiene ahora (la aprobaron a la vez), 409 y no queda nada retirado
+        solicitudes = await self._actividad.retira_sus_solicitudes(user.id)
 
         # Los tokens de sus vínculos (Apple), a la cola de revocaciones ANTES de que los
         # borradores quiten las filas que los guardan (ADR-060)
@@ -86,4 +94,4 @@ class AnonimizaLaCuenta:
             borradas.update(await borrador.borra_los_de(user.id))
         user.anonimiza(ahora)
         await uow.users.save(user)
-        return borradas
+        return {**borradas, "enrollment_requests_withdrawn": solicitudes}

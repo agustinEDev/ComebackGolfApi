@@ -1,5 +1,6 @@
 """DTO del aviso «X se ha unido con tu enlace» (ADR-066)."""
 
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -22,3 +23,8 @@ class PublishInviteLinkJoinedRequestDTO(BaseModel):
     slot_name: str | None = None
     # Solo pide entrar: el enlace del torneo pide aprobar cada entrada (ADR-066)
     pending_approval: bool = False
+    # Entró al apagar el organizador la aprobación: sustituye a «pide entrar» sin sonar y
+    # con su fecha (ADR-066)
+    silent: bool = False
+    # Cuándo se le admitió: en silencio solo sustituye un «pide entrar» de antes de esto
+    silent_admitted_at: datetime | None = None

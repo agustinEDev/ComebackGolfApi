@@ -101,8 +101,18 @@ class TestLasRutasDeLosSobres:
         Then: la ruta le dice al caso de uso que es admin, que los ve (27 oct 2026)
         """
         from main import app
-        from src.config.dependencies import get_envelopes_use_case
+        from src.config.dependencies import (
+            get_envelopes_use_case,
+            get_ve_la_ronda_use_case,
+        )
+        from src.modules.competition.application.dto.puerta_de_la_privada_dto import (
+            LaVeResponseDTO,
+        )
         from src.modules.competition.application.exceptions import RoundNotFoundError
+
+        class _PuertaAbierta:
+            async def execute(self, _request):
+                return LaVeResponseDTO(la_ve=True)
 
         llamadas = []
 
@@ -116,10 +126,13 @@ class TestLasRutasDeLosSobres:
         )
         set_auth_cookies(client, admin["cookies"])
         app.dependency_overrides[get_envelopes_use_case] = _Apunta
+        # La puerta de la privada (11 dic 2026), abierta: aquí solo importa la llamada
+        app.dependency_overrides[get_ve_la_ronda_use_case] = _PuertaAbierta
         try:
             r = await client.get(f"/api/v1/competitions/rounds/{uuid4()}/envelopes")
         finally:
             app.dependency_overrides.pop(get_envelopes_use_case, None)
+            app.dependency_overrides.pop(get_ve_la_ronda_use_case, None)
 
         assert r.status_code == 404
         assert llamadas == [{"is_admin": True}]

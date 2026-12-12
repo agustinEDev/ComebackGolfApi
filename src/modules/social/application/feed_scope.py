@@ -185,9 +185,8 @@ async def count_unseen(
         # Ni lo de partidas rapidas que su autor tiene en la papelera, salvo
         # lo mio (22 oct 2026)
         hide_trashed_quick_matches_from=scope.viewer_id,
-        skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices, skip_own_types)
-        if skip_own_notices or skip_own_types
-        else None,
+        # Y nunca los propios publicados en silencio: ya resueltos (11 dic 2026)
+        skip_own_notices=OwnNotices(scope.viewer_id, skip_own_notices, skip_own_types, silent=True),
     )
     solicitudes = sum(
         1

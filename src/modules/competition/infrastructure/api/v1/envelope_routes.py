@@ -56,6 +56,9 @@ from src.modules.competition.domain.entities.envelope import (
     RowSizeError,
     TeamNotFullyEnteredError,
 )
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_ronda_se_ve,
+)
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -137,6 +140,7 @@ async def submit_envelope(
 
 @router.get(
     "/rounds/{round_id}/envelopes",
+    dependencies=[Depends(la_ronda_se_ve)],
     response_model=EnvelopesViewDTO,
     status_code=status.HTTP_200_OK,
     summary="Ver los sobres de una sesión",

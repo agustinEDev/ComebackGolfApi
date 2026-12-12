@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -173,20 +173,32 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         result = await self._session.execute(stmt)
         return set(result.scalars().all())
 
+    async def tiene_invitacion_viva(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+    ) -> bool:
+        """Una consulta por esa competición: si existe una suya y viva."""
+        stmt = select(
+            exists().where(
+                _suya_y_viva(user_id, email, now),
+                invitations_table.c.competition_id == competition_id,
+            )
+        )
+        return bool((await self._session.execute(stmt)).scalar())
+
     async def pendiente_de(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
     ) -> InvitacionPendiente | None:
-        """Su invitación aún aceptable a esa competición, la más reciente: solo id y caducidad."""
+        """Su invitación aún aceptable a esa competición, la más reciente: id y fechas."""
         tabla = invitations_table.c
         stmt = (
-            select(tabla.id, tabla.expires_at)
+            select(tabla.id, tabla.expires_at, tabla.created_at)
             .where(suya_y_aceptable(user_id, email, now), tabla.competition_id == competition_id)
             .order_by(tabla.created_at.desc())
             .limit(1)
         )
         fila = (await self._session.execute(stmt)).first()
         # El decorador de la columna ya da un InvitationId
-        return InvitacionPendiente(fila.id, fila.expires_at) if fila else None
+        return InvitacionPendiente(fila.id, fila.expires_at, fila.created_at) if fila else None
 
     async def la_ultima_esta_retirada(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId

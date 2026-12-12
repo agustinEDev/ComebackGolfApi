@@ -87,7 +87,7 @@ class ApproveLinkRequestsUseCase:
                 CompetitionId(request.competition_id)
             )
             if competition is None or competition.creator_id != UserId(request.organizer_id):
-                return ApproveLinkRequestsResponseDTO(approved=0)
+                return ApproveLinkRequestsResponseDTO()
             # Con la fila bloqueada se decide con lo de ahora: la ficha leída antes dejó en
             # la sesión sus rondas, sus equipos y su draft, como al entrar con el enlace
             self._uow.olvidar_lo_leido()
@@ -95,7 +95,7 @@ class ApproveLinkRequestsUseCase:
             # formados ni draft abierto); si no, no entra nadie: se deciden a mano. Por eso
             # aprobar no deshace equipos ni choca con el plazo o el draft aquí
             if not await abierta_al_enlace(self._uow, self._plazo, competition):
-                return ApproveLinkRequestsResponseDTO(approved=0)
+                return ApproveLinkRequestsResponseDTO()
             bloqueados = await self._bloqueos.bloqueados_con(competition.creator_id)
             for vista in await self._por_el_enlace(competition.id, request.invite_link_id):
                 # Releída con su fila bloqueada, como al aprobar a mano: pudo cancelarla
@@ -140,7 +140,7 @@ class ApproveLinkRequestsUseCase:
         for solicitud, sin_plaza in entraron:
             await self._actividad.enrolled(competition, solicitud, accepted_request=True)
             await avisar_al_llenarse(self._actividad, competition, sin_plaza)
-        return ApproveLinkRequestsResponseDTO(approved=len(entraron))
+        return ApproveLinkRequestsResponseDTO(user_ids=[e.user_id.value for e, _ in entraron])
 
     async def _puede_entrar(self, user_id: UserId, bloqueados: set[UserId]) -> bool:
         """Sin bloqueo con el organizador y con la cuenta activa, como al entrar."""

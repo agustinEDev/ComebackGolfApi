@@ -8,6 +8,8 @@ usuarios, sin importarlo: la composition root lo inyecta.
 - Las denuncias que hizo y las que recibió.
 - Sus fotos de perfil.
 
+Sus avisos «X pide entrar» (ADR-066) a otros, borrados: la solicitud ya no existe.
+
 Y su nombre en los avisos de OTROS: al organizador le llega «Ana se ha apuntado a Copa X»
 con `player_id` y `player_name` en el payload (revisión del 2 dic 2026). Esos avisos son
 del organizador y se quedan, pero con «Jugador eliminado» en vez de su nombre. Es la única
@@ -20,6 +22,7 @@ from collections.abc import Mapping
 from sqlalchemy import ColumnElement, Table, Text, cast, delete, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.social.infrastructure.persistence.mappers.activity_event_mapper import (
     activity_events_table,
     withdrawn_hidden_achievements_table,
@@ -76,6 +79,19 @@ class SQLAlchemyDatosPersonalesSociales:
                 delete(tabla).where(condicion).execution_options(synchronize_session=False)
             )
             borradas[tabla.name] = filas_afectadas(resultado)
+        # Sus avisos «X pide entrar» a otros: su solicitud se retiró al borrarla (o ya se
+        # decidió), así que no queda nada que aprobar; la tarjeta no lo ofrece ni cuenta
+        # (11 dic 2026). Al cancelar una por la vía normal no se toca: no cuenta, y quien
+        # la canceló sigue pudiendo pedirla otra vez
+        solicitudes = await self._session.execute(
+            delete(activity_events_table)
+            .where(
+                activity_events_table.c.type == ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+                activity_events_table.c.payload["player_id"].astext == str(user_id.value),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        borradas["entry_requested_notices"] = filas_afectadas(solicitudes)
         renombrados = await self._session.execute(
             update(activity_events_table)
             .where(activity_events_table.c.payload["player_id"].astext == str(user_id.value))

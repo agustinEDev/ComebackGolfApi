@@ -9,6 +9,7 @@ El recuento de novedades sin los avisos propios de lo que ya cuenta como pendien
 | A3   | mío, del mismo tipo pero de otro origen         | sí        |
 | A4   | de otro, del tipo y origen pedidos              | sí        |
 | A5   | mío, de un tipo pedido sin origen (`types`)     | no        |
+| A6   | mío, en silencio (`silent`)                      | no        |
 """
 
 from datetime import datetime, timedelta
@@ -53,12 +54,15 @@ async def _user(db_session) -> User:
     return user
 
 
-def _aviso(user: User, tipo: ActivityEventType, origen: str, i: int) -> ActivityEvent:
+def _aviso(
+    user: User, tipo: ActivityEventType, origen: str, i: int, silent: bool = False
+) -> ActivityEvent:
     return ActivityEvent.create(
         user_id=user.id,
         type=tipo,
         occurred_at=VISITA,
         source_match_id=origen,
+        payload={"silent": True} if silent else {},
         published_at=VISITA + timedelta(minutes=i + 1),
     )
 
@@ -119,6 +123,34 @@ async def test_count_in_skips_own_notices_of_a_type_whatever_their_source(db_ses
         [ActivitySlice(user_ids=(yo.id, otro.id), types=TIPOS)],
         since=VISITA,
         skip_own_notices=OwnNotices(yo.id, frozenset(), frozenset({PLAZA})),
+    )
+
+    assert cuenta == 2
+
+
+@pytest.mark.parametrize("en_memoria", [False, True])
+async def test_count_in_skips_own_silent_notices(db_session, en_memoria):
+    """
+    A6. Given un aviso mío marcado en silencio (`silent`, ADR-066), otro mío normal y uno
+        en silencio de otro
+    When: Se cuentan sin mis avisos en silencio
+    Then: 2: el mío normal y el del otro
+    """
+    yo, otro = await _user(db_session), await _user(db_session)
+    silencioso = _aviso(yo, PLAZA, "franja-1", 0, silent=True)
+    silencioso_de_otro = _aviso(otro, PLAZA, "franja-1", 2, silent=True)
+    eventos = [silencioso, _aviso(yo, NO_ENCONTRADO, "franja-1", 1), silencioso_de_otro]
+    if en_memoria:
+        repository = InMemoryActivityEventRepository()
+    else:
+        repository = SQLAlchemyActivityEventRepository(db_session)
+    await repository.add_many(eventos)
+    await db_session.commit()
+
+    cuenta = await repository.count_in(
+        [ActivitySlice(user_ids=(yo.id, otro.id), types=TIPOS)],
+        since=VISITA,
+        skip_own_notices=OwnNotices(yo.id, frozenset(), frozenset(), silent=True),
     )
 
     assert cuenta == 2

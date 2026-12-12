@@ -779,3 +779,99 @@ async def test_join_with_approval_twice_through_the_same_link_writes_nothing(esc
     await escena.entrar(torneo, juan, aprobar=True)
 
     assert guardadas == []
+
+
+async def test_join_removed_then_invited_again_enters_and_is_readmitted(escena):
+    """
+    Given: el organizador quitó a Juan y luego le volvió a invitar (invitación pendiente)
+    When: Juan entra con el enlace
+    Then: entra como cualquier invitado: aprobado, sin la marca de quitado, y su
+          invitación aceptada (la invitación nueva manda; decisión del dueño)
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan)
+    quitada = await escena.inscripcion(torneo, juan)
+    quitada.quitar_por_el_organizador()
+    async with escena.uow:
+        await escena.uow.enrollments.update(quitada)
+    nueva = await _invitacion(escena, torneo, user_id=juan)
+
+    respuesta = await escena.entrar(torneo, juan)
+
+    inscripcion = await escena.inscripcion(torneo, juan)
+    assert respuesta.already_in is False
+    assert (inscripcion.status, inscripcion.removed_by_organizer) == (
+        EnrollmentStatus.APPROVED,
+        False,
+    )
+    async with escena.uow:
+        assert (await escena.uow.invitations.find_by_id(nueva.id)).status is (
+            InvitationStatus.ACCEPTED
+        )
+
+
+async def test_join_removed_and_not_invited_is_still_closed(escena):
+    """Given Juan quitado sin invitación nueva / When entra con el enlace / Then CLOSED."""
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    await escena.entrar(torneo, juan)
+    quitada = await escena.inscripcion(torneo, juan)
+    quitada.quitar_por_el_organizador()
+    async with escena.uow:
+        await escena.uow.enrollments.update(quitada)
+
+    with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
+        await escena.entrar(torneo, juan)
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+@pytest.mark.parametrize("a_su_correo", [False, True])
+async def test_join_removed_with_an_invitation_from_before_is_still_closed(escena, a_su_correo):
+    """
+    Given: Juan con una invitación pendiente (a su cuenta o a su correo verificado) que el
+           organizador le mandó ANTES de quitarle
+    When: Juan entra con el enlace
+    Then: CLOSED: solo le readmite una invitación de después de quitarle
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    if a_su_correo:
+        escena.usuarios.correos[juan] = ("juan@test.com", True)
+    await escena.entrar(torneo, juan)
+    await _invitacion(escena, torneo, user_id=None if a_su_correo else juan)
+    quitada = await escena.inscripcion(torneo, juan)
+    quitada.quitar_por_el_organizador()
+    async with escena.uow:
+        await escena.uow.enrollments.update(quitada)
+
+    with pytest.raises(EntradaPorEnlaceNoDisponibleError) as error:
+        await escena.entrar(torneo, juan)
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+async def test_join_removed_then_invited_to_verified_email_enters(escena):
+    """
+    Given: el organizador quitó a Juan y LUEGO le invitó a su correo verificado
+    When: Juan entra con el enlace
+    Then: entra, readmitido
+    """
+    torneo = await escena.torneo()
+    juan = escena.usuarios.alta()
+    escena.usuarios.correos[juan] = ("juan@test.com", True)
+    await escena.entrar(torneo, juan)
+    quitada = await escena.inscripcion(torneo, juan)
+    quitada.quitar_por_el_organizador()
+    async with escena.uow:
+        await escena.uow.enrollments.update(quitada)
+    await _invitacion(escena, torneo, user_id=None)
+
+    await escena.entrar(torneo, juan)
+
+    inscripcion = await escena.inscripcion(torneo, juan)
+    assert (inscripcion.status, inscripcion.removed_by_organizer) == (
+        EnrollmentStatus.APPROVED,
+        False,
+    )

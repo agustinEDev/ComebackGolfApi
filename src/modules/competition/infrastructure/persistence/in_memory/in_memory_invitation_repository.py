@@ -117,6 +117,17 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
             and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
         }
 
+    async def tiene_invitacion_viva(
+        self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
+    ) -> bool:
+        correo = email.strip().lower() if email and email.strip() else None
+        return any(
+            inv.competition_id == competition_id
+            and (inv.status.is_on_hold() or (inv.status.is_pending() and now < inv.expires_at))
+            and (inv.invitee_user_id == user_id or bool(correo and inv.invitee_email == correo))
+            for inv in self._invitations.values()
+        )
+
     async def pendiente_de(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId, now: datetime
     ) -> InvitacionPendiente | None:
@@ -127,7 +138,7 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
             if inv.competition_id == competition_id and _suya_y_aceptable(inv, user_id, email, now)
         ]
         inv = max(suyas, key=lambda inv: inv.created_at, default=None)
-        return InvitacionPendiente(inv.id, inv.expires_at) if inv else None
+        return InvitacionPendiente(inv.id, inv.expires_at, inv.created_at) if inv else None
 
     async def la_ultima_esta_retirada(
         self, user_id: UserId, email: str | None, competition_id: CompetitionId

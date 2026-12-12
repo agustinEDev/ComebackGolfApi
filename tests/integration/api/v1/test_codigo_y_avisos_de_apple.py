@@ -239,6 +239,60 @@ async def test_n1b_account_delete_of_an_apple_only_account_deletes_it(
     mock_external_services.send_apple_sign_in_stopped_notice.assert_not_awaited()
 
 
+async def test_n1c_account_delete_with_a_pending_request_withdraws_it(
+    client: AsyncClient, apple, mock_external_services
+):
+    """
+    Given: Una cuenta solo de Apple con su solicitud pendiente en el torneo privado de Luis
+    When: Apple avisa account-delete
+    Then: 200; la cuenta anonimizada y su solicitud retirada (CANCELLED) (11 dic 2026)
+    """
+    from tests.conftest import create_authenticated_user
+    from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
+        ENLACES,
+        _enlace,
+        _torneo,
+    )
+
+    _falso, lector = apple
+    csrf_de_apple = await _solo_apple(client)
+    # Con su género: sin él, el enlace no le deja pedir (GENDER_REQUIRED)
+    await sql_en_la_bd_de_test("update users set gender = 'MALE' where gender is null")
+    cookies_de_apple = dict(client.cookies)
+    luis = await create_authenticated_user(
+        client, "apple_req_luis@example.com", "P@ssw0rd123!", "Luis", "Org"
+    )
+    torneo = await _torneo(client, luis)
+    enlace = await _enlace(client, luis, "COMPETITION", torneo["id"])
+    encendida = await client.post(
+        f"{ENLACES}/{enlace['id']}/approval",
+        json={"requires_approval": True},
+        headers={"X-CSRF-Token": luis["cookies"].get("csrf_token", "")},
+    )
+    assert encendida.status_code == 200, encendida.text
+    client.cookies.clear()
+    client.cookies.update(cookies_de_apple)
+    pedida = await client.post(f"{ENLACES}/{enlace['token']}/join", headers=csrf_de_apple)
+    assert pedida.json()["pending_approval"] is True, pedida.text
+    lector.aviso = AvisoDeApple(
+        tipo=TipoDeAvisoDeApple.CUENTA_BORRADA,
+        subject="apple-sub-1",
+        ocurrio=ahora_utc_sin_zona(),
+    )
+    client.cookies.clear()
+
+    r = await client.post(AVISOS, json={"payload": "jwt-de-apple"})
+
+    assert r.status_code == 200, r.text
+    assert await _uno("select count(*) from users where anonymized_at is not null") == 1
+    estado = await _uno(
+        "select status from enrollments where competition_id = :c and user_id <> :luis",
+        c=torneo["id"],
+        luis=luis["user"]["id"],
+    )
+    assert estado == "CANCELLED"
+
+
 async def test_k3_relay_disabled_account_cannot_get_the_code(client: AsyncClient, apple):
     """
     Given: Una cuenta creada con Apple cuyo correo Apple ya no reenvía (email-disabled)

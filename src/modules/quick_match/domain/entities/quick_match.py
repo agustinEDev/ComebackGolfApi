@@ -15,6 +15,7 @@ from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.services.playing_handicap_calculator import ALLOWED_ALLOWANCE_PERCENTAGES
+from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.value_objects.gender import Gender
 from src.shared.domain.value_objects.match_format import MatchFormat
 from src.shared.domain.value_objects.play_mode import PlayMode
@@ -150,10 +151,13 @@ class QuickMatch:
 
     @staticmethod
     def _validate_name(name: str | None) -> str | None:
-        """Nombre libre y opcional para diferenciar partidas (sin normalizar mayusculas)."""
+        """
+        Nombre libre y opcional para diferenciar partidas (sin normalizar mayusculas), limpio
+        como el de un torneo: sin etiquetas ni invisibles (`limpia_texto`).
+        """
         if name is None:
             return None
-        trimmed = name.strip()
+        trimmed = limpia_texto(name)
         if not trimmed:
             return None
         if len(trimmed) > MAX_NAME_LENGTH:
