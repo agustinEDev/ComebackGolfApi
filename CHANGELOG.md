@@ -105,12 +105,18 @@ creador saca el suyo otra vez).
   golpes nuevos. La hora de ocupar se guarda desde ahora (`claimed_slot.claimed_at`, en el
   JSONB, sin migración): un hueco ocupado antes no la tiene y no entra nada. **La web tiene
   que mandar `annotated_at` desde la cola.**
+- Y al revés: quien ocupó un hueco anota lo suyo sin cobertura y el creador lo libera antes
+  de enviarse. `POST /api/v1/quick-matches/{id}/holes/{n}/score` acepta también
+  `annotated_at`: lo anotado antes de liberar (o justo entonces) entra en el hueco, salvo que
+  haya en ese hoyo un golpe posterior; después, o sin hora, el rechazo de siempre. La hora de
+  liberar se guarda en el hueco (`released_claim`, en el JSONB).
 - Ocupar o liberar un hueco de una partida rápida terminada: hasta **48 h** después de
   terminarla (antes, los 7 días de reabrir), con un plazo propio. El detalle lo da en
   `slots_claimable_until` (aparte de `reopen_until`).
 - `GET /users/me/stats`: los torneos (total y activos) cuentan solo las inscripciones
   APPROVED; ni solicitudes (la tarjeta reducida), ni invitaciones sin aceptar, ni
-  canceladas, rechazadas o retiradas. Total y activos quedan iguales.
+  canceladas, rechazadas o retiradas. Activos, de esas, las de torneos que aún no han
+  terminado (ni COMPLETED ni CANCELLED).
 - El aviso convertido en «se ha unido» al apagar la aprobación conserva también la hora de
   la solicitud (`occurred_at`), no la de apagar.
 - El aviso de Actividad de una invitación superada (anterior a una baja) no cuenta como

@@ -84,8 +84,8 @@ link is `CLOSED`; pending, 400 `HANDICAP_REQUIRED` in a handicap stroke play if 
 account has one, `GENDER_REQUIRED` if the slot has no tees) turns the guest into the account under
 the match's row lock: same place, team and tees, scores moved in one UPDATE, a started match keeps
 its frozen index (pending: his own, else the slot's) and he scores only himself (finished: from its
-reopening). A score queued offline to the slot's old id, with `annotated_at` before `claimed_at`
-and from whoever scored the slot, still lands on him unless he scored that hole later. 409
+reopening). Offline queue (`annotated_at`): a score to the slot's old id from before `claimed_at`,
+by whoever scored it, lands on him; his own from before a release lands on the slot; last wins. 409
 `SLOT_TAKEN` / `ALREADY_PLAYING`. After finishing, once committed: his result and achievements only
 for him (match's date, no ALERT, if he still holds the slot); the others' results rewritten.
 The creator gets `INVITE_LINK_SLOT_CLAIMED` (grouped; rings after finishing too; replaces and is
