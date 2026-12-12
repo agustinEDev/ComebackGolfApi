@@ -1591,23 +1591,31 @@ class GetCompetitionSummaryRequestDTO(BaseModel):
     """La competición de la que se pide el resumen público."""
 
     competition_id: UUID = Field(..., description="ID de la competición.")
+    viewer_id: UUID | None = Field(None, description="Quien lo pide, si hay sesión.")
+    is_admin: bool = Field(False, description="Si quien lo pide es admin.")
+    viewer_email: str | None = Field(
+        None, description="Su correo verificado, para casar sus invitaciones (F-07)."
+    )
 
 
 class CompetitionSummaryDTO(BaseModel):
     """
     El resumen público de una competición, sin sesión (release social 3, L5).
 
-    Para que la página de la clasificación sepa qué pintar sin la ficha.
+    Para que la página de la clasificación sepa qué pintar sin la ficha. De un privado,
+    a quien no lo ve (ni la regla de la ficha ni la llave de lo jugado) solo le salen
+    `visibility`, `tournament_type`, `has_teams` y `status`: el resto va a None y la
+    ruta lo omite (11 dic 2026, ADR-066).
     """
 
-    id: UUID = Field(..., description="ID de la competición.")
-    name: str = Field(..., description="Nombre de la competición.")
+    id: UUID | None = Field(None, description="ID de la competición.")
+    name: str | None = Field(None, description="Nombre de la competición.")
     tournament_type: str = Field(..., description="RYDER_CUP, STABLEFORD o MEDAL.")
     has_teams: bool = Field(..., description="Si es por equipos (Ryder): su leaderboard.")
     status: str = Field(..., description="Estado de la competición.")
     visibility: str = Field(..., description="PUBLIC o PRIVATE.")
-    start_date: date = Field(..., description="Primer día.")
-    end_date: date = Field(..., description="Último día.")
+    start_date: date | None = Field(None, description="Primer día.")
+    end_date: date | None = Field(None, description="Último día.")
 
 
 class SetCompetitionCourseTeeRequestDTO(BaseModel):

@@ -11,6 +11,7 @@ from src.config.dependencies import (
     get_competition_summary_use_case,
     get_create_competition_use_case,
     get_current_user,
+    get_current_user_si_vale,
     get_delete_competition_use_case,
     get_get_competition_use_case,
     get_handicap_update_status_use_case,
@@ -233,24 +234,36 @@ async def list_competitions(
     summary="Resumen público de una competición",
     description=(
         "Sin sesión: nombre, tipo, estado, visibilidad y fechas, para la página de su "
-        "clasificación (release social 3). También de una privada."
+        "clasificación (release social 3). De una privada, a quien no la ve (ni la "
+        "regla de la ficha ni la llave de lo jugado), solo visibilidad, tipo, "
+        "`has_teams` y estado."
     ),
     tags=["Competitions"],
+    # Lo recortado no sale, ni como null
+    response_model_exclude_none=True,
 )
 @limiter.limit(limite_de_lo_publico)
 async def get_competition_summary(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     competition_id: UUID,
+    current_user: UserResponseDTO | None = Depends(get_current_user_si_vale),
     use_case: GetCompetitionSummaryUseCase = Depends(get_competition_summary_use_case),
 ):
     """
-    200 con el resumen; 404 si no existe. No mira la sesión: con una caducada o sin
-    Términos aceptados sale igual (code-review). El límite sí cuenta por usuario si
-    hay un token válido (`get_rate_limit_key` lo verifica por su cuenta).
+    200 con el resumen; 404 si no existe. Con una sesión que no vale sale igual, como a
+    un visitante (code-review). El límite sí cuenta por usuario si hay un token válido
+    (`get_rate_limit_key` lo verifica por su cuenta).
     """
     try:
         return await use_case.execute(
-            GetCompetitionSummaryRequestDTO(competition_id=competition_id)
+            GetCompetitionSummaryRequestDTO(
+                competition_id=competition_id,
+                viewer_id=current_user.id if current_user is not None else None,
+                is_admin=current_user.is_admin if current_user is not None else False,
+                viewer_email=(
+                    correo_de_quien_mira(current_user) if current_user is not None else None
+                ),
+            )
         )
     except CompetitionNotFoundError as e:
         raise HTTPException(

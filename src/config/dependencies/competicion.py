@@ -11,6 +11,7 @@ from src.config.dependencies.comun import (
     get_buzon_de_avisos,
     get_competition_activity_publisher,
     get_competition_uow,
+    get_eventos_de_amigos,
     get_golf_course_uow,
     get_invitation_email_service,
     get_lanzador_de_actualizaciones,
@@ -20,6 +21,9 @@ from src.config.dependencies.comun import (
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
+)
+from src.modules.competition.application.ports.eventos_de_amigos_interface import (
+    EventosDeAmigosInterface,
 )
 from src.modules.competition.application.ports.invitation_email_service_interface import (
     IInvitationEmailService,
@@ -335,9 +339,10 @@ def get_get_competition_use_case(
 
 def get_competition_summary_use_case(
     uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    eventos: EventosDeAmigosInterface = Depends(get_eventos_de_amigos),
 ) -> GetCompetitionSummaryUseCase:
-    """El resumen público de una competición (release social 3, L5)."""
-    return GetCompetitionSummaryUseCase(uow)
+    """El resumen público de una competición (release social 3, L5), con la llave de lo jugado."""
+    return GetCompetitionSummaryUseCase(uow, eventos)
 
 
 def get_competition_course_tees_use_case(

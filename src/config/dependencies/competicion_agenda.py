@@ -3,18 +3,20 @@ Los proveedores de la agenda, los sobres y la generación de partidos de la Ryde
 `competicion_juego` por el tope de líneas de cada submódulo.
 """
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException, Request
 
 from src.config.dependencies.comun import (
     get_amigos,
     get_buzon_de_avisos,
     get_competition_activity_publisher,
     get_competition_uow,
+    get_current_user_optional,
     get_eventos_de_amigos,
     get_golf_course_uow,
     get_handicap_service,
     get_scoring_service,
     get_uow,
+    security,
 )
 from src.modules.competition.application.ports.amigos_interface import AmigosInterface
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
@@ -71,6 +73,7 @@ from src.modules.competition.infrastructure.services.competition_timezone_from_c
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
+from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -282,3 +285,19 @@ def get_ve_la_inscripcion_use_case(
 ) -> VeLaInscripcionUseCase:
     """Si quien mira ve el torneo de una inscripción (11 dic 2026)."""
     return VeLaInscripcionUseCase(uow)
+
+
+async def get_current_user_si_vale(
+    request: Request,
+    credentials: str | None = Depends(security),
+    uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> UserResponseDTO | None:
+    """
+    El usuario de la sesión, si la hay y vale; si no, None. Para el resumen público
+    (`/summary`): con una sesión caducada, inválida o sin Términos aceptados no es un 401,
+    sale como a un visitante (code-review; 11 dic 2026, ADR-066).
+    """
+    try:
+        return await get_current_user_optional(request, credentials, uow)
+    except HTTPException:
+        return None
