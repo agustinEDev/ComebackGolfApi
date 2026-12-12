@@ -1617,6 +1617,13 @@ class LimitedCompetitionCardDTO(BaseModel):
     my_enrollment_id: UUID = Field(..., description="Su solicitud, para retirarla.")
 
 
+# Un elemento del listado: la tarjeta entera o la reducida, distinguidas por `limited`, para
+# que el OpenAPI lo diga (ADR-066)
+CompetitionListItemDTO = Annotated[
+    CompetitionResponseDTO | LimitedCompetitionCardDTO, Field(discriminator="limited")
+]
+
+
 class GetCompetitionSummaryRequestDTO(BaseModel):
     """La competición de la que se pide el resumen público."""
 

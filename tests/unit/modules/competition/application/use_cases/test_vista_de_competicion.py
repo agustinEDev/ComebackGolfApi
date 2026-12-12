@@ -208,8 +208,12 @@ class TestDeVarias:
         comps = [_competicion(), _competicion()]
         uow, user_uow = _uows(None)
 
+        from src.modules.competition.application.services.quien_ve_la_privada import (
+            CompeticionesListadas,
+        )
+
         dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias(
-            comps, YO, es_admin=es_admin
+            CompeticionesListadas(comps), YO, es_admin=es_admin
         )
 
         assert dtos == ["dto", "dto"]
@@ -218,32 +222,60 @@ class TestDeVarias:
         user_uow.__aenter__.assert_awaited()
 
 
-class TestDeVariasConLaRegla:
-    async def test_a_private_one_it_cannot_see_is_left_out(self, monkeypatch):
+class TestDeVariasConSusSolicitudes:
+    async def test_mixed_whole_and_limited_cards_keep_the_listing_order(self, monkeypatch):
         """
-        Given: una pública y una privada sin nada suyo en ella (ADR-066)
-        When: se pide la vista de las dos
-        Then: solo la pública; la privada no se pinta entera aunque llegue
+        Given: un listado con una entera, una solicitud y otra entera, en ese orden (ADR-066)
+        When: se pide su vista
+        Then: en el mismo orden, la del medio reducida, sin volver a aplicar la regla
         """
+        from src.modules.competition.application.dto.competition_dto import (
+            LimitedCompetitionCardDTO,
+        )
+        from src.modules.competition.application.services.quien_ve_la_privada import (
+            CompeticionesListadas,
+        )
+
         monkeypatch.setattr(
             CompetitionDTOMapper,
             "to_response_dtos",
             staticmethod(lambda competitions, *_a, **_k: _dtos(competitions)),
         )
-        publica = _competicion()
-        privada = _competicion()
-        privada.visibility = Visibility.PRIVATE
+        primera, pedida, ultima = _competicion(), _tarjeta(), _competicion()
+        solicitud = SimpleNamespace(
+            status=SimpleNamespace(value="REQUESTED"), id=SimpleNamespace(value=uuid4())
+        )
         uow, user_uow = _uows(None)
-        uow.enrollments.find_by_user = AsyncMock(return_value=[])
-        uow.invitations.vivas_por_competicion = AsyncMock(return_value={})
+        uow.enrollments.find_by_user = AsyncMock(side_effect=AssertionError)
+        organizador = SimpleNamespace(id=pedida.creator_id, display_name="Anita")
+        user_uow.users.find_by_ids = AsyncMock(return_value=[organizador])
+        listadas = CompeticionesListadas([primera, pedida, ultima], {pedida.id: solicitud})
 
-        dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias([publica, privada], YO)
+        dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias(listadas, YO)
 
-        assert dtos == [publica.id]
+        assert dtos[0] == primera.id and dtos[2] == ultima.id
+        assert isinstance(dtos[1], LimitedCompetitionCardDTO)
+        assert (dtos[1].id, dtos[1].organizer_name) == (pedida.id.value, "Anita")
+        assert dtos[1].my_enrollment_id == solicitud.id.value
 
 
 async def _dtos(competitions):
     return [c.id for c in competitions]
+
+
+def _tarjeta():
+    """Un privado con lo que pinta la tarjeta reducida."""
+    from datetime import date
+
+    return SimpleNamespace(
+        id=CompetitionId(uuid4()),
+        creator_id=UserId(uuid4()),
+        name="Copa",
+        dates=SimpleNamespace(start_date=date(2027, 1, 1), end_date=date(2027, 1, 2)),
+        tournament_type=SimpleNamespace(value="RYDER_CUP"),
+        status=CompetitionStatus.ACTIVE,
+        visibility=Visibility.PRIVATE,
+    )
 
 
 class TestFichaDeUnaPrivada:

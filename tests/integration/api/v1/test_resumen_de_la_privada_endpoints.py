@@ -8,19 +8,23 @@ ADR-066): sin nombre ni fechas, solo lo que lee la página de la clasificación.
 | R2   | con sesión, sin nada en él; con solo su solicitud           | lo mínimo                 |
 | R3   | el organizador; un inscrito aprobado                        | entero                    |
 | R4   | de fuera, con la llave de lo jugado (un amigo con evento)   | entero                    |
+| R6   | un admin; con una invitación pendiente o en espera          | entero                    |
 | R5   | sin sesión, de uno PÚBLICO                                  | entero                    |
 """
 
 import pytest
 from httpx import AsyncClient
 
-from tests.conftest import set_auth_cookies
+from tests.conftest import create_admin_user, set_auth_cookies
 from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
     ENLACES,
     _enlace,
     _entra,
     _persona,
     _torneo,
+)
+from tests.integration.api.v1.test_quitado_sin_invitaciones_endpoints import (
+    _invitacion_pendiente,
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -130,3 +134,24 @@ class TestQuienLaVe:
         assert r.status_code == 200, r.text
 
         assert set(await _resumen(client, torneo)) == ENTERO
+
+
+class TestQuienLaVePorLaRegla:
+    async def test_an_admin_gets_it_all(self, client: AsyncClient):
+        """R6. Given un privado / When lo pide un admin / Then entero."""
+        ana = await _persona(client, "Ana")
+        torneo = await _torneo(client, ana)
+        admin = await create_admin_user(
+            client, f"resumen_admin_{torneo['id'][:8]}@test.com", "P@ssw0rd123!", "Ad", "Min"
+        )
+
+        assert set(await _resumen(client, torneo, admin)) == ENTERO
+
+    @pytest.mark.parametrize("estado", ["PENDING", "ON_HOLD"])
+    async def test_an_invitee_pending_or_on_hold_gets_it_all(self, client: AsyncClient, estado):
+        """R6. Given Bea con una invitación pendiente o en espera / Then entero."""
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        await _invitacion_pendiente(torneo, ana, bea, estado=estado)
+
+        assert set(await _resumen(client, torneo, bea)) == ENTERO

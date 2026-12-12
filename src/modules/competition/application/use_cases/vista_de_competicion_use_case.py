@@ -20,7 +20,10 @@ from src.modules.competition.application.services.invitacion_de_la_ficha import 
     invitacion_pendiente,
     se_le_ofrece_aceptar,
 )
-from src.modules.competition.application.services.quien_ve_la_privada import en_lote, la_ve
+from src.modules.competition.application.services.quien_ve_la_privada import (
+    CompeticionesListadas,
+    la_ve,
+)
 from src.modules.competition.application.services.quien_ve_los_inscritos import (
     VISIBILIDAD_DE_LOS_INSCRITOS,
     alcance_de,
@@ -156,27 +159,26 @@ class VistaDeCompeticionUseCase:
 
     async def de_varias(
         self,
-        competiciones: list[Competition],
+        competiciones: CompeticionesListadas,
         quien: UserId,
         *,
         es_admin: bool = False,
-        email: str | None = None,
     ) -> list[CompetitionResponseDTO | LimitedCompetitionCardDTO]:
         """
         Las de un listado, en el mismo orden: los campos de todas en una sola lectura (FE
-        #846). Con la regla común en lote (ADR-066): la de un privado en el que solo tiene
-        su solicitud, como tarjeta reducida; la que no ve, fuera.
+        #846). La regla común ya la aplicó el listado (ADR-066), y no se repite: las que
+        trae con su solicitud (`competiciones.solicitudes`) van como tarjeta reducida.
         """
+        solicitudes = competiciones.solicitudes
         async with self._uow, self._user_uow:
-            lote = await en_lote(self._uow, competiciones, quien, es_admin=es_admin, email=email)
-            enteras = [c for c in competiciones if c.id in lote.enteras]
+            enteras = [c for c in competiciones if c.id not in solicitudes]
             dtos = await CompetitionDTOMapper.to_response_dtos(
                 enteras, quien, self._uow, self._user_uow, is_admin=es_admin
             )
             de_cada: dict[CompetitionId, CompetitionResponseDTO | LimitedCompetitionCardDTO] = {
                 c.id: dto for c, dto in zip(enteras, dtos, strict=True)
             }
-            con_solicitud = [c for c in competiciones if c.id in lote.solicitudes]
+            con_solicitud = [c for c in competiciones if c.id in solicitudes]
             if con_solicitud:
                 cuentas = await self._user_uow.users.find_by_ids(
                     list({c.creator_id for c in con_solicitud})
@@ -184,9 +186,9 @@ class VistaDeCompeticionUseCase:
                 nombres = {u.id: u.display_name for u in cuentas}
                 for c in con_solicitud:
                     de_cada[c.id] = _tarjeta_de_solicitud(
-                        c, lote.solicitudes[c.id], nombres.get(c.creator_id)
+                        c, solicitudes[c.id], nombres.get(c.creator_id)
                     )
-            return [de_cada[c.id] for c in competiciones if c.id in de_cada]
+            return [de_cada[c.id] for c in competiciones]
 
     async def _lee(self, competition_id: CompetitionId) -> Competition:
         """La competición, o CompetitionNotFoundError. Con el `uow` abierto."""

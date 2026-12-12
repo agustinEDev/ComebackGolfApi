@@ -143,3 +143,27 @@ async def en_lote(
         elif suya is not None and suya.status is EnrollmentStatus.REQUESTED:
             solicitudes[competition.id] = suya
     return EnLote(frozenset(enteras), solicitudes)
+
+
+class CompeticionesListadas(list[Competition]):
+    """
+    Las competiciones de un listado, ya con la regla aplicada, y las solicitudes de quien
+    mira en las que solo tiene eso (`solicitudes`): la vista las pinta reducidas sin volver
+    a calcular la regla (ADR-066). Es una lista: quien solo quiere las competiciones la usa
+    como tal.
+    """
+
+    def __init__(
+        self,
+        competiciones: Sequence[Competition] = (),
+        solicitudes: dict[CompetitionId, Enrollment] | None = None,
+    ):
+        super().__init__(competiciones)
+        dentro = {c.id for c in self}
+        self.solicitudes: dict[CompetitionId, Enrollment] = {
+            k: v for k, v in (solicitudes or {}).items() if k in dentro
+        }
+
+    def con(self, competiciones: Sequence[Competition]) -> "CompeticionesListadas":
+        """Otra selección de estas (filtrada u ordenada), con sus solicitudes."""
+        return CompeticionesListadas(competiciones, self.solicitudes)

@@ -12,12 +12,15 @@ sale como tarjeta «Solicitud enviada», con lo básico de la vista previa del e
 | T5   | con solo su solicitud, en «las de los demás»         | no sale (es de las suyas)    |
 | T6   | con una invitación ya retirada o caducada            | no sale                      |
 | T7   | con una invitación viva a su correo verificado       | la tarjeta entera            |
+| T8   | con su solicitud y una invitación viva posterior     | la tarjeta entera            |
+| T9   | rechazada que vuelve a pedir (nueva solicitud)       | tarjeta reducida             |
+| T10  | entera y reducida mezcladas                          | en el orden del listado      |
 """
 
 import pytest
 from httpx import AsyncClient
 
-from tests.conftest import set_auth_cookies
+from tests.conftest import set_auth_cookies, sql_en_la_bd_de_test
 from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import (
     ENLACES,
     _enlace,
@@ -164,3 +167,41 @@ class TestLaReglaComun:
         (de_las_mias,) = _de(await _lista(client, bea, my_competitions="true"), torneo)
 
         assert tarjeta["limited"] is False and de_las_mias["limited"] is False
+
+    async def test_a_request_with_a_later_live_invitation_lists_whole(self, client: AsyncClient):
+        """T8. Given Carla con su solicitud y luego una invitación de Ana / Then entera."""
+        ana, carla, torneo = await _con_solicitud(client)
+        await _invitacion_pendiente(torneo, ana, carla)
+
+        (tarjeta,) = _de(await _lista(client, carla, my_competitions="true"), torneo)
+
+        assert tarjeta["limited"] is False
+
+    async def test_rejected_and_asking_again_lists_reduced(self, client: AsyncClient):
+        """T9. Given Carla rechazada que vuelve a pedir (su solicitud, nueva) / Then reducida."""
+        ana, carla, torneo = await _con_solicitud(client)
+        set_auth_cookies(client, ana["cookies"])
+        inscripcion = await _inscripcion_id(torneo, carla)
+        assert (await client.post(f"/api/v1/enrollments/{inscripcion}/reject")).status_code == 200
+        # Vuelve a pedir: como si la hubiera readmitido para pedirlo (sin la marca), pide
+        await sql_en_la_bd_de_test(
+            "update enrollments set status = 'REQUESTED', removed_at = null where id = :i",
+            i=inscripcion,
+        )
+
+        (tarjeta,) = _de(await _lista(client, carla, my_competitions="true"), torneo)
+
+        assert tarjeta["limited"] is True
+        assert tarjeta["my_enrollment_id"] == inscripcion
+
+    async def test_whole_and_reduced_cards_keep_the_listing_order(self, client: AsyncClient):
+        """T10. Given una suya entera y una reducida / When lista las suyas / Then en su orden."""
+        _ana, carla, pedida = await _con_solicitud(client)
+        propia = await _torneo(client, carla)
+
+        lista = await _lista(client, carla, my_competitions="true")
+
+        assert [(c["id"], c["limited"]) for c in lista] == [
+            (propia["id"], False),
+            (pedida["id"], True),
+        ]

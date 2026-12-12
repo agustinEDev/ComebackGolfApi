@@ -23,13 +23,13 @@ from src.config.dependencies import (
 )
 from src.config.rate_limit import limite_de_lo_publico, limiter
 from src.modules.competition.application.dto.competition_dto import (
+    CompetitionListItemDTO,
     CompetitionResponseDTO,
     CompetitionSummaryDTO,
     CreateCompetitionRequestDTO,
     CreateCompetitionResponseDTO,
     DeleteCompetitionRequestDTO,
     GetCompetitionSummaryRequestDTO,
-    LimitedCompetitionCardDTO,
     StrokePlaySettingsDTO,
     StrokePlaySettingsResponseDTO,
     UpdateCompetitionRequestDTO,
@@ -164,7 +164,7 @@ async def create_competition(
 
 @router.get(
     "",
-    response_model=list[CompetitionResponseDTO | LimitedCompetitionCardDTO],
+    response_model=list[CompetitionListItemDTO],
     status_code=status.HTTP_200_OK,
     summary="Listar competiciones con filtros",
     description="Obtiene lista de competiciones con filtros opcionales.",
@@ -223,9 +223,7 @@ async def list_competitions(
                 viewer_email=correo,
             )
 
-        return await vista.de_varias(
-            competitions, quien, es_admin=current_user.is_admin, email=correo
-        )
+        return await vista.de_varias(competitions, quien, es_admin=current_user.is_admin)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 

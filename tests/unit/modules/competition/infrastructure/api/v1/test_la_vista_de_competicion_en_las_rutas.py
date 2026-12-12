@@ -283,9 +283,9 @@ class _VistaDeListado:
     def __init__(self) -> None:
         self.llamadas: list[tuple] = []
 
-    async def de_varias(self, competiciones, quien, *, es_admin=False, email=None):
-        """Apunta la llamada, con el correo verificado para la regla común (ADR-066)."""
-        self.llamadas.append((competiciones, quien.value, es_admin, email))
+    async def de_varias(self, competiciones, quien, *, es_admin=False):
+        """Apunta la llamada."""
+        self.llamadas.append((competiciones, quien.value, es_admin))
         return []
 
 
@@ -353,7 +353,7 @@ async def test_l9_el_listado_llama_al_metodo_que_toca(consulta, esperada):
 
     assert respuesta.status_code == 200, respuesta.text
     assert listado.llamadas == [esperada]
-    assert vista.llamadas == [(["c"], QUIEN, True, _Usuario.email)]
+    assert vista.llamadas == [(["c"], QUIEN, True)]
 
 
 def test_g2_las_rutas_crud_no_tocan_la_unidad_de_trabajo():
@@ -448,4 +448,4 @@ async def test_l9_un_jugador_sin_verificar_no_lista_como_admin_ni_con_su_correo(
 
     assert respuesta.status_code == 200, respuesta.text
     assert listado.llamadas == [esperada]
-    assert vista.llamadas == [(["c"], UUID(_JugadorSinVerificar.id), False, None)]
+    assert vista.llamadas == [(["c"], UUID(_JugadorSinVerificar.id), False)]

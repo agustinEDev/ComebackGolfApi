@@ -3,6 +3,8 @@ Los proveedores de la agenda, los sobres y la generación de partidos de la Ryde
 `competicion_juego` por el tope de líneas de cada submódulo.
 """
 
+import logging
+
 from fastapi import Depends, HTTPException, Request
 
 from src.config.dependencies.comun import (
@@ -295,9 +297,17 @@ async def get_current_user_si_vale(
     """
     El usuario de la sesión, si la hay y vale; si no, None. Para el resumen público
     (`/summary`): con una sesión caducada, inválida o sin Términos aceptados no es un 401,
-    sale como a un visitante (code-review; 11 dic 2026, ADR-066).
+    sale como a un visitante (code-review; 11 dic 2026, ADR-066); y cualquier otro fallo al
+    leerla, también, con un aviso en el log.
     """
     try:
         return await get_current_user_optional(request, credentials, uow)
     except HTTPException:
+        return None
+    except Exception as fallo:
+        # Solo el tipo: el mensaje podría llevar algo de la cookie
+        logging.getLogger(__name__).warning(
+            "No se pudo leer la sesión del resumen público (%s): como a un visitante",
+            type(fallo).__name__,
+        )
         return None
