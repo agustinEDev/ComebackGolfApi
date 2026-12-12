@@ -717,3 +717,48 @@ async def test_groups_of_a_private_ryder_session_say_private_before_not_a_tee_wi
     assert de_fuera.json()["error_code"] == "PRIVATE_COMPETITION"
     assert suya.status_code == 400, suya.text
     assert suya.json()["error_code"] == "NOT_A_TEE_WINDOW"
+
+
+@pytest.mark.parametrize("caso", ["publica", "privada_con_llave"])
+async def test_groups_of_a_ryder_session_say_not_a_tee_window_to_who_can_see_it(
+    client: AsyncClient, caso
+):
+    """
+    Given una sesión de una Ryder pública, o privada con la llave de lo jugado (un amigo con
+          evento en ella)
+    When la pide alguien de fuera
+    Then el 400 NOT_A_TEE_WINDOW de siempre: lo jugado lo ve
+    """
+    from main import app
+    from src.config.dependencies import get_eventos_de_amigos
+
+    organizador, curioso = await _usuario(client), await _usuario(client)
+    start = ahora_utc_sin_zona().date() + timedelta(days=30)
+    ryder = await create_competition(
+        client,
+        organizador["cookies"],
+        {
+            "name": f"Ryder {uuid.uuid4().hex[:8]}",
+            "start_date": start.isoformat(),
+            "end_date": start.isoformat(),
+            "main_country": "ES",
+            "play_mode": "HANDICAP",
+            "visibility": "PUBLIC" if caso == "publica" else "PRIVATE",
+        },
+    )
+    sesion = await add_one_session(client, organizador["cookies"], ryder)
+
+    class _ConLlave:
+        async def amigos_con_evento_en(self, quien, competition_id):
+            return frozenset({quien})
+
+    if caso == "privada_con_llave":
+        app.dependency_overrides[get_eventos_de_amigos] = _ConLlave
+    try:
+        set_auth_cookies(client, curioso["cookies"])
+        r = await client.get(f"/api/v1/competitions/rounds/{sesion['id']}/groups")
+    finally:
+        app.dependency_overrides.pop(get_eventos_de_amigos, None)
+
+    assert r.status_code == 400, r.text
+    assert r.json()["error_code"] == "NOT_A_TEE_WINDOW"

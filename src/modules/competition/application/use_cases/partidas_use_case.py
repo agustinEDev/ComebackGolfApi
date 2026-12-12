@@ -19,6 +19,7 @@ Con la competición bloqueada, como las plazas: dos a la vez, una sola.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import NoReturn
 from uuid import UUID
 
 from src.modules.competition.application.dto.partidas_dto import (
@@ -502,8 +503,7 @@ class VerPartidasUseCase:
                 # hermanas y no que es una ronda de Ryder (2.ª pasada del Kind)
                 dentro = await esta_dentro(self._uow, competicion, quien, es_admin=is_admin)
         if franja.hoja_de_salidas is None:
-            await self._exigir_lo_jugado(competicion.id, quien, dentro)
-            raise PartidasError(SOLO_EN_FRANJAS)
+            await self._no_es_una_franja(competicion.id, quien, dentro)
         async with self._uow:
             partidas = await self._uow.partidas.de_la_franja(franja.id)
             # Una lectura de los aprobados para la vista y para la regla (PR 2)
@@ -550,20 +550,25 @@ class VerPartidasUseCase:
             }
         )
 
-    async def _exigir_lo_jugado(
+    async def _no_es_una_franja(
         self, competition_id: CompetitionId, quien: UserId, dentro: bool
-    ) -> None:
+    ) -> NoReturn:
         """
-        Fuera del uow: de dentro, o con la llave de su Actividad, sigue; si no, el 403 de lo
-        jugado de una privada.
+        Una sesión de Ryder no tiene partidas de franja: 400 `NOT_A_TEE_WINDOW`. Pero de una
+        privada que no ve (ni dentro ni con la llave de su Actividad), antes el 403 de lo
+        jugado, como sus hermanas: el 400 diría que existe y que es una Ryder (2.ª pasada del
+        Kind). Una franja de stroke play de una privada, en cambio, responde 200 con lo que ve
+        (vacío, de fuera y sin llave): se deja así a propósito.
 
         Raises:
             NoPuedeVerloError: Si no está dentro ni tiene la llave
+            PartidasError: Si no es una franja
         """
         if not (
             await con_la_llave(dentro, competition_id, quien, self._eventos)
         ).ve_la_clasificacion:
             raise NoPuedeVerloError
+        raise PartidasError(SOLO_EN_FRANJAS)
 
 
 class MisPartidasUseCase:

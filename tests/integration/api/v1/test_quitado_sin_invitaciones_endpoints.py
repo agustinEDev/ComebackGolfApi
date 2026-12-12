@@ -22,6 +22,8 @@ ADR-066).
 | Q9   | La vista previa del enlace, para la quitada (con sesión);  | CLOSED; sin sesión u otra     |
 |      | re-invitada después                                        | persona, OPEN; re-invitada,   |
 |      |                                                            | OPEN                          |
+| Q10  | La vista previa a quien ya está dentro (aunque su última   | no CLOSED (como `already_in`) |
+|      | invitación se retirara)                                    |                               |
 """
 
 import uuid
@@ -364,3 +366,25 @@ class TestLaVistaPreviaDeLaQuitada:
         )
         assert otra.status_code == 201, otra.text
         assert await _estado(bea) == "OPEN"
+
+
+class TestLaVistaPreviaDeQuienYaEsta:
+    async def test_the_preview_does_not_say_closed_to_someone_already_in(self, client: AsyncClient):
+        """
+        Q10. Given Bea dentro (por el enlace) y una invitación suya retirada después
+        When: mira la vista previa con su sesión
+        Then: OPEN: entrar le diría `already_in`, no que está cerrado
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        enlace = await _enlace(client, ana, "COMPETITION", torneo["id"])
+        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        await _invitacion_pendiente(torneo, ana, bea, estado="CANCELLED")
+
+        client.cookies.clear()
+        set_auth_cookies(client, bea["cookies"])
+        vista = await client.get(f"{ENLACES}/{enlace['token']}")
+        entrar = await _entra(client, bea, enlace["token"])
+
+        assert vista.json()["state"] == "OPEN"
+        assert (entrar.status_code, entrar.json()["already_in"]) == (200, True)

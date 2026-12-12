@@ -253,3 +253,30 @@ class TestTipos:
             # Alguien pide entrar por el enlace de un torneo que aprueba cada entrada
             "INVITE_LINK_ENTRY_REQUESTED",
         }
+
+
+def test_keep_dates_of_keeps_when_it_happened_and_when_it_was_published():
+    """
+    Given el «pide entrar» de antes y el «se ha unido» que lo sustituye en silencio
+    When el nuevo conserva las fechas del de antes (ADR-066)
+    Then tiene su `occurred_at` y su `published_at`, no las de ahora
+    """
+    creador = UserId(uuid4())
+    antes = ahora_utc_sin_zona() - timedelta(hours=2)
+    pidio = ActivityEvent.create(
+        user_id=creador,
+        type=ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+        occurred_at=antes,
+        source_match_id=str(uuid4()),
+        published_at=antes + timedelta(seconds=1),
+    )
+    entro = ActivityEvent.create(
+        user_id=creador,
+        type=ActivityEventType.INVITE_LINK_JOINED,
+        occurred_at=ahora_utc_sin_zona(),
+        source_match_id=pidio.source_match_id,
+    )
+
+    entro.keep_dates_of(pidio)
+
+    assert (entro.occurred_at, entro.published_at) == (pidio.occurred_at, pidio.published_at)

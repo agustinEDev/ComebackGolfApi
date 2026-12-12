@@ -235,11 +235,12 @@ class GetPlayerStatsUseCase:
             dentro = [
                 e.competition_id for e in enrollments if e.status is EnrollmentStatus.APPROVED
             ]
-            # Una lectura para todas: sin el torneo (borrado), no está activo
+            # Una lectura para todas
             torneos = await self._competition_uow.competitions.find_by_ids(dentro) if dentro else []
 
+        # Un torneo borrado ya no cuenta en ninguna de las dos
         activos = sum(1 for t in torneos if not t.status.is_final())
-        return len(dentro), activos
+        return len(torneos), activos
 
     async def _collect_rounds(
         self,

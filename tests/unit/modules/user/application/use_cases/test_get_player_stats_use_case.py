@@ -400,6 +400,35 @@ class TestTournamentCounters:
         )
         assert sin_terminar == 4
 
+    async def test_a_deleted_tournament_counts_in_neither(
+        self, user_uow, competition_uow, qm_uow, golf_course_uow
+    ):
+        """Given aprobado en uno vivo y en uno borrado (su inscripción sigue) / Then 1 y 1."""
+        from src.modules.competition.domain.entities.enrollment import Enrollment
+        from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+        from src.modules.competition.domain.value_objects.enrollment_status import (
+            EnrollmentStatus,
+        )
+
+        user = await create_user(user_uow, unique_email("borrado"))
+        vivo = _torneo(user, CompetitionStatus.ACTIVE)
+        async with competition_uow:
+            await competition_uow.competitions.add(vivo)
+            for competition_id in (vivo.id, CompetitionId(uuid4())):
+                await competition_uow.enrollments.save(
+                    Enrollment(
+                        id=EnrollmentId.generate(),
+                        competition_id=competition_id,
+                        user_id=user.id,
+                        status=EnrollmentStatus.APPROVED,
+                    )
+                )
+            await competition_uow.commit()
+
+        stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
+
+        assert (stats.tournaments_total, stats.tournaments_active) == (1, 1)
+
 
 def _torneo(user, estado) -> Competition:
     """Un torneo en ese estado de competición."""
