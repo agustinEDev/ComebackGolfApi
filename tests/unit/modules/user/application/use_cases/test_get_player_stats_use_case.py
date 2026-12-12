@@ -20,6 +20,7 @@ from src.modules.competition.domain.entities.match import Match
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_name import CompetitionName
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.date_range import DateRange
 from src.modules.competition.domain.value_objects.location import Location
 from src.modules.competition.domain.value_objects.match_player import MatchPlayer
@@ -345,10 +346,12 @@ class TestTournamentCounters:
         user = await create_user(user_uow, unique_email("counters"))
         async with competition_uow:
             for estado in EnrollmentStatus:
+                torneo = _torneo(user, CompetitionStatus.ACTIVE)
+                await competition_uow.competitions.add(torneo)
                 await competition_uow.enrollments.save(
                     Enrollment(
                         id=EnrollmentId.generate(),
-                        competition_id=CompetitionId(uuid4()),
+                        competition_id=torneo.id,
                         user_id=user.id,
                         status=estado,
                     )
@@ -358,6 +361,60 @@ class TestTournamentCounters:
         stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
 
         assert (stats.tournaments_total, stats.tournaments_active) == (1, 1)
+
+    async def test_active_are_the_approved_ones_of_unfinished_tournaments(
+        self, user_uow, competition_uow, qm_uow, golf_course_uow
+    ):
+        """
+        Given aprobado en un torneo de cada estado de competición (decisión del dueño, 12 dic)
+        When se piden sus estadísticas
+        Then torneos, todos; activos, los que no han terminado (ni COMPLETED ni CANCELLED)
+        """
+        from src.modules.competition.domain.entities.enrollment import Enrollment
+        from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
+        from src.modules.competition.domain.value_objects.enrollment_status import (
+            EnrollmentStatus,
+        )
+
+        user = await create_user(user_uow, unique_email("activos"))
+        async with competition_uow:
+            for estado in CompetitionStatus:
+                torneo = _torneo(user, estado)
+                await competition_uow.competitions.add(torneo)
+                await competition_uow.enrollments.save(
+                    Enrollment(
+                        id=EnrollmentId.generate(),
+                        competition_id=torneo.id,
+                        user_id=user.id,
+                        status=EnrollmentStatus.APPROVED,
+                    )
+                )
+            await competition_uow.commit()
+
+        stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
+
+        sin_terminar = sum(1 for e in CompetitionStatus if not e.is_final())
+        assert (stats.tournaments_total, stats.tournaments_active) == (
+            len(CompetitionStatus),
+            sin_terminar,
+        )
+        assert sin_terminar == 4
+
+
+def _torneo(user, estado) -> Competition:
+    """Un torneo en ese estado de competición."""
+    torneo = Competition.create(
+        id=CompetitionId(uuid4()),
+        creator_id=user.id,
+        name=CompetitionName(f"Copa {uuid4().hex[:6]}"),
+        dates=DateRange(start_date=date(2027, 6, 1), end_date=date(2027, 6, 3)),
+        location=Location(main_country=CountryCode("ES")),
+        play_mode=PlayMode.SCRATCH,
+        team_1_name="A",
+        team_2_name="B",
+    )
+    torneo._status = estado
+    return torneo
 
 
 @pytest.mark.asyncio

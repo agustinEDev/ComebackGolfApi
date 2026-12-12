@@ -220,7 +220,8 @@ class GetPlayerStatsUseCase:
         Torneos totales y activos del jugador: solo en los que está dentro (inscripción
         APPROVED). Una solicitud (su tarjeta reducida), una invitación sin aceptar o una
         inscripción cancelada, rechazada o retirada no cuentan (2.ª pasada del Kind, 12 dic
-        2026). Activos, las mismas: lo de dentro es lo que sigue vivo para él.
+        2026). Activos, de esos, los torneos que aún no han terminado: ni COMPLETED ni
+        CANCELLED (`is_final`; decisión del dueño, 12 dic 2026).
 
         Con un campo elegido van a cero: son globales del jugador y repetirlos
         dentro de un desglose por campo daría a entender que jugó ahí esos
@@ -231,9 +232,14 @@ class GetPlayerStatsUseCase:
 
         async with self._competition_uow:
             enrollments = await self._competition_uow.enrollments.find_by_user(user_id)
+            dentro = [
+                e.competition_id for e in enrollments if e.status is EnrollmentStatus.APPROVED
+            ]
+            # Una lectura para todas: sin el torneo (borrado), no está activo
+            torneos = await self._competition_uow.competitions.find_by_ids(dentro) if dentro else []
 
-        dentro = sum(1 for e in enrollments if e.status is EnrollmentStatus.APPROVED)
-        return dentro, dentro
+        activos = sum(1 for t in torneos if not t.status.is_final())
+        return len(dentro), activos
 
     async def _collect_rounds(
         self,
