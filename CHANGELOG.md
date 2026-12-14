@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.89.0] - 2026-12-14
+
 **La API y la web salen juntas**: la web trae la pantalla `/i/<token>`, la tarjeta del tipo
 nuevo de Actividad `INVITE_LINK_JOINED`, el botón «Invitar por WhatsApp» y el reparto de
 equipos de una partida por parejas; y un Worker de Cloudflare en `www…/i/*` (en el repo de la
