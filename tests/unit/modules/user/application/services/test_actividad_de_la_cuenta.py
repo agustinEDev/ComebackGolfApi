@@ -225,7 +225,6 @@ async def test_leer_lo_que_retiene_con_todo_acabado_no_da_nada(estado):
     ("inscripcion", "papel"),
     [
         ("APPROVED", BlockerRole.ENROLLED),
-        ("REQUESTED", BlockerRole.REQUESTED),
         ("INVITED", BlockerRole.INVITED),
     ],
 )
@@ -233,10 +232,10 @@ async def test_leer_lo_que_retiene_con_una_inscripcion_viva_da_el_torneo(
     competicion_en, inscripcion, papel
 ):
     """
-    Given: Una inscripción aprobada, pedida o invitada sin responder en un torneo vivo
+    Given: Una inscripción aprobada o invitada sin responder en un torneo vivo
     When: Se mira lo que la retiene
-    Then: Ese torneo, con su id, su nombre y su papel: «enrolled», «requested» o
-          «invited» (revisión del 2 dic 2026)
+    Then: Ese torneo, con su id, su nombre y su papel: «enrolled» o «invited» (revisión
+          del 2 dic 2026). Una pedida ya no la retiene: se retira sola (11 dic 2026)
     """
     e = _Escenario()
     competicion = await e.competicion(competicion_en)
@@ -438,7 +437,8 @@ def test_el_orden_de_los_papeles_de_un_torneo_es_el_decidido():
     """
     Given: La prioridad con la que se elige el papel de un torneo
     When: Se mira
-    Then: organizer > captain > vice_captain > paired > enrolled > requested > invited
+    Then: organizer > captain > vice_captain > paired > enrolled > invited (una pedida
+          ya no retiene: se retira sola al borrar, 11 dic 2026)
     """
     assert PRIORIDAD_DE_LOS_PAPELES == (
         BlockerRole.ORGANIZER,
@@ -446,7 +446,6 @@ def test_el_orden_de_los_papeles_de_un_torneo_es_el_decidido():
         BlockerRole.VICE_CAPTAIN,
         BlockerRole.PAIRED,
         BlockerRole.ENROLLED,
-        BlockerRole.REQUESTED,
         BlockerRole.INVITED,
     )
 

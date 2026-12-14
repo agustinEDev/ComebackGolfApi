@@ -107,6 +107,7 @@ CODIGOS_DE_DEVELOP = {
     # 15 nov 2026: la invitación en espera (P1) y la sala de draft abierta al invitar o
     # aceptar (B3), con su código
     "src.modules.competition.domain.exceptions.competition_violations.InvitationOnHoldViolation": 409,
+    "src.modules.competition.domain.exceptions.competition_violations.InvitationSupersededViolation": 409,
     "src.modules.competition.domain.exceptions.competition_violations.InvitationOnHoldExistsViolation": 409,
     "src.modules.competition.application.services.baja_de_la_competicion.DraftInProgressError": 409,
     "src.modules.competition.domain.exceptions.competition_violations.SelfInvitationViolation": 400,
@@ -141,6 +142,12 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.quick_match.domain.exceptions.quick_match_violations.ReopenLimitReachedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidScorerConfigurationViolation": 422,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.InvalidTeamAssignmentViolation": 422,
+    # Alguien entró por el enlace sin equipo (ADR-066)
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.ParticipantsWithoutTeamViolation": 422,
+    # Liberar un hueco reservado para el enlace (ADR-066)
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotClaimWindowClosedViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.HoleAlreadyScoredViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotQuickMatchParticipantViolation": 404,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.QuickMatchFullViolation": 422,
@@ -424,6 +431,9 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "EnrollmentDeadlinePassedError",
         "src.modules.competition.domain.exceptions.competition_violations."
         "InvitationOnHoldViolation",
+        # Una invitación de antes de que le quitaran o rechazaran (ADR-066): ídem
+        "src.modules.competition.domain.exceptions.competition_violations."
+        "InvitationSupersededViolation",
         "src.modules.competition.domain.exceptions.competition_violations."
         "InvitationOnHoldExistsViolation",
         "src.modules.competition.application.services.baja_de_la_competicion.DraftInProgressError",
@@ -442,6 +452,16 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         "ReopenedQuickMatchCannotBeCancelledViolation",
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "ReopenLimitReachedViolation",
+        # PARTICIPANTS_WITHOUT_TEAM (ADR-066)
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "ParticipantsWithoutTeamViolation",
+        # SLOT_CLAIM_WINDOW_CLOSED y SLOT_NOT_CLAIMED (ADR-066)
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "SlotClaimWindowClosedViolation",
+        "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation",
+        # HOLE_ALREADY_SCORED: lo de la cola de un liberado a un hoyo con golpe (ADR-066)
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "HoleAlreadyScoredViolation",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

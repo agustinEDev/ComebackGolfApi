@@ -22,6 +22,12 @@ class GenderRequiredError(PerfilIncompletoError):
     """Quien se apunta no tiene el género en su perfil."""
 
 
+# El texto a quien se apunta sin género: el mismo aquí y en el enlace de invitación (ADR-066)
+SIN_GENERO_PARA_APUNTARSE = (
+    "Para apuntarte, indica tu género en tu perfil: las barras de salida se valoran por género."
+)
+
+
 async def exigir_genero(
     user_repository: UserRepositoryInterface,
     user_id: UserId,
@@ -51,10 +57,7 @@ async def exigir_genero(
             "organizador juegas en ella y las barras de salida se valoran por género."
         )
     if es_quien_se_apunta:
-        raise GenderRequiredError(
-            "Para apuntarte, indica tu género en tu perfil: las barras de salida "
-            "se valoran por género."
-        )
+        raise GenderRequiredError(SIN_GENERO_PARA_APUNTARSE)
     raise GenderRequiredError(
         "Este jugador no tiene el género en su perfil: sin él no se sabe desde qué barras juega."
     )

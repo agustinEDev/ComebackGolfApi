@@ -68,7 +68,7 @@ class TestWhatAStrangerSees:
         await self._crear(uow, organizador, "Ryder de los amigos", Visibility.PRIVATE)
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(desconocido.value))
+        visibles = (await uc.execute(viewer_id=str(desconocido.value))).competiciones
 
         assert visibles == []
 
@@ -78,7 +78,7 @@ class TestWhatAStrangerSees:
         await self._crear(uow, organizador, "Campeonato del club", Visibility.PUBLIC)
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(desconocido.value))
+        visibles = (await uc.execute(viewer_id=str(desconocido.value))).competiciones
 
         assert [str(c.name) for c in visibles] == ["Campeonato del club"]
 
@@ -88,7 +88,7 @@ class TestWhatAStrangerSees:
         await self._crear(uow, organizador, "Ryder de los amigos", Visibility.PRIVATE)
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(organizador.value))
+        visibles = (await uc.execute(viewer_id=str(organizador.value))).competiciones
 
         assert len(visibles) == 1
 
@@ -109,7 +109,7 @@ class TestWhatAStrangerSees:
             await uow.commit()
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(organizador.value))
+        visibles = (await uc.execute(viewer_id=str(organizador.value))).competiciones
 
         assert len(visibles) == 1
 
@@ -131,7 +131,7 @@ class TestWhatAStrangerSees:
             await uow.commit()
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(jugador.value))
+        visibles = (await uc.execute(viewer_id=str(jugador.value))).competiciones
 
         assert len(visibles) == 1
 
@@ -168,7 +168,7 @@ class TestWhatAStrangerSees:
             await uow.commit()
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(jugador.value))
+        visibles = (await uc.execute(viewer_id=str(jugador.value))).competiciones
 
         assert len(visibles) == 1
 
@@ -195,7 +195,7 @@ class TestWhatAStrangerSees:
             await uow.commit()
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(echado.value))
+        visibles = (await uc.execute(viewer_id=str(echado.value))).competiciones
 
         assert visibles == []
 
@@ -217,7 +217,7 @@ class TestWhatAStrangerSees:
             await uow.commit()
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(invitado.value))
+        visibles = (await uc.execute(viewer_id=str(invitado.value))).competiciones
 
         assert len(visibles) == 1
 
@@ -246,7 +246,9 @@ class TestWhatAStrangerSees:
         creada = await self._crear(uow, organizador, "Ryder de los amigos", Visibility.PRIVATE)
         await self._invitar(uow, creada, organizador, user_id=invitado)
 
-        visibles = await ListCompetitionsUseCase(uow).execute(viewer_id=str(invitado.value))
+        visibles = (
+            await ListCompetitionsUseCase(uow).execute(viewer_id=str(invitado.value))
+        ).competiciones
 
         assert [c.id.value for c in visibles] == [creada.id]
 
@@ -255,9 +257,11 @@ class TestWhatAStrangerSees:
         creada = await self._crear(uow, organizador, "Ryder de los amigos", Visibility.PRIVATE)
         await self._invitar(uow, creada, organizador, email="Ana@Test.com")
 
-        visibles = await ListCompetitionsUseCase(uow).visibles_para(
-            [await self._entidad(uow, creada)], str(invitado.value), viewer_email="ana@test.com"
-        )
+        visibles = (
+            await ListCompetitionsUseCase(uow).visibles_para(
+                [await self._entidad(uow, creada)], str(invitado.value), viewer_email="ana@test.com"
+            )
+        ).competiciones
 
         assert len(visibles) == 1
 
@@ -275,7 +279,9 @@ class TestWhatAStrangerSees:
         creada = await self._crear(uow, organizador, "Ryder de los amigos", Visibility.PRIVATE)
         await self._invitar(uow, creada, organizador, user_id=invitado, **como)
 
-        visibles = await ListCompetitionsUseCase(uow).execute(viewer_id=str(invitado.value))
+        visibles = (
+            await ListCompetitionsUseCase(uow).execute(viewer_id=str(invitado.value))
+        ).competiciones
 
         assert visibles == []
 
@@ -286,9 +292,11 @@ class TestWhatAStrangerSees:
             uow, creada, organizador, user_id=UserId(uuid4()), email="otro@test.com"
         )
 
-        visibles = await ListCompetitionsUseCase(uow).visibles_para(
-            [await self._entidad(uow, creada)], str(curioso.value), viewer_email="yo@test.com"
-        )
+        visibles = (
+            await ListCompetitionsUseCase(uow).visibles_para(
+                [await self._entidad(uow, creada)], str(curioso.value), viewer_email="yo@test.com"
+            )
+        ).competiciones
 
         assert visibles == []
 
@@ -307,7 +315,7 @@ class TestWhatAStrangerSees:
         await self._crear(uow, organizador, "Ryder de los amigos", Visibility.PRIVATE)
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute(viewer_id=str(admin.value), is_admin=True)
+        visibles = (await uc.execute(viewer_id=str(admin.value), is_admin=True)).competiciones
 
         assert len(visibles) == 1
 
@@ -352,6 +360,6 @@ class TestWhatAStrangerSees:
         await self._crear(uow, organizador, "Campeonato del club", Visibility.PUBLIC)
 
         uc = ListCompetitionsUseCase(uow)
-        visibles = await uc.execute()
+        visibles = (await uc.execute()).competiciones
 
         assert [str(c.name) for c in visibles] == ["Campeonato del club"]

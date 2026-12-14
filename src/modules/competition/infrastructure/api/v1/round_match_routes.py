@@ -164,6 +164,9 @@ from src.modules.competition.infrastructure.api.v1.competition_state_routes impo
     respuesta_con_jugadores,
 )
 from src.modules.competition.infrastructure.api.v1.correo_de_quien_mira import correo_de_quien_mira
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+)
 from src.modules.competition.infrastructure.api.v1.puerta_de_lo_jugado import solo_quien_participa
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -308,6 +311,7 @@ async def delete_round(
 
 @router.get(
     "/{competition_id}/schedule",
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=GetScheduleResponseDTO,
     status_code=status.HTTP_200_OK,
     summary="Obtener schedule de competición",

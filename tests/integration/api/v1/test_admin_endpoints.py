@@ -12,6 +12,7 @@ from tests.conftest import (
     create_competition,
     create_golf_course,
     set_auth_cookies,
+    sql_en_la_bd_de_test,
 )
 
 
@@ -243,6 +244,42 @@ class TestAdminDeleteUser:
         assert otra_vez.status_code == 404
 
     @pytest.mark.asyncio
+    async def test_admin_deletes_user_with_a_pending_request_withdraws_it(
+        self, client: AsyncClient
+    ):
+        """
+        Given: un usuario con su solicitud pendiente por un enlace con aprobación
+        When: un admin borra su cuenta
+        Then: 204 y la solicitud retirada (CANCELLED): no la retiene (11 dic 2026)
+        """
+        from tests.integration.api.v1.test_borrar_la_cuenta_con_solicitudes_endpoints import (
+            _solicitud_de,
+        )
+
+        admin = await create_authenticated_user(
+            client, "admin_delete_req@test.com", "AdminPass123!", "Admin", "Delete"
+        )
+        await _make_admin("admin_delete_req@test.com")
+        luis = await create_authenticated_user(
+            client, "luis_delete_req@test.com", "P@ssw0rd123!", "Luis", "Org"
+        )
+        target = await create_authenticated_user(
+            client, "target_delete_req@test.com", "P@ssw0rd123!", "Target", "Pide"
+        )
+        torneo, _enlace = await _solicitud_de(client, luis, target)
+
+        response = await client.delete(
+            f"/api/v1/admin/users/{target['user']['id']}", cookies=admin["cookies"]
+        )
+
+        assert response.status_code == 204, response.text
+        estado = await sql_en_la_bd_de_test(
+            "select status from enrollments where competition_id = :c and user_id = :u",
+            c=torneo["id"],
+            u=target["user"]["id"],
+        )
+        assert estado.scalar() == "CANCELLED"
+
     async def test_non_admin_cannot_delete_user_returns_403(self, client: AsyncClient):
         user = await create_authenticated_user(
             client, "notadmin_delete@test.com", "P@ssw0rd123!", "Not", "Admin"

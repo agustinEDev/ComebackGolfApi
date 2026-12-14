@@ -7,6 +7,7 @@ Tablas:
 """
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy.types
@@ -32,7 +33,9 @@ from src.modules.quick_match.domain.value_objects.quick_match_hole_score_id impo
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+    ClaimedSlot,
     QuickMatchParticipant,
+    ReleasedClaim,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -134,6 +137,72 @@ class ScoringFormatType(sqlalchemy.types.TypeDecorator[ScoringFormat]):
         return ScoringFormat(value)
 
 
+def _hueco_a_json(hueco: ClaimedSlot | None) -> dict[str, Any] | None:
+    """El hueco reservado que ocupó, a JSONB (ADR-066)."""
+    if hueco is None:
+        return None
+    return {
+        "slot_id": str(hueco.slot_id.value),
+        "first_name": hueco.first_name,
+        "last_name": hueco.last_name,
+        "handicap": hueco.handicap,
+        "claimed_at": hueco.claimed_at.isoformat() if hueco.claimed_at else None,
+        "released_before": hueco.released_before.isoformat() if hueco.released_before else None,
+        "max_hole": hueco.max_hole,
+        "covered_by": str(hueco.covered_by.value) if hueco.covered_by else None,
+    }
+
+
+def _liberado_a_json(liberado: ReleasedClaim | None) -> dict[str, Any] | None:
+    """Quién ocupaba el hueco liberado y cuándo, a JSONB (ADR-066)."""
+    if liberado is None:
+        return None
+    return {
+        "user_id": str(liberado.user_id.value),
+        "released_at": liberado.released_at.isoformat(),
+        "was_scorer": liberado.was_scorer,
+        "claimed_at": liberado.claimed_at.isoformat() if liberado.claimed_at else None,
+        "max_hole": liberado.max_hole,
+    }
+
+
+def _liberado_de_json(liberado: dict[str, Any] | None) -> ReleasedClaim | None:
+    """JSONB a quién ocupaba el hueco liberado; ausente en los de antes."""
+    if not liberado:
+        return None
+    return ReleasedClaim(
+        user_id=UserId(liberado["user_id"]),
+        released_at=datetime.fromisoformat(liberado["released_at"]),
+        was_scorer=bool(liberado.get("was_scorer", False)),
+        claimed_at=(
+            datetime.fromisoformat(liberado["claimed_at"]) if liberado.get("claimed_at") else None
+        ),
+        max_hole=liberado.get("max_hole"),
+    )
+
+
+def _hueco_de_json(hueco: dict[str, Any] | None) -> ClaimedSlot | None:
+    """JSONB al hueco reservado que ocupó; ausente en las de antes."""
+    if not hueco:
+        return None
+    return ClaimedSlot(
+        slot_id=ParticipantId(hueco["slot_id"]),
+        first_name=hueco["first_name"],
+        # Opcionales, como en el participante: un hueco basta con el nombre
+        last_name=hueco.get("last_name"),
+        handicap=hueco.get("handicap"),
+        # Los ocupados antes de guardarlo no lo tienen
+        claimed_at=datetime.fromisoformat(hueco["claimed_at"]) if hueco.get("claimed_at") else None,
+        released_before=(
+            datetime.fromisoformat(hueco["released_before"])
+            if hueco.get("released_before")
+            else None
+        ),
+        max_hole=hueco.get("max_hole"),
+        covered_by=ParticipantId(hueco["covered_by"]) if hueco.get("covered_by") else None,
+    )
+
+
 class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
     """
     TypeDecorator para serializar list[QuickMatchParticipant] a/desde JSONB.
@@ -150,7 +219,14 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "tee_color": "YELLOW" | ... | null,
         "tee_gender": "MALE" | "FEMALE" | null,
         "starting_handicap": number | null,     # índice fijado al empezar (BE #514)
-        "handicap_frozen": bool                 # ausente en partidas de antes = sin fijar
+        "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
+        "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
+        "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
+        "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at",
+                         "released_before", "max_hole", "covered_by"} | null
+        "released_claim": {"user_id", "released_at", "was_scorer", "claimed_at", "max_hole"}
+                          | null
+                                                # el hueco que ocupó con su cuenta (ADR-066)
     }
     """
 
@@ -174,6 +250,10 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "tee_gender": p.tee_gender.value if p.tee_gender else None,
                 "starting_handicap": p.starting_handicap,
                 "handicap_frozen": p.handicap_frozen,
+                "joined_via_link_id": (str(p.joined_via_link_id) if p.joined_via_link_id else None),
+                "reserved_for_link": p.reserved_for_link,
+                "claimed_slot": _hueco_a_json(p.claimed_slot),
+                "released_claim": _liberado_a_json(p.released_claim),
             }
             for p in value
         ]
@@ -197,6 +277,12 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                     tee_gender=Gender(p["tee_gender"]) if p.get("tee_gender") else None,
                     starting_handicap=p.get("starting_handicap"),
                     handicap_frozen=bool(p.get("handicap_frozen", False)),
+                    joined_via_link_id=(
+                        uuid.UUID(p["joined_via_link_id"]) if p.get("joined_via_link_id") else None
+                    ),
+                    reserved_for_link=bool(p.get("reserved_for_link", False)),
+                    claimed_slot=_hueco_de_json(p.get("claimed_slot")),
+                    released_claim=_liberado_de_json(p.get("released_claim")),
                 )
             )
         return participants
@@ -257,6 +343,8 @@ quick_matches_table = Table(
     # la sigue viendo, marcada, y puede volver atras. Antes esto y ocultarla
     # eran la misma marca y el mismo boton (BE #242).
     Column("stats_excluded_by_participant_ids", ScorerIdsJsonType, nullable=False, default=list),
+    # A quienes quitó el creador: el enlace de invitación no les deja volver (ADR-066)
+    Column("removed_by_creator_ids", ScorerIdsJsonType, nullable=False, default=list),
     Column("created_at", DateTime, nullable=False),
     Column("updated_at", DateTime, nullable=False),
     # Cuándo empezó, para cerrarla sola al acabar el día siguiente; las de
@@ -324,6 +412,7 @@ def start_quick_match_mappers() -> None:
                 "_participants": quick_matches_table.c.participants,
                 "_scorer_ids": quick_matches_table.c.scorer_ids,
                 "_hidden_by_participant_ids": quick_matches_table.c.hidden_by_participant_ids,
+                "_removed_by_creator_ids": quick_matches_table.c.removed_by_creator_ids,
                 "_stats_excluded_by_participant_ids": (
                     quick_matches_table.c.stats_excluded_by_participant_ids
                 ),

@@ -969,3 +969,53 @@ async def test_q34_what_is_withdrawn_is_seen_by_any_repository_of_the_session(db
 
     assert [r.user_id for r in otro.pop_withdrawn()] == [ana.id]
     assert uno.pop_withdrawn() == []
+
+
+async def test_replacing_alerts_rewrites_only_the_pending_ones(db_session):
+    """
+    Given: tres alertas «pide entrar» de un evento, una ya enviada
+    When: se sustituyen por la alerta «se ha unido» del evento nuevo
+    Then: las pendientes pasan a su motivo, datos, actor, grupo y origen; la enviada, igual
+    """
+    from src.modules.user.domain.value_objects.aviso_push import PushSource
+
+    ana = await _cuenta(db_session, "sustituye@example.com", "e8" * 32)
+    juan = await _cuenta(db_session, "juan-sustituye@example.com")
+    repo = SQLAlchemyPushOutboxRepository(db_session)
+    viejo, nuevo = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+    pidio = AvisoPush.alerta(
+        ana.id,
+        PushReason.INVITE_LINK_ENTRY_REQUESTED,
+        {"competition_id": "c-1", "competition_name": "Copa"},
+        actor_id=juan.id,
+        source=(PushSource.ACTIVITY_EVENT, viejo),
+    )
+    await con_reloj(repo, AHORA).encola([pidio, pidio, pidio])
+    await db_session.execute(
+        text(
+            "update push_outbox set status = 'SENT' where id = (select min(id::text)::uuid from push_outbox)"
+        )
+    )
+    entro = AvisoPush.alerta(
+        ana.id,
+        PushReason.INVITE_LINK_JOINED,
+        {"competition_id": "c-1", "competition_name": "Copa de Invierno"},
+        actor_id=juan.id,
+        source=(PushSource.ACTIVITY_EVENT, nuevo),
+    )
+
+    await repo.sustituye_alertas({viejo: entro})
+
+    filas = (
+        await db_session.execute(
+            text("select status, reason, group_key, source_id, params from push_outbox")
+        )
+    ).all()
+    assert sorted((f.status, f.reason, f.group_key, f.source_id) for f in filas) == [
+        ("PENDING", "INVITE_LINK_JOINED", "INVITE_LINK_JOINED:c-1", nuevo),
+        ("PENDING", "INVITE_LINK_JOINED", "INVITE_LINK_JOINED:c-1", nuevo),
+        ("SENT", "INVITE_LINK_ENTRY_REQUESTED", "INVITE_LINK_ENTRY_REQUESTED:c-1", viejo),
+    ]
+    assert {f.params["competition_name"] for f in filas if f.status == "PENDING"} == {
+        "Copa de Invierno"
+    }

@@ -210,6 +210,7 @@ def _borrar(uow, auditoria, *, retenida: bool = False):
         else []
     )
     actividad.lo_que_la_retiene = AsyncMock(return_value=bloqueos)
+    actividad.retira_sus_solicitudes = AsyncMock(return_value=0)
     return AdminDeleteUserUseCase(uow, AnonimizaLaCuenta(actividad, []), security_audit=auditoria)
 
 

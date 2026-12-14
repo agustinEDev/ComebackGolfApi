@@ -8,12 +8,14 @@ competition por composicion, no por herencia ni acoplamiento de persistencia.
 
 from collections.abc import Collection
 from datetime import datetime, timedelta
+from uuid import UUID
 
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.services.playing_handicap_calculator import ALLOWED_ALLOWANCE_PERCENTAGES
+from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.value_objects.gender import Gender
 from src.shared.domain.value_objects.match_format import MatchFormat
 from src.shared.domain.value_objects.play_mode import PlayMode
@@ -29,11 +31,15 @@ from ..exceptions.quick_match_violations import (
     InvalidScorerConfigurationViolation,
     InvalidTeamAssignmentViolation,
     NotQuickMatchParticipantViolation,
+    ParticipantsWithoutTeamViolation,
     QuickMatchFullViolation,
     QuickMatchNotCompletedViolation,
     ReopenedQuickMatchCannotBeCancelledViolation,
     ReopenLimitReachedViolation,
     ReopenWindowClosedViolation,
+    SlotClaimWindowClosedViolation,
+    SlotNotAvailableViolation,
+    SlotNotClaimedViolation,
 )
 from ..value_objects.participant_id import ParticipantId
 from ..value_objects.quick_match_id import QuickMatchId
@@ -48,6 +54,10 @@ MAX_FREE_PLAY_PLAYERS = 4
 REOPEN_WINDOW = timedelta(days=7)
 # Y como mucho 3 veces en total (decisión del dueño, 8 dic 2026)
 MAX_REOPENS = 3
+# Un hueco reservado se ocupa (o se libera) hasta 48 h después de terminarla, con el
+# reloj de la aplicación: un plazo propio, que ya no sigue al de reabrir (decisión del
+# dueño, 12 dic 2026; ADR-066)
+SLOT_CLAIM_WINDOW = timedelta(hours=48)
 
 
 class QuickMatch:
@@ -81,6 +91,7 @@ class QuickMatch:
         scorer_ids: list[ParticipantId] | None = None,
         hidden_by_participant_ids: list[ParticipantId] | None = None,
         stats_excluded_by_participant_ids: list[ParticipantId] | None = None,
+        removed_by_creator_ids: list[ParticipantId] | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         started_at: datetime | None = None,
@@ -107,6 +118,9 @@ class QuickMatch:
         self._stats_excluded_by_participant_ids = (
             list(stats_excluded_by_participant_ids) if stats_excluded_by_participant_ids else []
         )
+        # A quienes quitó el creador: con el enlace de invitación no vuelven; si él les
+        # vuelve a añadir, sí (Agustín, 10 dic 2026)
+        self._removed_by_creator_ids = list(removed_by_creator_ids or [])
         self._created_at = created_at or ahora_utc_sin_zona()
         self._updated_at = updated_at or ahora_utc_sin_zona()
         # Cuándo empezó, para cerrarla sola; las de antes de guardarlo no lo tienen
@@ -141,10 +155,13 @@ class QuickMatch:
 
     @staticmethod
     def _validate_name(name: str | None) -> str | None:
-        """Nombre libre y opcional para diferenciar partidas (sin normalizar mayusculas)."""
+        """
+        Nombre libre y opcional para diferenciar partidas (sin normalizar mayusculas), limpio
+        como el de un torneo: sin etiquetas ni invisibles (`limpia_texto`).
+        """
         if name is None:
             return None
-        trimmed = name.strip()
+        trimmed = limpia_texto(name)
         if not trimmed:
             return None
         if len(trimmed) > MAX_NAME_LENGTH:
@@ -477,6 +494,10 @@ class QuickMatch:
             return self._match_format.players_per_team() * 2
         return MAX_FREE_PLAY_PLAYERS
 
+    def free_places(self) -> int:
+        """Los huecos que quedan hasta la capacidad del formato."""
+        return max(self.capacity() - len(self._participants), 0)
+
     def is_roster_complete(self) -> bool:
         """
         Match play (Ryder Cup): exige el roster exacto de la capacidad del formato.
@@ -525,6 +546,19 @@ class QuickMatch:
     def _team_count(self, team: str) -> int:
         return sum(1 for p in self._participants if p.team == team)
 
+    def uses_teams(self) -> bool:
+        """Si es por parejas (Fourball o Foursomes): cada jugador va en el A o en el B."""
+        return self._match_format is not None and self._match_format != MatchFormat.SINGLES
+
+    def participants_without_team(self) -> list[ParticipantId]:
+        """
+        En una por parejas, quienes entraron con el enlace y esperan a que el creador les
+        ponga equipo (ADR-066). En las demás, nadie: ahí no hay equipos.
+        """
+        if not self.uses_teams():
+            return []
+        return [p.participant_id for p in self._participants if p.team is None]
+
     # ===========================================
     # METODOS DE COMANDO (CAMBIOS DE ESTADO)
     # ===========================================
@@ -562,10 +596,223 @@ class QuickMatch:
         # Reasignar (no `.append()` in-place) para que SQLAlchemy detecte el cambio
         # en la columna JSONB `participants` al hacer flush/commit.
         self._participants = [*self._participants, participant]
+        # Si el creador le había quitado, al añadirle otra vez se olvida (ADR-066)
+        if participant.participant_id in self._removed_by_creator_ids:
+            self._removed_by_creator_ids = [
+                i for i in self._removed_by_creator_ids if i != participant.participant_id
+            ]
         self._updated_at = now
 
-    def remove_participant(self, participant_id: ParticipantId) -> None:
-        """Elimina un participante mientras la partida esta PENDING."""
+    def add_participant_without_team(self, participant: QuickMatchParticipant) -> None:
+        """
+        Entra sin equipo en una partida por parejas: quien llega con el enlace de
+        invitación (ADR-066). El equipo se lo pone luego el creador (`assign_team`), y
+        hasta entonces no se empieza. Solo mientras está PENDING y con hueco.
+        """
+        if not self.uses_teams():
+            raise InvalidTeamAssignmentViolation("This quick match format does not use teams.")
+        if participant.team is not None:
+            raise InvalidTeamAssignmentViolation("A participant without team has no team.")
+        if not self._status.is_pending():
+            raise InvalidQuickMatchStatusViolation(
+                f"Cannot add participants to a quick match in status {self._status.value}."
+            )
+        if self.is_participant(participant.participant_id):
+            raise DuplicateParticipantViolation(
+                f"{participant.participant_id} is already a participant of this quick match."
+            )
+        if len(self._participants) >= self.capacity():
+            raise QuickMatchFullViolation(
+                f"Quick match already has the maximum of {self.capacity()} participants."
+            )
+        self._participants = [*self._participants, participant]
+        self._updated_at = ahora_utc_sin_zona()
+
+    def assign_team(self, participant_id: ParticipantId, team: str) -> None:
+        """
+        El creador pone (o cambia) el equipo de un participante en una partida por
+        parejas, mientras está PENDING y si en ese equipo cabe (ADR-066).
+        """
+        if not self.uses_teams() or self._match_format is None:
+            raise InvalidTeamAssignmentViolation("This quick match format does not use teams.")
+        if team not in ("A", "B"):
+            raise InvalidTeamAssignmentViolation("team must be 'A' or 'B' for this format.")
+        if not self._status.is_pending():
+            raise InvalidQuickMatchStatusViolation(
+                f"Cannot change teams in a quick match in status {self._status.value}."
+            )
+        participant = self.find_participant(participant_id)
+        if participant is None:
+            raise NotQuickMatchParticipantViolation(
+                f"{participant_id} is not a participant of this quick match."
+            )
+        if participant.team == team:
+            return
+        if self._team_count(team) >= self._match_format.players_per_team():
+            raise QuickMatchFullViolation(f"Team {team} is already full.")
+        self._participants = [
+            p.with_team(team) if p.participant_id == participant_id else p
+            for p in self._participants
+        ]
+        self._updated_at = ahora_utc_sin_zona()
+
+    def was_removed_by_creator(self, participant_id: ParticipantId) -> bool:
+        """Si el creador le quitó (y no le ha vuelto a añadir): el enlace no le deja volver."""
+        return participant_id in self._removed_by_creator_ids
+
+    # ===========================================
+    # HUECOS RESERVADOS PARA EL ENLACE (ADR-066)
+    # ===========================================
+
+    def claimer_of_slot(self, slot_id: ParticipantId) -> QuickMatchParticipant | None:
+        """Quien ocupó ese hueco reservado (por el id que tenía el invitado), si alguien."""
+        return next(
+            (
+                p
+                for p in self._participants
+                if p.claimed_slot is not None and p.claimed_slot.slot_id == slot_id
+            ),
+            None,
+        )
+
+    def slot_released_from(self, user_id: UserId) -> QuickMatchParticipant | None:
+        """El hueco que el creador liberó a esa cuenta, si sigue libre de otra (ADR-066)."""
+        return next(
+            (
+                p
+                for p in self._participants
+                if p.released_claim is not None and p.released_claim.user_id == user_id
+            ),
+            None,
+        )
+
+    def claimed_slot_ids(self) -> list[ParticipantId]:
+        """Quienes ocuparon un hueco reservado: si anotan, solo se anotan a sí mismos."""
+        return [p.participant_id for p in self._participants if p.claimed_slot is not None]
+
+    def open_slots(self) -> list[QuickMatchParticipant]:
+        """Los huecos reservados que nadie ha ocupado, en su orden."""
+        return [p for p in self._participants if p.is_open_slot]
+
+    @property
+    def slot_claim_deadline(self) -> datetime | None:
+        """
+        Hasta cuándo se ocupa o se libera un hueco de la terminada: 48 h desde el último fin
+        (`SLOT_CLAIM_WINDOW`). Ninguno sin terminar (se puede siempre), sin fin guardado, o
+        sin huecos: ni libres que ocupar ni ocupados que liberar.
+        """
+        if self._status != QuickMatchStatus.COMPLETED or self._finished_at is None:
+            return None
+        if not self.open_slots() and not self.claimed_slot_ids():
+            return None
+        return self._finished_at + SLOT_CLAIM_WINDOW
+
+    def slots_claimable_at(self, now: datetime) -> bool:
+        """
+        Si en `now` un hueco reservado se puede ocupar (o liberar): sin empezar, en juego,
+        o terminada dentro de las 48 h (`slot_claim_deadline`). Cancelada, no.
+        """
+        if self._status.is_pending() or self._status.is_in_progress():
+            return True
+        plazo = self.slot_claim_deadline
+        return plazo is not None and now <= plazo
+
+    def claim_slot(
+        self,
+        slot_id: ParticipantId,
+        user_id: UserId,
+        link_id: UUID,
+        now: datetime,
+        last_hole: int = 0,
+        covered_by: ParticipantId | None = None,
+    ) -> None:
+        """
+        Esa cuenta ocupa el hueco: entra en su sitio, con su equipo y sus barras. Empezada,
+        juega con el índice del hueco (el fijado al empezar) y anota ella: el reparto deja
+        de cubrirla. Quién puede (el enlace, los bloqueos) lo decide quien llama.
+        """
+        if not self.slots_claimable_at(now):
+            raise SlotClaimWindowClosedViolation(
+                f"Reserved slots cannot be claimed in this quick match ({self._status.value})."
+            )
+        nuevo = ParticipantId(user_id.value)
+        if self.is_participant(nuevo):
+            raise DuplicateParticipantViolation(f"{nuevo} is already a participant.")
+        hueco = self.find_participant(slot_id)
+        if hueco is None or not hueco.is_open_slot:
+            raise SlotNotAvailableViolation("This reserved slot is not available.")
+        empezada = not self._status.is_pending()
+        ocupado = hueco.claimed_by(
+            user_id,
+            link_id,
+            keep_handicap=empezada,
+            claimed_at=now,
+            max_hole=last_hole,
+            covered_by=covered_by,
+        )
+        self._participants = [
+            ocupado if p.participant_id == slot_id else p for p in self._participants
+        ]
+        # En juego: anota él. Cabe siempre: con el hueco, los que tienen cuenta no llegan
+        # a los MAX_SCORERS. Terminada, no: el reparto de una cerrada no cambia
+        if self._status.is_in_progress():
+            self._scorer_ids = [*self._scorer_ids, nuevo]
+        self._updated_at = ahora_utc_sin_zona()
+
+    def release_slot(
+        self, participant_id: ParticipantId, now: datetime, last_hole: int = 0
+    ) -> UserId:
+        """
+        El creador libera el hueco que ocupó una cuenta: vuelve el invitado, con lo anotado,
+        y quien lo ocupó sale quitado por el creador (el enlace no le deja volver). Devuelve
+        su cuenta.
+        """
+        ocupado = self.find_participant(participant_id)
+        if ocupado is None or ocupado.claimed_slot is None or ocupado.user_id is None:
+            raise SlotNotClaimedViolation(f"{participant_id} did not claim a reserved slot.")
+        if not self.slots_claimable_at(now):
+            raise SlotClaimWindowClosedViolation(
+                f"Reserved slots cannot be released in this quick match ({self._status.value})."
+            )
+        self._vuelve_el_hueco(ocupado, by_creator=True, released_at=now, last_hole=last_hole)
+        self._updated_at = ahora_utc_sin_zona()
+        return ocupado.user_id
+
+    def _vuelve_el_hueco(
+        self,
+        ocupado: QuickMatchParticipant,
+        by_creator: bool,
+        released_at: datetime | None = None,
+        last_hole: int = 0,
+    ) -> None:
+        """
+        Quien ocupaba el hueco sale y vuelve el invitado, con su id (lo anotado lo pasa
+        quien llama). Fuera de los anotadores y de sus marcas; si le quitó el creador, se
+        recuerda (el enlace no le deja volver).
+        """
+        quien = ocupado.participant_id
+        vuelve = ocupado.released(
+            released_at, was_scorer=quien in self.active_scorer_ids(), max_hole=last_hole
+        )
+        self._participants = [
+            vuelve if p.participant_id == quien else p for p in self._participants
+        ]
+        self._scorer_ids = [s for s in self._scorer_ids if s != quien]
+        self._hidden_by_participant_ids = [i for i in self._hidden_by_participant_ids if i != quien]
+        self._stats_excluded_by_participant_ids = [
+            i for i in self._stats_excluded_by_participant_ids if i != quien
+        ]
+        if by_creator and quien not in self._removed_by_creator_ids:
+            self._removed_by_creator_ids = [*self._removed_by_creator_ids, quien]
+
+    def remove_participant(
+        self, participant_id: ParticipantId, *, by_creator: bool = False
+    ) -> None:
+        """
+        Elimina un participante mientras la partida esta PENDING. Con `by_creator`, le
+        quitó el creador y se recuerda (ADR-066); irse uno mismo no deja marca. Si ocupaba
+        un hueco reservado, el hueco vuelve libre.
+        """
         if not self._status.is_pending():
             raise InvalidQuickMatchStatusViolation(
                 f"Cannot remove participants from a quick match in status {self._status.value}."
@@ -582,7 +829,17 @@ class QuickMatch:
             )
 
         now = ahora_utc_sin_zona()
-        self._participants = [p for p in self._participants if p.participant_id != participant_id]
+        quitado = self.find_participant(participant_id)
+        if quitado is not None and quitado.claimed_slot is not None:
+            # Ocupaba un hueco reservado: vuelve el hueco, para él o para otro (decisión
+            # del dueño, 10 dic 2026). Sin empezar no hay golpes que devolver
+            self._vuelve_el_hueco(quitado, by_creator)
+        else:
+            self._participants = [
+                p for p in self._participants if p.participant_id != participant_id
+            ]
+            if by_creator and participant_id not in self._removed_by_creator_ids:
+                self._removed_by_creator_ids = [*self._removed_by_creator_ids, participant_id]
         self._updated_at = now
 
     def set_participant_handicap(
@@ -747,6 +1004,11 @@ class QuickMatch:
                 f"Quick match requires exactly {self.capacity()} participants to start "
                 f"({len(self._participants)} currently)."
             )
+        # Quien entró por el enlace en una por parejas, sin equipo todavía (ADR-066)
+        if self.participants_without_team():
+            raise ParticipantsWithoutTeamViolation(
+                "Every participant needs a team before the match starts."
+            )
 
         self._validate_scorer_ids(scorer_ids)
 
@@ -842,6 +1104,14 @@ class QuickMatch:
         self._finished_at = None
         self._reopened_at = now
         self._reopen_count += 1
+        # Quien ocupó un hueco con la partida terminada no anotaba; en juego otra vez,
+        # anota él, como quien lo ocupa en juego (ADR-066). Nunca más de MAX_SCORERS
+        ocuparon = [
+            p.participant_id
+            for p in self._participants
+            if p.claimed_slot is not None and p.participant_id not in self._scorer_ids
+        ]
+        self._scorer_ids = [*self._scorer_ids, *ocuparon][:MAX_SCORERS]
         self._updated_at = now
 
     def cancel(self) -> None:

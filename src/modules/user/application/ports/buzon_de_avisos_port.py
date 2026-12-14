@@ -31,6 +31,14 @@ class IBuzonDeAvisos(Protocol):
         """
         ...
 
+    async def sustituye_alertas(self, de_a: Mapping[str, AvisoPush]) -> None:
+        """
+        Las alertas aún por salir de un evento de Actividad pasan a ser la del evento que
+        lo sustituye con otro tipo: su motivo, sus datos, su actor, su grupo y su origen.
+        No suena otra: la que ya salió se queda como estaba.
+        """
+        ...
+
 
 class SinAvisos:
     """El buzón que no encola nada: el de los tests y lo que no avisa."""
@@ -39,6 +47,9 @@ class SinAvisos:
         return 0
 
     async def traslada_origenes(self, de_a: Mapping[str, str]) -> None:
+        return None
+
+    async def sustituye_alertas(self, de_a: Mapping[str, AvisoPush]) -> None:
         return None
 
 

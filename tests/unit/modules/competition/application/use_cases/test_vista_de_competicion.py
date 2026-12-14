@@ -55,7 +55,9 @@ def _uows(competicion, pendiente=None):
     uow.competitions.find_by_id = AsyncMock(return_value=competicion)
     uow.invitations.pendiente_de = AsyncMock(return_value=pendiente)
     uow.invitations.competiciones_con_invitacion_pendiente = AsyncMock(return_value=set())
+    uow.invitations.tiene_invitacion_viva = AsyncMock(return_value=False)
     uow.enrollments.find_by_competition_and_status = AsyncMock(return_value=[])
+    uow.enrollments.find_by_user_and_competition = AsyncMock(return_value=None)
     uow.team_assignments.find_by_competition = AsyncMock(return_value=None)
     user_uow = MagicMock()
     user_uow.__aenter__ = AsyncMock(return_value=user_uow)
@@ -68,7 +70,9 @@ def mapper(monkeypatch):
     """El mapper de siempre, sustituido: apunta con qué se le llama y devuelve un DTO."""
     llamadas = []
 
-    async def _to_response_dto(competition, current_user_id, uow, user_uow=None, is_admin=False):
+    async def _to_response_dto(
+        competition, current_user_id, uow, user_uow=None, is_admin=False, **_kwargs
+    ):
         llamadas.append((competition, current_user_id, uow, user_uow, is_admin))
         return SimpleNamespace(
             id=competition.id,
@@ -134,7 +138,7 @@ class TestFicha:
 
         async def _inscrito(*args, **kwargs):
             dto = await original(*args, **kwargs)
-            dto.user_enrollment_status = "PENDING"
+            dto.user_enrollment_status = "REQUESTED"
             return dto
 
         monkeypatch.setattr(CompetitionDTOMapper, "to_response_dto", staticmethod(_inscrito))
@@ -204,11 +208,168 @@ class TestDeVarias:
         comps = [_competicion(), _competicion()]
         uow, user_uow = _uows(None)
 
+        from src.modules.competition.application.services.listado_de_competiciones import (
+            ListadoDeCompeticiones,
+        )
+
         dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias(
-            comps, YO, es_admin=es_admin
+            ListadoDeCompeticiones(comps), YO, es_admin=es_admin
         )
 
         assert dtos == ["dto", "dto"]
         assert llamadas == [(comps, YO, uow, user_uow, es_admin)]
         uow.__aenter__.assert_awaited()
         user_uow.__aenter__.assert_awaited()
+
+
+class TestDeVariasConSusSolicitudes:
+    async def test_mixed_whole_and_limited_cards_keep_the_listing_order(self, monkeypatch):
+        """
+        Given: un listado con una entera, una solicitud y otra entera, en ese orden (ADR-066)
+        When: se pide su vista
+        Then: en el mismo orden, la del medio reducida, sin volver a aplicar la regla
+        """
+        from src.modules.competition.application.dto.competition_dto import (
+            LimitedCompetitionCardDTO,
+        )
+        from src.modules.competition.application.services.listado_de_competiciones import (
+            ListadoDeCompeticiones,
+        )
+
+        monkeypatch.setattr(
+            CompetitionDTOMapper,
+            "to_response_dtos",
+            staticmethod(lambda competitions, *_a, **_k: _dtos(competitions)),
+        )
+        primera, pedida, ultima = _competicion(), _tarjeta(), _competicion()
+        solicitud = SimpleNamespace(
+            status=SimpleNamespace(value="REQUESTED"), id=SimpleNamespace(value=uuid4())
+        )
+        uow, user_uow = _uows(None)
+        uow.enrollments.find_by_user = AsyncMock(side_effect=AssertionError)
+        organizador = SimpleNamespace(id=pedida.creator_id, display_name="Anita")
+        user_uow.users.find_by_ids = AsyncMock(return_value=[organizador])
+        listadas = ListadoDeCompeticiones([primera, pedida, ultima], {pedida.id: solicitud})
+
+        dtos = await VistaDeCompeticionUseCase(uow, user_uow).de_varias(listadas, YO)
+
+        assert dtos[0] == primera.id and dtos[2] == ultima.id
+        assert isinstance(dtos[1], LimitedCompetitionCardDTO)
+        assert (dtos[1].id, dtos[1].organizer_name) == (pedida.id.value, "Anita")
+        assert dtos[1].my_enrollment_id == solicitud.id.value
+
+
+async def _dtos(competitions):
+    return [c.id for c in competitions]
+
+
+def _tarjeta():
+    """Un privado con lo que pinta la tarjeta reducida."""
+    from datetime import date
+
+    return SimpleNamespace(
+        id=CompetitionId(uuid4()),
+        creator_id=UserId(uuid4()),
+        name="Copa",
+        dates=SimpleNamespace(start_date=date(2027, 1, 1), end_date=date(2027, 1, 2)),
+        tournament_type=SimpleNamespace(value="RYDER_CUP"),
+        status=CompetitionStatus.ACTIVE,
+        visibility=Visibility.PRIVATE,
+    )
+
+
+class TestFichaDeUnaPrivada:
+    async def test_outsider_gets_not_found_and_an_on_hold_invitee_sees_it(self, mapper):
+        """
+        Given: un privado; un ajeno sin nada y otro con una invitación en espera (ON_HOLD)
+        When: miran la ficha
+        Then: al ajeno, CompetitionNotFoundError; al de la invitación en espera, la ficha
+        """
+        from src.modules.competition.application.exceptions import CompetitionNotFoundError
+
+        comp = _competicion()
+        comp.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(comp)
+
+        with pytest.raises(CompetitionNotFoundError):
+            await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+        uow.invitations.tiene_invitacion_viva = AsyncMock(return_value=True)
+        dto = await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+
+        assert dto.id == comp.id
+
+    async def test_a_pending_invitation_already_read_is_not_read_again(self, mapper):
+        """
+        Given: un privado y la invitación pendiente de quien mira (la ficha ya la lee)
+        When: mira la ficha
+        Then: la ve sin volver a pedir sus invitaciones vivas y en espera
+        """
+        comp = _competicion()
+        comp.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(comp, pendiente=PENDIENTE)
+
+        await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+
+        uow.invitations.tiene_invitacion_viva.assert_not_awaited()
+
+
+class TestLaReglaAntesDeAbrirYDeMontar:
+    async def test_outsider_neither_opens_the_enrollment_nor_builds_the_card(
+        self, mapper, monkeypatch
+    ):
+        """
+        Given: un privado programado para abrir sus inscripciones; un ajeno sin nada
+        When: mira la ficha
+        Then: CompetitionNotFoundError sin abrirlas ni montar la ficha: la regla va antes
+        """
+        from src.modules.competition.application.exceptions import CompetitionNotFoundError
+        from src.modules.competition.application.use_cases import (
+            vista_de_competicion_use_case as caso,
+        )
+
+        abiertas: list = []
+
+        async def abre(competiciones, *_args, **_kwargs):
+            abiertas.extend(competiciones)
+
+        monkeypatch.setattr(caso.EnrollmentOpener, "abrir_las_que_toquen", abre)
+        comp = _competicion()
+        comp.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(comp)
+        uow.enrollments.find_by_user_and_competition = AsyncMock(return_value=None)
+
+        with pytest.raises(CompetitionNotFoundError):
+            await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+
+        assert (abiertas, mapper) == ([], [])
+
+    async def test_who_sees_it_opens_it_and_its_enrolment_is_read_once(self, mapper, monkeypatch):
+        """
+        Given: un privado y su inscripción aprobada
+        When: mira la ficha
+        Then: se abre si le toca y se monta, con su inscripción leída una sola vez
+        """
+        from src.modules.competition.application.use_cases import (
+            vista_de_competicion_use_case as caso,
+        )
+        from src.modules.competition.domain.value_objects.enrollment_status import (
+            EnrollmentStatus,
+        )
+
+        abiertas: list = []
+
+        async def abre(competiciones, *_args, **_kwargs):
+            abiertas.extend(competiciones)
+
+        monkeypatch.setattr(caso.EnrollmentOpener, "abrir_las_que_toquen", abre)
+        comp = _competicion()
+        comp.visibility = Visibility.PRIVATE
+        uow, user_uow = _uows(comp)
+        uow.enrollments.find_by_user_and_competition = AsyncMock(
+            return_value=SimpleNamespace(status=EnrollmentStatus.APPROVED)
+        )
+
+        await VistaDeCompeticionUseCase(uow, user_uow).ficha(comp.id, YO)
+
+        assert abiertas == [comp]
+        assert uow.enrollments.find_by_user_and_competition.await_count == 1

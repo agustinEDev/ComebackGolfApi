@@ -251,3 +251,31 @@ async def test_the_name_in_front_follows_the_rule_and_everything_goes(
         "Pérez",
         "Trinx",
     )
+
+
+async def test_organizer_sees_who_joined_through_link_and_others_do_not(competition_id):
+    """
+    Given: una inscripción hecha con el enlace de invitación (ADR-066) y otra sin él
+    When: las convierte el organizador (ve todo) y otro jugador
+    Then: el organizador ve `joined_via_link` en la del enlace; el otro jugador, en ninguna
+    """
+    uow = InMemoryUnitOfWork()
+    ana = await _usuario(uow, "Ana")
+    juan = await _usuario(uow, "Juan")
+    por_enlace = Enrollment.direct_enroll(
+        id=EnrollmentId.generate(),
+        competition_id=competition_id,
+        user_id=juan.id,
+        joined_via_link_id=uuid4(),
+    )
+    filas = [_inscripcion(competition_id, ana), por_enlace]
+
+    organizador = await EnrollmentDTOMapper.to_response_dtos(
+        filas, uow, ve_todos_los_correos=True, visibility=Visibility.PUBLIC
+    )
+    jugador = await EnrollmentDTOMapper.to_response_dtos(
+        filas, uow, viewer_id=ana.id, visibility=Visibility.PUBLIC
+    )
+
+    assert [d.joined_via_link for d in organizador] == [False, True]
+    assert [d.joined_via_link for d in jugador] == [False, False]

@@ -17,11 +17,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from zoneinfo import ZoneInfo
 
 from src.modules.user.domain.value_objects.aviso_push import PushReason
 
-ZONA_POR_DEFECTO = ZoneInfo("Europe/Madrid")
 RUTA_DE_ACTIVIDAD = "/feed"
 RUTA_DE_INVITACIONES = "/player/invitations"
 RUTA_DE_AMIGOS = "/friends"
@@ -115,8 +113,12 @@ def _ruta(reason: PushReason, datos: Mapping[str, str]) -> str:  # noqa: PLR0911
     if reason in (
         PushReason.QUICK_MATCH_FINISHED,
         PushReason.QUICK_MATCH_REOPENED,
+        PushReason.INVITE_LINK_JOINED,
+        PushReason.INVITE_LINK_SLOT_CLAIMED,
     ) and datos.get("quick_match_id"):
         return f"/quick-matches/{datos['quick_match_id']}/scoring"
+    # INVITE_LINK_ENTRY_REQUESTED no está arriba: solo lo hay en un torneo, y va a la
+    # competición, donde se aprueba o rechaza la solicitud (lo de abajo)
     if not competicion:
         return RUTA_DE_ACTIVIDAD
     if reason in (PushReason.TEE_TIME_ASSIGNED, PushReason.TEE_WINDOW_REMOVED):
@@ -174,6 +176,84 @@ def _reabierta(datos: Mapping[str, str], idioma: str, actor: str) -> str:
     if campo:
         return f"{actor} has reopened the match at {campo}"
     return f"{actor} has reopened your quick match"
+
+
+def _por_el_enlace(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -> str:
+    """
+    «Juan se ha unido a Copa con tu enlace» (ADR-066); agrupados, «Juan y 3 más se han
+    unido a Copa». Una partida rápida, por su campo; sin él, «tu partida rápida».
+    """
+    es = idioma == "es"
+    torneo = _sin_correos(datos.get("competition_name"))
+    campo = _sin_correos(datos.get("course_name"))
+    if torneo:
+        destino = torneo
+    elif campo:
+        destino = f"tu partida en {campo}" if es else f"your match at {campo}"
+    elif datos.get("quick_match_id"):
+        destino = "tu partida rápida" if es else "your quick match"
+    else:
+        destino = "tu torneo" if es else "your tournament"
+    if cuantos > 1:
+        otros = cuantos - 1
+        return (
+            f"{actor} y {otros} más se han unido a {destino}"
+            if es
+            else f"{actor} and {otros} more joined {destino}"
+        )
+    return (
+        f"{actor} se ha unido a {destino} con tu enlace"
+        if es
+        else f"{actor} joined {destino} through your link"
+    )
+
+
+def _pide_entrar(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -> str:
+    """
+    «Juan pide entrar en Copa con tu enlace» (ADR-066); agrupados, «Juan y 2 más piden
+    entrar en Copa». Sin nombre, «tu torneo». Lleva al torneo, donde se aprueba.
+    """
+    es = idioma == "es"
+    torneo = _sin_correos(datos.get("competition_name")) or (
+        "tu torneo" if es else "your tournament"
+    )
+    if cuantos > 1:
+        otros = cuantos - 1
+        return (
+            f"{actor} y {otros} más piden entrar en {torneo}"
+            if es
+            else f"{actor} and {otros} more ask to join {torneo}"
+        )
+    return (
+        f"{actor} pide entrar en {torneo} con tu enlace"
+        if es
+        else f"{actor} asks to join {torneo} through your link"
+    )
+
+
+def _su_hueco(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -> str:
+    """
+    «Juan ha ocupado su hueco en tu partida en La Reserva» (ADR-066); agrupados, «Juan y 2
+    más han ocupado sus huecos en …». Sin campo, «tu partida rápida».
+    """
+    es = idioma == "es"
+    campo = _sin_correos(datos.get("course_name"))
+    if campo:
+        destino = f"tu partida en {campo}" if es else f"your match at {campo}"
+    else:
+        destino = "tu partida rápida" if es else "your quick match"
+    if cuantos > 1:
+        otros = cuantos - 1
+        return (
+            f"{actor} y {otros} más han ocupado sus huecos en {destino}"
+            if es
+            else f"{actor} and {otros} more took their spots in {destino}"
+        )
+    return (
+        f"{actor} ha ocupado su hueco en {destino}"
+        if es
+        else f"{actor} took their spot in {destino}"
+    )
 
 
 def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
@@ -280,6 +360,12 @@ def _cuerpo(  # noqa: PLR0911 - un texto por motivo, como la tabla
         return _puesto(datos, t, idioma)
     if reason is PushReason.QUICK_MATCH_REOPENED:
         return _reabierta(datos, idioma, actor)
+    if reason is PushReason.INVITE_LINK_JOINED:
+        return _por_el_enlace(datos, idioma, actor, cuantos)
+    if reason is PushReason.INVITE_LINK_SLOT_CLAIMED:
+        return _su_hueco(datos, idioma, actor, cuantos)
+    if reason is PushReason.INVITE_LINK_ENTRY_REQUESTED:
+        return _pide_entrar(datos, idioma, actor, cuantos)
     return _partida_rapida(datos, idioma)
 
 

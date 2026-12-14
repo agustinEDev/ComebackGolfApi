@@ -55,6 +55,15 @@ class IncompleteRosterViolation(BusinessRuleViolation):
     pass
 
 
+class ParticipantsWithoutTeamViolation(BusinessRuleViolation):
+    """
+    En una partida por parejas alguien entró con el enlace y aún no tiene equipo: hasta que
+    el creador se lo ponga no se empieza (ADR-066).
+    """
+
+    error_code = "PARTICIPANTS_WITHOUT_TEAM"
+
+
 class CreatorCannotBeRemovedViolation(BusinessRuleViolation):
     """El creador no puede ser eliminado como participante; debe cancelar la partida."""
 
@@ -104,3 +113,37 @@ class ReopenLimitReachedViolation(BusinessRuleViolation):
     """Ya se reabrió las 3 veces que se puede (decisión del dueño, 8 dic 2026)."""
 
     error_code = "REOPEN_LIMIT_REACHED"
+
+
+class SlotClaimWindowClosedViolation(BusinessRuleViolation):
+    """
+    Ya no se ocupa ni se libera un hueco reservado (ADR-066): cancelada, o terminada hace
+    más de 48 h (`SLOT_CLAIM_WINDOW`, un plazo propio, ya no el de reabrir).
+    """
+
+    error_code = "SLOT_CLAIM_WINDOW_CLOSED"
+
+
+class SlotNotAvailableViolation(BusinessRuleViolation):
+    """
+    Ese hueco reservado no está libre: ya lo ocupó otro, o no es un hueco (ADR-066). Quien
+    ocupa lo mira antes (y responde SLOT_TAKEN por el enlace): aquí es la invariante.
+    """
+
+
+class HoleAlreadyScoredViolation(BusinessRuleViolation):
+    """
+    Lo que esperaba en la cola de quien ocupaba un hueco ya liberado va a un hoyo que ya
+    tiene golpe: no lo pisa (ADR-066). Sin datos del golpe que hay: ya no juega.
+    """
+
+    error_code = "HOLE_ALREADY_SCORED"
+
+    def __init__(self) -> None:
+        super().__init__("Ese hoyo ya tiene golpe.")
+
+
+class SlotNotClaimedViolation(BusinessRuleViolation):
+    """Ese participante no ocupó un hueco reservado: no hay nada que liberar (ADR-066)."""
+
+    error_code = "SLOT_NOT_CLAIMED"

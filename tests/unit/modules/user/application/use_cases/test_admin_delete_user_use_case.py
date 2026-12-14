@@ -44,6 +44,7 @@ class _Escenario:
         self.uow = InMemoryUnitOfWork()
         self.actividad = Mock()
         self.actividad.lo_que_la_retiene = AsyncMock(return_value=list(en_juego or []))
+        self.actividad.retira_sus_solicitudes = AsyncMock(return_value=0)
         self.borrador = Mock()
         self.borrador.borra_los_de = AsyncMock(return_value={"friendships": 4})
         self.auditoria = Mock()

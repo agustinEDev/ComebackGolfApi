@@ -122,7 +122,7 @@ class TestMisCompeticiones:
             inscripciones=[(mia, EnrollmentStatus.APPROVED), (ajena, EnrollmentStatus.APPROVED)],
         )
 
-        resultado = await ListCompetitionsUseCase(uow).mis_competiciones(YO, None)
+        resultado = (await ListCompetitionsUseCase(uow).mis_competiciones(YO, None)).competiciones
 
         assert _nombres(resultado) == ["Ajena", "Mía"]
         assert next(str(c.name) for c in resultado) == "Mía"  # las creadas, primero
@@ -140,7 +140,7 @@ class TestMisCompeticiones:
             ],
         )
 
-        resultado = await ListCompetitionsUseCase(uow).mis_competiciones(YO, None)
+        resultado = (await ListCompetitionsUseCase(uow).mis_competiciones(YO, None)).competiciones
 
         assert _nombres(resultado) == ["Activa"]
 
@@ -149,9 +149,9 @@ class TestMisCompeticiones:
         privada = _competicion("Privada", visibility=Visibility.PRIVATE)
         uow = await _bd(privada, invitaciones=[privada])
 
-        resultado = await ListCompetitionsUseCase(uow).mis_competiciones(
-            YO, None, viewer_email="yo@t.com"
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow).mis_competiciones(YO, None, viewer_email="yo@t.com")
+        ).competiciones
 
         assert _nombres(resultado) == ["Privada"]
 
@@ -163,9 +163,11 @@ class TestMisCompeticiones:
         programada = _competicion("Programada", abre_dias_antes=5, empieza_en=3)
         uow = await _bd(programada, inscripciones=[(programada, EnrollmentStatus.APPROVED)])
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).mis_competiciones(
-            YO, estados
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).mis_competiciones(
+                YO, estados
+            )
+        ).competiciones
 
         assert _nombres(resultado) == esperado
 
@@ -176,9 +178,28 @@ class TestMisCompeticiones:
         )
         uow = await _bd(privada, inscripciones=[(privada, EnrollmentStatus.REJECTED)])
 
-        resultado = await ListCompetitionsUseCase(uow).mis_competiciones(YO, None)
+        resultado = (await ListCompetitionsUseCase(uow).mis_competiciones(YO, None)).competiciones
 
         assert resultado == []
+
+
+class TestMisCompeticionesDeUnAdmin:
+    @pytest.mark.parametrize(("es_admin", "reducida"), [(True, False), (False, True)])
+    async def test_l8_a_request_alone_is_whole_for_an_admin(self, es_admin, reducida):
+        """
+        Given un privado ajeno en el que solo pedí entrar (ADR-066)
+        When pido las mías, como admin o no
+        Then sale; como admin, entera (sin solicitud); si no, reducida (con la solicitud)
+        """
+        pedida = _competicion(
+            "Pedida", visibility=Visibility.PRIVATE, estado=CompetitionStatus.ACTIVE
+        )
+        uow = await _bd(pedida, inscripciones=[(pedida, EnrollmentStatus.REQUESTED)])
+
+        listado = await ListCompetitionsUseCase(uow).mis_competiciones(YO, None, is_admin=es_admin)
+
+        assert _nombres(listado.competiciones) == ["Pedida"]
+        assert (pedida.id in listado.solicitudes) is reducida
 
 
 class TestLasDeLosDemas:
@@ -196,9 +217,9 @@ class TestLasDeLosDemas:
             invitaciones=[invitada],
         )
 
-        resultado = await ListCompetitionsUseCase(uow).las_de_los_demas(
-            YO, None, viewer_email="yo@t.com"
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow).las_de_los_demas(YO, None, viewer_email="yo@t.com")
+        ).competiciones
 
         assert _nombres(resultado) == ["Otra"]
 
@@ -210,9 +231,11 @@ class TestVariosEstados:
             _competicion("Borrador"), _competicion("Activa", estado=CompetitionStatus.ACTIVE)
         )
 
-        resultado = await ListCompetitionsUseCase(uow).listar(
-            ["DRAFT", "ACTIVE", "active"], viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow).listar(
+                ["DRAFT", "ACTIVE", "active"], viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert [str(c.name) for c in resultado].count("Activa") == 1
         assert _nombres(resultado) == ["Activa", "Borrador"]
@@ -223,7 +246,9 @@ class TestVariosEstados:
             _competicion("Borrador"), _competicion("Activa", estado=CompetitionStatus.ACTIVE)
         )
 
-        resultado = await ListCompetitionsUseCase(uow).listar(None, viewer_id=str(YO.value))
+        resultado = (
+            await ListCompetitionsUseCase(uow).listar(None, viewer_id=str(YO.value))
+        ).competiciones
 
         assert _nombres(resultado) == ["Activa", "Borrador"]
 
@@ -244,9 +269,11 @@ class TestLasProgramadasConFiltroDeEstado:
         programada = self._programada()
         uow = await _bd(programada)
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            estados, viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                estados, viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert [(str(c.name), c.status) for c in resultado] == [
             ("Programada", CompetitionStatus.ACTIVE)
@@ -259,9 +286,11 @@ class TestLasProgramadasConFiltroDeEstado:
         """Given una programada a la que ya le toca abrir, When pido solo borradores, Then no sale: ya está abierta."""
         uow = await _bd(self._programada())
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            ["DRAFT"], viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                ["DRAFT"], viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert resultado == []
 
@@ -270,9 +299,11 @@ class TestLasProgramadasConFiltroDeEstado:
         espera = _competicion("Espera", abre_dias_antes=5, empieza_en=30)
         uow = await _bd(espera)
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            ["ACTIVE"], viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                ["ACTIVE"], viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert resultado == []
         assert espera.status is CompetitionStatus.DRAFT
@@ -281,9 +312,11 @@ class TestLasProgramadasConFiltroDeEstado:
         """Given mi programada, sin inscribirme, a la que ya le toca abrir, When pido mis activas, Then sale."""
         uow = await _bd(self._programada(creador=YO))
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).mis_competiciones(
-            YO, ["ACTIVE"]
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).mis_competiciones(
+                YO, ["ACTIVE"]
+            )
+        ).competiciones
 
         assert _nombres(resultado) == ["Programada"]
 
@@ -292,9 +325,11 @@ class TestLasProgramadasConFiltroDeEstado:
         privada = self._programada(visibility=Visibility.PRIVATE)
         uow = await _bd(privada)
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            ["ACTIVE"], viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                ["ACTIVE"], viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert resultado == []
         assert privada.status is CompetitionStatus.DRAFT
@@ -305,9 +340,11 @@ class TestLasProgramadasConFiltroDeEstado:
             self._programada(), _competicion("Copa del club", estado=CompetitionStatus.ACTIVE)
         )
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            ["ACTIVE"], search_name="Progra", viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                ["ACTIVE"], search_name="Progra", viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert _nombres(resultado) == ["Programada"]
 
@@ -327,9 +364,11 @@ class TestLasProgramadasConFiltroDeEstado:
             competicion._created_at = datetime(2026, 1, dia, 10, 0)
         uow = await _bd(*competiciones)
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            ["ACTIVE", "CLOSED"], viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                ["ACTIVE", "CLOSED"], viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert [str(c.name) for c in resultado] == ["Activa 2", "Activa 1", "Cerrada"]
 
@@ -338,9 +377,11 @@ class TestLasProgramadasConFiltroDeEstado:
         programada = self._programada()
         uow = await _bd(programada)
 
-        resultado = await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
-            ["CLOSED"], viewer_id=str(YO.value)
-        )
+        resultado = (
+            await ListCompetitionsUseCase(uow, zona_del_campo=_Zona()).listar(
+                ["CLOSED"], viewer_id=str(YO.value)
+            )
+        ).competiciones
 
         assert resultado == []
         assert programada.status is CompetitionStatus.DRAFT

@@ -134,6 +134,13 @@ class CompetitionUnitOfWorkInterface(UnitOfWorkInterface):
         """Los cambios de barras por campo: propios y para todos los de un género."""
         pass
 
+    def olvidar_lo_leido(self) -> None:
+        """
+        Olvida lo que la unidad de trabajo recuerda de lecturas anteriores de la petición:
+        tras bloquear una competición para decidir, lo leído antes (sus rondas, si tiene
+        equipos) puede estar viejo. Sin memoria de lecturas, no hace nada.
+        """
+
     @abstractmethod
     def savepoint(self) -> AbstractAsyncContextManager[None]:
         """Un punto de vuelta dentro de la transaccion abierta (BE #361).

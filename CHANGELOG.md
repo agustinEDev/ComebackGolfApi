@@ -7,6 +7,295 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.89.0] - 2026-12-14
+
+**La API y la web salen juntas**: la web trae la pantalla `/i/<token>`, la tarjeta del tipo
+nuevo de Actividad `INVITE_LINK_JOINED`, el botón «Invitar por WhatsApp» y el reparto de
+equipos de una partida por parejas; y un Worker de Cloudflare en `www…/i/*` (en el repo de la
+web) manda a los rastreadores a `GET /api/v1/invite-links/{token}/card`. Sin la web nadie crea
+enlaces, así que el aviso `INVITE_LINK_JOINED` no puede sonar antes. La API es aditiva: la web
+desplegada ignora el tipo nuevo y los campos nuevos.
+
+Invitar por WhatsApp, fase 1 (ADR-066). Módulo nuevo `invite_link`. Migraciones aditivas
+`b2d4f6a8c0e1` (tabla nueva `invite_links`, uno vivo por destino con un índice único parcial,
+y `enrollments.joined_via_link_id`, nula, con clave ajena ON DELETE SET NULL) y `c4f6a8b0d2e3`
+(`enrollments.removed_by_organizer`, false en todas las de antes, y
+`quick_matches.removed_by_creator_ids`, lista vacía), y `e6b8d0f2a4c6`, un índice parcial
+concurrente sobre `enrollments.joined_via_link_id`. Sin variables nuevas: la clave de los
+tokens se deriva de `SECRET_KEY`, y **cambiar `SECRET_KEY` invalida todos los enlaces** (cada
+creador saca el suyo otra vez).
+
+### Fixed (tras la pasada en el Kind del 11 dic 2026)
+
+- Los límites de los enlaces cuentan por usuario y no por enlace ni por token: encadenando
+  ids se saltaba el de «sacar otro» (10/minuto y 100/día) y el de la aprobación. Vista
+  previa, entrar y ocupar, en todos los tokens: 30/minuto por usuario con sesión, y sin ella
+  600/minuto por red (`limite_de_lo_publico`, compartido en producción hasta BE #466);
+  la tarjeta sigue por token (la piden los rastreadores).
+- Un token de más de 64 caracteres ya no da 422 con el token en `input`: se mira a mano
+  antes de su firma, y la tarjeta da la genérica (200) y la vista previa, entrar y ocupar,
+  404 `INVITE_LINK_NOT_FOUND`.
+- Decisiones del dueño:
+  - Quitado por el organizador y LUEGO invitado otra vez (invitación pendiente mandada
+    después de quitarle): el enlace le deja entrar como a cualquier invitado; queda
+    readmitido y su invitación, aceptada. Una invitación de antes sigue dando CLOSED.
+    Migración aditiva `a9c1e3f5b7d8`: `enrollments.removed_at` (cuándo le quitó o rechazó;
+    las ya marcadas toman su `updated_at`).
+  - Una solicitud por el enlace A que se vuelve a pedir por el B (tras sacar otro) pasa a B
+    y entra al apagar la aprobación en B.
+  - Al apagar la aprobación, el aviso «pide entrar» de quien entra solo pasa a
+    `INVITE_LINK_JOINED` («X se ha unido con tu enlace») sin sonar, con la fecha de la
+    solicitud y marcado `silent`: se resolvió y nunca cuenta como novedad en el número.
+  - El nombre de la partida rápida y los de sus invitados y huecos se limpian al entrar
+    como el del torneo (sin etiquetas ni invisibles), no al leerlos: una partida guardada
+    antes con un nombre raro se sigue leyendo. Un invitado cuyo nombre son solo etiquetas
+    («<Ana>») da un 422 que lo dice. La inicial del hueco es su primera letra («<3 Pérez»
+    → «Juan P.»), y sin letra, sin inicial.
+  - **La ficha de un torneo privado y lo que cuelga de ella por su id** (agenda, campos,
+    barras, draft, mis partidas, invitaciones, sobres de una sesión, barras de una
+    inscripción) solo la ven el organizador, un admin, quien tiene una inscripción aprobada
+    o invitada y quien tiene una invitación pendiente o en espera (también la lista de
+    inscritos, que antes salía vacía); quien solo pidió entrar,
+    no (ve lo del enlace y su «Solicitud enviada»). Al resto, el mismo 404 que si no
+    existiera, que oculta sus datos pero no que existe (el resumen es público). Un guardián
+    exige la puerta, o un motivo, en cada ruta GET por el id de un torneo, una ronda o una
+    inscripción. Lo jugado (clasificaciones y partidas) sigue
+    con su regla (403 `PRIVATE_COMPETITION` y la llave de la Actividad); la lista de
+    inscritos ya no enseñaba a nadie a quien está fuera; la vista previa y la tarjeta no
+    cambian.
+  - **El listado (`GET /competitions`, también «Mis competiciones») usa la misma regla**,
+    en lote y una sola vez por petición (el listado la pasa a la vista, que no la repite).
+    Un privado en el que solo se tiene una solicitud sale como tarjeta reducida «Solicitud
+    enviada», con `limited: true` (discriminador en el OpenAPI) y solo
+    `id`, `name`, `organizer_name` (como en el enlace), `start_date`, `end_date`,
+    `tournament_type`, `status`, `visibility`, `user_enrollment_status` (`REQUESTED`) y
+    `my_enrollment_id` (para retirarla con `POST /enrollments/{id}/cancel`). Las tarjetas
+    enteras llevan `limited: false`. Diferencias que se quedan a propósito: lo jugado mira
+    solo la inscripción aprobada (y la llave), y los inscritos, su alcance.
+  - **El resumen público (`/summary`) de un privado**, a quien no lo ve (ni por esa regla
+    ni por la llave de lo jugado), solo trae `visibility`, `tournament_type`, `has_teams`
+    y `status`: sin id, nombre ni fechas. Con su solicitud pendiente, entero (lo mismo que
+    su tarjeta reducida); con la llave, también. Mira la sesión: con el token caducado o
+    inválido, el 401 de siempre (la web refresca y repite, como con la clasificación de la
+    misma página); sin token, sin los Términos aceptados o con un fallo inesperado al
+    leerla (con un aviso en el log), como un visitante, nunca un 500.
+  - **Quitar o rechazar a alguien retira sus invitaciones abiertas** (pendientes o en
+    espera) a ese torneo, a su cuenta y, si lo ha verificado, a su correo, igual que las
+    retira quien invita: una ya vencida queda EXPIRED, su aviso de invitado sale de
+    Actividad y se encola su número. Una invitación de antes de quitarle (de datos de
+    antes) no le abre la ficha ni el listado, no sale en sus invitaciones (si ya venció, sí,
+    como caducada), ni en el número ni en las que el feed de Actividad da por abiertas, no
+    cuenta para lo que ve de los inscritos ni impide que el organizador le vuelva a invitar
+    (se retira al hacerlo), y al aceptarla se retira y da 409 `INVITATION_SUPERSEDED`
+    (código propio; si ya había vencido, queda caducada y da el error de siempre). Tras un
+    rechazo, el enlace da CLOSED haya o no invitación previa.
+  - Borrar la cuenta con solicitudes pendientes (REQUESTED): ya no la retienen (el 409 ya
+    no trae `requested`); se retiran solas (CANCELLED) en la misma transacción, releídas
+    con su fila bloqueada (si la aprobaron a la vez, 409 con lo que la retiene ahora), y se
+    encola el número del organizador. Una que la rechazaron o cancelaron a la vez se salta,
+    y nunca sale un 409 sin nada. Los avisos «X pide entrar» de esa cuenta se borran. Igual
+    al borrarla un admin, al avisar Apple y en el repaso diario de borrados de Apple.
+
+### Fixed (tras la segunda pasada en el Kind del 12 dic 2026)
+
+- **Golpes sin cobertura a un hueco que se ocupa antes de enviarlos**: ya no se pierden.
+  `POST /api/v1/quick-matches/{id}/participants/{pid}/holes/{n}/score` acepta un
+  `annotated_at` opcional (la hora a la que se anotó en el móvil, la de la cola). Un golpe al
+  id viejo de un hueco ya ocupado, anotado antes de ocuparlo y de quien le anotaba entonces,
+  entra a nombre de quien lo ocupó, salvo que este anotara después ese hoyo (gana el último).
+  Sin `annotated_at`, o con una hora posterior, el 404 de siempre: el creador no le anota
+  golpes nuevos. La hora de ocupar se guarda desde ahora (`claimed_slot.claimed_at`, en el
+  JSONB, sin migración): un hueco ocupado antes no la tiene y no entra nada. **La web tiene
+  que mandar `annotated_at` desde la cola.**
+- Y al revés: quien ocupó un hueco anota lo suyo sin cobertura y el creador lo libera antes
+  de enviarse. `POST /api/v1/quick-matches/{id}/holes/{n}/score` acepta también
+  `annotated_at`: lo anotado antes de liberar (o justo entonces) entra en el hueco, salvo que
+  haya en ese hoyo un golpe posterior; después, o sin hora, el rechazo de siempre. La hora de
+  liberar se guarda en el hueco (`released_claim`, en el JSONB).
+- `annotated_at` lo pone el móvil, así que se acota en los dos casos: solo vale si la
+  petición llega como mucho **6 h** después de ocupar o liberar (hora del servidor), si no es
+  anterior al inicio de la partida, y, tras liberar, si quien lo manda se anotaba mientras
+  ocupaba el hueco (y solo lo anotado desde que lo ocupó; una liberación de antes sin esa
+  hora no cuenta); por delegación, si era quien anotaba el hueco al ocuparlo (el reparto de
+  ese momento, que no cambia aunque luego se oculte o se reabra), y solo lo anotado después
+  de la última liberación, si otra cuenta lo tuvo antes. Como mucho, un hoyo más que el último anotado en la partida al cambiar de
+  manos. **Lo que entra así solo rellena hoyos vacíos**: nunca pisa un golpe, aunque sea más
+  viejo; entonces responde 200 con el que había (por delegación) o, a quien ya no está, 409
+  `HOLE_ALREADY_SCORED` («Ese hoyo ya tiene golpe»), sin datos del golpe, también si ese golpe
+  era suyo. Tampoco pisa un golpe al hueco ya libre que traiga una hora anterior a
+  su liberación. `annotated_at` exige zona horaria y un año entre 2000 y 2100 (si no, 422).
+  Cada golpe que entra así deja un registro con los ids. Quien deja un hueco por su cuenta
+  (no liberado) pierde su cola.
+- Ocupar o liberar un hueco de una partida rápida terminada: hasta **48 h** después de
+  terminarla (antes, los 7 días de reabrir), con un plazo propio. El detalle lo da en
+  `slots_claimable_until` (aparte de `reopen_until`; null si no hay huecos libres ni ocupados).
+- `GET /users/me/stats`: los torneos (total y activos) cuentan solo las inscripciones
+  APPROVED; ni solicitudes (la tarjeta reducida), ni invitaciones sin aceptar, ni
+  canceladas, rechazadas o retiradas, ni las de torneos borrados. Activos, de esas, las de
+  torneos que aún no han terminado (ni COMPLETED ni CANCELLED; un DRAFT cuenta).
+- El aviso convertido en «se ha unido» al apagar la aprobación conserva también la hora de
+  la solicitud (`occurred_at`), no la de apagar.
+- El aviso de Actividad de una invitación superada (anterior a una baja) no cuenta como
+  novedad, ni en el número.
+- `GET /competitions/rounds/{id}/groups` de una privada que no es una franja: 403
+  `PRIVATE_COMPETITION` a quien no ve lo jugado, antes del 400 `NOT_A_TEE_WINDOW`.
+- La vista previa del enlace de un torneo dice `CLOSED` a quien el organizador quitó o
+  rechazó (con sesión y sin invitación nueva), antes de pulsar «Entrar». A quien ya está
+  dentro, no (entrar le dice `already_in`).
+
+### Added
+
+- Aprobar cada entrada del enlace de un torneo **privado** (ADR-066). Migración aditiva
+  `f1a3c5e7b9d2`: `invite_links.requires_approval`, apagada en todos los de antes, y el índice
+  `ix_invite_links_target_created_at` (el último enlace de cada destino).
+  - `POST /api/v1/invite-links/{id}/approval` (`{"requires_approval": true|false}`), solo el
+    organizador, en el enlace vivo de su torneo, mientras siga siendo suyo, con su cuenta
+    bloqueada y el límite de sacar otro (10/minuto, 100/día): devuelve el enlace con
+    `requires_approval`. Sacar otro enlace la conserva, y también pedir uno nuevo tras
+    anularlo (hereda la del último). Encenderla en una partida rápida o en un torneo público,
+    422 `INVITE_LINK_APPROVAL_NOT_SUPPORTED` con `reason` `QUICK_MATCH` o
+    `PUBLIC_TOURNAMENT`; en uno anulado, 409 con `REVOKED`; de otro, 404. Apagarla vale
+    siempre: también en uno anulado y en una partida rápida (ahí no cambia nada). Cada cambio
+    deja su línea de auditoría.
+  - **Al pasar de encendida a apagada, aprueba** solo las solicitudes que llegaron por ese
+    enlace (las de uno filtrado y ya sustituido siguen pendientes hasta apagarla en él), por
+    orden de llegada y mientras quepan, solo con el torneo abierto al enlace (activo, en
+    plazo, sin equipos formados ni draft abierto) y con las reglas de aprobar a mano. Se
+    salta (sigue pendiente) a quien le falta perfil, tiene un bloqueo con el organizador o la
+    cuenta desactivada; sin sitio se para. Mandar «apagada» otra vez no aprueba más. Va en
+    la misma transacción que el cambio, con el enlace y luego el torneo bloqueados: quien
+    entre mientras tanto espera y no adelanta a una solicitud más antigua; si falla, no
+    cambia nada y el error sube. La respuesta dice `approved_count` (cuántas entraron) y
+    queda una línea de auditoría con las inscripciones y usuarios. Cada una recibe
+    «aceptado» como al aprobarla y deja de contar en el número del organizador.
+  - Encendida, entrar con el enlace pasa las mismas puertas (bloqueos, quitados, equipos,
+    draft, plazo, perfil, plazas; cerrado o lleno ganan aunque ya tuviera la solicitud) pero
+    deja una solicitud `REQUESTED` con el enlace, que no ocupa plaza: `POST .../join`
+    responde `pending_approval: true` y `already_in: false` (solo dice «dentro»; también al
+    pulsar otra vez, que no cambia ni avisa nada). El organizador recibe el aviso nuevo
+    `INVITE_LINK_ENTRY_REQUESTED` (Actividad y móvil): «Juan pide entrar en la Copa de
+    Invierno con tu enlace» («Juan asks to join … through your link»); agrupados, «Juan y 2
+    más piden entrar en …», por torneo, con Juan de actor (un bloqueo lo calla); abre el
+    torneo. En el número cuenta la solicitud, no el aviso: al aprobarla o rechazarla deja de
+    contar y el aviso sigue en Actividad. La aprueba o rechaza como siempre; aprobada mira la
+    plaza en ese momento; rechazada, el enlace le responde CLOSED. Si el organizador ya le
+    había invitado (también a su correo verificado), entra directo. Una solicitud de antes
+    sin enlace se queda con él al pedirla por el enlace.
+  - `GET /api/v1/invite-links/{token}` acepta la sesión (opcional): si quien mira ya está
+    invitado, `requires_approval: false` para él. Sin sesión, como siempre.
+  - Si el torneo pasa a público, deja de aplicarse: la vista previa dice
+    `requires_approval: false` y se entra directo.
+  - La vista previa y el enlace del organizador dicen `requires_approval`.
+
+- `POST /api/v1/invite-links` (`target_kind` COMPETITION o QUICK_MATCH y `target_id`): el
+  creador obtiene el enlace de su torneo o su partida rápida; si no tiene, se crea, y
+  pedirlo otra vez da el mismo. `POST /api/v1/invite-links/{id}/rotate` saca otro (el de
+  antes deja de valer; desde uno anulado también da uno nuevo; solo si el destino sigue
+  siendo suyo; con su propio límite: 10 por minuto y 100 al día por usuario) y
+  `POST /api/v1/invite-links/{id}/revoke` lo anula (204). A quien no es el creador, 404
+  `INVITE_LINK_NOT_FOUND`. Crear y sacar otro comparten 100 enlaces nuevos por usuario en
+  24 h: pasado eso, 429 `INVITE_LINK_LIMIT_REACHED` (el de antes sigue valiendo); pedir el
+  que ya tiene y anular no gastan. La dirección, `<sitio principal>/i/<token>`; solo vale
+  el token canónico. Crear, sacar otro, anular y entrar dejan una línea de auditoría en el
+  log (ids del enlace, del destino y del usuario, sin datos personales ni el token).
+- El token de un enlace no queda en el log de accesos de Uvicorn ni sale a Sentry (URL,
+  Referer, mensaje): se ve `/invite-links/[token]`.
+- `GET /api/v1/invite-links/{token}`, sin sesión: `inviter_name` (el nombre con el que se ve
+  a quien invita, su alias si lo tiene; null si su cuenta ya no está activa) y del destino
+  solo nombre, fecha (la de una partida, en la zona de quien invita; Madrid si no tiene),
+  campo, formato, plazas libres (null con franjas), estado (`OPEN`, `CLOSED` o `FULL`) y el
+  token canónico. De uno anulado, solo `target_kind` y `state: REVOKED`. Un token manipulado
+  y uno de un enlace que no existe, el mismo 404. Con el límite de lo público: por red para
+  quien no tiene sesión, hasta que cuente la IP real (BE #466).
+- `POST /api/v1/invite-links/{token}/join`, con sesión, CSRF y sin correo verificado: en un
+  torneo entra aprobado con las reglas de aceptar una invitación (su solicitud o su
+  invitación pendiente quedan aprobadas; una inscripción cerrada se reutiliza; con franjas,
+  entra sin franja y la pone el organizador); en una partida rápida pendiente, sin ser amigo
+  del creador y, en un Fourball o un Foursomes, sin equipo. Ya dentro, 200 con
+  `already_in`. Si no se puede, 409 `INVITE_LINK_NOT_AVAILABLE` con `reason`: `CLOSED`
+  (cerrado, con los equipos formados o la sala del draft abierta; un bloqueo en cualquier
+  sentido con el creador o, en una partida, con cualquiera de los que ya juegan; el creador
+  con la cuenta desactivada; o le quitó o rechazó el organizador, le retiró su invitación
+  —a su cuenta o a su correo verificado— o le quitó el creador de la partida: irse uno
+  mismo no cuenta, y solo le devuelve el paso que le readmitan —aprobar su solicitud, una
+  invitación nueva aceptada, que el creador le añada—, no pedir plaza él otra vez),
+  `FULL`, `REVOKED` u `OWN_LINK` (el creador con su propio enlace). Sin género o sin
+  hándicap en un Stableford o un Medal, 400 `GENDER_REQUIRED` o `HANDICAP_REQUIRED`. Dos a
+  la vez por la última plaza: entra uno; anular mientras alguien entra espera a que termine.
+- `GET /api/v1/invite-links/{token}/card`: la tarjeta de WhatsApp, un HTML mínimo con Open
+  Graph («Ana te invita a Copa de Invierno», «Sáb 20 dic · La Reserva», la imagen de marca
+  del sitio principal) sin script; con un token malo o de un enlace anulado, la genérica de
+  Comeback Golf.
+- Actividad `INVITE_LINK_JOINED` para el creador, con su aviso al móvil agrupado por el
+  destino («Juan se ha unido a X con tu enlace»; varios seguidos, «Juan y 3 más»). Si el
+  mismo jugador sale y vuelve, el aviso se sustituye sin volver a sonar (si su alerta aún
+  no había salido, pasa al aviso nuevo); dos a la vez suenan una sola vez.
+- `joined_via_link` en las inscripciones (solo para el organizador y los admin) y en los
+  participantes de una partida rápida (solo para su creador).
+- `PUT /api/v1/quick-matches/{id}/participants/{participant_id}/team` (`{"team": "A"|"B"}`):
+  el creador pone el equipo de quien entró sin él por el enlace, o lo cambia de equipo si
+  cabe, mientras la partida está pendiente. `team_pending` en cada participante dice quién
+  lo espera, y empezar sin todos los equipos da 422 `PARTICIPANTS_WITHOUT_TEAM`.
+- Al borrar la cuenta se anulan todos sus enlaces de invitación, en la misma transacción:
+  quien pulse uno ve `REVOKED`, sin su nombre.
+- Huecos reservados de partida rápida (ADR-066), con el mismo enlace. Sin migración: dos
+  claves nuevas en el JSONB de los participantes (`reserved_for_link`, `claimed_slot`).
+  - `POST /api/v1/quick-matches/{id}/participants/guest` acepta `reserved_for_link: true`:
+    el creador guarda el sitio de «Juan» como un invitado (hándicap, barras y equipo con las
+    mismas reglas; basta el nombre: `last_name` es opcional solo en un hueco), y cuenta como
+    plaza. También al crear y empezar de una vez (`POST /api/v1/quick-matches/start`: un
+    `GUEST` con `reserved_for_link: true`), para empezar sin Juan.
+  - La vista previa de una partida lista `reserved_slots` (`participant_id` y `name`, con el
+    nombre y la inicial del apellido: «Juan P.») de los huecos sin ocupar mientras se pueden
+    ocupar: sin empezar, en juego y hasta 48 h después de terminar. `state` sigue diciendo
+    solo si hay plaza libre (`OPEN`); los huecos van aparte. La tarjeta de WhatsApp no nombra
+    huecos. Anulado o con el creador desactivado, ninguno.
+  - `POST /api/v1/invite-links/{token}/claim` (`{"participant_id"}`), con sesión, CSRF y sin
+    correo verificado: el invitado pasa a ser su cuenta, en su sitio y con lo anotado (los
+    golpes pasan a él); empezada, juega con el índice fijado al empezar y se anota solo a sí
+    mismo (los demás siguen anotando a quien anotaban, menos a él; también en Foursomes);
+    sin empezar, con el hándicap de su cuenta y, si no tiene, con el del hueco. Ya lo
+    había ocupado, 200 `already_in`. 409 `INVITE_LINK_NOT_AVAILABLE` con `reason`
+    `SLOT_TAKEN` (ocupado por otro, o no es un hueco), `ALREADY_PLAYING` (ya juega en
+    ella), o `CLOSED`, `REVOKED`, `OWN_LINK` como al entrar (también con el enlace de un
+    torneo). Dos a la vez por el mismo hueco: lo ocupa uno.
+  - Ocupado tras terminar: su resultado y sus logros salen en Actividad en su sitio (la
+    fecha con la que salió la partida) y sin alerta al móvil; cuenta en sus estadísticas. Los
+    resultados ya publicados de los demás se reescriben en su sitio (su rival o compañero
+    pasa a ser su cuenta), sin avisos; al liberarlo, vuelven a nombrar al invitado. En una
+    terminada, quien ocupa el hueco no pasa a anotar hasta que se reabra.
+  - Ocupar un hueco sin empezar pide el perfil como entrar en un torneo: 400
+    `HANDICAP_REQUIRED` en un Stableford o un Medal con hándicap si ni el hueco ni la cuenta
+    lo tienen, y 400 `GENDER_REQUIRED` si el hueco no tiene barras y la cuenta no tiene
+    género. Empezada, manda lo fijado.
+  - El creador recibe un aviso propio, `INVITE_LINK_SLOT_CLAIMED` (Actividad y móvil), con
+    `slot_name` en el payload: «Juan ha ocupado su hueco en tu partida en X» (en inglés,
+    «Juan took their spot in your match at X»); agrupados, «Juan y 2 más han ocupado sus
+    huecos en …». Con las reglas de siempre (un bloqueo lo calla; volver a ocuparlo no vuelve
+    a sonar, tampoco si antes entró en una plaza libre: los dos avisos se sustituyen). Suena
+    también con la partida terminada, para que el creador pueda liberar a un impostor; a los
+    demás jugadores, nada.
+  - `POST /api/v1/quick-matches/{id}/participants/{participant_id}/release`, solo el
+    creador: vuelve «Juan» con lo anotado y quien lo ocupó sale, marcado como quitado (el
+    enlace ya no le deja volver); lo que la partida le publicó se retira, también en una
+    reabierta (su «reabierta»). 409
+    `SLOT_NOT_CLAIMED` o `SLOT_CLAIM_WINDOW_CLOSED`.
+  - Si quien ocupó un hueco sale él solo de la partida (sin empezar), o el creador le quita
+    con el botón de siempre (`DELETE .../participants/{id}`), vuelve el hueco libre para él
+    o para otro; solo si le quitó el creador queda marcado y el enlace no le deja volver.
+  - Al liberar o quitar a un participante queda una línea de auditoría en el log (solo ids).
+  - **Vuelta atrás**: una versión anterior de la API no sabe leer un invitado sin apellido
+    (un hueco con solo el nombre); volver a ella tras esta release rompería esas partidas.
+  - En cada participante, `reserved_for_link` (hueco sin ocupar), `claimed` y `slot_name`
+    (el nombre del hueco que ocupó; nunca en la vista de solo lectura de los amigos).
+
+### Changed
+
+- Aceptar una invitación y apuntarse a una pública comparten con el enlace las reglas de
+  entrar ya aprobado (`entrada_aprobada`), sin cambiar su comportamiento.
+- Quitar a un inscrito y rechazar una solicitud dejan constancia de que lo hizo el
+  organizador; quitar a un participante de una partida rápida, de que lo hizo su creador.
+
 ## [2.88.1] - 2026-12-10
 
 **Tras la release, comprobar en PRO los avisos al iPhone (APNs) e Iniciar sesión con Apple**:

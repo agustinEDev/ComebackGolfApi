@@ -277,8 +277,9 @@ class TestRespondToInvitationUseCase:
     async def test_i6e_si_la_ponen_en_espera_entre_medias_lo_dice_con_su_codigo(
         self, comp_uow, user_uow
     ):
-        """La misma carrera con el cierre de ahora (P1): entre la primera lectura y la
-        de la fase 2, el cierre la deja en espera."""
+        """La misma carrera con el cierre de ahora (P1): entre la primera lectura de la fase 1
+        y la de la fase 2, el cierre la deja en espera. La primera es la de la fase 0 (si es
+        de antes de una baja, ADR-066)."""
         creator = await self._create_user(user_uow, email="c@test.com")
         invitee = await self._create_user(user_uow, email="i@test.com")
         created = await self._create_active_competition(comp_uow, creator.id)
@@ -292,7 +293,7 @@ class TestRespondToInvitationUseCase:
             nonlocal lecturas
             lecturas += 1
             leida = await leer(invitation_id)
-            if lecturas == 2:
+            if lecturas == 3:
                 leida.put_on_hold()
             return leida
 
@@ -305,7 +306,7 @@ class TestRespondToInvitationUseCase:
                     invitation_id=invitation.id.value, user_id=invitee.id.value, action="ACCEPT"
                 )
             )
-        assert lecturas == 2
+        assert lecturas == 3
 
     async def test_i6f_rechazar_una_en_espera_entre_medias_si(self, comp_uow, user_uow):
         """Rechazarla sí se puede aunque el cierre la deje en espera entre medias."""

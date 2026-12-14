@@ -1,0 +1,250 @@
+"""
+Adaptador: los torneos y las partidas rápidas, vistos desde los enlaces (ADR-066).
+
+Cada módulo aplica sus reglas con sus casos de uso; aquí solo se traducen sus respuestas
+y sus errores a los del puerto, y se pone el nombre del campo.
+"""
+
+from uuid import UUID
+
+from src.modules.competition.application.dto.invite_link_entry_dto import (
+    ApproveLinkRequestsRequestDTO,
+    GetCompetitionInviteCardRequestDTO,
+    JoinCompetitionByLinkRequestDTO,
+)
+from src.modules.competition.application.exceptions import (
+    CompetitionNotFoundError,
+    EntradaPorEnlaceNoDisponibleError as TorneoNoDisponibleError,
+)
+from src.modules.competition.application.services.genero_obligatorio import GenderRequiredError
+from src.modules.competition.application.services.handicap_obligatorio import (
+    HandicapRequiredError,
+)
+from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
+    ApproveLinkRequestsUseCase,
+)
+from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
+    GetCompetitionInviteCardUseCase,
+)
+from src.modules.competition.application.use_cases.join_competition_by_invite_link_use_case import (
+    JoinCompetitionByInviteLinkUseCase,
+)
+from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
+    GolfCourseUnitOfWorkInterface,
+)
+from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
+from src.modules.invite_link.application.ports.destinos_port import (
+    DestinoDesaparecidoError,
+    DestinoNoDisponibleError,
+    EntradaEnElDestino,
+    FichaDelDestino,
+    HuecoNoDisponibleError,
+    HuecoReservado,
+    IDestinosDeLosEnlaces,
+    PerfilIncompletoParaEntrarError,
+)
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.quick_match.application.dto.quick_match_dto import (
+    ClaimReservedSlotRequestDTO,
+    GetQuickMatchInviteCardRequestDTO,
+    JoinQuickMatchByLinkRequestDTO,
+    PublishClaimedSlotRequestDTO,
+)
+from src.modules.quick_match.application.exceptions import (
+    EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
+    HuecoReservadoNoDisponibleError,
+    PerfilIncompletoParaOcuparError,
+    QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
+    ClaimReservedSlotUseCase,
+)
+from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
+    GetQuickMatchInviteCardUseCase,
+)
+from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
+    JoinQuickMatchByInviteLinkUseCase,
+)
+from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
+    PublishClaimedSlotUseCase,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+
+
+class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
+    """Los casos de uso de cada módulo, y los campos para su nombre."""
+
+    def __init__(
+        self,
+        ficha_del_torneo: GetCompetitionInviteCardUseCase,
+        entrar_en_el_torneo: JoinCompetitionByInviteLinkUseCase,
+        ficha_de_la_partida: GetQuickMatchInviteCardUseCase,
+        entrar_en_la_partida: JoinQuickMatchByInviteLinkUseCase,
+        golf_course_uow: GolfCourseUnitOfWorkInterface,
+        ocupar_hueco: ClaimReservedSlotUseCase,
+        publicar_lo_ocupado: PublishClaimedSlotUseCase,
+        aprobar_las_del_enlace: ApproveLinkRequestsUseCase,
+    ):
+        self._ficha_del_torneo = ficha_del_torneo
+        self._entrar_en_el_torneo = entrar_en_el_torneo
+        self._ficha_de_la_partida = ficha_de_la_partida
+        self._entrar_en_la_partida = entrar_en_la_partida
+        self._golf_course_uow = golf_course_uow
+        # Ocupar un hueco reservado de una partida (ADR-066)
+        self._ocupar_hueco = ocupar_hueco
+        self._publicar_lo_ocupado = publicar_lo_ocupado
+        # Al apagar «aprobar cada entrada», las solicitudes del enlace entran solas
+        self._aprobar_las_del_enlace = aprobar_las_del_enlace
+
+    async def _campo(self, golf_course_id: UUID | None) -> str | None:
+        if golf_course_id is None:
+            return None
+        async with self._golf_course_uow:
+            campo = await self._golf_course_uow.golf_courses.find_by_id(
+                GolfCourseId(golf_course_id)
+            )
+        return campo.name if campo is not None else None
+
+    async def ficha(
+        self, kind: InviteTargetKind, target_id: UUID, viewer: UserId | None = None
+    ) -> FichaDelDestino | None:
+        if kind is InviteTargetKind.COMPETITION:
+            try:
+                torneo = await self._ficha_del_torneo.execute(
+                    GetCompetitionInviteCardRequestDTO(
+                        competition_id=target_id,
+                        viewer_id=viewer.value if viewer is not None else None,
+                    )
+                )
+            except CompetitionNotFoundError:
+                return None
+            return FichaDelDestino(
+                creator_id=UserId(torneo.creator_id),
+                name=torneo.name,
+                date=torneo.start_date,
+                course_name=await self._campo(torneo.golf_course_id),
+                format=torneo.tournament_type,
+                free_places=torneo.free_places,
+                state=torneo.state,
+                approval_allowed=torneo.is_private,
+                viewer_invited=torneo.viewer_invited,
+            )
+        try:
+            partida = await self._ficha_de_la_partida.execute(
+                GetQuickMatchInviteCardRequestDTO(quick_match_id=target_id)
+            )
+        except QuickMatchNotFoundError:
+            return None
+        return FichaDelDestino(
+            creator_id=UserId(partida.creator_id),
+            name=partida.name,
+            date=None,
+            played_at=partida.played_at,
+            course_name=await self._campo(partida.golf_course_id),
+            format=partida.format or None,
+            free_places=partida.free_places,
+            state=partida.state,
+            players=frozenset(UserId(i) for i in partida.player_ids),
+            reserved_slots=tuple(
+                HuecoReservado(participant_id=h.participant_id, name=h.name)
+                for h in partida.reserved_slots
+            ),
+        )
+
+    async def entrar(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        requires_approval: bool = False,
+    ) -> EntradaEnElDestino:
+        try:
+            if kind is InviteTargetKind.COMPETITION:
+                torneo = await self._entrar_en_el_torneo.execute(
+                    JoinCompetitionByLinkRequestDTO(
+                        competition_id=target_id,
+                        user_id=user_id.value,
+                        invite_link_id=link_id,
+                        requires_approval=requires_approval,
+                    )
+                )
+                return EntradaEnElDestino(
+                    already_in=torneo.already_in,
+                    pending_approval=torneo.pending_approval,
+                    repeated_request=torneo.repeated_request,
+                )
+            partida = await self._entrar_en_la_partida.execute(
+                JoinQuickMatchByLinkRequestDTO(
+                    quick_match_id=target_id, user_id=user_id.value, invite_link_id=link_id
+                )
+            )
+            return EntradaEnElDestino(already_in=partida.already_in)
+        except (TorneoNoDisponibleError, PartidaNoDisponibleError) as e:
+            raise DestinoNoDisponibleError(e.motivo) from e
+        except GenderRequiredError as e:
+            raise PerfilIncompletoParaEntrarError("GENDER_REQUIRED") from e
+        except HandicapRequiredError as e:
+            raise PerfilIncompletoParaEntrarError("HANDICAP_REQUIRED") from e
+        except (CompetitionNotFoundError, QuickMatchNotFoundError) as e:
+            raise DestinoDesaparecidoError() from e
+
+    async def reclamar(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        user_id: UserId,
+        link_id: UUID,
+        participant_id: UUID,
+    ) -> EntradaEnElDestino:
+        if kind is not InviteTargetKind.QUICK_MATCH:
+            # Un torneo no tiene huecos reservados
+            raise DestinoNoDisponibleError(EstadoDeLaEntrada.CLOSED)
+        try:
+            hueco = await self._ocupar_hueco.execute(
+                ClaimReservedSlotRequestDTO(
+                    quick_match_id=target_id,
+                    user_id=user_id.value,
+                    invite_link_id=link_id,
+                    participant_id=participant_id,
+                )
+            )
+        except PartidaNoDisponibleError as e:
+            raise DestinoNoDisponibleError(e.motivo) from e
+        except HuecoReservadoNoDisponibleError as e:
+            raise HuecoNoDisponibleError(e.motivo) from e
+        except PerfilIncompletoParaOcuparError as e:
+            raise PerfilIncompletoParaEntrarError(e.error_code) from e
+        except QuickMatchNotFoundError as e:
+            raise DestinoDesaparecidoError() from e
+        return EntradaEnElDestino(
+            already_in=hueco.already_in, slot_name=hueco.slot_name, finished=hueco.finished
+        )
+
+    async def aprueba_las_solicitudes(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        organizador: UserId,
+        link_id: UUID,
+    ) -> list[UserId]:
+        # Solo un torneo pide aprobar cada entrada
+        if kind is not InviteTargetKind.COMPETITION:
+            return []
+        aprobadas = await self._aprobar_las_del_enlace.execute(
+            ApproveLinkRequestsRequestDTO(
+                competition_id=target_id,
+                organizer_id=organizador.value,
+                invite_link_id=link_id,
+            )
+        )
+        return [UserId(u) for u in aprobadas.user_ids]
+
+    async def publica_lo_ocupado(
+        self, kind: InviteTargetKind, target_id: UUID, user_id: UserId
+    ) -> None:
+        # Solo llega con una partida: un torneo no tiene huecos (CLOSED antes de entrar)
+        await self._publicar_lo_ocupado.execute(
+            PublishClaimedSlotRequestDTO(quick_match_id=target_id, user_id=user_id.value)
+        )

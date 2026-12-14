@@ -17,6 +17,8 @@ Reglas (confirmadas con el usuario):
   cubre a los cuatro participantes y el reparto uniforme no aplica.
 """
 
+from collections.abc import Collection
+
 from src.shared.domain.value_objects.match_format import MatchFormat
 
 from ..exceptions.quick_match_violations import InvalidScorerConfigurationViolation
@@ -33,6 +35,7 @@ class ScoringCoverageService:
         scorer_ids: list[ParticipantId],
         creator_participant_id: ParticipantId,
         match_format: MatchFormat | None = None,
+        self_scorers: Collection[ParticipantId] = (),
     ) -> dict[ParticipantId, list[ParticipantId]]:
         """
         Calcula que participantes cubre cada anotador.
@@ -46,6 +49,11 @@ class ScoringCoverageService:
         En FOURSOMES no hay reparto: la anotacion es cruzada y cada anotador
         cubre a los cuatro (ver `_foursomes_assignments`).
 
+        `self_scorers`: quienes ocuparon un hueco reservado (ADR-066). Si anotan, solo se
+        anotan a sí mismos: el reparto de los demás es el de antes de ocuparlo (como si
+        siguiera el invitado) sin él, y nadie más le cubre. Si no anotan (ocupado con la
+        partida terminada), el reparto no cambia.
+
         Returns:
             Dict {scorer_participant_id: [participant_ids cubiertos]}
         """
@@ -53,6 +61,18 @@ class ScoringCoverageService:
             raise InvalidScorerConfigurationViolation(
                 "creator_participant_id must be included in scorer_ids."
             )
+        solos = [s for s in scorer_ids if s in set(self_scorers)]
+        if solos:
+            demas = self.compute_assignments(
+                participants,
+                [s for s in scorer_ids if s not in solos],
+                creator_participant_id,
+                match_format,
+            )
+            reparto = {
+                s: [c for c in cubiertos if c not in solos] for s, cubiertos in demas.items()
+            }
+            return {**reparto, **{s: [s] for s in solos}}
 
         if match_format == MatchFormat.FOURSOMES:
             return self._foursomes_assignments(participants, scorer_ids)

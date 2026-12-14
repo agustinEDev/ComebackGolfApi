@@ -1,0 +1,382 @@
+"""
+El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
+
+| Caso | Situación                                          | Resultado                          |
+|------|----------------------------------------------------|------------------------------------|
+| A1   | Ficha de un torneo                                 | Con el nombre de su primer campo   |
+| A2   | Ficha de un destino que no existe                  | None                               |
+| A3   | Entrar: lleno o cerrado en el módulo               | DestinoNoDisponibleError           |
+| A4   | Entrar sin género / sin hándicap                   | GENDER_REQUIRED / HANDICAP_REQUIRED|
+| A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
+"""
+
+from datetime import date
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from src.modules.competition.application.dto.invite_link_entry_dto import (
+    CompetitionInviteCardDTO,
+    JoinCompetitionByLinkResponseDTO,
+)
+from src.modules.competition.application.exceptions import (
+    CompetitionNotFoundError,
+    EntradaPorEnlaceNoDisponibleError as TorneoNoDisponibleError,
+)
+from src.modules.competition.application.services.genero_obligatorio import GenderRequiredError
+from src.modules.competition.application.services.handicap_obligatorio import (
+    HandicapRequiredError,
+)
+from src.modules.invite_link.application.ports.destinos_port import (
+    DestinoDesaparecidoError,
+    DestinoNoDisponibleError,
+    PerfilIncompletoParaEntrarError,
+)
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
+    DestinosDeLosEnlacesAdapter,
+)
+from src.modules.quick_match.application.exceptions import (
+    EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
+    QuickMatchNotFoundError,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+
+pytestmark = pytest.mark.asyncio
+
+COMP, QM = InviteTargetKind.COMPETITION, InviteTargetKind.QUICK_MATCH
+
+
+class _Caso:
+    def __init__(self, resultado=None, error=None):
+        self.resultado, self.error = resultado, error
+
+    async def execute(self, _request):
+        if self.error is not None:
+            raise self.error
+        return self.resultado
+
+
+class _Campos(SimpleNamespace):
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return None
+
+
+def _adaptador(
+    torneo=None,
+    entrar_torneo=None,
+    partida=None,
+    entrar_partida=None,
+    ocupar=None,
+    publicar=None,
+    aprobar=None,
+):
+    class _Repo:
+        async def find_by_id(self, _id):
+            return SimpleNamespace(name="La Reserva")
+
+    return DestinosDeLosEnlacesAdapter(
+        torneo or _Caso(),
+        entrar_torneo or _Caso(),
+        partida or _Caso(),
+        entrar_partida or _Caso(),
+        _Campos(golf_courses=_Repo()),
+        ocupar or _Caso(),
+        publicar or _Caso(),
+        aprobar or _Caso(),
+    )
+
+
+async def test_card_of_tournament_has_first_course_name():
+    """
+    Given: un torneo con su primer campo
+    When: se pide su ficha
+    Then: con el nombre del campo y su estado
+    """
+    creador = uuid4()
+    ficha = CompetitionInviteCardDTO(
+        creator_id=creador,
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        golf_course_id=uuid4(),
+        tournament_type="MEDAL",
+        free_places=3,
+        state="OPEN",
+        is_private=True,
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.course_name == "La Reserva"
+    assert resultado.creator_id == UserId(creador)
+    assert resultado.state is EstadoDeLaEntrada.OPEN
+
+
+@pytest.mark.parametrize(
+    ("kind", "caso"),
+    [(COMP, "torneo"), (QM, "partida")],
+)
+async def test_card_of_missing_target_is_none(kind, caso):
+    """
+    Given: un destino que no existe
+    When: se pide su ficha
+    Then: None
+    """
+    error = CompetitionNotFoundError() if kind is COMP else QuickMatchNotFoundError()
+
+    assert await _adaptador(**{caso: _Caso(error=error)}).ficha(kind, uuid4()) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "error", "motivo"),
+    [
+        (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
+        (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
+        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
+        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
+    ],
+)
+async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
+    """
+    Given: un destino que no deja entrar
+    When: se entra
+    Then: DestinoNoDisponibleError con el motivo
+    """
+    clave = "entrar_torneo" if kind is COMP else "entrar_partida"
+
+    with pytest.raises(DestinoNoDisponibleError) as e:
+        await _adaptador(**{clave: _Caso(error=error)}).entrar(
+            kind, uuid4(), UserId.generate(), uuid4()
+        )
+
+    assert e.value.motivo is motivo
+
+
+@pytest.mark.parametrize(
+    ("error", "codigo"),
+    [
+        (GenderRequiredError("x"), "GENDER_REQUIRED"),
+        (HandicapRequiredError("x"), "HANDICAP_REQUIRED"),
+    ],
+)
+async def test_join_with_incomplete_profile_raises_its_code(error, codigo):
+    """
+    Given: a quien le falta el género o el hándicap
+    When: entra en un torneo
+    Then: PerfilIncompletoParaEntrarError con su código
+    """
+    with pytest.raises(PerfilIncompletoParaEntrarError) as e:
+        await _adaptador(entrar_torneo=_Caso(error=error)).entrar(
+            COMP, uuid4(), UserId.generate(), uuid4()
+        )
+
+    assert e.value.error_code == codigo
+
+
+async def test_join_missing_target_raises_gone():
+    """
+    Given: una partida que se borró
+    When: se entra
+    Then: DestinoDesaparecidoError
+    """
+    with pytest.raises(DestinoDesaparecidoError):
+        await _adaptador(entrar_partida=_Caso(error=QuickMatchNotFoundError())).entrar(
+            QM, uuid4(), UserId.generate(), uuid4()
+        )
+
+
+async def test_card_of_quick_match_carries_its_players():
+    """
+    Given: una partida con dos jugadores con cuenta
+    When: se pide su ficha
+    Then: lleva a esos jugadores (para mirar los bloqueos con todos, B1)
+    """
+    from datetime import datetime
+
+    from src.modules.quick_match.application.dto.quick_match_dto import QuickMatchInviteCardDTO
+
+    ana, bea = uuid4(), uuid4()
+    ficha = QuickMatchInviteCardDTO(
+        creator_id=ana,
+        name=None,
+        played_at=datetime(2026, 12, 20, 9, 0),
+        golf_course_id=uuid4(),
+        format="STABLEFORD",
+        free_places=2,
+        state=EstadoDeLaEntrada.OPEN,
+        player_ids=[ana, bea],
+    )
+
+    resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
+
+    assert resultado.players == frozenset({UserId(ana), UserId(bea)})
+
+
+async def test_claim_with_a_tournament_is_closed_without_touching_anything():
+    """Un torneo no tiene huecos: CLOSED, sin llamar a ocupar (ADR-066)."""
+    from src.modules.invite_link.application.ports.destinos_port import DestinoNoDisponibleError
+
+    ocupar = _Caso(error=AssertionError("no se llama"))
+
+    with pytest.raises(DestinoNoDisponibleError) as error:
+        await _adaptador(ocupar=ocupar).reclamar(COMP, uuid4(), UserId(uuid4()), uuid4(), uuid4())
+
+    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+@pytest.mark.parametrize(
+    ("error", "esperado"),
+    [
+        ("hueco", "SLOT_TAKEN"),
+        ("perfil", "HANDICAP_REQUIRED"),
+        ("cerrada", "CLOSED"),
+        ("no_existe", "GONE"),
+    ],
+)
+async def test_claim_translates_each_error_of_the_match(error, esperado):
+    """Cada error de ocupar, al del puerto (ADR-066)."""
+    from src.modules.invite_link.application.ports.destinos_port import (
+        DestinoDesaparecidoError,
+        DestinoNoDisponibleError,
+        HuecoNoDisponibleError,
+        PerfilIncompletoParaEntrarError,
+    )
+    from src.modules.quick_match.application.exceptions import (
+        EntradaPorEnlaceNoDisponibleError,
+        HuecoReservadoNoDisponibleError,
+        PerfilIncompletoParaOcuparError,
+        QuickMatchNotFoundError,
+    )
+    from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
+
+    errores = {
+        "hueco": HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN),
+        "perfil": PerfilIncompletoParaOcuparError("HANDICAP_REQUIRED"),
+        "cerrada": EntradaPorEnlaceNoDisponibleError(EstadoDeLaEntrada.CLOSED),
+        "no_existe": QuickMatchNotFoundError("x"),
+    }
+    adaptador = _adaptador(ocupar=_Caso(error=errores[error]))
+
+    with pytest.raises(
+        (
+            HuecoNoDisponibleError,
+            PerfilIncompletoParaEntrarError,
+            DestinoNoDisponibleError,
+            DestinoDesaparecidoError,
+        )
+    ) as capturado:
+        await adaptador.reclamar(QM, uuid4(), UserId(uuid4()), uuid4(), uuid4())
+
+    dicho = {
+        HuecoNoDisponibleError: lambda e: e.motivo.value,
+        PerfilIncompletoParaEntrarError: lambda e: e.error_code,
+        DestinoNoDisponibleError: lambda e: e.motivo.value,
+        DestinoDesaparecidoError: lambda e: "GONE",
+    }[type(capturado.value)](capturado.value)
+    assert dicho == esperado
+
+
+async def test_claim_and_publish_reach_the_match_use_cases():
+    """Ocupar devuelve lo de la partida; publicar le pasa la partida y quien ocupó."""
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        ClaimReservedSlotResponseDTO,
+    )
+
+    class _Apunta(_Caso):
+        def __init__(self, resultado=None):
+            super().__init__(resultado)
+            self.pedidos: list = []
+
+        async def execute(self, request):
+            self.pedidos.append(request)
+            return self.resultado
+
+    ocupar = _Apunta(
+        ClaimReservedSlotResponseDTO(already_in=False, slot_name="Juan", finished=True)
+    )
+    publicar = _Apunta()
+    adaptador = _adaptador(ocupar=ocupar, publicar=publicar)
+    partida, juan, hueco = uuid4(), UserId(uuid4()), uuid4()
+
+    entrada = await adaptador.reclamar(QM, partida, juan, uuid4(), hueco)
+    await adaptador.publica_lo_ocupado(QM, partida, juan)
+
+    assert (entrada.already_in, entrada.slot_name, entrada.finished) == (False, "Juan", True)
+    assert ocupar.pedidos[0].participant_id == hueco
+    assert (publicar.pedidos[0].quick_match_id, publicar.pedidos[0].user_id) == (
+        partida,
+        juan.value,
+    )
+
+
+ENTRAN = (uuid4(), uuid4())
+
+
+class _Apunta(_Caso):
+    def __init__(self):
+        super().__init__()
+        self.pedidos: list = []
+
+    async def execute(self, request):
+        self.pedidos.append(request)
+        return SimpleNamespace(user_ids=list(ENTRAN))
+
+
+async def test_approve_requests_goes_to_the_tournament_only():
+    """
+    Given: el organizador apaga la aprobación de un enlace
+    When: se piden las solicitudes de un torneo y de una partida
+    Then: el torneo con su id, el organizador y el enlace, y dice quiénes entraron; la
+          partida, nada y nadie (no pide aprobar)
+    """
+    caso = _Apunta()
+    adaptador = _adaptador(aprobar=caso)
+    torneo, organizador, enlace = uuid4(), UserId(uuid4()), uuid4()
+
+    del_torneo = await adaptador.aprueba_las_solicitudes(COMP, torneo, organizador, enlace)
+    de_la_partida = await adaptador.aprueba_las_solicitudes(QM, uuid4(), organizador, enlace)
+
+    assert (del_torneo, de_la_partida) == ([UserId(u) for u in ENTRAN], [])
+    assert [(p.competition_id, p.organizer_id, p.invite_link_id) for p in caso.pedidos] == [
+        (torneo, organizador.value, enlace)
+    ]
+
+
+@pytest.mark.parametrize("privado", [True, False])
+async def test_card_of_tournament_allows_approval_only_if_private(privado):
+    """Given un torneo privado o público / When su ficha / Then aprobar solo en el privado."""
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="OPEN",
+        is_private=privado,
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.approval_allowed is privado
+
+
+@pytest.mark.parametrize("repetida", [True, False])
+async def test_join_tournament_passes_on_a_repeated_request(repetida):
+    """Given el torneo dice si la solicitud ya la tenía / When entrar / Then se pasa tal cual."""
+    respuesta = JoinCompetitionByLinkResponseDTO(
+        already_in=False, pending_approval=True, repeated_request=repetida
+    )
+
+    entrada = await _adaptador(entrar_torneo=_Caso(respuesta)).entrar(
+        COMP, uuid4(), UserId(uuid4()), uuid4(), requires_approval=True
+    )
+
+    assert (entrada.already_in, entrada.pending_approval, entrada.repeated_request) == (
+        False,
+        True,
+        repetida,
+    )

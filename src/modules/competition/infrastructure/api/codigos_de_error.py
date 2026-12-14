@@ -135,6 +135,7 @@ from src.modules.competition.domain.exceptions.competition_violations import (
     InvitationExpiredViolation,
     InvitationOnHoldExistsViolation,
     InvitationOnHoldViolation,
+    InvitationSupersededViolation,
     SelfInvitationViolation,
 )
 from src.modules.competition.domain.services.location_builder import InvalidCountryError
@@ -229,6 +230,8 @@ CODIGOS: dict[type[Exception], int] = {
     InvitationExpiredViolation: status.HTTP_409_CONFLICT,
     # La invitación espera a que se reabra la inscripción (P1, 15 nov 2026): ver CON_SU_CODIGO
     InvitationOnHoldViolation: status.HTTP_409_CONFLICT,
+    # Una invitación de antes de que le quitaran o rechazaran (ADR-066): ver CON_SU_CODIGO
+    InvitationSupersededViolation: status.HTTP_409_CONFLICT,
     # Volver a invitar a quien tiene una en espera (revisión, 15 nov 2026)
     InvitationOnHoldExistsViolation: status.HTTP_409_CONFLICT,
     # Con la sala de draft abierta nadie entra (B3, 15 nov 2026): invitar, aceptar,
@@ -254,6 +257,7 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         InvitationMessageWithLinkError,
         EnrollmentDeadlinePassedError,
         InvitationOnHoldViolation,
+        InvitationSupersededViolation,
         InvitationOnHoldExistsViolation,
         DraftInProgressError,
     }

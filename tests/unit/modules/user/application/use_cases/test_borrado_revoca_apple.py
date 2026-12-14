@@ -59,6 +59,9 @@ class _NadaLaRetiene:
     async def lo_que_la_retiene(self, user_id):
         return []
 
+    async def retira_sus_solicitudes(self, user_id):
+        return 0
+
 
 async def _con_apple(uow):
     user = cuenta()

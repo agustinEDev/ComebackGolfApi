@@ -245,3 +245,40 @@ async def test_borrar_lo_social_renombra_al_jugador_en_los_avisos_del_organizado
         "waiting": False,
     }
     assert payloads[str(eva.value)]["player_name"] == "Eva Gil"
+
+
+async def test_borrar_lo_social_quita_sus_avisos_de_que_pide_entrar(
+    db_session,
+    jugadores,  # noqa: F811
+):
+    """
+    Given: El aviso «Ana pide entrar» del organizador y el de otra jugadora
+    When: Se borran los datos sociales de Ana (su solicitud ya se retiró)
+    Then: El de Ana se borra y se cuenta (auditoría); el de la otra se queda
+    """
+    organizador, ana, eva = jugadores[0], jugadores[1], jugadores[2]
+    for jugadora in (ana, eva):
+        await db_session.execute(
+            text(
+                "INSERT INTO activity_events (id, user_id, type, occurred_at, payload, "
+                "source_match_id) VALUES (:i, :u, 'INVITE_LINK_ENTRY_REQUESTED', now(), "
+                "CAST(:p AS JSONB), :s)"
+            ),
+            {
+                "i": str(uuid4()),
+                "u": str(organizador.value),
+                "p": json.dumps({"player_id": str(jugadora.value), "player_name": "X"}),
+                "s": str(uuid4()),
+            },
+        )
+    await db_session.commit()
+
+    borradas = await SQLAlchemyDatosPersonalesSociales(db_session).borra_los_de(ana)
+    await db_session.commit()
+
+    assert borradas["entry_requested_notices"] == 1
+    quedan = await db_session.execute(
+        text("SELECT payload ->> 'player_id' FROM activity_events WHERE user_id = :u"),
+        {"u": str(organizador.value)},
+    )
+    assert quedan.scalars().all() == [str(eva.value)]

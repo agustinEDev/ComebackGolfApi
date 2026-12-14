@@ -738,5 +738,5 @@ class GetRecentMatchesUseCase:
         """Un invitado trae su nombre dentro de la partida; un registrado, en su perfil."""
         # `is_guest` es esto mismo; mirado aquí, el tipo sabe que hay `user_id`
         if participant.user_id is None:
-            return f"{participant.first_name} {participant.last_name}"
+            return participant.guest_name
         return cls._user_name(participant.user_id, users_by_id)

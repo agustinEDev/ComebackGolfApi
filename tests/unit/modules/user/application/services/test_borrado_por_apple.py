@@ -53,6 +53,9 @@ class _Actividad:
             return []
         return [AccountBlocker(BlockerType.COMPETITION, "c-1", "Copa", BlockerRole.ENROLLED)]
 
+    async def retira_sus_solicitudes(self, user_id):
+        return 0
+
 
 class _Nada:
     async def borra_los_de(self, user_id):

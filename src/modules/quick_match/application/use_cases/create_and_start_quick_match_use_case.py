@@ -207,6 +207,7 @@ class CreateAndStartQuickMatchUseCase:
                 team=player.team,
                 tee_color=color,
                 tee_gender=gender,
+                reserved_for_link=player.reserved_for_link,
             )
         except ValueError as e:
             # Un nombre que solo era espacios: una petición que no vale

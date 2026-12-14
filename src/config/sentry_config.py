@@ -27,6 +27,7 @@ Configuración requerida:
 
 import logging
 import re
+from typing import cast
 
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
@@ -37,6 +38,7 @@ from sentry_sdk.types import Breadcrumb, BreadcrumbHint, Event, Hint
 from src.config import version
 from src.config.arranque_seguro import en_desarrollo_declarado
 from src.config.settings import settings
+from src.shared.infrastructure.http.rutas_con_token_tapado import tapa_los_tokens
 from src.shared.infrastructure.logging.security_logger import ETIQUETA_DE_EVENTO_DE_SEGURIDAD
 
 logger = logging.getLogger(__name__)
@@ -107,9 +109,12 @@ HOSTS_PROPIOS = [r"^https://([a-z0-9-]+\.)*comebackgolf\.com(/|$)"]
 
 
 def tapa_el_dispositivo(texto: object) -> object:
-    """El texto con el token del dispositivo de APNs tapado; lo que no es texto, igual."""
+    """
+    El texto con el token del dispositivo de APNs y el de un enlace de invitación
+    (ADR-066) tapados; lo que no es texto, igual.
+    """
     if isinstance(texto, str):
-        return _RUTA_DE_UN_DISPOSITIVO.sub(r"\1***", texto)
+        return tapa_los_tokens(_RUTA_DE_UN_DISPOSITIVO.sub(r"\1***", texto))
     return texto
 
 
@@ -140,11 +145,41 @@ def _tapa_los_spans(event: Event) -> None:
                 _tapa_en(datos, "url", "http.url")
 
 
+def _tapa_la_peticion(event: Event) -> None:
+    """
+    La URL de la petición, su Referer y el mensaje, sin el token de un enlace de
+    invitación (ADR-066): va en la ruta, y quien lo tiene entra.
+    """
+    peticion = event.get("request")
+    if isinstance(peticion, dict):
+        _tapa_en(peticion, "url")
+        cabeceras = peticion.get("headers")
+        if isinstance(cabeceras, dict):
+            for nombre in cabeceras:
+                cabeceras[nombre] = tapa_el_dispositivo(cabeceras[nombre])
+    # El evento es un dict (el TypedDict del SDK no deja escribir `object`)
+    _tapa_en(cast(dict, event), "transaction", "message")
+    entrada = event.get("logentry")
+    if isinstance(entrada, dict):
+        formateado = entrada.get("formatted")
+        _tapa_en(entrada, "message", "formatted")
+        if entrada.get("formatted") != formateado:
+            # Un parámetro puede ser el token a secas: el mensaje ya va entero, tapado
+            entrada.pop("params", None)
+        elif isinstance(entrada.get("params"), list):
+            entrada["params"] = [tapa_el_dispositivo(p) for p in entrada["params"]]
+    for excepcion in (event.get("exception") or {}).get("values") or []:
+        if isinstance(excepcion, dict):
+            _tapa_en(excepcion, "value")
+
+
 def before_send_transaction(event: Event, _hint: Hint) -> Event | None:
     """
-    Las transacciones también llevan la petición: salen sin el secreto ni la IP. Y sus
-    spans de httpx, sin el token del dispositivo en la URL (ADR-063).
+    Las transacciones también llevan la petición: salen sin el secreto ni la IP, ni el
+    token de un enlace en la URL (ADR-066). Y sus spans de httpx, sin el token del
+    dispositivo en la URL (ADR-063).
     """
+    _tapa_la_peticion(event)
     _tapa_los_spans(event)
     return _quita_cabeceras_de_origen(event)
 
@@ -168,6 +203,7 @@ def before_send(event: Event, hint: Hint) -> Event | None:
     """
     _quita_cabeceras_de_origen(event)
     _recorta_los_eventos_de_seguridad(event)
+    _tapa_la_peticion(event)
 
     # Filtrar health checks del endpoint "/"
     url = event.get("request", {}).get("url")

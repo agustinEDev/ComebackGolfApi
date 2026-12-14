@@ -282,6 +282,15 @@ class CompetitionRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def statuses_of(
+        self, competition_ids: list[CompetitionId]
+    ) -> dict[CompetitionId, CompetitionStatus]:
+        """
+        El estado de cada una de esas que existe, en una lectura ligera (id y estado, sin el
+        agregado): lo usan los contadores de torneos del perfil.
+        """
+
+    @abstractmethod
     async def find_ids_with_status(
         self, competition_ids: list[CompetitionId], status: CompetitionStatus
     ) -> list[CompetitionId]:

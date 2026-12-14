@@ -44,8 +44,15 @@ async def exigir_sin_equipos_formados(
     Raises:
         TeamsFormedError: Si ya tiene equipos
     """
-    if await uow.team_assignments.find_by_competition(competition_id) is not None:
+    if await tiene_equipos_formados(uow, competition_id):
         raise TeamsFormedError("Los equipos ya están formados: habla con el organizador.")
+
+
+async def tiene_equipos_formados(
+    uow: CompetitionUnitOfWorkInterface, competition_id: CompetitionId
+) -> bool:
+    """Si ya tiene equipos: con ellos, el enlace de invitación no deja entrar (ADR-066)."""
+    return await uow.team_assignments.find_by_competition(competition_id) is not None
 
 
 async def exigir_que_se_pueda_invitar(

@@ -9,7 +9,6 @@ from src.modules.competition.application.dto.enrollment_dto import (
     HandleEnrollmentResponseDTO,
 )
 from src.modules.competition.application.exceptions import (
-    CompetitionFullError,
     CompetitionNotFoundError,
     EnrollmentNotFoundError,
     NotCreatorError,
@@ -17,16 +16,10 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
 )
+from src.modules.competition.application.services.aprobar_la_inscripcion import (
+    aprobar_la_inscripcion,
+)
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
-from src.modules.competition.application.services.cupo_de_la_competicion import (
-    al_entrar_uno,
-    exigir_sitio,
-)
-from src.modules.competition.application.services.equipos_formados import (
-    reiniciar_para_que_entre,
-)
-from src.modules.competition.application.services.genero_obligatorio import exigir_genero
-from src.modules.competition.application.services.handicap_obligatorio import exigir_handicap
 from src.modules.competition.application.services.invitaciones_al_cerrar import (
     AlLlenarse,
     avisar_al_llenarse,
@@ -38,11 +31,13 @@ from src.modules.competition.application.services.numero_de_los_invitados import
 from src.modules.competition.application.services.numero_del_icono import los_que_organizan
 from src.modules.competition.application.services.plazo_de_inscripcion import (
     PlazoDeInscripcion,
-    exigir_el_plazo,
 )
-from src.modules.competition.domain.entities.enrollment import EnrollmentStateError
-from src.modules.competition.domain.exceptions.competition_violations import (
-    CompetitionFullViolation,
+from src.modules.competition.application.services.retirar_la_invitacion import (
+    InvitacionRetirada,
+    avisar_de_las_retiradas,
+)
+from src.modules.competition.application.services.retirar_sus_invitaciones import (
+    retirar_sus_invitaciones,
 )
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -158,43 +153,16 @@ class HandleEnrollmentUseCase:
             era_solicitud = enrollment.status == EnrollmentStatus.REQUESTED
             sin_plaza = AlLlenarse()
             deshechos = False
+            retiradas: list[InvitacionRetirada] = []
             if request.action == "APPROVE":
-                # Pasado el plazo no entra nadie, tampoco aprobado (C2); rechazar, sí
-                await exigir_el_plazo(self._plazo, competition)
-                # Verificar capacidad antes de aprobar
-                # Con franjas, el cupo es de sus plazas (28 oct 2026)
-                try:
-                    approved_count = await exigir_sitio(self._uow, competition)
-                except CompetitionFullViolation as e:
-                    raise CompetitionFullError(
-                        f"La competición está completa: {competition.max_players} plazas ocupadas."
-                    ) from e
-                # En un Stableford o un Medal, con las inscripciones cerradas ya no
-                # entra nadie: su hándicap y su categoría están fijados (#251)
-                if competition.stroke_play is not None and not (
-                    competition.status.allows_modifications()
-                ):
-                    raise EnrollmentStateError(
-                        "Las inscripciones están cerradas: para que entre, reábrelas, "
-                        "apruébala y vuelve a cerrarlas."
-                    )
-                await exigir_genero(self._user_repo, enrollment.user_id, es_quien_se_apunta=False)
-                await exigir_handicap(
-                    self._user_repo,
-                    competition,
-                    enrollment.user_id,
-                    es_quien_se_apunta=False,
-                    personalizado=enrollment.custom_handicap,
+                hecho = await aprobar_la_inscripcion(
+                    self._uow, self._user_repo, self._plazo, competition, enrollment
                 )
-                # Entra con los equipos formados y sin partidos: se reinician, como
-                # al quitar a alguien (27 oct 2026); con partidos, no entra (30 oct)
-                deshechos = await reiniciar_para_que_entre(self._uow, competition)
-                enrollment.approve()
-                # Si era la última plaza, las invitaciones pendientes se quedan sin
-                # ella ya (BE #359)
-                sin_plaza = await al_entrar_uno(self._uow, competition, approved_count)
+                sin_plaza, deshechos = hecho.sin_plaza, hecho.deshechos
             elif request.action == "REJECT":
-                enrollment.reject()
+                enrollment.rechazar_por_el_organizador()
+                # Una invitación de antes no le readmite (ADR-066)
+                retiradas = await retirar_sus_invitaciones(self._uow, self._user_repo, enrollment)
             else:
                 raise InvalidActionError(
                     f"Acción no válida: {request.action}. Use 'APPROVE' o 'REJECT'"
@@ -206,7 +174,11 @@ class HandleEnrollmentUseCase:
             # el de los invitados que se quedaron sin plaza (ADR-063), una vez
             await self._buzon.encola(
                 await numeros_de_los_invitados(
-                    las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+                    [
+                        *las_que_contaban(sin_plaza.cerradas, sin_plaza.esperaban),
+                        # Y el del rechazado, si le contaba una invitación retirada (ADR-066)
+                        *(r.invitacion for r in retiradas if r.contaba),
+                    ],
                     self._user_repo,
                     # Equipos deshechos: los sobres de los capitanes (ADR-063)
                     tambien=los_que_organizan(competition)
@@ -224,6 +196,7 @@ class HandleEnrollmentUseCase:
             await avisar_al_llenarse(self._actividad, competition, sin_plaza)
         elif era_solicitud:
             await self._actividad.request_rejected(competition, enrollment)
+        await avisar_de_las_retiradas(self._actividad, retiradas)
 
         # 7. Retornar DTO
         return HandleEnrollmentResponseDTO(

@@ -28,6 +28,9 @@ from src.modules.competition.domain.entities.draft import (
 from src.modules.competition.domain.value_objects.ryder_cup_setup import (
     CaptainMissingError,
 )
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+)
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -83,6 +86,7 @@ async def start_draft(
 
 @router.get(
     "/{competition_id}/draft",
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=DraftStateDTO,
     status_code=status.HTTP_200_OK,
     summary="Mirar la sala de draft",

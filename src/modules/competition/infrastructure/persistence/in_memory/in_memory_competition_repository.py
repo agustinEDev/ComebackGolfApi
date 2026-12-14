@@ -207,6 +207,11 @@ class InMemoryCompetitionRepository(CompetitionRepositoryInterface):
             self._competitions[i] for i in dict.fromkeys(competition_ids) if i in self._competitions
         ]
 
+    async def statuses_of(
+        self, competition_ids: list[CompetitionId]
+    ) -> dict[CompetitionId, CompetitionStatus]:
+        return {i: self._competitions[i].status for i in competition_ids if i in self._competitions}
+
     async def find_ids_with_status(
         self, competition_ids: list[CompetitionId], status: CompetitionStatus
     ) -> list[CompetitionId]:

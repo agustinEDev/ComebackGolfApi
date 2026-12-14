@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, ClassVar
 
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 if TYPE_CHECKING:
     from src.modules.competition.domain.services.ventana_de_actualizacion import CodigoDeVentana
@@ -455,3 +456,15 @@ class PlayerNoLongerAvailableError(Exception):
         # 409, es fijo
         self.missing_user_ids = missing_user_ids
         super().__init__("Uno de los jugadores ya no está en la aplicación: vuelve a crearlos.")
+
+
+class EntradaPorEnlaceNoDisponibleError(Exception):
+    """
+    Con el enlace de invitación no se entra (ADR-066): `CLOSED` (inscripción cerrada, plazo
+    pasado, draft abierto, equipos formados, o le quitó o rechazó el organizador) o `FULL`
+    (sin plazas). Quien lo traduce responde a todos igual, con el motivo.
+    """
+
+    def __init__(self, motivo: EstadoDeLaEntrada):
+        self.motivo = motivo
+        super().__init__(f"Cannot join through the invite link: {motivo}")

@@ -1,5 +1,6 @@
 """Caso de Uso: Publicar como acabo cada uno una partida rapida (BE-2, bloque D)."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -98,6 +99,20 @@ def _fuera(match: QuickMatch, participant_id: ParticipantId) -> bool:
     return match.reopened_at is not None and match.is_hidden_for(participant_id)
 
 
+def _con_payload(evento: ActivityEvent, payload: dict[str, Any]) -> ActivityEvent:
+    """El mismo evento (id, fecha, quién lo ve) con otro payload."""
+    return ActivityEvent.reconstruct(
+        id=evento.id,
+        user_id=evento.user_id,
+        type=evento.type,
+        occurred_at=evento.occurred_at,
+        source_match_id=evento.source_match_id,
+        payload=payload,
+        published_at=evento.published_at,
+        visible_to_friends=evento.visible_to_friends,
+    )
+
+
 class PublishQuickMatchResultUseCase:
     """
     Al terminar una partida rapida, como acabo cada jugador con cuenta.
@@ -155,19 +170,22 @@ class PublishQuickMatchResultUseCase:
         quick_match_id_raw: str,
         published_at: datetime | None = None,
         finished_by: UserId | None = None,
+        only_for: Collection[UserId] | None = None,
     ) -> int:
         """
         Publica el resultado de cada jugador con cuenta y devuelve cuantos.
-        `published_at`, la fecha con la que sale en Actividad si no es ahora.
+        `published_at`, la fecha con la que sale en Actividad si no es ahora. Con
+        `only_for`, solo el de esos jugadores (quien ocupa el hueco reservado de una
+        terminada, ADR-066): la clasificación es la de todos.
         """
         lectura = await self._leer(quick_match_id_raw)
         if lectura is None:
             return 0
 
-        if lectura.match.match_format is None:
-            eventos = self._clasificacion(lectura)
-        else:
-            eventos = self._match_play_de(lectura)
+        eventos = self._calcula(lectura)
+        if only_for is not None:
+            para = set(only_for)
+            eventos = [e for e in eventos if e.user_id in para]
         if not eventos:
             return 0
 
@@ -187,13 +205,74 @@ class PublishQuickMatchResultUseCase:
                 return 0
             # La papelera, en la partida bloqueada: quien la tiró entre leer y escribir
             # tampoco recibe (CodeRabbit). El total de la clasificación no cambia
-            eventos = [e for e in eventos if not _fuera(sigue, ParticipantId(e.user_id.value))]
+            # Y solo a quien sigue en ella: el creador pudo liberar entretanto el hueco que
+            # ocupó (ADR-066)
+            # Lo calculado antes del bloqueo, otra vez con la partida releída bajo él: si
+            # alguien ocupó o liberó un hueco entretanto, su rival o compañero ya es otro
+            # (ADR-066); y solo a quien sigue en ella
+            fresca = await self._lectura_de(sigue)
+            if fresca is None:
+                return 0
+            payloads = {e.user_id: e.payload for e in self._calcula(fresca)}
+            eventos = [
+                _con_payload(e, payloads[e.user_id])
+                for e in eventos
+                if e.user_id in payloads and not _fuera(sigue, ParticipantId(e.user_id.value))
+            ]
             if not eventos:
                 return 0
             # Quien pulsó «Terminar» ya lo sabe: solo su número, sin sonido (ADR-063)
             silenciados = (finished_by,) if finished_by is not None else ()
             await publica_y_avisa(self._social_uow, self._buzon, eventos, silenciados=silenciados)
         return len(eventos)
+
+    async def rewrite(self, quick_match_id_raw: str) -> None:
+        """
+        Reescribe en su sitio los resultados ya publicados de la partida: alguien ocupó o
+        liberó un hueco reservado y su rival o compañero ya no es el mismo (ADR-066). Solo
+        el payload de los que ya estaban (ni fecha, ni quién lo ve, ni avisos);
+        nada nuevo para nadie. Se calcula con la partida releída BAJO su bloqueo: una
+        reescritura que leyó antes de que alguien ocupara o liberara no pisa a la buena.
+        """
+        async with self._social_uow:
+            # Sin abrir su unidad de trabajo, que comparte sesión con esta
+            partida = await self._quick_match_uow.quick_matches.find_by_id_for_update(
+                QuickMatchId(quick_match_id_raw)
+            )
+            if partida is None or partida.status != QuickMatchStatus.COMPLETED:
+                return
+            lectura = await self._lectura_de(partida)
+            if lectura is None:
+                return
+            nuevos = {e.user_id: e.payload for e in self._calcula(lectura)}
+            repo = self._social_uow.activity_events
+            cambios = {
+                e.id: nuevos[e.user_id]
+                for e in await repo.find_from_source(
+                    quick_match_id_raw, [ActivityEventType.QUICK_MATCH_FINISHED]
+                )
+                if e.user_id in nuevos
+            }
+            if cambios:
+                await repo.update_payloads(cambios)
+
+    def _calcula(self, lectura: _Lectura) -> list[ActivityEvent]:
+        """Cómo acabó cada uno: la clasificación, o el match play."""
+        if lectura.match.match_format is None:
+            return self._clasificacion(lectura)
+        return self._match_play_de(lectura)
+
+    async def published_at_of(self, quick_match_id_raw: str) -> datetime | None:
+        """
+        Con qué fecha salió en Actividad cómo acabó la partida (la más antigua), o None si
+        no hay nada publicado: donde va lo de quien ocupa después un hueco (ADR-066).
+        """
+        async with self._social_uow:
+            eventos = await self._social_uow.activity_events.find_from_source(
+                quick_match_id_raw, [ActivityEventType.QUICK_MATCH_FINISHED]
+            )
+        fechas = [e.published_at for e in eventos if e.published_at is not None]
+        return min(fechas) if fechas else None
 
     # === Leer ===
 
@@ -204,12 +283,19 @@ class PublishQuickMatchResultUseCase:
             )
             if match is None or match.status != QuickMatchStatus.COMPLETED:
                 return None
-            course = await self._golf_course_uow.golf_courses.find_by_id(match.golf_course_id)
-            if course is None:
-                return None
-            anotados = await self._quick_match_uow.quick_match_hole_scores.find_by_match(match.id)
-            registrados = [p.user_id for p in match.participants if p.user_id is not None]
-            users = {u.id: u for u in await self._user_uow.users.find_by_ids(registrados)}
+            return await self._lectura_de(match)
+
+    async def _lectura_de(self, match: QuickMatch) -> _Lectura | None:
+        """
+        Lo que hace falta para calcular cómo acabó cada uno, de esa partida y sin abrir
+        ninguna unidad de trabajo: quien llama decide la transacción (y el bloqueo).
+        """
+        course = await self._golf_course_uow.golf_courses.find_by_id(match.golf_course_id)
+        if course is None:
+            return None
+        anotados = await self._quick_match_uow.quick_match_hole_scores.find_by_match(match.id)
+        registrados = [p.user_id for p in match.participants if p.user_id is not None]
+        users = {u.id: u for u in await self._user_uow.users.find_by_ids(registrados)}
 
         scores: dict[ParticipantId, dict[int, int | None]] = {}
         for anotado in anotados:
@@ -460,7 +546,7 @@ class PublishQuickMatchResultUseCase:
         """El rival o compañero: el id de quien tiene cuenta; el nombre del invitado."""
         if p.user_id is not None:
             return {"user_id": str(p.user_id.value), "name": None}
-        return {"user_id": None, "name": f"{p.first_name} {p.last_name}".strip()}
+        return {"user_id": None, "name": p.guest_name}
 
     @staticmethod
     def _lado(ganador: str | None, bando: str) -> str:

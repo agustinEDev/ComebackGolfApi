@@ -1,9 +1,10 @@
 """Interfaz del repositorio de eventos de actividad."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from src.modules.social.domain.entities.activity_event import ActivityEvent
@@ -42,6 +43,10 @@ class OwnNotices:
 
     user_id: UserId
     notices: frozenset[tuple[ActivityEventType, str]]
+    # Los de esos tipos, sea cual sea su origen: los que nunca cuentan por su cuenta
+    types: frozenset[ActivityEventType] = frozenset()
+    # Los publicados en silencio (`payload.silent`): ya resueltos, cuentan como vistos
+    silent: bool = False
 
 
 @dataclass(frozen=True)
@@ -243,6 +248,14 @@ class ActivityEventRepositoryInterface(ABC):
         self, source_id: str, types: Collection[ActivityEventType]
     ) -> list[ActivityEvent]:
         """Lo publicado desde ese origen de esos tipos, de todos los jugadores."""
+
+    @abstractmethod
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> None:
+        """
+        Cambia el payload de esos eventos, por su id, sin tocar nada más (ni la fecha, ni
+        quién lo ve, ni avisos): un resultado que se reescribe en su sitio porque alguien
+        ocupó o liberó un hueco reservado (ADR-066).
+        """
 
     @abstractmethod
     async def last_written_at(

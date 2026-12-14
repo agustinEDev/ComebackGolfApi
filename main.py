@@ -106,6 +106,7 @@ from src.modules.golf_course.infrastructure.api.v1 import (  # noqa: E402
     golf_course_routes,
     hole_map_routes,
 )
+from src.modules.invite_link.infrastructure.api.v1 import invite_link_routes  # noqa: E402
 from src.modules.quick_match.infrastructure.api.v1 import quick_match_routes  # noqa: E402
 from src.modules.social.application.use_cases.upload_profile_photo_use_case import (  # noqa: E402
     MAX_UPLOAD_BYTES as MAX_PHOTO_UPLOAD_BYTES,
@@ -162,6 +163,9 @@ from src.shared.infrastructure.http.paginas_de_la_documentacion import (  # noqa
 from src.shared.infrastructure.http.ruta_sin_barras_codificadas import (  # noqa: E402
     RutaSinBarrasCodificadas,
 )
+from src.shared.infrastructure.http.rutas_con_token_tapado import (  # noqa: E402
+    instala_en_el_log_de_acceso,
+)
 from src.shared.infrastructure.http.security_headers import apply_security_headers  # noqa: E402
 from src.shared.infrastructure.http.sentry_middleware import (  # noqa: E402
     SentryUserContextMiddleware,
@@ -173,6 +177,10 @@ from src.shared.infrastructure.logging.security_logger import get_security_logge
 from src.shared.infrastructure.middleware.csrf_middleware import (  # noqa: E402
     CSRFMiddleware,
 )
+
+# El log de acceso de Uvicorn, sin el token de los enlaces de invitación (ADR-066): Uvicorn
+# configura sus loggers antes de importar la app, así que el filtro se queda
+instala_en_el_log_de_acceso()
 
 
 def _vacia_el_log_de_seguridad() -> None:
@@ -712,6 +720,13 @@ app.include_router(
     quick_match_routes.router,
     prefix="/api/v1",
     tags=["Quick Matches"],
+)
+
+# Los enlaces de invitación por WhatsApp (ADR-066)
+app.include_router(
+    invite_link_routes.router,
+    prefix="/api/v1",
+    tags=["Invite Links"],
 )
 
 app.include_router(

@@ -974,6 +974,13 @@ class CompetitionResponseDTO(BaseModel):
         None,
         description="Estado de inscripción del usuario actual (REQUESTED, APPROVED, REJECTED, etc.). None si no está inscrito.",
     )
+    limited: Literal[False] = Field(
+        False,
+        description=(
+            "Siempre False: la tarjeta entera. En el listado, la de un privado en el que "
+            "solo tiene su solicitud es `LimitedCompetitionCardDTO`, con True (ADR-066)."
+        ),
+    )
 
     # La tarjeta de «Mis competiciones» (FE #846)
     golf_courses: list[CompetitionCourseSummaryDTO] = Field(
@@ -1587,27 +1594,65 @@ class CompetitionGolfCourseResponseDTO(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class LimitedCompetitionCardDTO(BaseModel):
+    """
+    La tarjeta «Solicitud enviada» del listado (11 dic 2026, ADR-066): un privado en el que
+    quien mira solo tiene su solicitud. Lo básico de la vista previa del enlace y su
+    inscripción para retirarla (`POST /enrollments/{my_enrollment_id}/cancel`); nada de
+    dentro (inscritos, plazas, capitanes, campos).
+    """
+
+    limited: Literal[True] = Field(True, description="Siempre True: la tarjeta reducida.")
+    id: UUID = Field(..., description=COMPETITION_ID_DESC)
+    name: str = Field(..., description=COMPETITION_NAME_DESC)
+    organizer_name: str | None = Field(
+        None, description="El organizador como se le ve (su alias si tiene), como en el enlace."
+    )
+    start_date: date = Field(..., description="Fecha de inicio.")
+    end_date: date = Field(..., description="Fecha de fin.")
+    tournament_type: str = Field(..., description="RYDER_CUP, STABLEFORD o MEDAL.")
+    status: str = Field(..., description="Estado del torneo, para las pestañas por estado.")
+    visibility: str = Field(..., description="PRIVATE.")
+    user_enrollment_status: str = Field(..., description="REQUESTED: su solicitud.")
+    my_enrollment_id: UUID = Field(..., description="Su solicitud, para retirarla.")
+
+
+# Un elemento del listado: la tarjeta entera o la reducida, distinguidas por `limited`, para
+# que el OpenAPI lo diga (ADR-066)
+CompetitionListItemDTO = Annotated[
+    CompetitionResponseDTO | LimitedCompetitionCardDTO, Field(discriminator="limited")
+]
+
+
 class GetCompetitionSummaryRequestDTO(BaseModel):
     """La competición de la que se pide el resumen público."""
 
     competition_id: UUID = Field(..., description="ID de la competición.")
+    viewer_id: UUID | None = Field(None, description="Quien lo pide, si hay sesión.")
+    is_admin: bool = Field(False, description="Si quien lo pide es admin.")
+    viewer_email: str | None = Field(
+        None, description="Su correo verificado, para casar sus invitaciones (F-07)."
+    )
 
 
 class CompetitionSummaryDTO(BaseModel):
     """
     El resumen público de una competición, sin sesión (release social 3, L5).
 
-    Para que la página de la clasificación sepa qué pintar sin la ficha.
+    Para que la página de la clasificación sepa qué pintar sin la ficha. De un privado,
+    a quien no lo ve (ni la regla de la ficha ni la llave de lo jugado) solo le salen
+    `visibility`, `tournament_type`, `has_teams` y `status`: el resto va a None y la
+    ruta lo omite (11 dic 2026, ADR-066).
     """
 
-    id: UUID = Field(..., description="ID de la competición.")
-    name: str = Field(..., description="Nombre de la competición.")
+    id: UUID | None = Field(None, description="ID de la competición.")
+    name: str | None = Field(None, description="Nombre de la competición.")
     tournament_type: str = Field(..., description="RYDER_CUP, STABLEFORD o MEDAL.")
     has_teams: bool = Field(..., description="Si es por equipos (Ryder): su leaderboard.")
     status: str = Field(..., description="Estado de la competición.")
     visibility: str = Field(..., description="PUBLIC o PRIVATE.")
-    start_date: date = Field(..., description="Primer día.")
-    end_date: date = Field(..., description="Último día.")
+    start_date: date | None = Field(None, description="Primer día.")
+    end_date: date | None = Field(None, description="Último día.")
 
 
 class SetCompetitionCourseTeeRequestDTO(BaseModel):

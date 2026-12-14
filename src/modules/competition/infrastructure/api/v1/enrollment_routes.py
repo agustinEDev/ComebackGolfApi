@@ -109,6 +109,10 @@ from src.modules.competition.infrastructure.api.v1.errores_de_barras import (
     ERRORES_DE_BARRAS,
     respuesta_de_barras,
 )
+from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
+    la_competicion_se_ve,
+    la_inscripcion_se_ve,
+)
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.entities.user import User
@@ -221,6 +225,8 @@ class EnrollmentDTOMapper:
                 categorias,
                 ve_todos_los_correos or e.user_id == viewer_id,
                 visibility,
+                # Quién llegó por el enlace (ADR-066): lo ve quien lo ve todo
+                organiza=ve_todos_los_correos,
             )
             for e in enrollments
         ]
@@ -232,6 +238,7 @@ class EnrollmentDTOMapper:
         categorias: Mapping[UserId, int | None] | None,
         con_correo: bool,
         visibility: Visibility,
+        organiza: bool = False,
     ) -> EnrollmentResponseDTO:
         return EnrollmentResponseDTO(
             id=enrollment.id.value,
@@ -245,6 +252,7 @@ class EnrollmentDTOMapper:
             fixed_handicap=enrollment.fixed_handicap if categorias else None,
             category=categorias.get(enrollment.user_id) if categorias else None,
             use_real_name=enrollment.use_real_name,
+            joined_via_link=organiza and enrollment.joined_via_link_id is not None,
             created_at=enrollment.created_at,
             updated_at=enrollment.updated_at,
         )
@@ -362,6 +370,8 @@ async def request_enrollment(
 
 @router.get(
     "/competitions/{competition_id}/enrollments",
+    # Un privado, solo para quien lo ve: al resto, el 404 de un torneo que no existe
+    dependencies=[Depends(la_competicion_se_ve)],
     response_model=list[EnrollmentResponseDTO],
     summary="Listar inscripciones",
     description="Lista las inscripciones de una competición con filtros opcionales.",
@@ -723,6 +733,7 @@ async def change_enrollment_tee(
 
 @router.get(
     "/enrollments/{enrollment_id}/tees",
+    dependencies=[Depends(la_inscripcion_se_ve)],
     response_model=EnrollmentTeesResponseDTO,
     summary="Barras de una inscripción, campo a campo",
     description=(

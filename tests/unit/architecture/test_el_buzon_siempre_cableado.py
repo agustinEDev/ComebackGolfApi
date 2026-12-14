@@ -78,6 +78,8 @@ def test_the_guard_sees_the_known_ones():
         # Las invitaciones y la competición entera (la PR que sigue a la #131)
         "RespondToInvitationUseCase",
         "CancelInvitationUseCase",
+        # Quitar a un inscrito retira sus invitaciones y encola su número (ADR-066)
+        "RemoveEnrolledPlayerUseCase",
         "CloseEnrollmentsUseCase",
         "CancelCompetitionUseCase",
         "AssignTeamsUseCase",

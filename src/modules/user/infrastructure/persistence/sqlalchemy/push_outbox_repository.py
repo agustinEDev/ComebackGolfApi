@@ -214,6 +214,27 @@ class SQLAlchemyPushOutboxRepository(PushOutboxRepositoryInterface):
                 .execution_options(synchronize_session=False)
             )
 
+    async def sustituye_alertas(self, de_a: Mapping[str, AvisoPush]) -> None:
+        """Las alertas pendientes de cada evento viejo pasan a ser la de su sustituto."""
+        c = push_outbox_table.c
+        for viejo, nueva in de_a.items():
+            await self._session.execute(
+                update(push_outbox_table)
+                .where(
+                    c.source_kind == PushSource.ACTIVITY_EVENT.value,
+                    c.source_id == viejo,
+                    c.status == OutboxStatus.PENDING.value,
+                )
+                .values(
+                    reason=nueva.reason.value if nueva.reason else None,
+                    params=dict(nueva.params),
+                    actor_id=str(nueva.actor_id.value) if nueva.actor_id else None,
+                    group_key=nueva.group_key,
+                    source_id=nueva.source_id,
+                )
+                .execution_options(synchronize_session=False)
+            )
+
     async def _con_tokens(self, usuarios: set[UserId]) -> set[UserId]:
         dispositivos = user_devices_table.c
         filas = await self._session.execute(

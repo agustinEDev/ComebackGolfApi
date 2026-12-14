@@ -78,14 +78,17 @@ async def test_l3_una_privada_no_sin_sesion(client: AsyncClient, stroke_play):
 
 @pytest.mark.parametrize("visibilidad", ["PUBLIC", "PRIVATE"])
 async def test_l5_el_resumen_sin_sesion(client: AsyncClient, visibilidad):
-    """L5: el resumen se ve sin sesión, también el de una privada."""
+    """
+    L5: el resumen se ve sin sesión, también el de una privada: de ella, sin nombre ni
+    fechas (ADR-066, 11 dic 2026).
+    """
     competicion = await _competicion(client, visibilidad, stroke_play=True)
 
     respuesta = await client.get(f"/api/v1/competitions/{competicion['id']}/summary")
 
     assert respuesta.status_code == 200, respuesta.text
     cuerpo = respuesta.json()
-    assert cuerpo["name"] == competicion["name"]
+    assert cuerpo.get("name") == (competicion["name"] if visibilidad == "PUBLIC" else None)
     assert cuerpo["tournament_type"] == "MEDAL"
     assert cuerpo["has_teams"] is False
     assert cuerpo["visibility"] == visibilidad
@@ -139,11 +142,15 @@ async def test_en_stroke_play_un_token_que_no_vale_es_un_401(client: AsyncClient
         assert respuesta.status_code == 401, (ruta, respuesta.text)
 
 
-async def test_el_resumen_no_mira_la_sesion(client: AsyncClient):
-    """/code-review: con una cookie que no vale, el resumen sale igual (no pide sesión)."""
+async def test_el_resumen_con_un_token_que_no_vale_es_un_401(client: AsyncClient):
+    """
+    ADR-066 (/code-review, 12 dic 2026): el resumen mira ya la sesión, y con una cookie que no
+    vale da el 401 de siempre, como la clasificación de la misma página: la web refresca y
+    repite. Sin cookie sigue saliendo (L5).
+    """
     competicion = await _competicion(client, "PUBLIC", stroke_play=True)
     client.cookies.set("access_token", "no-es-un-token")
 
     respuesta = await client.get(f"/api/v1/competitions/{competicion['id']}/summary")
 
-    assert respuesta.status_code == 200, respuesta.text
+    assert respuesta.status_code == 401, respuesta.text

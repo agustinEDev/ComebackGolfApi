@@ -37,6 +37,7 @@ layers =
 containers =
     src.modules.competition
     src.modules.golf_course
+    src.modules.invite_link
     src.modules.quick_match
     src.modules.social
     src.modules.support
@@ -49,6 +50,7 @@ type = forbidden
 source_modules =
     src.modules.competition.domain
     src.modules.golf_course.domain
+    src.modules.invite_link.domain
     src.modules.quick_match.domain
     src.modules.social.domain
     src.modules.support.domain
@@ -145,6 +147,36 @@ forbidden_modules =
     src.modules.social.infrastructure
     src.modules.support.infrastructure
 
+[importlinter:contract:invite_link-no-foreign-infra]
+name = invite_link no importa la infraestructura de otro módulo (ADR-066)
+type = forbidden
+allow_indirect_imports = True
+# Llega a los torneos y las partidas por sus casos de uso, desde sus adaptadores
+source_modules =
+    src.modules.invite_link
+forbidden_modules =
+    src.modules.competition.infrastructure
+    src.modules.golf_course.infrastructure
+    src.modules.quick_match.infrastructure
+    src.modules.social.infrastructure
+    src.modules.support.infrastructure
+    src.modules.user.infrastructure
+
+[importlinter:contract:nadie-importa-invite_link]
+name = Ningún otro módulo importa invite_link: los enlaces dependen de los destinos, no al revés (ADR-066)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    src.modules.competition
+    src.modules.golf_course
+    src.modules.quick_match
+    src.modules.social
+    src.modules.support
+    src.modules.user
+    src.shared
+forbidden_modules =
+    src.modules.invite_link
+
 [importlinter:contract:shared-domain-no-modules]
 name = El dominio compartido no depende de ningún módulo
 type = forbidden
@@ -186,6 +218,8 @@ source_modules =
     src.modules.competition.application
     src.modules.golf_course.domain
     src.modules.golf_course.application
+    src.modules.invite_link.domain
+    src.modules.invite_link.application
     src.modules.quick_match.domain
     src.modules.quick_match.application
     src.modules.social.domain
@@ -205,6 +239,7 @@ type = forbidden
 source_modules =
     src.modules.competition.application
     src.modules.golf_course.application
+    src.modules.invite_link.application
     src.modules.quick_match.application
     src.modules.social.application
     src.modules.support.application
@@ -214,6 +249,7 @@ forbidden_modules =
     src.shared.infrastructure
     src.modules.competition.infrastructure
     src.modules.golf_course.infrastructure
+    src.modules.invite_link.infrastructure
     src.modules.quick_match.infrastructure
     src.modules.social.infrastructure
     src.modules.support.infrastructure
@@ -229,6 +265,7 @@ type = forbidden
 source_modules =
     src.modules.competition.application
     src.modules.golf_course.application
+    src.modules.invite_link.application
     src.modules.quick_match.application
     src.modules.social.application
     src.modules.support.application
@@ -270,6 +307,7 @@ modules =
     src.config.dependencies.partida_rapida
     src.config.dependencies.social
     src.config.dependencies.soporte
+    src.config.dependencies.enlaces
 
 [importlinter:contract:identidad-externa-solo-de-usuarios]
 name = Los proveedores de Google y Apple solo usan comun y usuarios (ADR-060)

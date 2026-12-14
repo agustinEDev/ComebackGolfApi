@@ -61,7 +61,7 @@ class QuickMatchDTOMapper:
             if p.user_id is None:
                 # Un invitado no tiene cuenta, así que tampoco alias: se queda
                 # con el nombre que tecleó quien lo añadió (BE #239)
-                name = f"{p.first_name} {p.last_name}"
+                name = p.guest_name
                 handicap = p.effective_handicap(profile_handicap=None)
             else:
                 user = users_by_id.get(p.user_id)
@@ -85,6 +85,16 @@ class QuickMatchDTOMapper:
                     is_guest=p.is_guest,
                     tee_color=p.tee_color.value if p.tee_color else None,
                     tee_gender=p.tee_gender.value if p.tee_gender else None,
+                    # Quién llegó por el enlace, solo para el creador (ADR-066)
+                    joined_via_link=(
+                        quick_match.creator_id == requester_id and p.joined_via_link_id is not None
+                    ),
+                    # Pendiente de que el creador le ponga equipo (ADR-066)
+                    team_pending=quick_match.uses_teams() and p.team is None,
+                    # Los huecos reservados para el enlace, libres u ocupados (ADR-066)
+                    reserved_for_link=p.is_open_slot,
+                    claimed=p.claimed_slot is not None,
+                    slot_name=p.claimed_slot.name if p.claimed_slot is not None else None,
                 )
             )
 
@@ -116,6 +126,7 @@ class QuickMatchDTOMapper:
             played_at=en_utc(quick_match.played_at),
             finished_at=en_utc(quick_match.finished_at),
             reopen_until=en_utc(plazo),
+            slots_claimable_until=en_utc(quick_match.slot_claim_deadline),
             can_reopen=puede_reabrir,
             reopens_left=quick_match.reopens_left,
             reopened_at=en_utc(quick_match.reopened_at),

@@ -308,3 +308,48 @@ class TestPartidaReabierta:
         await e.avisos(ana, (ActivityEventType.QUICK_MATCH_REOPENED, "m2"))
 
         assert await e.numero(ana) == 2
+
+
+async def test_badge_entry_request_notice_never_counts_on_its_own(e):
+    """
+    B14. Given los avisos nuevos de dos que piden entrar por el enlace (ADR-066): uno con
+         su solicitud por aprobar (cuenta como pendiente), otro ya aprobado o rechazado
+    When: Se pide el número
+    Then: solo lo pendiente: el aviso no cuenta por su cuenta (se da por visto al
+          aprobar o rechazar; mientras tanto cuenta la solicitud)
+    """
+    yo = await e.persona()
+    e.competiciones.cuantas = 1
+    await e.eventos(
+        yo,
+        ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+        ActivityEventType.INVITE_LINK_ENTRY_REQUESTED,
+    )
+
+    assert await e.numero(yo) == 1
+
+
+async def test_badge_silent_notice_never_counts(e):
+    """
+    B15. Given un aviso nuevo «se ha unido» publicado en silencio (entró al apagar la
+         aprobación: se resolvió, cuenta como visto) y otro normal
+    When: Se pide el número
+    Then: 1: el silencioso no cuenta (decisión del dueño, 11 dic 2026)
+    """
+    yo = await e.persona()
+    async with e.social:
+        await e.social.activity_events.add_many(
+            [
+                ActivityEvent.create(
+                    user_id=yo.id,
+                    type=ActivityEventType.INVITE_LINK_JOINED,
+                    occurred_at=DESPUES,
+                    source_match_id=f"origen-{i}",
+                    payload={"silent": True} if i == 0 else {},
+                    published_at=DESPUES + timedelta(seconds=i),
+                )
+                for i in range(2)
+            ]
+        )
+
+    assert await e.numero(yo) == 1

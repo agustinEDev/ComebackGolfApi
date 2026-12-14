@@ -1,7 +1,8 @@
 """Activity Event Repository - SQLAlchemy Implementation."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -283,7 +284,9 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 condicion,
                 not_(self._en_la_papelera(hide_trashed_quick_matches_from)),
             )
-        if skip_own_notices is not None and skip_own_notices.notices:
+        if skip_own_notices is not None and (
+            skip_own_notices.notices or skip_own_notices.types or skip_own_notices.silent
+        ):
             condicion = and_(condicion, not_(self._avisos_propios(skip_own_notices)))
 
         # Una fila por tarjeta: los logros de una vuelta de un jugador comparten
@@ -319,7 +322,9 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                 *(
                     and_(tabla.type == tipo, tabla.source_match_id == origen)
                     for tipo, origen in sorted(avisos.notices)
-                )
+                ),
+                tabla.type.in_(sorted(avisos.types)),
+                *([tabla.payload["silent"].as_boolean().is_(True)] if avisos.silent else []),
             ),
         )
 
@@ -358,12 +363,35 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         """
         Un INVITED_TO_TOURNAMENT (o un INVITATION_ACCEPTABLE_AGAIN, 15 nov 2026)
         cuya invitacion (su origen) ya no se puede aceptar en `ahora`: no hay una
-        PENDING sin caducar con ese id. Como con
+        PENDING sin caducar con ese id, ni superada por una baja de quien la recibe. Como con
         los torneos, se mira la tabla `invitations` por su nombre y el id como
         texto.
         """
         tabla = activity_events_table.c
-        invitaciones = table("invitations", column("id"), column("status"), column("expires_at"))
+        invitaciones = table(
+            "invitations",
+            column("id"),
+            column("status"),
+            column("expires_at"),
+            column("competition_id"),
+            column("created_at"),
+        )
+        inscripciones = table(
+            "enrollments", column("competition_id"), column("user_id"), column("removed_at")
+        )
+        # Una de antes de que el organizador le quitara o rechazara tampoco se puede
+        # aceptar (ADR-066): su aviso no cuenta como novedad
+        superada = (
+            exists()
+            .where(
+                inscripciones.c.competition_id == invitaciones.c.competition_id,
+                inscripciones.c.user_id == tabla.user_id,
+                inscripciones.c.removed_at >= invitaciones.c.created_at,
+            )
+            # Con la invitación y el aviso de fuera, explícito: la baja es de quien recibe el
+            # aviso, en el torneo de esa invitación
+            .correlate(invitaciones, activity_events_table)
+        )
         return and_(
             tabla.type.in_(
                 [
@@ -376,6 +404,7 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
                     cast(invitaciones.c.id, String) == tabla.source_match_id,
                     invitaciones.c.status == "PENDING",
                     invitaciones.c.expires_at > ahora,
+                    not_(superada),
                 )
             ),
         )
@@ -559,6 +588,15 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def update_payloads(self, payloads: Mapping[UUID, dict[str, Any]]) -> None:
+        for event_id, payload in payloads.items():
+            await self._session.execute(
+                update(activity_events_table)
+                .where(activity_events_table.c.id == event_id)
+                .values(payload=payload)
+                .execution_options(synchronize_session=False)
+            )
 
     async def last_written_at(
         self, competition_id: str, types: Collection[ActivityEventType]

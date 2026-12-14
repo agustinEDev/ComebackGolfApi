@@ -1,6 +1,7 @@
 """In-Memory Enrollment Repository para testing."""
 
 from collections.abc import Callable
+from datetime import datetime
 
 from src.modules.competition.domain.entities.enrollment import Enrollment
 from src.modules.competition.domain.repositories.enrollment_repository_interface import (
@@ -33,6 +34,17 @@ class InMemoryEnrollmentRepository(EnrollmentRepositoryInterface):
         # El estado de cada competición, para el borrado de cuentas (ADR-059). Sin él (el
         # repositorio suelto), toda competición cuenta como viva
         self._estado_de_la_competicion = estado_de_la_competicion
+
+    def quitado_en(self, competition_id: CompetitionId, user_id: UserId) -> datetime | None:
+        """Cuándo le quitó o rechazó el organizador en esa competición, si lo hizo (ADR-066)."""
+        return next(
+            (
+                e.removed_at
+                for e in self._enrollments.values()
+                if e.competition_id == competition_id and e.user_id == user_id
+            ),
+            None,
+        )
 
     async def add(self, enrollment: Enrollment) -> None:
         """Agrega una nueva inscripción."""

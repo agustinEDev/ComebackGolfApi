@@ -164,7 +164,10 @@ class EnvioDeInvitaciones:
                 # Una pendiente que ya caducó sin que nadie la abriera no impide
                 # invitar otra vez (release social 2)
                 existing_invitation, caducada = await pendiente_vigente(
-                    self._uow, destinatario.correo_de_la_pendiente, competition_id
+                    self._uow,
+                    destinatario.correo_de_la_pendiente,
+                    competition_id,
+                    destinatario.user_id,
                 )
                 if existing_invitation:
                     raise DuplicateInvitationViolation(

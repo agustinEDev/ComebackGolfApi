@@ -60,6 +60,9 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 from src.modules.golf_course.infrastructure.persistence.sqlalchemy.golf_course_unit_of_work import (
     SQLAlchemyGolfCourseUnitOfWork,
 )
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.enlaces_de_la_cuenta import (
+    SQLAlchemyEnlacesDeLaCuenta,
+)
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     QuickMatchActivityInterface,
 )
@@ -98,6 +101,9 @@ from src.modules.social.application.use_cases.publish_round_achievements_use_cas
 )
 from src.modules.social.application.use_cases.publish_tournament_achievements_use_case import (
     PublishTournamentAchievementsUseCase,
+)
+from src.modules.social.application.use_cases.withdraw_player_quick_match_activity_use_case import (
+    WithdrawPlayerQuickMatchActivityUseCase,
 )
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
@@ -559,9 +565,10 @@ def get_quick_match_uow(
 def get_actividad_de_la_cuenta(
     competition_uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
     quick_match_uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> ActividadDeLaCuenta:
     """Lo que impide borrar una cuenta todavía: la regla de los dos borrados (ADR-059)."""
-    return ActividadDeLaCuenta(competition_uow, quick_match_uow)
+    return ActividadDeLaCuenta(competition_uow, quick_match_uow, buzon=buzon)
 
 
 def get_anonimiza_la_cuenta(
@@ -577,6 +584,8 @@ def get_anonimiza_la_cuenta(
         SQLAlchemyDatosPersonalesDeUsuario(session),
         SQLAlchemyDatosPersonalesSociales(session),
         SQLAlchemyDatosPersonalesDeCompeticion(session),
+        # Sus enlaces de invitación, anulados (ADR-066)
+        SQLAlchemyEnlacesDeLaCuenta(session),
         # La cola, la última: después de las invitaciones (ADR-063)
         SQLAlchemyColaDeAvisosDeLaCuenta(session),
     ]
@@ -800,6 +809,7 @@ def get_quick_match_activity(
     tournament_achievements: PublishTournamentAchievementsUseCase = Depends(
         get_publish_tournament_achievements_use_case
     ),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> QuickMatchActivityInterface:
     """
     Proveedor del adaptador con el que una partida rapida borrada sale de Actividad.
@@ -814,6 +824,7 @@ def get_quick_match_activity(
     return QuickMatchActivityAdapter(
         ForgetQuickMatchActivityUseCase(social_uow),
         HandOverNewCourseUseCase(uows.history, round_achievements, tournament_achievements),
+        WithdrawPlayerQuickMatchActivityUseCase(social_uow, buzon),
     )
 
 

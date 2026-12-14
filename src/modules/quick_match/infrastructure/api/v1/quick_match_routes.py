@@ -25,14 +25,17 @@ from src.config.dependencies import (
     get_hide_quick_match_use_case,
     get_include_quick_match_in_stats_use_case,
     get_list_my_quick_matches_use_case,
+    get_release_reserved_slot_use_case,
     get_remove_quick_match_participant_use_case,
     get_reopen_quick_match_use_case,
     get_set_quick_match_participant_handicap_use_case,
+    get_set_quick_match_participant_team_use_case,
     get_start_quick_match_use_case,
     get_submit_quick_match_hole_score_use_case,
     get_submit_quick_match_proxy_hole_score_use_case,
 )
 from src.config.rate_limit import limiter
+from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.application.dto.quick_match_dto import (
     MAX_HANDICAP,
     MAX_NAME_LENGTH,
@@ -50,13 +53,16 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchDetailResponseDTO,
     QuickMatchResponseDTO,
     QuickStartPlayerDTO,
+    ReleaseReservedSlotRequestDTO,
     RemoveParticipantRequestDTO,
     ReopenQuickMatchRequestDTO,
     SetParticipantHandicapRequestDTO,
+    SetParticipantTeamRequestDTO,
     SharedQuickMatchDetailResponseDTO,
     StartQuickMatchRequestDTO,
     SubmitHoleScoreRequestDTO,
     SubmitProxyHoleScoreRequestDTO,
+    require_last_name_unless_reserved,
     require_unique,
 )
 from src.modules.quick_match.application.exceptions import (
@@ -98,6 +104,9 @@ from src.modules.quick_match.application.use_cases.include_quick_match_in_stats_
 from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_case import (
     ListMyQuickMatchesUseCase,
 )
+from src.modules.quick_match.application.use_cases.release_reserved_slot_use_case import (
+    ReleaseReservedSlotUseCase,
+)
 from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
     RemoveParticipantUseCase,
 )
@@ -106,6 +115,9 @@ from src.modules.quick_match.application.use_cases.reopen_quick_match_use_case i
 )
 from src.modules.quick_match.application.use_cases.set_participant_handicap_use_case import (
     SetParticipantHandicapUseCase,
+)
+from src.modules.quick_match.application.use_cases.set_participant_team_use_case import (
+    SetParticipantTeamUseCase,
 )
 from src.modules.quick_match.application.use_cases.start_quick_match_use_case import (
     StartQuickMatchUseCase,
@@ -190,16 +202,35 @@ class AddGuestParticipantBody(BaseModel):
     """Body para añadir a mano un jugador invitado (sin cuenta)."""
 
     first_name: str = Field(..., min_length=1, max_length=100)
-    last_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str | None = Field(
+        None,
+        min_length=1,
+        max_length=100,
+        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`).",
+    )
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
     tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    reserved_for_link: bool = Field(
+        False,
+        description=(
+            "Reserva el hueco para alguien que lo ocupará con su cuenta y el enlace de "
+            "invitación (ADR-066): «Juan (por WhatsApp)»."
+        ),
+    )
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
         return self
+
+
+class SetParticipantTeamBody(BaseModel):
+    """El equipo de un participante en una partida por parejas (ADR-066)."""
+
+    team: str = Field(..., pattern="^(A|B)$")
 
 
 class SetParticipantHandicapBody(BaseModel):
@@ -253,6 +284,21 @@ class SubmitHoleScoreBody(BaseModel):
     """
 
     score: int | None = Field(..., ge=1, le=15)
+    # La hora de la cola sin cobertura (ADR-066)
+    annotated_at: HoraDeLaCola | None = Field(
+        None,
+        description=(
+            "Cuándo se anotó en el móvil (ISO 8601 con zona, p. ej. `Z`; sin zona, 422). "
+            "Opcional: solo cuenta "
+            "para un hueco que cambió de manos mientras el golpe esperaba en la cola. A otro, "
+            "al id de un hueco ya ocupado: entra a nombre de quien lo ocupó si se anotó antes. "
+            "Lo propio de quien ocupaba un hueco que el creador liberó: entra en el hueco si "
+            "se anotó antes de liberarlo. En los dos solo rellena un hoyo vacío (como mucho "
+            "uno más que el último anotado al cambiar de manos): si ya tiene golpe, 200 con el "
+            "que había (por delegación; el cliente compara) o 409 `HOLE_ALREADY_SCORED` (lo "
+            "propio de quien ya no juega)."
+        ),
+    )
 
 
 # ======================================================================================
@@ -386,8 +432,34 @@ async def add_guest_participant(
         team=body.team,
         tee_color=body.tee_color,
         tee_gender=body.tee_gender,
+        reserved_for_link=body.reserved_for_link,
     )
     return await use_case.execute(request_dto)
+
+
+@router.post(
+    "/quick-matches/{quick_match_id}/participants/{target_participant_id}/release",
+    response_model=QuickMatchResponseDTO,
+    summary="Release a claimed reserved slot",
+    description=(
+        "Creator only (ADR-066): the reserved slot goes back to the guest with its scores, and "
+        "whoever claimed it leaves the match, marked as removed by the creator. 409 "
+        "SLOT_NOT_CLAIMED or SLOT_CLAIM_WINDOW_CLOSED (cancelled, or finished over 48 hours ago)."
+    ),
+)
+async def release_reserved_slot(
+    quick_match_id: UUID,
+    target_participant_id: UUID,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: ReleaseReservedSlotUseCase = Depends(get_release_reserved_slot_use_case),
+):
+    return await use_case.execute(
+        ReleaseReservedSlotRequestDTO(
+            quick_match_id=quick_match_id,
+            requester_id=current_user.id,
+            target_participant_id=target_participant_id,
+        )
+    )
 
 
 @router.delete(
@@ -519,6 +591,33 @@ async def set_participant_handicap(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
 
+@router.put(
+    "/quick-matches/{quick_match_id}/participants/{target_participant_id}/team",
+    response_model=QuickMatchResponseDTO,
+    summary="Set participant team",
+    description=(
+        "Creator puts a participant in team A or B in a Fourball or Foursomes, while the "
+        "match is PENDING: whoever joined through the invite link enters without a team "
+        "(ADR-066), and the match cannot start until everyone has one."
+    ),
+)
+async def set_participant_team(
+    quick_match_id: UUID,
+    target_participant_id: UUID,
+    body: SetParticipantTeamBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: SetParticipantTeamUseCase = Depends(get_set_quick_match_participant_team_use_case),
+):
+    return await use_case.execute(
+        SetParticipantTeamRequestDTO(
+            quick_match_id=quick_match_id,
+            requester_id=current_user.id,
+            target_participant_id=target_participant_id,
+            team=body.team,
+        )
+    )
+
+
 @router.post(
     "/quick-matches/{quick_match_id}/start",
     response_model=QuickMatchResponseDTO,
@@ -619,6 +718,7 @@ async def submit_hole_score(
         player_user_id=current_user.id,
         hole_number=hole_number,
         score=body.score,
+        annotated_at=body.annotated_at,
     )
     return await use_case.execute(request_dto)
 
@@ -649,6 +749,7 @@ async def submit_proxy_hole_score(
         target_participant_id=target_participant_id,
         hole_number=hole_number,
         score=body.score,
+        annotated_at=body.annotated_at,
     )
     return await use_case.execute(request_dto)
 

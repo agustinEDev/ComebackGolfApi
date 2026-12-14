@@ -19,6 +19,9 @@ from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers impor
 from src.modules.golf_course.infrastructure.persistence.mappers.golf_course_mapper import (
     start_golf_course_mappers,
 )
+from src.modules.invite_link.infrastructure.persistence.mappers.invite_link_mapper import (
+    start_invite_link_mappers,
+)
 from src.modules.quick_match.infrastructure.persistence.mappers.quick_match_mapper import (
     start_quick_match_mappers,
 )
@@ -53,3 +56,4 @@ def start_all_mappers() -> None:
     start_activity_event_mappers()
     start_player_report_mappers()
     start_quick_match_mappers()
+    start_invite_link_mappers()  # los enlaces de invitación (ADR-066)

@@ -157,6 +157,8 @@ class PublishRoundAchievementsUseCase:
             # de la partida no lo tenian por la que se borro
             para = set(only_for)
             visibles = {user_id: v for user_id, v in visibles.items() if user_id in para}
+            # Y solo sus vueltas: quien ocupa el hueco de una terminada (ADR-066)
+            vueltas = [v for v in vueltas if v.user_id in para]
         if only_new_course:
             # Solo lo exclusivo: no se juzgan las tarjetas
             vueltas = []
@@ -198,7 +200,14 @@ class PublishRoundAchievementsUseCase:
                 return 0
             # La papelera, en la partida bloqueada (CodeRabbit): en una reabierta, quien la
             # tiró entre leer y escribir tampoco recibe los logros de su tarjeta
-            eventos = [e for e in eventos if not _fuera_de_la_tarjeta(partida, e)]
+            # Y solo a quien sigue en ella: el creador pudo liberar entretanto el hueco que
+            # ocupó (ADR-066)
+            eventos = [
+                e
+                for e in eventos
+                if partida.is_participant(ParticipantId(e.user_id.value))
+                and not _fuera_de_la_tarjeta(partida, e)
+            ]
             if not eventos:
                 return 0
             repo = self._social_uow.activity_events
