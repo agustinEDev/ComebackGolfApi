@@ -61,6 +61,10 @@ async def retirar_si_superada(
         )
         if suya is None or posterior(invitation.created_at, suya.removed_at):
             return
+        if invitation.is_personal:
+            # Una personal no es suya: es de un nombre, y la acaba de atar su enlace (ADR-067).
+            # No se retira: sin aceptarla, quien la ató la suelta y queda libre para el invitado
+            raise InvitationSupersededViolation()
         superada = await retirar_la_invitacion(uow, invitation)
         await encolar_sus_numeros(buzon, usuarios, [superada])
     await avisar_de_las_retiradas(actividad, [superada])

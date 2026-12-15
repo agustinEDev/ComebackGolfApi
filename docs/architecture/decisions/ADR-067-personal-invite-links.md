@@ -1,4 +1,4 @@
-# ADR-067: Personal Invite Links for Quick Matches
+# ADR-067: Personal Invite Links (Quick Matches and Tournaments)
 
 **Status:** Accepted
 **Date:** December 14, 2026
@@ -59,32 +59,41 @@ order, everywhere: the target (advisory), then the link row, then the match row:
 (once the requester is checked) locks its link before the match, as joining does; no deadlock.
 Reads on the way (the match card, its course) never commit, so no lock is released early.
 
-**Choosing the tee on entering.** The preview of a personal link has `personal: true` and, while
-it lets in, the slot's `tee_color` / `tee_gender`, to show it selected. `POST .../join` takes an
+**Choosing the tee on entering.** The preview of a personal link has `personal: true` and, while it
+lets in, the slot's `tee_color` / `tee_gender`, to show it selected. `POST .../join` takes an
 optional body `{tee_color, tee_gender}` (together or not at all). None, or the same: the slot's.
 Another: **only before the match starts** (owner, 14 Dec 2026; the preview says `tee_editable`);
 started or finished, 409 `TEE_LOCKED` and he plays with the slot's. It is checked (its own use
 case) before locking the link and again under the match's lock, reading the course without
 committing (422 `INVALID_TEE`, nothing spent). A tee with a tournament's group link: 422
-`TEE_ONLY_WITH_PERSONAL_LINK`. Nothing computed is stored: his playing handicap and strokes
-follow from the tee on read. The slot remembers the creator's tee
-(`claimed_slot.tee_color/tee_gender`) and gets it back if the creator releases him. The gender
-needed to play comes from the tee he plays with.
+`TEE_ONLY_WITH_PERSONAL_LINK`. Nothing computed is stored: his playing handicap and strokes follow
+from the tee on read. The slot remembers the creator's tee (`claimed_slot.tee_color/tee_gender`)
+and gets it back if the creator releases him. The gender needed to play comes from the tee he plays
+with.
 
 **Preview and card.** Common to group and personal links: inviter, target name, date, course,
 format; a personal one has no free places and never names the slot. Revoked: only kind and
 `REVOKED`. A slot from before ADR-067 may have no tee: `tee_color` null, the web asks for none.
 
-**Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, with the
-usual budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X».
+**Tournaments.** Besides the group link, a **personal invitation**: `POST
+/competitions/{id}/invitations/personal {invitee_name}` (creator only; usual limits, no email nor
+quota; `invitee_email` null, migration `d4a6c8e0b2f4`); its link has it as `personal_for`. Unbound,
+join checks expiry, state, deadline, enrolled (`ALREADY_PLAYING`), removed after it and profile
+(400); then binds and accepts it; any failure (or rejecting him meanwhile) unbinds it. Spent after;
+the enrolment keeps it. Bound to another, `ALREADY_USED`. Used and still enrolled: `OPEN`,
+`already_in`; gone, `CLOSED`. Preview as accepting an invitation (teams undone if no matches; draft
+closes; `NO_ROOM`: `FULL`). Cancelling revokes its link. No tee (422).
 
-**Kept.** The team assignment for whoever joined a pairs match without a team (data from
-ADR-066's group link); the slot window, the offline queue, release and its notices.
+**Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, usual
+budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» (or «a Copa»).
+
+**Kept.** Team assignment for whoever joined a pairs match without a team (old data), the slot
+window, the offline queue, release and its notices.
 
 ## Consequences
 
-- No more impostor race in a group chat; one more link per guest (budget unchanged).
-- Re-entering after leaving needs a new link from the creator.
-- **Deploy and rollback:** the older API runs on the migrated table (it sees a personal link as
-  a group link to an unknown target: 404). Rolling back, downgrade `c3e5a7b9d1f2` (it revokes
-  the live personal links); the web goes back with it.
+- No impostor race in a group chat; a link per guest; re-entering needs a new one.
+- **Deploy and rollback:** the older API runs on the migrated tables (a personal link: 404; an
+  invitation without email would give 500, but none exists before the web that creates them).
+  Rolling back, downgrade `d4a6c8e0b2f4` (it DELETES all personal invitations, accepted too) and
+  `c3e5a7b9d1f2` (it revokes live personal links); the web goes back with it.

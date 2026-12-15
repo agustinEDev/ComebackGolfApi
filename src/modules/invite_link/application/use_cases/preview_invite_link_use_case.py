@@ -23,10 +23,12 @@ from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
 )
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
 class PreviewInviteLinkUseCase:
@@ -69,7 +71,7 @@ class PreviewInviteLinkUseCase:
         ficha = await self._destinos.ficha(link.target_kind, link.target_id, quien)
         if ficha is None:
             raise InviteLinkNotFoundError("Invite link not found")
-        if link.is_used and not _sigue_dentro(link, ficha, quien):
+        if (link.is_used and not _sigue_dentro(link, ficha, quien)) or _de_otro(link, ficha, quien):
             # Gastado, como anulado: nada de la partida ni de quien invita (ADR-067)
             return InviteLinkPreviewDTO(
                 target_kind=link.target_kind, state=EstadoDeLaVista.USED, token=token
@@ -107,6 +109,20 @@ class PreviewInviteLinkUseCase:
         )
 
 
+def _de_otro(link: InviteLink, ficha: FichaDelDestino, quien: UserId | None) -> bool:
+    """
+    Con sesión, una personal de torneo atada a otra cuenta que aún no la aceptó: como gastada,
+    lo mismo que diría entrar (ADR-067).
+    """
+    hueco = ficha.hueco(link.personal_for)
+    return (
+        quien is not None
+        and hueco is not None
+        and hueco.taken_by is not None
+        and hueco.taken_by != quien
+    )
+
+
 def _sigue_dentro(link: InviteLink, ficha: FichaDelDestino, quien: UserId | None) -> bool:
     """Si quien mira es quien gastó el enlace y sigue en la partida."""
     return quien is not None and quien == link.used_by and quien in ficha.players
@@ -131,8 +147,19 @@ def _lo_del_hueco(
     pintarla elegida (null en un hueco de antes sin barra). Sin plazas: es un sitio.
     """
     hueco = ficha.hueco(link.personal_for)
-    if not activo or (hueco is None and not link.is_used):
+    torneo = link.target_kind is InviteTargetKind.COMPETITION and not link.is_used
+    # En un torneo, con las reglas de aceptar una invitación, no las del enlace de grupo
+    del_torneo = ficha.personal_state or ficha.state
+    if not activo:
         estado = EstadoDeLaVista.CLOSED
+    elif torneo and link.personal_for in ficha.full_slots:
+        # La invitación se quedó sin plaza: llena (caducada o anulada, cerrada)
+        estado = EstadoDeLaVista.FULL
+    elif hueco is None and not link.is_used:
+        estado = EstadoDeLaVista.CLOSED
+    elif torneo and del_torneo is not EstadoDeLaEntrada.OPEN:
+        # Un torneo cerrado o lleno para una invitación (ADR-067)
+        estado = EstadoDeLaVista(del_torneo.value)
     elif link.is_used:
         estado = EstadoDeLaVista.OPEN
     elif quien is not None and quien in ficha.players:

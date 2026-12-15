@@ -181,9 +181,15 @@ class HandleEnrollmentUseCase:
                     ],
                     self._user_repo,
                     # Equipos deshechos: los sobres de los capitanes (ADR-063)
-                    tambien=los_que_organizan(competition)
-                    if deshechos
-                    else [competition.creator_id],
+                    tambien=[
+                        *(
+                            los_que_organizan(competition)
+                            if deshechos
+                            else [competition.creator_id]
+                        ),
+                        # Y el de quien tenía atada una personal, que se suelta (ADR-067)
+                        *(r.soltada_de for r in retiradas if r.soltada_de is not None),
+                    ],
                 )
             )
 

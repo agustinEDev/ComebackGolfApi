@@ -14,6 +14,10 @@ from src.modules.competition.application.exceptions import (
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
 )
+from src.modules.competition.application.ports.enlaces_de_las_invitaciones_interface import (
+    SIN_ENLACES,
+    IEnlacesDeLasInvitaciones,
+)
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
 from src.modules.competition.application.services.retirar_la_invitacion import (
     avisar_de_las_retiradas,
@@ -28,6 +32,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
+from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
@@ -45,8 +50,11 @@ class CancelInvitationUseCase:
         *,
         usuarios: UserRepositoryInterface,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
+        enlaces: IEnlacesDeLasInvitaciones = SIN_ENLACES,
     ) -> None:
         self._uow = uow
+        # El enlace personal de una invitación por WhatsApp: se anula con ella (ADR-067)
+        self._enlaces = enlaces
         # El número del icono del invitado, por su cuenta y por su correo verificado
         # (F-07), en la misma transacción que la invitación (ADR-063)
         self._usuarios = usuarios
@@ -77,6 +85,14 @@ class CancelInvitationUseCase:
             if not invitation or not await self._puede_retirarla(invitation, quien, is_admin):
                 raise InvitationNotFoundError(f"Invitation not found: {invitation_id}")
 
+            # Una personal: antes que nada, el destino y su enlace vivo (como pedirlo y
+            # entrar con él); pedirlo a la vez espera, o ve la invitación ya retirada
+            personal = invitation.is_personal
+            if personal:
+                await self._enlaces.bloquea_el_de_la_invitacion(
+                    invitation.competition_id.value, invitation.id.value
+                )
+
             # Bloqueadas, y en este orden: la competicion y despues la invitacion,
             # como aceptarla. Sin bloqueo, retirar y aceptar a la vez leian las dos
             # PENDING y quedaba un jugador inscrito con la invitacion retirada
@@ -97,6 +113,12 @@ class CancelInvitationUseCase:
             # su número encolado si le contaba
             hecho = await retirar_la_invitacion(self._uow, invitation)
             await encolar_sus_numeros(self._buzon, self._usuarios, [hecho])
+            # Su enlace, solo si se retiró ahora o ya había caducado: el de una ya respondida
+            # (aceptada) sigue siendo el de quien entró con él
+            if personal and (hecho.retirada or invitation.status is InvitationStatus.EXPIRED):
+                await self._enlaces.anula_el_de_la_invitacion(
+                    invitation.competition_id.value, invitation.id.value
+                )
 
         # Fuera del `async with`: lo guardado, y luego su aviso de Actividad y el error
         await avisar_de_las_retiradas(self._actividad, [hecho])

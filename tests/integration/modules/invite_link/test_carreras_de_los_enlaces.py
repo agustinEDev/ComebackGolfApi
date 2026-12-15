@@ -45,6 +45,15 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      |                                                            | y ya no hay hueco; entrar |
 |      |                                                            | espera a quitar y ve el   |
 |      |                                                            | enlace anulado            |
+| K20  | El organizador pide el enlace de una invitación personal y,| Retirarla espera a que se |
+|      | ya releída con el destino bloqueado, la retira a la vez    | cree y lo anula: no queda |
+|      |                                                            | uno vivo de una retirada  |
+| K21  | Pide el enlace de una invitación personal mientras la      | Pedirlo espera al destino |
+|      | retira                                                     | y relee: 404, sin dejar   |
+|      |                                                            | uno vivo                  |
+| K22  | Juan entra con su enlace personal mientras Ana retira la   | Sin interbloqueo: entrar  |
+|      | invitación (ya bloqueado el torneo)                        | espera y ve el enlace     |
+|      |                                                            | anulado: REVOKED          |
 | K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
 |      | con más solicitudes que plazas                             | una en una; nunca de más  |
 | K10  | Aprobar en bloque falla a medias                           | Nada cambia: el           |
@@ -1289,3 +1298,170 @@ async def test_failing_to_save_the_slot_after_spending_the_link_leaves_nothing(c
     otra_vez = await _entrar(bea, enlace.token)
 
     assert otra_vez.already_in is False
+
+
+async def _invitacion_personal(client, ana) -> tuple[dict, str]:
+    """Un torneo de Ana con una invitación personal (por WhatsApp) pendiente."""
+    torneo = await _torneo(client, ana)
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        f"/api/v1/competitions/{torneo['id']}/invitations/personal", json={"invitee_name": "Juan"}
+    )
+    assert r.status_code == 201, r.text
+    return torneo, r.json()["id"]
+
+
+async def _retirar(persona, invitacion):
+    from src.config.dependencies.enlaces import get_cancel_invitation_use_case
+
+    async with _sesion() as sesion:
+        caso = get_cancel_invitation_use_case(
+            get_competition_uow(sesion), None, get_uow(sesion), SIN_AVISOS, sesion
+        )
+        return await caso.execute(uuid.UUID(invitacion), uuid.UUID(persona["user"]["id"]))
+
+
+async def _vivos_de(invitacion) -> int:
+    fila = await sql_en_la_bd_de_test(
+        "select count(*) from invite_links where target_id = :i and revoked_at is null",
+        i=invitacion,
+    )
+    return fila.scalar()
+
+
+async def test_get_link_while_cancelling_the_invitation_leaves_no_live_link(client, monkeypatch):
+    """
+    K20. Given: la invitación personal de «Juan», sin enlace todavía
+    When: Ana pide su enlace y, ya releída la invitación con el destino bloqueado (antes de
+          crearlo), la retira en otra petición
+    Then: retirarla espera al destino (leer la ficha del torneo no confirma ni suelta el
+          bloqueo) y anula el enlace recién creado: no queda ninguno vivo de una retirada
+    """
+    from src.modules.invite_link.application.use_cases import get_my_invite_link_use_case as caso
+
+    ana = await _persona(client, "Ana")
+    torneo, invitacion = await _invitacion_personal(client, ana)
+    releida = asyncio.Event()
+    retirar: list[asyncio.Task] = []
+    espero: list[bool] = []
+    original = caso.comprueba_el_presupuesto
+
+    async def presupuesto_mientras_la_retiran(repo, user_id, ahora):
+        releida.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT pg_advisory_xact_lock%", lambda: bool(retirar) and retirar[0].done()
+            )
+        )
+        return await original(repo, user_id, ahora)
+
+    monkeypatch.setattr(caso, "comprueba_el_presupuesto", presupuesto_mientras_la_retiran)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_mio(ana, COMP, torneo["id"], invitacion))
+        tareas.append(primera)
+        await _al_punto(releida, primera)
+        retirar.append(asyncio.create_task(_retirar(ana, invitacion)))
+        tareas.append(retirar[0])
+        enlace, _ = await _junto(primera, retirar[0])
+
+    assert espero == [True]
+    assert str(enlace.personal_for) == invitacion
+    assert await _vivos_de(invitacion) == 0
+
+
+async def test_cancel_while_asking_the_link_waits_and_gives_404(client, monkeypatch):
+    """
+    K21. Given: la invitación personal de «Juan», sin enlace todavía
+    When: Ana la retira y, con el destino ya bloqueado por retirarla, pide su enlace en otra
+          petición
+    Then: pedirlo espera al destino, relee la invitación (ya retirada) y da 404: ningún
+          enlace vivo de una retirada
+    """
+    from src.modules.invite_link.infrastructure.adapters import (
+        enlaces_de_las_invitaciones_adapter as ad,
+    )
+
+    ana = await _persona(client, "Ana")
+    torneo, invitacion = await _invitacion_personal(client, ana)
+    retirando = asyncio.Event()
+    pedir: list[asyncio.Task] = []
+    espero: list[bool] = []
+    anula_original = ad.EnlacesDeLasInvitacionesAdapter.anula_el_de_la_invitacion
+
+    async def anula_mientras_lo_piden(self, competition_id, invitation_id):
+        retirando.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT pg_advisory_xact_lock%", lambda: bool(pedir) and pedir[0].done()
+            )
+        )
+        return await anula_original(self, competition_id, invitation_id)
+
+    monkeypatch.setattr(
+        ad.EnlacesDeLasInvitacionesAdapter, "anula_el_de_la_invitacion", anula_mientras_lo_piden
+    )
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_retirar(ana, invitacion))
+        tareas.append(primera)
+        await _al_punto(retirando, primera)
+        pedir.append(asyncio.create_task(_mio(ana, COMP, torneo["id"], invitacion)))
+        tareas.append(pedir[0])
+        retirada, pedido = await _junto(primera, pedir[0], excepciones=True)
+
+    assert espero == [True]
+    assert not isinstance(retirada, Exception), retirada
+    assert isinstance(pedido, InviteLinkNotFoundError), pedido
+    assert await _vivos_de(invitacion) == 0
+
+
+async def test_join_while_cancelling_the_invitation_waits_and_is_revoked(client, monkeypatch):
+    """
+    K22. Given: la invitación personal de «Juan», con su enlace
+    When: Ana la retira y, con el torneo ya bloqueado (antes de anular el enlace), Juan
+          entra con él
+    Then: sin interbloqueo ni 500: retirarla bloqueó antes la fila del enlace, así que
+          entrar espera, y luego lo ve anulado (REVOKED); la invitación, retirada
+    """
+    from src.modules.invite_link.infrastructure.adapters import (
+        enlaces_de_las_invitaciones_adapter as ad,
+    )
+
+    ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+    torneo, invitacion = await _invitacion_personal(client, ana)
+    enlace = await _mio(ana, COMP, torneo["id"], invitacion)
+    retirando = asyncio.Event()
+    entrar: list[asyncio.Task] = []
+    espero: list[bool] = []
+    anula_original = ad.EnlacesDeLasInvitacionesAdapter.anula_el_de_la_invitacion
+
+    async def anula_mientras_entra(self, competition_id, invitation_id):
+        retirando.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT invite_links.%", lambda: bool(entrar) and entrar[0].done()
+            )
+        )
+        return await anula_original(self, competition_id, invitation_id)
+
+    monkeypatch.setattr(
+        ad.EnlacesDeLasInvitacionesAdapter, "anula_el_de_la_invitacion", anula_mientras_entra
+    )
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_retirar(ana, invitacion))
+        tareas.append(primera)
+        await _al_punto(retirando, primera)
+        entrar.append(asyncio.create_task(_entrar(juan, enlace.token)))
+        tareas.append(entrar[0])
+        retirada, entrada = await _junto(primera, entrar[0], excepciones=True)
+
+    assert espero == [True]
+    assert not isinstance(retirada, Exception), retirada
+    assert isinstance(entrada, InviteLinkNotAvailableError), entrada
+    assert entrada.reason is MotivoNoDisponible.REVOKED
+    estado = await sql_en_la_bd_de_test(
+        "select status from invitations where id = :i", i=invitacion
+    )
+    assert estado.scalar() == "CANCELLED"

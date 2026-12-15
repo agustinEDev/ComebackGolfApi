@@ -42,7 +42,9 @@ async def invitados_de(
     """Los invitados de esas invitaciones: su cuenta y la que tiene verificado su correo."""
     lista = list(invitaciones)
     con_cuenta = {i.invitee_user_id for i in lista if i.invitee_user_id is not None}
-    return con_cuenta | await cuentas_verificadas(usuarios, (i.invitee_email for i in lista))
+    # Una personal no lleva correo (ADR-067): cuenta por su cuenta, si ya la tiene
+    correos = (i.invitee_email for i in lista if i.invitee_email is not None)
+    return con_cuenta | await cuentas_verificadas(usuarios, correos)
 
 
 def las_que_contaban(

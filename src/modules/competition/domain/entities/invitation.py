@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.services.texto_sin_enlaces import contiene_enlace
 
 from ..exceptions.competition_violations import (
@@ -21,6 +22,8 @@ from ..value_objects.invitation_status import InvitationStatus
 
 INVITATION_EXPIRATION_DAYS = 7
 MAX_PERSONAL_MESSAGE_LENGTH = 500
+# El nombre de una invitación personal, como el de un invitado de una partida (ADR-067)
+MAX_INVITEE_NAME_LENGTH = 100
 
 
 class InvitationMessageWithLinkError(ValueError):
@@ -48,7 +51,8 @@ class Invitation:
 
     Invariantes:
     - competition_id e inviter_id no pueden ser None
-    - invitee_email no puede ser None ni vacio
+    - invitee_email no vacio; sin el, es personal y lleva `invitee_name` (ADR-067): viaja
+      como enlace personal y se ata a quien entra con el
     - expires_at debe ser futuro respecto a created_at
     - Solo PENDING permite transiciones
     """
@@ -58,7 +62,7 @@ class Invitation:
         id: InvitationId,
         competition_id: CompetitionId,
         inviter_id: UserId,
-        invitee_email: str,
+        invitee_email: str | None,
         status: InvitationStatus,
         expires_at: datetime,
         invitee_user_id: UserId | None = None,
@@ -67,9 +71,15 @@ class Invitation:
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         sent_by_email: bool = False,
+        invitee_name: str | None = None,
     ):
-        if not invitee_email or not invitee_email.strip():
+        if invitee_email is not None and not invitee_email.strip():
             raise ValueError("invitee_email no puede estar vacio")
+        nombre = limpia_texto(invitee_name) if invitee_name else None
+        if invitee_email is None and not nombre:
+            raise ValueError("Una invitacion sin correo (personal) lleva el nombre del invitado")
+        if nombre is not None and len(nombre) > MAX_INVITEE_NAME_LENGTH:
+            raise ValueError(f"invitee_name no puede exceder {MAX_INVITEE_NAME_LENGTH} caracteres")
 
         if personal_message and len(personal_message) > MAX_PERSONAL_MESSAGE_LENGTH:
             raise ValueError("personal_message no puede exceder 500 caracteres")
@@ -77,7 +87,9 @@ class Invitation:
         self._id = id
         self._competition_id = competition_id
         self._inviter_id = inviter_id
-        self._invitee_email = invitee_email.strip().lower()
+        self._invitee_email = invitee_email.strip().lower() if invitee_email else None
+        # El nombre de la personal, solo para el organizador (ADR-067)
+        self._invitee_name = nombre
         self._invitee_user_id = invitee_user_id
         self._status = status
         self._personal_message = personal_message
@@ -99,12 +111,16 @@ class Invitation:
         id: InvitationId,
         competition_id: CompetitionId,
         inviter_id: UserId,
-        invitee_email: str,
+        invitee_email: str | None,
         invitee_user_id: UserId | None = None,
         personal_message: str | None = None,
         sent_by_email: bool = False,
+        invitee_name: str | None = None,
     ) -> "Invitation":
-        """Factory method para crear una nueva invitacion con status PENDING."""
+        """
+        Factory method para crear una nueva invitacion con status PENDING. Sin correo, la
+        personal: solo con el nombre (ADR-067).
+        """
         # Sin enlaces en el mensaje: sale en el correo que firma la app (SB-05). Solo al
         # crearla: las ya guardadas se leen tal cual
         if contiene_enlace(personal_message):
@@ -122,6 +138,7 @@ class Invitation:
             created_at=now,
             updated_at=now,
             sent_by_email=sent_by_email,
+            invitee_name=invitee_name,
         )
 
         return invitation
@@ -132,7 +149,7 @@ class Invitation:
         id: InvitationId,
         competition_id: CompetitionId,
         inviter_id: UserId,
-        invitee_email: str,
+        invitee_email: str | None,
         status: InvitationStatus,
         expires_at: datetime,
         invitee_user_id: UserId | None = None,
@@ -141,6 +158,7 @@ class Invitation:
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         sent_by_email: bool = False,
+        invitee_name: str | None = None,
     ) -> "Invitation":
         """Reconstruye una invitacion desde la base de datos."""
         return cls(
@@ -156,6 +174,7 @@ class Invitation:
             created_at=created_at,
             updated_at=updated_at,
             sent_by_email=sent_by_email,
+            invitee_name=invitee_name,
         )
 
     # ===========================================
@@ -175,8 +194,19 @@ class Invitation:
         return self._inviter_id
 
     @property
-    def invitee_email(self) -> str:
+    def invitee_email(self) -> str | None:
+        """Su correo; None en una personal (ADR-067)."""
         return self._invitee_email
+
+    @property
+    def invitee_name(self) -> str | None:
+        """El nombre que le puso el organizador a una personal; None en las demás."""
+        return self._invitee_name
+
+    @property
+    def is_personal(self) -> bool:
+        """Si es personal: sin correo, viaja como enlace personal (ADR-067)."""
+        return self._invitee_email is None
 
     @property
     def invitee_user_id(self) -> UserId | None:
@@ -237,6 +267,7 @@ class Invitation:
 
     def is_for_email(self, email: str) -> bool:
         """Verifica si la invitacion es para el email dado."""
+        # Una personal no lleva correo: None no es igual a ninguno
         return self._invitee_email == email.strip().lower()
 
     # ===========================================
@@ -248,6 +279,35 @@ class Invitation:
         (B-03: el organizador ve entonces su nombre, el de quien respondió)."""
         if self._invitee_user_id is None and quien is not None:
             self._invitee_user_id = quien
+
+    def bind_to(self, user_id: UserId) -> None:
+        """
+        Ata una personal a quien entra con su enlace (ADR-067): el primero se la queda.
+
+        Raises:
+            ValueError: Si no es personal, o ya es de otra cuenta (quien la ata lo mira antes)
+        """
+        if not self.is_personal:
+            raise ValueError("Solo una invitacion personal se ata con su enlace")
+        if self._invitee_user_id is not None and self._invitee_user_id != user_id:
+            raise ValueError("La invitacion personal ya es de otra cuenta")
+        self._invitee_user_id = user_id
+        self._updated_at = ahora_utc_sin_zona()
+
+    def unbind_from(self, user_id: UserId) -> None:
+        """
+        Suelta una personal que se ató a quien no pudo entrar (inscrito ya, plazo, draft,
+        equipos, sin plaza): vuelve a quedar libre para el invitado de verdad (ADR-067),
+        también si entre medias caducó o se quedó sin plaza (si vuelve, no es suya). Una ya
+        aceptada, o atada a otro, no se toca.
+        """
+        if (
+            self.is_personal
+            and self.is_for_user(user_id)
+            and self._status is not InvitationStatus.ACCEPTED
+        ):
+            self._invitee_user_id = None
+            self._updated_at = ahora_utc_sin_zona()
 
     def accept(self, respondida_por: UserId | None = None) -> None:
         """Acepta la invitacion (PENDING -> ACCEPTED). Sin invitado atado, la ata a quien

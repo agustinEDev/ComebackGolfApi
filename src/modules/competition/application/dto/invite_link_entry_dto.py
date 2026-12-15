@@ -37,6 +37,13 @@ class GetCompetitionInviteCardRequestDTO(BaseModel):
     viewer_id: UUID | None = None
 
 
+class PersonalInvitationSlotDTO(BaseModel):
+    """Una invitación personal pendiente y a quién está atada, si a alguien (ADR-067)."""
+
+    invitation_id: UUID
+    bound_user_id: UUID | None = None
+
+
 class CompetitionInviteCardDTO(BaseModel):
     """Lo que el enlace enseña de un torneo, también de uno privado (ADR-066)."""
 
@@ -56,6 +63,23 @@ class CompetitionInviteCardDTO(BaseModel):
         False,
         description="Si quien mira (con sesión) ya está invitado: entraría directo aunque el "
         "enlace pida aprobar cada entrada.",
+    )
+    viewer_enrolled: bool = Field(
+        False, description="Si quien mira (con sesión) ya está inscrito (aprobado)."
+    )
+    personal_state: EstadoDeLaEntrada = Field(
+        EstadoDeLaEntrada.CLOSED,
+        description="Si una invitación personal se aceptaría ahora (sus reglas, no las del "
+        "enlace de grupo: ADR-067): OPEN, CLOSED o FULL.",
+    )
+    no_room_personal_invitations: list[UUID] = Field(
+        default_factory=list,
+        description="Las invitaciones personales que se quedaron sin plaza (ADR-067).",
+    )
+    personal_invitations: list["PersonalInvitationSlotDTO"] = Field(
+        default_factory=list,
+        description="Las invitaciones personales pendientes (por WhatsApp, ADR-067): cada una "
+        "es el sitio de un enlace personal, con la cuenta a la que ya está atada.",
     )
 
 

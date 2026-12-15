@@ -18,6 +18,26 @@ anterior sigue creando enlaces durante el despliegue.
 
 ### Added
 
+- Invitar por WhatsApp a un torneo (además de su enlace de grupo): `POST
+  /competitions/{id}/invitations/personal {invitee_name, personal_message?}` crea una
+  invitación personal, solo con el nombre (sin correo ni cupo de correos; las reglas de
+  invitar de siempre). Su enlace, el personal: `POST /invite-links` con `target_kind:
+  COMPETITION` y `personal_for` = el id de la invitación. Al entrar con él se ata a quien
+  entra y se acepta con las reglas de siempre; atada a otro, `ALREADY_USED` (y la vista
+  previa, con sesión de otro, `USED`). Antes de atarla se mira lo que impide entrar: caducada,
+  torneo cerrado o en juego, plazo, ya inscrito (`ALREADY_PLAYING`, lo mismo que la vista
+  previa), quitado por el organizador después de invitarle, y el perfil (400 `GENDER_REQUIRED`/`HANDICAP_REQUIRED`): sin atarla, sigue libre.
+  Si aceptarla falla después (draft, equipos, sin plaza, o algo inesperado), vuelve a quedar
+  libre. Quien la usó
+  y sigue inscrito vuelve a abrirla: vista previa `OPEN` y entrar, `already_in`; si se fue,
+  `CLOSED`. Su vista previa sigue las reglas de aceptar una invitación (con equipos que aún se
+  deshacen, abierta; con el draft abierto, cerrada; sin plaza, `FULL`). Retirarla anula su
+  enlace (`REVOKED`), no si ya estaba aceptada; rechazar la solicitud de quien la tenía atada
+  la suelta. Solo la crea el creador del torneo. Su
+  inscripción recuerda el enlace. Al organizador, «Juan ha aceptado tu invitación por
+  WhatsApp a Copa». Migración `d4a6c8e0b2f4`: `invitations.invitee_email` admite nulo y
+  `invitations.invitee_name` nueva (una de las dos, siempre). Volver atrás esa migración BORRA
+  las invitaciones personales, también las aceptadas (las inscripciones se quedan).
 - Enlace personal de cada hueco de una partida rápida: `POST /invite-links` con
   `personal_for` (el `participant_id` del hueco). De un solo uso: el primero que entra lo
   gasta (`used_at` en la respuesta), en la misma transacción que ocupa el hueco; después, la

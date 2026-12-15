@@ -56,9 +56,6 @@ from src.modules.competition.application.use_cases.cancel_competition_use_case i
 from src.modules.competition.application.use_cases.cancel_enrollment_use_case import (
     CancelEnrollmentUseCase,
 )
-from src.modules.competition.application.use_cases.cancel_invitation_use_case import (
-    CancelInvitationUseCase,
-)
 from src.modules.competition.application.use_cases.close_enrollments_use_case import (
     CloseEnrollmentsUseCase,
 )
@@ -875,16 +872,6 @@ def get_respond_to_invitation_use_case(
         plazo=plazo,
         buzon=buzon,
     )
-
-
-def get_cancel_invitation_use_case(
-    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
-    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
-    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
-) -> CancelInvitationUseCase:
-    """Proveedor del caso de uso CancelInvitationUseCase (BE #359)."""
-    return CancelInvitationUseCase(uow, actividad=actividad, usuarios=user_uow.users, buzon=buzon)
 
 
 def get_list_competition_invitations_use_case(

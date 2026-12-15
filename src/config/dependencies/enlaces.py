@@ -30,11 +30,23 @@ from src.modules.competition.application.services.plazo_de_inscripcion import (
 from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
     ApproveLinkRequestsUseCase,
 )
+from src.modules.competition.application.use_cases.cancel_invitation_use_case import (
+    CancelInvitationUseCase,
+)
+from src.modules.competition.application.use_cases.claim_personal_invitation_use_case import (
+    ClaimPersonalInvitationUseCase,
+)
 from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
     GetCompetitionInviteCardUseCase,
 )
 from src.modules.competition.application.use_cases.join_competition_by_invite_link_use_case import (
     JoinCompetitionByInviteLinkUseCase,
+)
+from src.modules.competition.application.use_cases.respond_to_invitation_use_case import (
+    RespondToInvitationUseCase,
+)
+from src.modules.competition.application.use_cases.send_personal_invitation_use_case import (
+    SendPersonalInvitationUseCase,
 )
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -87,6 +99,9 @@ from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adap
 from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
     DestinosDeLosEnlacesAdapter,
 )
+from src.modules.invite_link.infrastructure.adapters.enlaces_de_las_invitaciones_adapter import (
+    EnlacesDeLasInvitacionesAdapter,
+)
 from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
     SQLAlchemyInviteLinkUnitOfWork,
 )
@@ -130,6 +145,15 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.shared.infrastructure.http.dominio_de_las_cookies import web_principal
 
 
+def _plazo_de_los_enlaces(
+    golf_course_uow: GolfCourseUnitOfWorkInterface, competition_uow: CompetitionUnitOfWorkInterface
+) -> PlazoDeInscripcion:
+    """El plazo de inscripción, montado como `get_plazo_de_inscripcion`, en un solo sitio."""
+    return PlazoDeInscripcion(
+        CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
+    )
+
+
 def get_invite_link_uow(
     session: AsyncSession = Depends(get_db_session),
 ) -> InviteLinkUnitOfWorkInterface:
@@ -166,9 +190,7 @@ def get_destinos_de_los_enlaces(
     # Lo de quien ocupa el hueco de una terminada sale con la sesión de Actividad, después
     # de guardar, como al terminarla (ADR-066)
     publicador = QuickMatchAchievementsPublisher(logros, resultado)
-    plazo = PlazoDeInscripcion(
-        CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
-    )
+    plazo = _plazo_de_los_enlaces(golf_course_uow, competition_uow)
     return DestinosDeLosEnlacesAdapter(
         GetCompetitionInviteCardUseCase(competition_uow, plazo, usuarios=user_uow.users),
         JoinCompetitionByInviteLinkUseCase(
@@ -193,6 +215,16 @@ def get_destinos_de_los_enlaces(
             buzon=buzon,
         ),
         CheckSlotTeeUseCase(quick_match_uow, campos=golf_course_uow),
+        # La invitación personal de un torneo, aceptada con las reglas de siempre (ADR-067)
+        ClaimPersonalInvitationUseCase(
+            competition_uow,
+            RespondToInvitationUseCase(
+                competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
+            ),
+            buzon,
+            user_uow.users,
+            plazo,
+        ),
     )
 
 
@@ -278,3 +310,38 @@ def get_join_by_invite_link_use_case(
 ) -> JoinByInviteLinkUseCase:
     """Entrar con el enlace: si quien invita sigue activo y con la fila del enlace bloqueada."""
     return JoinByInviteLinkUseCase(uow, destinos, firma, bloqueos, aviso, user_uow)
+
+
+def get_send_personal_invitation_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+) -> SendPersonalInvitationUseCase:
+    """
+    Invitar por WhatsApp a un torneo (ADR-067): sin correo ni cupo de correos; el plazo,
+    montado aquí como en los destinos (este submódulo solo importa de `comun`).
+    """
+    return SendPersonalInvitationUseCase(
+        uow, user_uow, actividad=actividad, plazo=_plazo_de_los_enlaces(golf_course_uow, uow)
+    )
+
+
+def get_cancel_invitation_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+    session: AsyncSession = Depends(get_db_session),
+) -> CancelInvitationUseCase:
+    """
+    Proveedor del caso de uso CancelInvitationUseCase (BE #359): retirar una personal anula
+    su enlace en la misma sesión (ADR-067).
+    """
+    return CancelInvitationUseCase(
+        uow,
+        actividad=actividad,
+        usuarios=user_uow.users,
+        buzon=buzon,
+        enlaces=EnlacesDeLasInvitacionesAdapter(SQLAlchemyInviteLinkUnitOfWork(session)),
+    )
