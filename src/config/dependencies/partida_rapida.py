@@ -47,11 +47,17 @@ from src.modules.quick_match.application.use_cases.cancel_quick_match_use_case i
 from src.modules.quick_match.application.use_cases.complete_quick_match_use_case import (
     CompleteQuickMatchUseCase,
 )
+from src.modules.quick_match.application.use_cases.confirm_slot_use_case import (
+    ConfirmSlotUseCase,
+)
 from src.modules.quick_match.application.use_cases.create_and_start_quick_match_use_case import (
     CreateAndStartQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.create_quick_match_use_case import (
     CreateQuickMatchUseCase,
+)
+from src.modules.quick_match.application.use_cases.delete_pending_quick_match_use_case import (
+    DeletePendingQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.exclude_quick_match_from_stats_use_case import (
     ExcludeQuickMatchFromStatsUseCase,
@@ -70,6 +76,9 @@ from src.modules.quick_match.application.use_cases.include_quick_match_in_stats_
 )
 from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_case import (
     ListMyQuickMatchesUseCase,
+)
+from src.modules.quick_match.application.use_cases.prepare_slot_use_case import (
+    PrepareSlotUseCase,
 )
 from src.modules.quick_match.application.use_cases.release_reserved_slot_use_case import (
     ReleaseReservedSlotUseCase,
@@ -163,6 +172,23 @@ def get_add_guest_to_quick_match_use_case(
 ) -> AddGuestToQuickMatchUseCase:
     """Proveedor del caso de uso AddGuestToQuickMatchUseCase."""
     return AddGuestToQuickMatchUseCase(uow, user_uow, golf_course_uow)
+
+
+def get_prepare_slot_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> PrepareSlotUseCase:
+    """Proveedor del caso de uso PrepareSlotUseCase (el sitio de WhatsApp, ADR-067)."""
+    return PrepareSlotUseCase(uow, user_uow)
+
+
+def get_confirm_slot_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+) -> ConfirmSlotUseCase:
+    """Proveedor del caso de uso ConfirmSlotUseCase (el sitio de WhatsApp, ADR-067)."""
+    return ConfirmSlotUseCase(uow, user_uow, golf_course_uow)
 
 
 def get_remove_quick_match_participant_use_case(
@@ -294,6 +320,20 @@ def get_cancel_quick_match_use_case(
 ) -> CancelQuickMatchUseCase:
     """Proveedor del caso de uso CancelQuickMatchUseCase."""
     return CancelQuickMatchUseCase(uow, user_uow, buzon)
+
+
+def get_delete_pending_quick_match_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    session: AsyncSession = Depends(get_db_session),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+) -> DeletePendingQuickMatchUseCase:
+    """
+    Proveedor del caso de uso DeletePendingQuickMatchUseCase: «Cancelar» el asistente borra
+    la partida sin empezar y anula los enlaces de sus huecos en la misma sesión (ADR-067).
+    """
+    return DeletePendingQuickMatchUseCase(
+        uow, EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(session)), buzon
+    )
 
 
 def get_submit_quick_match_hole_score_use_case(

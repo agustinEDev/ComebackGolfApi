@@ -15,6 +15,7 @@ from src.modules.quick_match.application.exceptions import (
     FriendUserNotFoundError,
     InvalidParticipantError,
     QuickMatchIdTakenError,
+    QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
 from src.modules.quick_match.application.services.numero_del_icono import numeros_de_la_partida
@@ -91,7 +92,14 @@ class CreateAndStartQuickMatchUseCase:
         quick_match_id = QuickMatchId(request.quick_match_id)
 
         # Un reintento con el mismo id: la que ya hay, sin volver a validar
-        # nada —se validó al crearla— ni crear otra
+        # nada —se validó al crearla— ni crear otra. Si es la que el asistente guardó sin
+        # empezar (con los sitios de WhatsApp, ADR-067), se completa y se empieza
+        async with self._uow:
+            pendiente = await self._uow.quick_matches.find_by_id(quick_match_id)
+        if pendiente is not None and pendiente.status.is_pending():
+            if pendiente.creator_id != creator_id:
+                raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
+            return await self._empieza_la_pendiente(pendiente, request)
         existing = await self._already_created(quick_match_id, creator_id)
         if existing is not None:
             return existing
@@ -120,23 +128,8 @@ class CreateAndStartQuickMatchUseCase:
         # La plantilla primero, en el orden en que se añadieron: repetidos, el
         # propio creador, cupo y equipos los dice el dominio antes de preguntar
         # a nadie por nada
-        for player in request.participants:
-            participant = self._participant(player)
-            quick_match.add_participant(participant)
-            # El hándicap cambiado de un amigo, junto a él: el del invitado ya
-            # va dentro de su participante
-            if isinstance(player, QuickStartFriendDTO) and player.handicap is not None:
-                quick_match.set_participant_handicap(participant.participant_id, player.handicap)
-        if request.creator_handicap is not None:
-            quick_match.set_participant_handicap(
-                ParticipantId(creator_id.value), request.creator_handicap
-            )
-
-        friend_ids = [
-            UserId(p.friend_user_id)
-            for p in request.participants
-            if isinstance(p, QuickStartFriendDTO)
-        ]
+        self._monta(quick_match, request)
+        friend_ids = _amigos(request)
         await check_friends(self._user_uow, self._social_uow, creator_id, friend_ids)
 
         # El `participant_id` de un registrado es su UserId
@@ -165,6 +158,70 @@ class CreateAndStartQuickMatchUseCase:
                 raise
             return existing
 
+        return CreateAndStartQuickMatchResponseDTO(
+            quick_match=await QuickMatchDTOMapper.to_response_dto(
+                quick_match, self._user_uow, requester_id=creator_id
+            ),
+            created=True,
+        )
+
+    def _monta(self, quick_match: QuickMatch, request: CreateAndStartQuickMatchRequestDTO) -> None:
+        """Los jugadores de la petición, en su orden, y los hándicaps cambiados."""
+        for player in request.participants:
+            participant = self._participant(player)
+            quick_match.add_participant(participant)
+            # El hándicap cambiado de un amigo, junto a él: el del invitado ya
+            # va dentro de su participante
+            if isinstance(player, QuickStartFriendDTO) and player.handicap is not None:
+                quick_match.set_participant_handicap(participant.participant_id, player.handicap)
+        if request.creator_handicap is not None:
+            quick_match.set_participant_handicap(
+                ParticipantId(request.creator_id), request.creator_handicap
+            )
+
+    async def _empieza_la_pendiente(
+        self, leida: QuickMatch, request: CreateAndStartQuickMatchRequestDTO
+    ) -> CreateAndStartQuickMatchResponseDTO:
+        """
+        La que el asistente guardó sin empezar para los sitios de WhatsApp (ADR-067): se
+        completa con los jugadores de la petición y se empieza. Lo del alta (campo, formato,
+        barra del creador) es el de la guardada: el de la petición no cuenta. Ya empezada
+        entre medias (un reintento que se cruza), la que hay.
+        """
+        creator_id = UserId(request.creator_id)
+        await check_course_and_tees(
+            self._golf_course_uow,
+            leida.golf_course_id,
+            [_tee(p.tee_color, p.tee_gender) for p in request.participants],
+        )
+        friend_ids = _amigos(request)
+        await check_friends(self._user_uow, self._social_uow, creator_id, friend_ids)
+        async with self._uow:
+            await bloquea_la_cuenta_activa(self._user_uow.users, creator_id)
+            for friend_id in friend_ids:
+                await bloquea_la_cuenta_activa(
+                    self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
+                )
+            quick_match = await self._uow.quick_matches.find_by_id_for_update(leida.id)
+            empieza = quick_match is not None and quick_match.status.is_pending()
+            if quick_match is not None and empieza:
+                self._monta(quick_match, request)
+                # Los perfiles, antes de empezar (ver StartQuickMatchUseCase), y dentro
+                # de la transacción: también los que entraron con su enlace
+                perfiles = await profile_handicaps(
+                    self._user_uow,
+                    [p.user_id for p in quick_match.participants if p.user_id is not None],
+                )
+                quick_match.start([ParticipantId(sid) for sid in request.scorer_user_ids])
+                quick_match.freeze_handicaps(perfiles)
+                await self._uow.quick_matches.update(quick_match)
+                await self._buzon.encola(numeros_de_la_partida(quick_match))
+        if quick_match is None or not empieza:
+            existing = await self._already_created(leida.id, creator_id)
+            if existing is None:
+                # La borraron entre medias («Cancelar» en otra pestaña, o a las 24 h)
+                raise QuickMatchNotFoundError(f"Quick match not found: {leida.id}")
+            return existing
         return CreateAndStartQuickMatchResponseDTO(
             quick_match=await QuickMatchDTOMapper.to_response_dto(
                 quick_match, self._user_uow, requester_id=creator_id
@@ -212,3 +269,10 @@ class CreateAndStartQuickMatchUseCase:
         except ValueError as e:
             # Un nombre que solo era espacios: una petición que no vale
             raise InvalidParticipantError(str(e)) from e
+
+
+def _amigos(request: CreateAndStartQuickMatchRequestDTO) -> list[UserId]:
+    """Los amigos de la petición, por su cuenta."""
+    return [
+        UserId(p.friend_user_id) for p in request.participants if isinstance(p, QuickStartFriendDTO)
+    ]

@@ -9,7 +9,7 @@ Cuándo se cierra sola una partida rápida que nadie termina (Agustín, 23 oct 2
 |      | Cambio de hora (sáb 24 oct)                     | lun 26 a las 00:00 de invierno     |
 | B3   | Sin `started_at` (de antes)                     | con su `created_at`                |
 | C2   | Reabierta (API #146)                            | desde `reopened_at`                |
-| B4   | PENDING                                         | a los 7 días de crearse            |
+| B4   | PENDING                                         | a las 24 h de crearse (se borra)   |
 | B8   | Campo sin zona horaria                          | en UTC                             |
 |      | Terminada o cancelada                           | nunca                              |
 | B12  | Cerrada hasta 2 días tarde                      | se publica en Actividad            |
@@ -84,11 +84,16 @@ class TestReopened:
 
 
 class TestTheOthers:
-    def test_b4_a_pending_one_after_seven_days(self):
+    def test_closes_at_pending_24_hours_after_creation(self):
+        """
+        B4. Given una partida sin empezar creada el 16 a las 18:30
+        When: se mira cuándo vence
+        Then: el 17 a las 18:30: a las 24 h (ADR-067)
+        """
         creada = datetime(2026, 10, 16, 18, 30)
 
         assert _cierra(status=QuickMatchStatus.PENDING, created_at=creada) == creada + timedelta(
-            days=7
+            hours=24
         )
 
     @pytest.mark.parametrize("status", [QuickMatchStatus.COMPLETED, QuickMatchStatus.CANCELLED])

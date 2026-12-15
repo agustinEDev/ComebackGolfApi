@@ -16,15 +16,18 @@ from src.config.dependencies import (
     get_add_guest_to_quick_match_use_case,
     get_cancel_quick_match_use_case,
     get_complete_quick_match_use_case,
+    get_confirm_slot_use_case,
     get_create_and_start_quick_match_use_case,
     get_create_quick_match_use_case,
     get_current_user,
+    get_delete_pending_quick_match_use_case,
     get_exclude_quick_match_from_stats_use_case,
     get_get_quick_match_use_case,
     get_get_shared_quick_match_use_case,
     get_hide_quick_match_use_case,
     get_include_quick_match_in_stats_use_case,
     get_list_my_quick_matches_use_case,
+    get_prepare_slot_use_case,
     get_release_reserved_slot_use_case,
     get_remove_quick_match_participant_use_case,
     get_reopen_quick_match_use_case,
@@ -48,12 +51,14 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     MIN_HANDICAP,
     AddGuestParticipantRequestDTO,
     AddParticipantRequestDTO,
+    ConfirmSlotRequestDTO,
     CreateAndStartQuickMatchRequestDTO,
     CreateQuickMatchRequestDTO,
     HideQuickMatchRequestDTO,
     HideQuickMatchResponseDTO,
     HoleScoreResponseDTO,
     PaginatedQuickMatchResponseDTO,
+    PrepareSlotRequestDTO,
     QuickMatchDetailResponseDTO,
     QuickMatchResponseDTO,
     QuickStartPlayerDTO,
@@ -84,11 +89,17 @@ from src.modules.quick_match.application.use_cases.cancel_quick_match_use_case i
 from src.modules.quick_match.application.use_cases.complete_quick_match_use_case import (
     CompleteQuickMatchUseCase,
 )
+from src.modules.quick_match.application.use_cases.confirm_slot_use_case import (
+    ConfirmSlotUseCase,
+)
 from src.modules.quick_match.application.use_cases.create_and_start_quick_match_use_case import (
     CreateAndStartQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.create_quick_match_use_case import (
     CreateQuickMatchUseCase,
+)
+from src.modules.quick_match.application.use_cases.delete_pending_quick_match_use_case import (
+    DeletePendingQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.exclude_quick_match_from_stats_use_case import (
     ExcludeQuickMatchFromStatsUseCase,
@@ -107,6 +118,9 @@ from src.modules.quick_match.application.use_cases.include_quick_match_in_stats_
 )
 from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_case import (
     ListMyQuickMatchesUseCase,
+)
+from src.modules.quick_match.application.use_cases.prepare_slot_use_case import (
+    PrepareSlotUseCase,
 )
 from src.modules.quick_match.application.use_cases.release_reserved_slot_use_case import (
     ReleaseReservedSlotUseCase,
@@ -206,8 +220,8 @@ class AddGuestParticipantBody(BaseModel):
         False,
         description=(
             "Reserva el hueco para alguien que lo ocupará con su cuenta y su enlace personal "
-            "(ADR-067): «Juan (por WhatsApp)». Lleva barra (422 sin ella); al entrar, quien "
-            "lo ocupa puede cambiarla."
+            "(ADR-067): «Juan (por WhatsApp)». Lleva barra (422 sin ella), fija: juega con "
+            "ella."
         ),
     )
 
@@ -426,6 +440,84 @@ async def add_guest_participant(
         reserved_for_link=body.reserved_for_link,
     )
     return await use_case.execute(request_dto)
+
+
+class PrepareSlotBody(BaseModel):
+    """El sitio de un invitado por WhatsApp, al abrir su formulario en el asistente (ADR-067)."""
+
+    participant_id: UUID = Field(
+        ..., description="Lo genera la web: un reintento con el mismo id no crea otro."
+    )
+    team: str | None = Field(None, pattern="^(A|B)$", description="Solo en una por parejas.")
+
+
+class ConfirmSlotBody(BaseModel):
+    """Lo que se le pone al sitio al «Añadir y enviar» (ADR-067)."""
+
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str | None = Field(None, min_length=1, max_length=100)
+    tee_color: str = Field(..., pattern=TEE_COLOR_PATTERN, description="Obligatoria y fija.")
+    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    team: str | None = Field(None, pattern="^(A|B)$")
+
+
+@router.post(
+    "/quick-matches/{quick_match_id}/participants/slot",
+    response_model=QuickMatchResponseDTO,
+    status_code=status.HTTP_201_CREATED,
+    summary="Prepare a WhatsApp slot",
+    description=(
+        "Creador, sin empezar (ADR-067): guarda un sitio sin nombre ni barra (`prepared`) con "
+        "el `participant_id` de la web; después la web pide su enlace (`POST /invite-links` con "
+        "`personal_for`). El enlace no vale hasta confirmarlo; cerrar el formulario lo quita "
+        "(DELETE del participante, que anula su enlace). Reintentar con el mismo id: lo mismo."
+    ),
+)
+async def prepare_slot(
+    quick_match_id: UUID,
+    body: PrepareSlotBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: PrepareSlotUseCase = Depends(get_prepare_slot_use_case),
+):
+    return await use_case.execute(
+        PrepareSlotRequestDTO(
+            quick_match_id=quick_match_id,
+            requester_id=current_user.id,
+            participant_id=body.participant_id,
+            team=body.team,
+        )
+    )
+
+
+@router.patch(
+    "/quick-matches/{quick_match_id}/participants/{participant_id}/slot",
+    response_model=QuickMatchResponseDTO,
+    summary="Confirm a WhatsApp slot",
+    description=(
+        "Creador, sin empezar (ADR-067): el nombre, los apellidos (opcionales) y la barra "
+        "(obligatoria y fija) del sitio; desde entonces su enlace vale. 409 SLOT_NOT_AVAILABLE "
+        "si no es un hueco libre; 422 si la barra no es del campo."
+    ),
+)
+async def confirm_slot(
+    quick_match_id: UUID,
+    participant_id: UUID,
+    body: ConfirmSlotBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: ConfirmSlotUseCase = Depends(get_confirm_slot_use_case),
+):
+    return await use_case.execute(
+        ConfirmSlotRequestDTO(
+            quick_match_id=quick_match_id,
+            requester_id=current_user.id,
+            participant_id=participant_id,
+            first_name=body.first_name,
+            last_name=body.last_name,
+            tee_color=body.tee_color,
+            tee_gender=body.tee_gender,
+            team=body.team,
+        )
+    )
 
 
 @router.post(
@@ -670,6 +762,25 @@ async def reopen_quick_match(
     return await use_case.execute(
         ReopenQuickMatchRequestDTO(quick_match_id=quick_match_id, requester_id=current_user.id)
     )
+
+
+@router.delete(
+    "/quick-matches/{quick_match_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a pending quick match",
+    description=(
+        "Creador (ADR-067): «Cancelar» el asistente borra la partida SIN EMPEZAR entera, con "
+        "sus sitios y jugadores; sus enlaces personales quedan anulados (REVOKED). 409 si ya "
+        "empezó; 403 si no es su creador; 404 si no existe."
+    ),
+)
+async def delete_pending_quick_match(
+    quick_match_id: UUID,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: DeletePendingQuickMatchUseCase = Depends(get_delete_pending_quick_match_use_case),
+):
+    await use_case.execute(str(quick_match_id), str(current_user.id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

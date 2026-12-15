@@ -111,6 +111,32 @@ class AddGuestParticipantRequestDTO(BaseModel):
         return self
 
 
+class PrepareSlotRequestDTO(BaseModel):
+    """
+    El creador prepara el sitio de un invitado por WhatsApp al abrir el formulario del
+    asistente (ADR-067): sin nombre ni barra, con el id que genera la web (un reintento no
+    crea otro) y, en una por parejas, su equipo.
+    """
+
+    quick_match_id: UUID
+    requester_id: UUID
+    participant_id: UUID
+    team: str | None = Field(None, pattern="^(A|B)$")
+
+
+class ConfirmSlotRequestDTO(BaseModel):
+    """Lo que el creador pone al sitio al «Añadir y enviar» (ADR-067): nombre y barra, siempre."""
+
+    quick_match_id: UUID
+    requester_id: UUID
+    participant_id: UUID
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str | None = Field(None, min_length=1, max_length=100)
+    tee_color: str = Field(..., pattern=TEE_COLOR_PATTERN)
+    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    team: str | None = Field(None, pattern="^(A|B)$")
+
+
 class SetParticipantHandicapRequestDTO(BaseModel):
     """DTO para editar el handicap (manual u override) de un participante, en PENDING."""
 
@@ -317,6 +343,13 @@ class QuickMatchParticipantDTO(BaseModel):
         description=(
             "True si es un hueco reservado (ADR-066) que nadie ha ocupado: un invitado que "
             "ocupa con su enlace personal (`POST /invite-links/{token}/join`, ADR-067)."
+        ),
+    )
+    prepared: bool = Field(
+        default=False,
+        description=(
+            "True si es un sitio de WhatsApp preparado y sin confirmar (ADR-067): aún sin "
+            "nombre ni barra; su enlace no vale y no se empieza con él."
         ),
     )
     claimed: bool = Field(
@@ -527,6 +560,9 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     reserved_for_link: bool = Field(
         default=False, description="Como en el detalle: un hueco reservado sin ocupar."
     )
+    prepared: bool = Field(
+        default=False, description="Como en el detalle: un sitio de WhatsApp sin confirmar."
+    )
     claimed: bool = Field(default=False, description="Como en el detalle: ocupó un hueco.")
     slot_name: str | None = Field(default=None, description="Como en el detalle.")
 
@@ -635,6 +671,8 @@ class ReservedSlotDTO(BaseModel):
     participant_id: UUID
     tee_color: str | None = None
     tee_gender: str | None = None
+    # Un sitio de WhatsApp aún sin nombre ni barra: tiene enlace, pero no vale todavía
+    prepared: bool = False
 
 
 class GetQuickMatchInviteCardRequestDTO(BaseModel):

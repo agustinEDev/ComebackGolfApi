@@ -47,17 +47,30 @@ anterior sigue creando enlaces durante el despliegue.
   mismo hueco, solo con el hueco libre (si no, 404). Quitar el hueco anula su enlace.
 - Con sesión, quien ya juega en la partida ve el enlace personal de otro hueco como
   `ALREADY_PLAYING`.
-- Al entrar con un enlace personal se puede cambiar la barra, solo con la partida sin empezar
-  (la vista previa lo dice en `tee_editable`): `POST /invite-links/{token}/join` admite un
-  cuerpo opcional `{tee_color, tee_gender}`; otra con la partida empezada, 409 `TEE_LOCKED`;
-  una que el campo no tiene, 422 `INVALID_TEE` (sin gastar el enlace); una barra con el enlace
-  de grupo de un torneo, 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Su hándicap de juego y sus golpes
-  salen de la barra nueva; si el creador le libera, el hueco vuelve con la barra que le puso.
+- La barra de un hueco es FIJA, la que le puso el creador (decisión del dueño, 15 dic 2026):
+  `POST /invite-links/{token}/join` no lleva cuerpo y nunca la cambia; si el creador le libera,
+  el hueco vuelve con ella.
 - La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y
   `tee_gender` del hueco; sin plazas libres y sin el nombre del hueco.
+- Invitar por WhatsApp desde el asistente de la partida rápida, en un toque:
+  - `POST /quick-matches/{id}/participants/slot {participant_id, team?}` (creador, sin
+    empezar): un sitio preparado, sin nombre ni barra (`prepared: true` en el participante),
+    con el id que genera la web (reintentar no crea otro). Su enlace se pide como el de
+    cualquier hueco (`POST /invite-links` con `personal_for`); hasta confirmarlo, su vista
+    previa y entrar dicen `CLOSED`.
+  - `PATCH /quick-matches/{id}/participants/{participant_id}/slot {first_name, last_name?,
+    tee_color, tee_gender?, team?}`: le pone nombre y barra (obligatoria, del campo; 422 si
+    no); 409 `SLOT_NOT_AVAILABLE` si no es un hueco libre. Desde entonces su enlace vale.
+  - Empezar con un sitio sin confirmar: 409 `SLOT_NOT_CONFIRMED`.
+  - `POST /quick-matches/start` con el id de una partida guardada sin empezar (del asistente)
+    la completa con los jugadores de la petición y la empieza; manda lo del alta guardado.
+  - `DELETE /quick-matches/{id}` (creador, solo sin empezar; 204): «Cancelar» el asistente la
+    borra con sus sitios y sus jugadores, y sus enlaces quedan anulados (`REVOKED`).
 
 ### Changed
 
+- Una partida rápida sin empezar se BORRA sola a las 24 h de crearse (antes, se cancelaba a
+  los 7 días), con los enlaces de sus huecos anulados.
 - Un hueco reservado (`reserved_for_link`) lleva barra: sin ella, 422 (al añadirlo y al crear
   y empezar de una vez).
 - El aviso al creador cuando ocupan su hueco dice «Juan ha aceptado tu invitación por
@@ -65,6 +78,9 @@ anterior sigue creando enlaces durante el despliegue.
 
 ### Removed
 
+- Cambiar la barra al entrar con un enlace personal: el cuerpo de `join`, `tee_editable` en la
+  vista previa y los errores `TEE_LOCKED`, `INVALID_TEE` y `TEE_ONLY_WITH_PERSONAL_LINK` al
+  entrar.
 - El enlace de grupo de la partida rápida: pedirlo o sacar otro de uno viejo da 422
   `GROUP_LINK_NOT_FOR_QUICK_MATCH`; los vivos se anulan en la migración.
 - `POST /invite-links/{token}/claim` y `reserved_slots` («¿Eres Juan?») en la vista previa.

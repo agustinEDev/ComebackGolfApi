@@ -48,6 +48,7 @@ class GetQuickMatchInviteCardUseCase:
                     participant_id=h.participant_id.value,
                     tee_color=h.tee_color.value if h.tee_color else None,
                     tee_gender=h.tee_gender.value if h.tee_gender else None,
+                    prepared=h.prepared,
                 )
                 for h in partida.open_slots()
             ]

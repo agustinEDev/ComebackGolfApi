@@ -148,6 +148,9 @@ class QuickMatchParticipant:
     claimed_slot: ClaimedSlot | None = None
     # El hueco liberado por el creador: quién lo ocupaba y cuándo (ADR-066)
     released_claim: ReleasedClaim | None = None
+    # Un sitio preparado al abrir el formulario de WhatsApp del asistente, aún sin nombre ni
+    # barra (ADR-067): su enlace no vale hasta confirmarlo, y no se empieza con él
+    prepared: bool = False
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
@@ -159,7 +162,7 @@ class QuickMatchParticipant:
                 raise ValueError("Un participante registrado no lleva first_name/last_name.")
             if self.handicap is not None:
                 raise ValueError("Un participante registrado no lleva handicap manual.")
-        else:
+        elif not self.prepared:
             if not self.first_name or not self.first_name.strip():
                 raise ValueError("Un participante invitado requiere first_name.")
             # Un hueco reservado basta con el nombre; un invitado normal, con los dos
@@ -167,6 +170,8 @@ class QuickMatchParticipant:
                 raise ValueError("Un participante invitado requiere last_name.")
             if self.custom_handicap is not None:
                 raise ValueError("Un invitado no lleva custom_handicap; usa handicap.")
+        elif self.custom_handicap is not None:
+            raise ValueError("Un invitado no lleva custom_handicap; usa handicap.")
 
         if self.handicap is not None and not (MIN_HANDICAP <= self.handicap <= MAX_HANDICAP):
             raise ValueError(f"handicap debe estar entre {MIN_HANDICAP} y {MAX_HANDICAP}.")
@@ -195,6 +200,8 @@ class QuickMatchParticipant:
             raise ValueError("Solo un invitado guarda un hueco para el enlace.")
         if self.claimed_slot is not None and self.user_id is None:
             raise ValueError("Solo un jugador con cuenta ocupa un hueco reservado.")
+        if self.prepared and (not self.reserved_for_link or self.user_id is not None):
+            raise ValueError("Solo un hueco reservado sin ocupar está preparado.")
 
     @property
     def is_guest(self) -> bool:
@@ -395,6 +402,50 @@ class QuickMatchParticipant:
             tee_color=tee_color,
             tee_gender=tee_gender,
             reserved_for_link=reserved_for_link,
+        )
+
+    @classmethod
+    def prepared_slot(
+        cls, participant_id: ParticipantId, team: str | None = None
+    ) -> "QuickMatchParticipant":
+        """Un sitio preparado para un invitado por WhatsApp, sin nombre ni barra (ADR-067)."""
+        return cls(
+            participant_id=participant_id,
+            user_id=None,
+            first_name=None,
+            last_name=None,
+            handicap=None,
+            team=team,
+            reserved_for_link=True,
+            prepared=True,
+        )
+
+    def confirmed(
+        self,
+        first_name: str,
+        last_name: str | None,
+        tee_color: TeeColor,
+        tee_gender: Gender | None,
+        team: str | None,
+    ) -> "QuickMatchParticipant":
+        """
+        El hueco con su nombre (limpio, como `for_guest`), apellidos y barra: ya no está
+        preparado, y su enlace vale (ADR-067).
+
+        Raises:
+            ValueError: Si el nombre se queda vacío al limpiarlo
+        """
+        nombre = limpia_texto(first_name)
+        if not nombre:
+            raise ValueError(NOMBRE_VACIO_TRAS_LIMPIAR)
+        return replace(
+            self,
+            first_name=nombre,
+            last_name=limpia_texto(last_name or "") or None,
+            tee_color=tee_color,
+            tee_gender=tee_gender,
+            team=team,
+            prepared=False,
         )
 
     def __eq__(self, other: object) -> bool:

@@ -8,7 +8,8 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A3   | Entrar: lleno o cerrado en el módulo               | DestinoNoDisponibleError           |
 | A4   | Entrar sin género / sin hándicap                   | GENDER_REQUIRED / HANDICAP_REQUIRED|
 | A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
-| A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
+| A8   | Ficha de una partida con huecos (uno preparado)    | Cada hueco con su barra; el        |
+|      |                                                    | preparado, aún sin valer           |
 | A12  | Ocupar en un torneo                                | Su invitación personal: atada a    |
 |      |                                                    | otro, SLOT_TAKEN; ya juega,        |
 |      |                                                    | ALREADY_PLAYING; FULL, CLOSED y el |
@@ -202,20 +203,25 @@ async def test_card_of_quick_match_gives_each_slot_its_tee():
         ReservedSlotDTO,
     )
 
-    hueco = uuid4()
+    hueco, preparado = uuid4(), uuid4()
     ficha = QuickMatchInviteCardDTO(
         creator_id=uuid4(),
         played_at=datetime(2026, 12, 20, 9, 0),
         golf_course_id=uuid4(),
         format="STABLEFORD",
         reserved_slots=[
-            ReservedSlotDTO(participant_id=hueco, tee_color="WHITE", tee_gender="MALE")
+            ReservedSlotDTO(participant_id=hueco, tee_color="WHITE", tee_gender="MALE"),
+            # Un sitio de WhatsApp preparado: su enlace aún no vale (ADR-067)
+            ReservedSlotDTO(participant_id=preparado, prepared=True),
         ],
     )
 
     resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
 
-    assert resultado.reserved_slots == (HuecoReservado(hueco, "WHITE", "MALE"),)
+    assert resultado.reserved_slots == (
+        HuecoReservado(hueco, "WHITE", "MALE"),
+        HuecoReservado(preparado, ready=False),
+    )
     assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE")
     assert resultado.hueco(uuid4()) is None
     # Una partida no tiene plazas por enlace: solo sus huecos

@@ -62,7 +62,7 @@ class ClaimReservedSlotUseCase:
     - Ya ocupó ese hueco: no cambia nada (`already_in`). Ya juega en ella: ALREADY_PLAYING.
     - Le quitó el creador, fuera de plazo (cancelada, o terminada hace más de 48 h) o un
       bloqueo con cualquier jugador con cuenta: CLOSED, sin decir por qué.
-    - Ocupado por otro, o no es un hueco: SLOT_TAKEN.
+    - Ocupado por otro, no es un hueco, o un sitio de WhatsApp sin confirmar: SLOT_TAKEN.
 
     En juego, el número del icono de quien entra (una partida más en juego). Terminada,
     `finished`: lo suyo lo publica quien llama después de guardar (PublishClaimedSlotUseCase).
@@ -117,7 +117,8 @@ class ClaimReservedSlotUseCase:
             ahora = self._reloj()
             await self._puede_entrar(partida, user_id, ahora)
             hueco = partida.find_participant(hueco_id)
-            if hueco is None or not hueco.is_open_slot:
+            # Un sitio de WhatsApp aún sin nombre ni barra no se ocupa todavía (ADR-067)
+            if hueco is None or not hueco.is_open_slot or hueco.prepared:
                 raise HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN)
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)

@@ -9,9 +9,9 @@ publica su resultado ni cuenta para nada. Se cierra:
   anotados sin cobertura, que pueden llegar al día siguiente. El plazo es fijo:
   un golpe tarde no lo aplaza.
 - **Reabierta** (API #146): igual, pero desde que se reabrió.
-- **Sin empezar (PENDING)**: a los 7 días de crearse. Se crean con días de
-  antelación —el viernes para el domingo—, y el día siguiente las cancelaría
-  antes de jugarlas.
+- **Sin empezar (PENDING)**: a las 24 h de crearse, y se BORRA con sus enlaces (ADR-067,
+  15 dic 2026): solo queda sin empezar la que el asistente guardó para los sitios de
+  WhatsApp y nadie inició ni canceló.
 
 Lo que se cierra más de 2 días después de su plazo no se publica en Actividad:
 saldría como nueva una partida de hace semanas.
@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..value_objects.quick_match_status import QuickMatchStatus
 
-PENDING_LIFETIME = timedelta(days=7)
+PENDING_LIFETIME = timedelta(hours=24)
 DAYS_TO_FINISH = 2
 LATE_PUBLISHING_LIMIT = timedelta(days=2)
 

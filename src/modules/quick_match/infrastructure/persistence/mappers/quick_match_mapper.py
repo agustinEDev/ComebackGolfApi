@@ -227,6 +227,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
+        "prepared": bool,                       # sitio de WhatsApp sin confirmar (ADR-067)
         "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at",
                          "released_before", "max_hole", "covered_by", "tee_color",
                          "tee_gender"} | null
@@ -258,6 +259,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "handicap_frozen": p.handicap_frozen,
                 "joined_via_link_id": (str(p.joined_via_link_id) if p.joined_via_link_id else None),
                 "reserved_for_link": p.reserved_for_link,
+                "prepared": p.prepared,
                 "claimed_slot": _hueco_a_json(p.claimed_slot),
                 "released_claim": _liberado_a_json(p.released_claim),
             }
@@ -287,6 +289,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                         uuid.UUID(p["joined_via_link_id"]) if p.get("joined_via_link_id") else None
                     ),
                     reserved_for_link=bool(p.get("reserved_for_link", False)),
+                    prepared=bool(p.get("prepared", False)),
                     claimed_slot=_hueco_de_json(p.get("claimed_slot")),
                     released_claim=_liberado_de_json(p.get("released_claim")),
                 )

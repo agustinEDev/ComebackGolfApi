@@ -1,0 +1,66 @@
+"""Caso de Uso: Borrar una partida sin empezar al «Cancelar» el asistente (ADR-067)."""
+
+import logging
+
+from src.modules.quick_match.application.exceptions import (
+    NotQuickMatchCreatorError,
+    QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
+    IEnlacesDeLosHuecos,
+)
+from src.modules.quick_match.application.services.borrado_de_la_pendiente import (
+    borra_la_pendiente,
+)
+from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+    InvalidQuickMatchStatusViolation,
+)
+from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
+    QuickMatchUnitOfWorkInterface,
+)
+from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.domain.value_objects.user_id import UserId
+
+logger = logging.getLogger(__name__)
+
+
+class DeletePendingQuickMatchUseCase:
+    """
+    El creador cancela el asistente: la partida sin empezar se borra entera, con sus sitios
+    y sus jugadores, y sus enlaces personales quedan anulados (quien abra uno lo ve anulado).
+    Una ya empezada no se borra así.
+    """
+
+    def __init__(
+        self,
+        uow: QuickMatchUnitOfWorkInterface,
+        enlaces: IEnlacesDeLosHuecos,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
+    ):
+        self._uow = uow
+        self._enlaces = enlaces
+        # El número de quien ya estaba dentro, en la misma transacción (ADR-063)
+        self._buzon = buzon
+
+    async def execute(self, quick_match_id: str, requester_id: str) -> None:
+        """
+        Raises:
+            QuickMatchNotFoundError: Si no existe
+            NotQuickMatchCreatorError: Si no es su creador
+            InvalidQuickMatchStatusViolation: Si ya empezó
+        """
+        async with self._uow:
+            # Quién puede, antes de bloquear nada (el creador de una partida no cambia)
+            leida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
+            if leida is None:
+                raise QuickMatchNotFoundError(f"Quick match not found: {quick_match_id}")
+            if leida.creator_id != UserId(requester_id):
+                raise NotQuickMatchCreatorError("Only the creator can delete the quick match.")
+            if not leida.status.is_pending():
+                raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
+            borrada = await borra_la_pendiente(self._uow, self._enlaces, self._buzon, leida)
+            if borrada is None:
+                # La empezó entre medias (otra pestaña): no se toca
+                raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
+        logger.info("Pending quick match %s deleted by its creator", quick_match_id)

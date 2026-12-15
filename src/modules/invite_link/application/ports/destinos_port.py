@@ -28,6 +28,8 @@ class HuecoReservado:
     tee_gender: str | None = None
     # Una invitación personal de torneo ya atada a una cuenta que aún no la aceptó
     taken_by: UserId | None = None
+    # Si su enlace ya vale: un sitio de WhatsApp preparado (sin nombre ni barra), aún no
+    ready: bool = True
 
 
 @dataclass(frozen=True)

@@ -171,6 +171,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                     participant_id=h.participant_id,
                     tee_color=h.tee_color,
                     tee_gender=h.tee_gender,
+                    ready=not h.prepared,
                 )
                 for h in partida.reserved_slots
             ),

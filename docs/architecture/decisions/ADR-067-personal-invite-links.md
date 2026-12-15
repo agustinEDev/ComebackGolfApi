@@ -43,8 +43,7 @@ link's: a join in flight has ended), reading the match without committing; remov
 takes that same lock. A double tap waits for the link and, spent by the same user still
 inside (reread without committing), answers `already_in`.
 
-**Single use, atomic.** A chosen tee is checked first, locking nothing. Then the link row is
-locked `FOR UPDATE`, **marked used and flushed before** the slot is claimed under the match's row
+**Single use, atomic.** The link row is locked `FOR UPDATE`, **marked used and flushed before** the slot is claimed under the match's row
 lock (ADR-066 rules: blocks with any player, removed by the creator, window, profile) with no
 intermediate commit: the claim's commit carries both, and a failure undoes both. After that, the
 preview says only `state: USED` (nothing about the match, as `REVOKED`; the card is the generic
@@ -59,17 +58,18 @@ order, everywhere: the target (advisory), then the link row, then the match row:
 (once the requester is checked) locks its link before the match, as joining does; no deadlock.
 Reads on the way (the match card, its course) never commit, so no lock is released early.
 
-**Choosing the tee on entering.** The preview of a personal link has `personal: true` and, while it
-lets in, the slot's `tee_color` / `tee_gender`, to show it selected. `POST .../join` takes an
-optional body `{tee_color, tee_gender}` (together or not at all). None, or the same: the slot's.
-Another: **only before the match starts** (owner, 14 Dec 2026; the preview says `tee_editable`);
-started or finished, 409 `TEE_LOCKED` and he plays with the slot's. It is checked (its own use
-case) before locking the link and again under the match's lock, reading the course without
-committing (422 `INVALID_TEE`, nothing spent). A tee with a tournament's group link: 422
-`TEE_ONLY_WITH_PERSONAL_LINK`. Nothing computed is stored: his playing handicap and strokes follow
-from the tee on read. The slot remembers the creator's tee (`claimed_slot.tee_color/tee_gender`)
-and gets it back if the creator releases him. The gender needed to play comes from the tee he plays
-with.
+**The tee is fixed** (owner, 15 Dec 2026): the creator's, also on joining (no join body); the
+preview shows it, the gender to play comes from it, and a released slot gets it back.
+
+**From the wizard, in one tap** (15 Dec 2026). Opening «Add by WhatsApp» saves the match pending
+(`POST /quick-matches`) and a slot `POST .../participants/slot {participant_id, team?}` (web id;
+`prepared`, no name nor tee), then gets its link: the URL is ready before «Add and send», which
+sets `PATCH .../participants/{id}/slot {first_name, last_name?, tee_color, tee_gender?, team?}`.
+Until then its link reads and joins `CLOSED` and the match cannot start (409 `SLOT_NOT_CONFIRMED`);
+closing the form removes the slot (link revoked). «Confirm and start»: `POST /quick-matches/start`
+with the saved id adds the roster and starts it (saved settings rule). «Cancel»: `DELETE
+/quick-matches/{id}` (pending only; links revoked, then the match deleted); an abandoned one is
+deleted so 24 h after creation by the hourly closing.
 
 **Preview and card.** Common to group and personal links: inviter, target name, date, course,
 format; a personal one has no free places and never names the slot. Revoked: only kind and
@@ -82,7 +82,7 @@ join checks expiry, state, deadline, enrolled (`ALREADY_PLAYING`), removed after
 (400); then binds and accepts it; any failure (or rejecting him meanwhile) unbinds it. Spent after;
 the enrolment keeps it. Bound to another, `ALREADY_USED`. Used and still enrolled: `OPEN`,
 `already_in`; gone, `CLOSED`. Preview as accepting an invitation (teams undone if no matches; draft
-closes; `NO_ROOM`: `FULL`). Cancelling revokes its link. No tee (422).
+closes; `NO_ROOM`: `FULL`). Cancelling revokes its link. No tee.
 
 **Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, usual
 budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» (or «a Copa»).

@@ -14,6 +14,8 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 |      |                                                    | gasta presupuesto                        |
 | PE8  | Quitan el hueco entre la primera lectura y el      | Pedirlo o sacar otro: se relee con el    |
 |      | bloqueo del destino                                | destino bloqueado: 404, sin crear nada   |
+| PE9  | Un sitio de WhatsApp preparado (sin nombre ni      | Tiene enlace; su vista previa, CLOSED  |
+|      | barra); y al confirmarlo                           | hasta confirmarlo; luego, OPEN         |
 | PV1  | Vista previa del personal                          | OPEN, personal, con la barra del hueco   |
 | PV2  | Vista previa de uno ya usado                       | USED y nada más; a quien lo usó y sigue, |
 |      |                                                    | OPEN                                     |
@@ -504,3 +506,30 @@ async def test_a_double_tap_rereads_the_match_under_the_lock(escena, sigue_dentr
             await escena.entrar(enlace.token, juan)
         assert error.value.reason is MotivoNoDisponible.ALREADY_USED
     assert escena.destinos.reclamados == []
+
+
+async def test_prepared_slot_has_link_closed_until_confirmed(escena):
+    """
+    PE9. Given un sitio de WhatsApp preparado, aún sin nombre ni barra
+    When: el creador pide su enlace, y se ve su vista previa antes y después de confirmarlo
+    Then: el enlace sale (la web lo tiene antes de «Añadir y enviar»); su vista previa,
+          CLOSED hasta confirmarlo, y luego OPEN con su barra
+    """
+    from dataclasses import replace
+
+    sitio = uuid4()
+    partida = escena.destinos.alta(
+        instante=datetime(2026, 12, 20, 9), huecos=[HuecoReservado(sitio, ready=False)]
+    )
+
+    enlace = await escena.mio(partida, kind=QM, hueco=sitio)
+    antes = await escena.ver(enlace.token)
+    escena.destinos.fichas[partida] = replace(
+        escena.destinos.fichas[partida],
+        reserved_slots=(HuecoReservado(sitio, "WHITE", "MALE"),),
+    )
+    despues = await escena.ver(enlace.token)
+
+    assert enlace.personal_for == sitio
+    assert (antes.state, antes.tee_color) == ("CLOSED", None)
+    assert (despues.state, despues.tee_color) == ("OPEN", "WHITE")

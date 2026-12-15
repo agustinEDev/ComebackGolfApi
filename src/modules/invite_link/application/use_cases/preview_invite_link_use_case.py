@@ -154,7 +154,8 @@ def _lo_del_hueco(
     elif torneo and link.personal_for in ficha.full_slots:
         # La invitación se quedó sin plaza: llena (caducada o anulada, cerrada)
         estado = EstadoDeLaVista.FULL
-    elif hueco is None and not link.is_used:
+    elif (hueco is None or not hueco.ready) and not link.is_used:
+        # Sin hueco, o un sitio de WhatsApp aún sin nombre ni barra (ADR-067)
         estado = EstadoDeLaVista.CLOSED
     elif torneo and del_torneo is not EstadoDeLaEntrada.OPEN:
         # Un torneo cerrado o lleno para una invitación (ADR-067)

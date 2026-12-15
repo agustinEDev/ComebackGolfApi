@@ -40,6 +40,7 @@ from ..exceptions.quick_match_violations import (
     SlotClaimWindowClosedViolation,
     SlotNotAvailableViolation,
     SlotNotClaimedViolation,
+    UnconfirmedSlotViolation,
 )
 from ..value_objects.participant_id import ParticipantId
 from ..value_objects.quick_match_id import QuickMatchId
@@ -603,6 +604,51 @@ class QuickMatch:
             ]
         self._updated_at = now
 
+    def prepare_slot(self, participant_id: ParticipantId, team: str | None = None) -> None:
+        """
+        Un sitio preparado para un invitado por WhatsApp, sin nombre ni barra (ADR-067): se
+        añade como cualquier participante (sin empezar, con su plaza y su equipo).
+        """
+        self.add_participant(QuickMatchParticipant.prepared_slot(participant_id, team))
+
+    def confirm_slot(
+        self,
+        participant_id: ParticipantId,
+        first_name: str,
+        last_name: str | None,
+        tee_color: TeeColor,
+        tee_gender: Gender | None,
+        team: str | None = None,
+    ) -> None:
+        """
+        Le pone nombre, apellidos y barra a un hueco libre (el sitio preparado, al «Añadir y
+        enviar»; ADR-067), sin empezar. Con `team` en una por parejas, en ese equipo si cabe.
+
+        Raises:
+            InvalidQuickMatchStatusViolation: Si ya empezó
+            SlotNotAvailableViolation: Si no es un hueco libre
+            QuickMatchFullViolation: Si su equipo nuevo está lleno
+            ValueError: Si el nombre se queda vacío al limpiarlo
+        """
+        if not self._status.is_pending():
+            raise InvalidQuickMatchStatusViolation(
+                f"Cannot confirm a slot in a quick match in status {self._status.value}."
+            )
+        hueco = self.find_participant(participant_id)
+        if hueco is None or not hueco.is_open_slot:
+            raise SlotNotAvailableViolation("This reserved slot is not available.")
+        equipo = team if team is not None else hueco.team
+        if self.uses_teams() and self._match_format is not None and equipo != hueco.team:
+            if equipo not in ("A", "B"):
+                raise InvalidTeamAssignmentViolation("team must be 'A' or 'B' for this format.")
+            if self._team_count(equipo) >= self._match_format.players_per_team():
+                raise QuickMatchFullViolation(f"Team {equipo} is already full.")
+        confirmado = hueco.confirmed(first_name, last_name, tee_color, tee_gender, equipo)
+        self._participants = [
+            confirmado if p.participant_id == participant_id else p for p in self._participants
+        ]
+        self._updated_at = ahora_utc_sin_zona()
+
     def assign_team(self, participant_id: ParticipantId, team: str) -> None:
         """
         El creador pone (o cambia) el equipo de un participante en una partida por
@@ -715,7 +761,8 @@ class QuickMatch:
         if self.is_participant(nuevo):
             raise DuplicateParticipantViolation(f"{nuevo} is already a participant.")
         hueco = self.find_participant(slot_id)
-        if hueco is None or not hueco.is_open_slot:
+        # Un sitio preparado no vale hasta tener nombre y barra (ADR-067)
+        if hueco is None or not hueco.is_open_slot or hueco.prepared:
             raise SlotNotAvailableViolation("This reserved slot is not available.")
         empezada = not self._status.is_pending()
         ocupado = hueco.claimed_by(
@@ -980,6 +1027,9 @@ class QuickMatch:
                 f"Quick match requires exactly {self.capacity()} participants to start "
                 f"({len(self._participants)} currently)."
             )
+        # Un sitio de WhatsApp preparado y sin confirmar (sin nombre ni barra, ADR-067)
+        if any(p.prepared for p in self._participants):
+            raise UnconfirmedSlotViolation("A WhatsApp slot has no name nor tee yet.")
         # Quien entró por el enlace en una por parejas, sin equipo todavía (ADR-066)
         if self.participants_without_team():
             raise ParticipantsWithoutTeamViolation(

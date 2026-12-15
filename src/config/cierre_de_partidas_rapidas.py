@@ -31,6 +31,12 @@ from src.config.dependencies import (
 from src.modules.golf_course.infrastructure.persistence.sqlalchemy.golf_course_unit_of_work import (
     SQLAlchemyGolfCourseUnitOfWork,
 )
+from src.modules.invite_link.infrastructure.adapters.enlaces_de_los_huecos_adapter import (
+    EnlacesDeLosHuecosAdapter,
+)
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
+    SQLAlchemyInviteLinkUnitOfWork,
+)
 from src.modules.quick_match.application.use_cases.close_expired_quick_matches_use_case import (
     ClosedQuickMatches,
     CloseExpiredQuickMatchesUseCase,
@@ -71,13 +77,14 @@ class CierreDePartidasRapidas:
         while True:
             try:
                 resumen = await self.vuelta()
-                if resumen and (resumen.completed or resumen.cancelled):
+                if resumen and (resumen.completed or resumen.cancelled or resumen.deleted):
                     logger.info(
                         "Quick matches closed on their own: %s completed (%s published), "
-                        "%s cancelled",
+                        "%s cancelled, %s pending deleted",
                         resumen.completed,
                         resumen.published,
                         resumen.cancelled,
+                        resumen.deleted,
                     )
             except asyncio.CancelledError:
                 raise
@@ -103,4 +110,6 @@ class CierreDePartidasRapidas:
                 reloj=self._reloj,
                 # Sobre la sesión del cierre: el número va en su transacción (decisión 9)
                 buzon=buzon_sobre(sesion),
+                # Y los enlaces de los huecos de una sin empezar que se borra (ADR-067)
+                enlaces=EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(sesion)),
             ).execute()

@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     QuickMatchParticipant,
 )
@@ -240,3 +241,22 @@ def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
     )
     vuelve = leido.released()
     assert (vuelve.tee_color, vuelve.tee_gender) == (TeeColor.WHITE, Gender.MALE)
+
+
+def test_prepared_slot_survives_the_save():
+    """
+    Given un sitio de WhatsApp preparado, sin nombre ni barra (ADR-067), y uno guardado antes
+    (sin la clave)
+    When se guarda y se lee
+    Then sigue preparado; el de antes, no
+    """
+    sitio = QuickMatchParticipant.prepared_slot(ParticipantId(uuid4()), team="A")
+
+    leido = _ida_y_vuelta(sitio)
+    viejo = TIPO.process_bind_param([sitio], None)
+    del viejo[0]["prepared"]
+    viejo[0]["first_name"] = "Juan"
+
+    assert leido.prepared and leido.reserved_for_link and leido.team == "A"
+    assert leido.first_name is None
+    assert TIPO.process_result_value(viejo, None)[0].prepared is False

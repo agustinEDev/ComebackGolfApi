@@ -272,6 +272,8 @@ class TestNamesFollowTheActivityRule:
             # Hueco reservado para el enlace, libre u ocupado (ADR-066): un sí o un no
             "reserved_for_link",
             "claimed",
+            # Un sitio de WhatsApp sin confirmar (ADR-067): un sí o un no
+            "prepared",
         }
 
         detalle = await escena.ver()
