@@ -197,7 +197,7 @@ class TestLaVistaPrevia:
             # Si el organizador revisará la entrada (ADR-066): este enlace, no
             "requires_approval",
             # Si es personal y su barra (ADR-067): de grupo, sin barra
-            "personal", "tee_color", "tee_gender", "tee_editable",
+            "personal", "tee_color", "tee_gender",
         }  # fmt: skip
         assert (vista["personal"], vista["tee_color"]) == (False, None)
 

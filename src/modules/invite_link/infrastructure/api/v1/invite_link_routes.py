@@ -7,16 +7,14 @@ Rutas de los enlaces de invitación por WhatsApp (ADR-066, ADR-067).
 - `POST /invite-links/{link_id}/approval`: el organizador aprueba (o no) cada entrada.
 - `GET /invite-links/{token}`: la vista previa, sin sesión.
 - `POST /invite-links/{token}/join`: entrar, con sesión y CSRF; sin correo verificado. Con
-  uno personal, en su hueco y con la barra que elija.
+  uno personal, en su hueco y con su barra, la que le puso el creador (fija).
 - `GET /invite-links/{token}/card`: la tarjeta HTML de WhatsApp, sin sesión.
 
 Los errores llevan su `error_code` en la raíz y un texto fijo: 404 `INVITE_LINK_NOT_FOUND`
 (el mismo para un token malo, uno de un enlace que no existe y uno ajeno) y 409
 `INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK, y con uno
 personal ALREADY_USED o ALREADY_PLAYING). Una partida rápida no tiene enlace de grupo: 422
-`GROUP_LINK_NOT_FOR_QUICK_MATCH`. Una barra que el campo no tiene: 422 `INVALID_TEE`; una
-barra con un enlace de grupo: 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Crear
-y sacar otro comparten 100 enlaces nuevos al día por usuario: 429
+`GROUP_LINK_NOT_FOR_QUICK_MATCH`. Crear y sacar otro comparten 100 enlaces nuevos al día por usuario: 429
 `INVITE_LINK_LIMIT_REACHED`.
 """
 
@@ -25,7 +23,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request, Response, status
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from src.config.dependencies import (
     get_current_user,
@@ -45,11 +43,6 @@ from src.modules.competition.application.services.genero_obligatorio import (
 from src.modules.competition.application.services.handicap_obligatorio import (
     SIN_HANDICAP_PARA_APUNTARSE,
 )
-from src.modules.golf_course.application.dtos.patron_de_barra import (
-    TEE_COLOR_PATTERN,
-    TEE_GENDER_PATTERN,
-    require_tee_pair,
-)
 from src.modules.invite_link.application.dto.invite_link_dto import (
     EstadoDeLaVista,
     GetMyInviteLinkRequestDTO,
@@ -63,7 +56,6 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     SetInviteLinkApprovalRequestDTO,
 )
 from src.modules.invite_link.application.exceptions import (
-    BarraSoloConElPersonalError,
     GroupLinkNotSupportedError,
     InviteLinkApprovalNotSupportedError,
     InviteLinkLimitReachedError,
@@ -71,8 +63,6 @@ from src.modules.invite_link.application.exceptions import (
     InviteLinkNotFoundError,
 )
 from src.modules.invite_link.application.ports.destinos_port import (
-    BarraFijaError,
-    BarraNoValidaError,
     PerfilIncompletoParaEntrarError,
 )
 from src.modules.invite_link.application.use_cases.get_my_invite_link_use_case import (
@@ -112,13 +102,6 @@ TEXTOS = {
     ),
     GroupLinkNotSupportedError.error_code: (
         "Una partida rápida no tiene enlace de grupo: invita a cada uno con su enlace."
-    ),
-    BarraNoValidaError.error_code: "Esa barra no es de este campo.",
-    BarraFijaError.error_code: (
-        "La partida ya ha empezado: juegas con la barra que te puso quien te invitó."
-    ),
-    BarraSoloConElPersonalError.error_code: (
-        "La barra se elige al entrar solo con una invitación personal."
     ),
     # Los mismos textos que al apuntarse o aceptar una invitación
     "GENDER_REQUIRED": SIN_GENERO_PARA_APUNTARSE,
@@ -160,21 +143,6 @@ class GetMyInviteLinkBody(BaseModel):
         description="El hueco (participant_id) de la partida rápida para el que se pide su "
         "enlace personal; sin él en una partida rápida, 422 GROUP_LINK_NOT_FOR_QUICK_MATCH.",
     )
-
-
-class JoinByInviteLinkBody(BaseModel):
-    """
-    La barra con la que juega quien entra con un enlace personal (ADR-067): opcional; sin
-    ella (o la misma), la del hueco. Color y género van juntos.
-    """
-
-    tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
-    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
-
-    @model_validator(mode="after")
-    def _juntos(self) -> "JoinByInviteLinkBody":
-        require_tee_pair(self.tee_color, self.tee_gender)
-        return self
 
 
 def _no_existe():
@@ -371,14 +339,6 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
         )
     except PerfilIncompletoParaEntrarError as e:
         return respuesta_con_codigo(status.HTTP_400_BAD_REQUEST, TEXTOS, e.error_code)
-    except (BarraNoValidaError, BarraSoloConElPersonalError, BarraFijaError) as e:
-        # La barra fija es del estado de la partida (409); las otras, del cuerpo (422)
-        estado = (
-            status.HTTP_409_CONFLICT
-            if isinstance(e, BarraFijaError)
-            else status.HTTP_422_UNPROCESSABLE_CONTENT
-        )
-        return respuesta_con_codigo(estado, TEXTOS, e.error_code)
 
 
 @router.post(
@@ -387,30 +347,22 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
     summary="Entrar con un enlace",
     description=(
         "Con sesión y CSRF; sin correo verificado. Ya dentro: 200 con `already_in`. Con un "
-        "enlace personal, ocupa su hueco con lo anotado y lo gasta (un solo uso); el cuerpo "
-        "puede traer otra barra (`tee_color` y `tee_gender`), solo con la partida sin "
-        "empezar (si no, 409 TEE_LOCKED), y sin él juega con la del hueco. 409 INVITE_LINK_NOT_AVAILABLE con `reason` (ALREADY_USED si ya lo usó "
-        "otro; CLOSED si su hueco ya no está libre); 400 GENDER_REQUIRED o HANDICAP_REQUIRED; "
-        "422 INVALID_TEE, o TEE_ONLY_WITH_PERSONAL_LINK con un enlace de grupo."
+        "enlace personal, ocupa su hueco con lo anotado y lo gasta (un solo uso); juega con "
+        "la barra del hueco, la que le puso el creador (fija: sin cuerpo). 409 "
+        "INVITE_LINK_NOT_AVAILABLE con `reason` (ALREADY_USED si ya lo usó otro; CLOSED si su "
+        "hueco ya no está libre o aún no está preparado); 400 GENDER_REQUIRED o "
+        "HANDICAP_REQUIRED."
     ),
 )
 @limiter.shared_limit(limite_de_lo_publico, scope=_ENTRAR)
 async def join_by_invite_link(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     token: Token,
-    body: JoinByInviteLinkBody | None = None,
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: JoinByInviteLinkUseCase = Depends(get_join_by_invite_link_use_case),
 ):
-    barra = body or JoinByInviteLinkBody()
     return await _responde(
-        use_case,
-        JoinByInviteLinkRequestDTO(
-            token=token,
-            user_id=current_user.id,
-            tee_color=barra.tee_color,
-            tee_gender=barra.tee_gender,
-        ),
+        use_case, JoinByInviteLinkRequestDTO(token=token, user_id=current_user.id)
     )
 
 

@@ -102,15 +102,6 @@ class EntradaPorEnlaceNoDisponibleError(Exception):
         super().__init__(f"Cannot join through the invite link: {motivo}")
 
 
-class TeeLockedError(Exception):
-    """
-    Quien ocupa el hueco solo cambia la barra mientras la partida no ha empezado (decisión
-    del dueño, 14 dic 2026): empezada o terminada, juega con la del hueco (ADR-067).
-    """
-
-    error_code = "TEE_LOCKED"
-
-
 class PerfilIncompletoParaOcuparError(Exception):
     """
     Para ocupar un hueco de una partida sin empezar le falta algo de su perfil (ADR-066):

@@ -11,7 +11,6 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     JoinByInviteLinkResponseDTO,
 )
 from src.modules.invite_link.application.exceptions import (
-    BarraSoloConElPersonalError,
     InviteLinkNotAvailableError,
     InviteLinkNotFoundError,
     MotivoNoDisponible,
@@ -77,11 +76,10 @@ class JoinByInviteLinkUseCase:
       esa misma transacción (la sesión de la petición), y con ella se suelta la fila.
     - Si ha entrado ahora, se avisa al creador; si el aviso falla, ha entrado igual.
 
-    Con el enlace personal de un hueco (ADR-067) ocupa ese hueco, con la barra que elija
-    (o la del hueco), y lo gasta: de un solo uso. Ya gastado: quien lo gastó y sigue dentro,
-    `already_in`; cualquier otro (o él, si el creador le liberó), ALREADY_USED. Su hueco
-    que ya no está libre, CLOSED; si ya juega en ella, ALREADY_PLAYING; una barra que el
-    campo no tiene, BarraNoValidaError, mirada antes de bloquear el enlace. El enlace se
+    Con el enlace personal de un hueco (ADR-067) ocupa ese hueco, con su barra (fija), y lo
+    gasta: de un solo uso. Ya gastado: quien lo gastó y sigue dentro, `already_in`;
+    cualquier otro (o él, si el creador le liberó), ALREADY_USED. Su hueco que ya no está
+    libre (o aún sin preparar), CLOSED; si ya juega en ella, ALREADY_PLAYING. El enlace se
     gasta con su fila bloqueada y antes de ocupar: un fallo al ocupar lo deja sin gastar. El aviso dice el hueco (y suena también con
     la partida terminada). Uno de grupo de una partida rápida ya no está vivo: REVOKED.
     """
@@ -109,8 +107,6 @@ class JoinByInviteLinkUseCase:
             InviteLinkNotAvailableError: REVOKED, OWN_LINK, CLOSED, FULL, ALREADY_USED o
                 ALREADY_PLAYING
             PerfilIncompletoParaEntrarError: Si le falta el género o el hándicap
-            BarraNoValidaError: Si la barra elegida no es del campo
-            BarraSoloConElPersonalError: Si trae barra con un enlace de grupo
         """
         user_id = UserId(request.user_id)
         link = await el_del_token(self._uow, self._firma, request.token)
@@ -132,10 +128,9 @@ class JoinByInviteLinkUseCase:
         # Leídos ya: entrar en un torneo confirma y, si algo se deshace (una doble pulsación),
         # la fila caduca en la sesión y no se puede volver a leer aquí
         enlace_id, kind, destino = link.id, link.target_kind, link.target_id
-        # Gastado: lo dice antes que nada de la barra (se vuelve a mirar con su fila bloqueada)
+        # Gastado: lo dice antes que nada (se vuelve a mirar con su fila bloqueada)
         if link.is_used:
             return await self._ya_usado(link, ficha, user_id)
-        await self._mira_la_barra(link, request)
 
         async with self._uow:
             repo = self._uow.invite_links
@@ -155,7 +150,7 @@ class JoinByInviteLinkUseCase:
             if gasta_antes:
                 await self._gasta(bloqueado, user_id)
             # Si pide aprobar cada entrada, lo dice la fila bloqueada (la de ahora)
-            entrada = await self._entra_o_dice_por_que(bloqueado, user_id, request)
+            entrada = await self._entra_o_dice_por_que(bloqueado, user_id)
             if hueco is not None and not gasta_antes:
                 # El de un torneo, al aceptarla: aceptar confirma a mitad (las reglas de
                 # siempre de las invitaciones); la invitación, atada al primero, es la que
@@ -213,15 +208,13 @@ class JoinByInviteLinkUseCase:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)
 
-    async def _entra_o_dice_por_que(
-        self, link: InviteLink, user_id: UserId, request: JoinByInviteLinkRequestDTO
-    ) -> EntradaEnElDestino:
+    async def _entra_o_dice_por_que(self, link: InviteLink, user_id: UserId) -> EntradaEnElDestino:
         """Entra, o el motivo con su código: los errores del destino, a los del enlace."""
         # Leído antes: si entrar falla, su transacción se deshace y la fila caduca en la
         # sesión (leerla después la recargaría fuera de lugar)
         kind = link.target_kind
         try:
-            return await self._entra(link, user_id, request)
+            return await self._entra(link, user_id)
         except DestinoNoDisponibleError as e:
             # Lo que no se espera (OPEN no puede llegar), cerrado: nunca un 500
             motivo = _POR_ESTADO.get(e.motivo, MotivoNoDisponible.CLOSED)
@@ -235,28 +228,6 @@ class JoinByInviteLinkUseCase:
         """Lo gasta quien entra (el primero se queda) y lo vuelca."""
         link.mark_used(user_id, ahora_utc_sin_zona())
         await self._uow.invite_links.update(link)
-
-    async def _mira_la_barra(self, link: InviteLink, request: JoinByInviteLinkRequestDTO) -> None:
-        """
-        La barra elegida, antes de bloquear el enlace: con uno personal, que el campo la
-        tiene (ocupar la vuelve a mirar con la partida bloqueada); con uno de grupo, no vale.
-
-        Raises:
-            BarraNoValidaError: Si el campo no la tiene
-            BarraSoloConElPersonalError: Si el enlace es de grupo
-        """
-        if request.tee_color is None:
-            return
-        if link.personal_for is None or link.target_kind is not InviteTargetKind.QUICK_MATCH:
-            # En un torneo la barra no se elige al entrar (ADR-067)
-            raise BarraSoloConElPersonalError("A tee only goes with a quick match personal link")
-        await self._destinos.comprueba_la_barra(
-            link.target_kind,
-            link.target_id,
-            link.personal_for,
-            request.tee_color,
-            request.tee_gender,
-        )
 
     async def _ya_usado(
         self, link: InviteLink, ficha: FichaDelDestino, user_id: UserId, releer: bool = False
@@ -278,12 +249,10 @@ class JoinByInviteLinkUseCase:
             target_kind=link.target_kind, target_id=link.target_id, already_in=True
         )
 
-    async def _entra(
-        self, link: InviteLink, user_id: UserId, request: JoinByInviteLinkRequestDTO
-    ) -> EntradaEnElDestino:
+    async def _entra(self, link: InviteLink, user_id: UserId) -> EntradaEnElDestino:
         """
         Con uno de grupo, entra en una plaza libre (o deja su solicitud, si el enlace pide
-        aprobar cada entrada); con uno personal, en su hueco con la barra que elija.
+        aprobar cada entrada); con uno personal, en su hueco (con su barra).
         """
         hueco = link.personal_for
         if hueco is None:
@@ -300,8 +269,6 @@ class JoinByInviteLinkUseCase:
             user_id,
             link.id.value,
             hueco,
-            tee_color=request.tee_color,
-            tee_gender=request.tee_gender,
         )
 
 

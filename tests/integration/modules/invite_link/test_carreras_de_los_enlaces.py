@@ -19,8 +19,8 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
 | K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
 |      |                                                            | segundo ve el primero     |
-| K8   | Dos entran a la vez con el mismo enlace personal (sin      | Lo ocupa uno; el otro     |
-|      | barra y cambiándola)                                       | espera al enlace y ve que |
+| K8   | Dos entran a la vez con el mismo enlace personal           | Lo ocupa uno; el otro     |
+|      |                                                            | espera al enlace y ve que |
 |      |                                                            | ya se usó: ALREADY_USED   |
 | K12  | El creador saca otro o lo anula mientras alguien entra     | Espera a la entrada: entra|
 |      |                                                            | ; sacar otro, 404 (el     |
@@ -187,15 +187,10 @@ async def _rotar(persona, link_id):
         )
 
 
-async def _entrar(persona, token, barra=(None, None)):
+async def _entrar(persona, token):
     async with _sesion() as sesion:
         return await _casos(sesion).entrar.execute(
-            JoinByInviteLinkRequestDTO(
-                token=token,
-                user_id=persona["user"]["id"],
-                tee_color=barra[0],
-                tee_gender=barra[1],
-            )
+            JoinByInviteLinkRequestDTO(token=token, user_id=persona["user"]["id"])
         )
 
 
@@ -655,12 +650,10 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
     assert eventos.scalar() == 1
 
 
-@pytest.mark.parametrize("barra", [(None, None), ("YELLOW", "MALE")])
-async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch, barra):
+async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch):
     """
     Given: la partida de Ana con el hueco de Juan y su enlace personal
-    When: Bea entra con él y, con ella ya dentro de la partida bloqueada, Carla también (sin
-          barra, o las dos cambiándola)
+    When: Bea entra con él y, con ella ya dentro de la partida bloqueada, Carla también
     Then: lo ocupa Bea; Carla espera a la fila del enlace y lo ve usado: ALREADY_USED (K8)
     """
     from src.modules.quick_match.application.use_cases import (
@@ -694,10 +687,10 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
     async with _tareas() as tareas:
-        primera = asyncio.create_task(_entrar(bea, enlace.token, barra))
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
         tareas.append(primera)
         await _al_punto(bea_dentro, primera)
-        resultados = await _junto(primera, _entrar(carla, enlace.token, barra), excepciones=True)
+        resultados = await _junto(primera, _entrar(carla, enlace.token), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]

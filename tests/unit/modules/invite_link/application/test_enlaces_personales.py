@@ -21,21 +21,14 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 | PV4  | Quien invita, desactivado                          | CLOSED, sin su nombre ni la barra        |
 | PV5  | Con sesión, quien ya juega en la partida (también  | ALREADY_PLAYING                          |
 |      | el creador)                                        |                                          |
-| PU1  | Entrar con él, cambiando la barra                  | Ocupa SU hueco con esa barra; se gasta;  |
-|      |                                                    | aviso con el nombre del hueco            |
-| PU2  | Entrar sin barra                                   | Ocupa su hueco con la que tenía          |
+| PU1  | Entrar con él                                      | Ocupa SU hueco (con su barra, fija); se  |
+|      |                                                    | gasta; aviso con el nombre del hueco     |
 | PU3  | Otro entra con uno ya usado                        | ALREADY_USED, sin tocar la partida       |
 | PU4  | Quien lo usó vuelve a entrar                       | `already_in`, sin aviso                  |
 | PU5  | El hueco ya no libre (quitado) / quien entra ya    | CLOSED / ALREADY_PLAYING; no se gasta    |
 |      | juega                                              |                                          |
-| PU6  | Una barra que el campo no tiene                    | BarraNoValidaError antes de bloquear el  |
-|      |                                                    | enlace; ni se ocupa ni se gasta          |
 | PU12 | Al ocupar                                          | El enlace ya va gastado: el commit de    |
 |      |                                                    | ocupar se lleva las dos cosas            |
-| PU13 | Una barra con el enlace de grupo de un torneo      | BarraSoloConElPersonalError, sin entrar  |
-| PU14 | Otra barra con la partida ya empezada              | BarraFijaError antes de bloquear; ni se  |
-|      |                                                    | ocupa ni se gasta                        |
-| PU15 | Otra barra con un enlace ya gastado                | ALREADY_USED, sin mirar la barra         |
 | PU16 | Doble pulsación: al bloquear, ya lo gastó él       | Se relee la partida: dentro, `already_in`|
 |      |                                                    | ; si ya no está, ALREADY_USED            |
 | PU7  | Creador desactivado, o bloqueo con un jugador      | CLOSED, sin ocupar nada                  |
@@ -58,7 +51,6 @@ from src.modules.invite_link.application.exceptions import (
     MotivoNoDisponible,
 )
 from src.modules.invite_link.application.ports.destinos_port import (
-    BarraNoValidaError,
     HuecoReservado,
 )
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
@@ -78,17 +70,17 @@ def escena():
     return _Escena()
 
 
-def _partida(escena, *huecos, editable=True, **mas):
+def _partida(escena, *huecos, **mas):
     return escena.destinos.alta(
         instante=datetime(2026, 12, 20, 9),
-        huecos=[HuecoReservado(h, "WHITE", "MALE", editable) for h in huecos],
+        huecos=[HuecoReservado(h, "WHITE", "MALE") for h in huecos],
         **mas,
     )
 
 
-async def _personal(escena, editable=True, **mas):
+async def _personal(escena, **mas):
     hueco = uuid4()
-    partida = _partida(escena, hueco, editable=editable, **mas)
+    partida = _partida(escena, hueco, **mas)
     enlace = await escena.mio(partida, kind=QM, hueco=hueco)
     return partida, enlace, hueco
 
@@ -248,12 +240,9 @@ async def test_preview_of_personal_link_shows_the_slot_tee(escena):
 
     assert vista.state == "OPEN"
     assert vista.personal is True
-    assert (vista.tee_color, vista.tee_gender, vista.tee_editable) == ("WHITE", "MALE", True)
+    # La barra del hueco, la que le puso el creador: fija (ADR-067)
+    assert (vista.tee_color, vista.tee_gender) == ("WHITE", "MALE")
     assert vista.inviter_name == "Agus"
-    # Empezada: la barra del hueco, sin poder cambiarla (decisión del dueño)
-    _, empezada, _ = await _personal(escena, editable=False)
-    fija = await escena.ver(empezada.token)
-    assert (fija.state, fija.tee_color, fija.tee_editable) == ("OPEN", "WHITE", False)
     assert vista.course_name == "La Reserva"
     assert vista.free_places is None
 
@@ -285,7 +274,6 @@ async def test_preview_of_used_link_says_used_except_to_who_used_it(escena):
         "personal": False,
         "tee_color": None,
         "tee_gender": None,
-        "tee_editable": False,
     }
     # Si el creador le liberó, ya no está dentro (y el hueco vuelve): usado también para él
     escena.destinos.fichas[partida] = replace(
@@ -316,18 +304,20 @@ async def test_preview_when_the_slot_is_not_free_anymore_is_closed(escena):
     assert (vista.tee_color, vista.tee_gender) == (None, None)
 
 
-async def test_join_claims_his_slot_with_the_tee_and_spends_the_link(escena):
-    """PU1"""
+async def test_join_claims_his_slot_and_spends_the_link(escena):
+    """
+    PU1. Given el enlace personal de un hueco
+    When: Juan entra con él
+    Then: ocupa ese hueco (con su barra, la del creador), se gasta y se avisa con el nombre
+    """
     partida, enlace, hueco = await _personal(escena)
     juan = UserId.generate()
 
-    respuesta = await escena.entrar(enlace.token, juan, ("YELLOW", "MALE"))
+    respuesta = await escena.entrar(enlace.token, juan)
 
     assert respuesta.already_in is False
     assert respuesta.target_id == partida
     assert escena.destinos.reclamados == [(QM, partida, juan, enlace.id, hueco)]
-    assert escena.destinos.barras == [("YELLOW", "MALE")]
-    assert escena.destinos.comprobadas == [(hueco, "YELLOW", "MALE")]
     assert escena.destinos.entradas == []
     assert escena.aviso.huecos == ["Juan Pérez"]
     guardado = await escena.uow.invite_links.find_by_id(enlace_id(enlace))
@@ -338,17 +328,6 @@ def enlace_id(enlace):
     from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
 
     return InviteLinkId(enlace.id)
-
-
-async def test_join_without_tee_keeps_the_slot_one(escena):
-    """PU2"""
-    _, enlace, _ = await _personal(escena)
-
-    await escena.entrar(enlace.token, UserId.generate())
-
-    assert escena.destinos.barras == [(None, None)]
-    # Sin barra, no hay nada que mirar en el campo
-    assert escena.destinos.comprobadas == []
 
 
 async def test_someone_else_with_a_used_link_gets_already_used(escena):
@@ -403,47 +382,6 @@ async def test_taken_slot_or_player_inside(escena, motivo, dice):
     assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
 
 
-async def test_a_tee_the_course_does_not_have_is_refused_without_spending(escena):
-    """PU6"""
-    _, enlace, _ = await _personal(escena)
-    escena.destinos.barra_no_valida = True
-
-    with pytest.raises(BarraNoValidaError):
-        await escena.entrar(enlace.token, UserId.generate(), ("RED", "FEMALE"))
-
-    assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
-    assert escena.aviso.avisados == []
-    assert escena.destinos.comprobadas == [(enlace.personal_for, "RED", "FEMALE")]
-    assert escena.destinos.reclamados == [] and escena.destinos.barras == []
-
-
-async def test_another_tee_in_a_started_match_is_locked_before_anything(escena):
-    """PU14"""
-    from src.modules.invite_link.application.ports.destinos_port import BarraFijaError
-
-    _, enlace, _ = await _personal(escena, editable=False)
-    escena.destinos.barra_fija = True
-
-    with pytest.raises(BarraFijaError):
-        await escena.entrar(enlace.token, UserId.generate(), ("YELLOW", "MALE"))
-
-    assert escena.destinos.reclamados == []
-    assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
-
-
-async def test_a_used_link_says_so_before_looking_at_the_tee(escena):
-    """PU15"""
-    _, enlace, _ = await _personal(escena)
-    await escena.entrar(enlace.token, UserId.generate())
-    escena.destinos.barra_fija = True
-
-    with pytest.raises(InviteLinkNotAvailableError) as error:
-        await escena.entrar(enlace.token, UserId.generate(), ("YELLOW", "MALE"))
-
-    assert error.value.reason is MotivoNoDisponible.ALREADY_USED
-    assert escena.destinos.comprobadas == []
-
-
 async def test_the_link_is_already_spent_when_claiming(escena):
     """PU12"""
     _, enlace, _ = await _personal(escena)
@@ -459,19 +397,6 @@ async def test_the_link_is_already_spent_when_claiming(escena):
     await escena.entrar(enlace.token, juan)
 
     assert al_ocupar == [juan]
-
-
-async def test_a_tee_with_a_tournament_group_link_is_refused(escena):
-    """PU13"""
-    from src.modules.invite_link.application.exceptions import BarraSoloConElPersonalError
-
-    enlace = await escena.mio(escena.destinos.alta())
-
-    with pytest.raises(BarraSoloConElPersonalError) as error:
-        await escena.entrar(enlace.token, UserId.generate(), ("WHITE", "MALE"))
-
-    assert error.value.error_code == "TEE_ONLY_WITH_PERSONAL_LINK"
-    assert escena.destinos.entradas == []
 
 
 async def test_inactive_creator_or_block_with_a_player_is_closed(escena):

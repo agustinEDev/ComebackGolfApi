@@ -700,11 +700,10 @@ class QuickMatch:
         now: datetime,
         last_hole: int = 0,
         covered_by: ParticipantId | None = None,
-        tee: tuple[TeeColor, Gender | None] | None = None,
     ) -> None:
         """
-        Esa cuenta ocupa el hueco: entra en su sitio, con su equipo y la barra del hueco, o
-        la `tee` que eligió al entrar (ADR-067; que el campo la tiene lo mira quien llama).
+        Esa cuenta ocupa el hueco: entra en su sitio, con su equipo y la barra del hueco (la
+        que le puso el creador: fija, ADR-067).
         Empezada, juega con el índice del hueco (el fijado al empezar) y anota ella: el
         reparto deja de cubrirla. Quién puede (el enlace, los bloqueos) lo decide quien llama.
         """
@@ -726,7 +725,6 @@ class QuickMatch:
             claimed_at=now,
             max_hole=last_hole,
             covered_by=covered_by,
-            tee=tee,
         )
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants

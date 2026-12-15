@@ -591,34 +591,15 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
 CreateAndStartQuickMatchResponseDTO.model_rebuild()
 
 
-class BarraElegidaDTO(BaseModel):
-    """La barra que elige al entrar quien ocupa un hueco (ADR-067): las dos mitades o nada."""
-
-    tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
-    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
-
-    @model_validator(mode="after")
-    def _tee_gender_requires_color(self) -> "BarraElegidaDTO":
-        require_tee_pair(self.tee_color, self.tee_gender)
-        return self
-
-
-class ClaimReservedSlotRequestDTO(BarraElegidaDTO):
+class ClaimReservedSlotRequestDTO(BaseModel):
     """
-    Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066); con la barra
-    que eligió al entrar, si cambia la del hueco (ADR-067).
+    Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066); juega con la
+    barra del hueco, la que le puso el creador (fija, ADR-067).
     """
 
     quick_match_id: UUID
     user_id: UUID
     invite_link_id: UUID
-    participant_id: UUID
-
-
-class CheckSlotTeeRequestDTO(BarraElegidaDTO):
-    """La barra que elige quien va a ocupar ese hueco, para mirarla antes (ADR-067)."""
-
-    quick_match_id: UUID
     participant_id: UUID
 
 
@@ -654,8 +635,6 @@ class ReservedSlotDTO(BaseModel):
     participant_id: UUID
     tee_color: str | None = None
     tee_gender: str | None = None
-    # Si quien lo ocupe puede cambiar la barra: solo sin empezar (ADR-067)
-    tee_editable: bool = False
 
 
 class GetQuickMatchInviteCardRequestDTO(BaseModel):

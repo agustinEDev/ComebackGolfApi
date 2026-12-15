@@ -9,7 +9,6 @@ hueco, pero el sitio es su invitación.
 |      |                                                    | gasta DESPUÉS de aceptarla; aviso con el |
 |      |                                                    | nombre                                   |
 | T3   | Atada ya a otro                                    | ALREADY_USED, sin gastar el enlace       |
-| T4   | Con una barra                                      | BarraSoloConElPersonalError              |
 | T5   | Vista previa                                       | OPEN, personal, sin barra; el torneo     |
 |      |                                                    | lleno o cerrado lo dice                  |
 | T6   | Si aceptarla falla (perfil)                        | El enlace sigue sin gastar               |
@@ -31,7 +30,6 @@ from uuid import uuid4
 import pytest
 
 from src.modules.invite_link.application.exceptions import (
-    BarraSoloConElPersonalError,
     InviteLinkNotAvailableError,
     InviteLinkNotFoundError,
     MotivoNoDisponible,
@@ -116,20 +114,6 @@ async def test_join_taken_by_other_already_used(escena):
 
     assert error.value.reason is MotivoNoDisponible.ALREADY_USED
     assert (await _guardado(escena, enlace)).used_at is None
-
-
-async def test_join_with_tee_raises(escena):
-    """
-    T4. Given el enlace personal de una invitación de torneo
-    When: se entra con una barra
-    Then: BarraSoloConElPersonalError
-    """
-    _, enlace, _ = await _personal(escena)
-
-    with pytest.raises(BarraSoloConElPersonalError):
-        await escena.entrar(enlace.token, UserId.generate(), ("WHITE", "MALE"))
-
-    assert escena.destinos.reclamados == []
 
 
 async def test_preview_tournament_personal_open_or_full(escena):

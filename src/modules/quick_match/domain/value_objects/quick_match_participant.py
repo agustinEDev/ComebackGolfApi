@@ -218,13 +218,12 @@ class QuickMatchParticipant:
         claimed_at: datetime | None = None,
         max_hole: int | None = None,
         covered_by: ParticipantId | None = None,
-        tee: tuple[TeeColor, Gender | None] | None = None,
     ) -> "QuickMatchParticipant":
         """
         El hueco, ocupado por esa cuenta (ADR-066): mismo equipo, y el invitado apuntado
         para devolverlo. Con `keep_handicap` (ya empezada) juega con el índice del hueco: el
-        fijado o, en una partida de antes de fijarlo, el del invitado. Juega con la barra
-        `tee` si la eligió al entrar, o con la del hueco (ADR-067).
+        fijado o, en una partida de antes de fijarlo, el del invitado. Juega con la barra del
+        hueco (fija, ADR-067).
         """
         # Solo se fija al empezar: un hueco fijado es de una partida ya empezada
         fijado = self.handicap_frozen
@@ -232,8 +231,6 @@ class QuickMatchParticipant:
             self,
             participant_id=ParticipantId(user_id.value),
             user_id=user_id,
-            tee_color=tee[0] if tee is not None else self.tee_color,
-            tee_gender=tee[1] if tee is not None else self.tee_gender,
             first_name=None,
             last_name=None,
             handicap=None,

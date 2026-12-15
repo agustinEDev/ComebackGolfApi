@@ -44,15 +44,6 @@ class GroupLinkNotSupportedError(Exception):
     error_code = "GROUP_LINK_NOT_FOR_QUICK_MATCH"
 
 
-class BarraSoloConElPersonalError(Exception):
-    """
-    Una barra al entrar solo vale con el enlace personal de un hueco de una partida (ADR-067):
-    con el de grupo de un torneo, la barra se elige al inscribirse.
-    """
-
-    error_code = "TEE_ONLY_WITH_PERSONAL_LINK"
-
-
 class InviteLinkApprovalNotSupportedError(Exception):
     """
     Aprobar cada entrada solo existe en el enlace de un torneo privado: `reason`

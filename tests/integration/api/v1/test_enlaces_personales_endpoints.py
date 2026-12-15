@@ -7,11 +7,8 @@ sobre PostgreSQL (ADR-067, tabla del 14 dic 2026).
 | W1   | Ana pide el enlace del hueco de Juan dos veces         | El mismo, personal, sin usar           |
 | W2   | El de un amigo, un invitado normal o un hueco ajeno    | 404 INVITE_LINK_NOT_FOUND              |
 | W3   | Juan entra en juego sin cambiar la barra               | Su hándicap de juego, el del hueco     |
-| W4   | Juan entra sin empezar con otra barra                  | Su hándicap de juego, con la suya; la  |
-|      |                                                        | vista previa decía que se podía        |
-| W4b  | Juan entra en juego con otra barra / con la misma      | 409 TEE_LOCKED sin gastarlo (la vista  |
-|      |                                                        | previa lo decía) / entra               |
-| W5   | Una barra que el campo no tiene / solo el color        | 422 INVALID_TEE / 422; sin gastarlo    |
+| W4   | Juan entra (sin empezar o en juego) mandando otra      | 200 y juega con la del hueco: la barra |
+|      | barra                                                  | es fija (sin `tee_editable`)           |
 | W6   | Usado: Ana lo vuelve a pedir; Bea entra con él y lo ve | Con `used_at`; 409 ALREADY_USED; solo  |
 |      |                                                        | USED, y la tarjeta genérica            |
 | W7   | Ana libera a Juan y saca otro                          | El viejo, REVOKED; con el nuevo entra  |
@@ -20,7 +17,7 @@ sobre PostgreSQL (ADR-067, tabla del 14 dic 2026).
 | W9   | Ocupar falla tras gastarlo (sin hándicap)              | 400; el enlace sigue sin gastar        |
 | W10  | Ana saca otro con Juan aún en el hueco                 | 404; ni anula ni crea                  |
 | W11  | Con sesión, quien ya juega ve el enlace de otro hueco  | ALREADY_PLAYING                        |
-| W12  | Una barra con el enlace de grupo de un torneo          | 422 TEE_ONLY_WITH_PERSONAL_LINK        |
+| W12  | Una barra con el enlace de grupo de un torneo          | Se ignora: entra                       |
 """
 
 import uuid
@@ -167,83 +164,34 @@ class TestLaBarraAlEntrar:
             == (antes["playing_handicap"])
         )
 
-    async def test_changing_the_tee_before_starting_recalculates_his_playing_handicap(
-        self, client: AsyncClient
+    @pytest.mark.parametrize("en_juego", [False, True])
+    async def test_join_with_another_tee_plays_with_the_slot_tee(
+        self, client: AsyncClient, en_juego
     ):
-        """W4"""
+        """
+        W4. Given el hueco de Juan con la barra blanca, sin empezar o en juego
+        When: Juan entra mandando otra barra (amarilla)
+        Then: 200, y juega con la blanca: la barra es fija (la del creador); la vista previa
+              no ofrece cambiarla
+        """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         partida = await _partida(client, ana)
         hueco = await _hueco(client, ana, partida)
         token = (await _enlace(client, ana, partida, hueco)).json()["token"]
-        antes = _golpes_de(await _detalle(client, ana, partida), hueco)
+        if en_juego:
+            await _en_juego_con_un_hoyo(client, ana, partida, hueco)
         client.cookies.clear()
         vista = (await client.get(f"{ENLACES}/{token}")).json()
 
         r = await _entra(client, juan, token, {"tee_color": "YELLOW", "tee_gender": "MALE"})
 
-        assert vista["tee_editable"] is True
+        assert (vista["tee_color"], vista["tee_gender"]) == ("WHITE", "MALE")
+        assert "tee_editable" not in vista
         assert r.status_code == 200, r.text
         despues = await _detalle(client, ana, partida)
         suyo = next(p for p in despues["participants"] if p["user_id"] == juan["user"]["id"])
-        assert (suyo["tee_color"], suyo["tee_gender"]) == ("YELLOW", "MALE")
-        # Con 18,4 y el 95 % del Stableford: 21 golpes desde blancas (72,5 / 135) y 18 desde
-        # amarillas (70,2 / 128)
-        assert antes["playing_handicap"] == 21
-        assert _golpes_de(despues, juan["user"]["id"])["playing_handicap"] == 18
+        assert (suyo["tee_color"], suyo["tee_gender"]) == ("WHITE", "MALE")
 
-    async def test_in_play_another_tee_is_locked_and_the_same_one_enters(self, client: AsyncClient):
-        """W4b"""
-        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
-        partida = await _partida(client, ana)
-        hueco = await _hueco(client, ana, partida)
-        token = (await _enlace(client, ana, partida, hueco)).json()["token"]
-        await _en_juego_con_un_hoyo(client, ana, partida, hueco)
-        client.cookies.clear()
-        vista = (await client.get(f"{ENLACES}/{token}")).json()
-
-        otra = await _entra(client, juan, token, {"tee_color": "YELLOW", "tee_gender": "MALE"})
-        sin_gastar = (await _enlace(client, ana, partida, hueco)).json()["used_at"]
-        misma = await _entra(client, juan, token, {"tee_color": "WHITE", "tee_gender": "MALE"})
-
-        assert (vista["state"], vista["tee_color"], vista["tee_editable"]) == (
-            "OPEN",
-            "WHITE",
-            False,
-        )
-        assert (otra.status_code, otra.json()["error_code"]) == (409, "TEE_LOCKED")
-        assert sin_gastar is None
-        assert misma.status_code == 200, misma.text
-        despues = await _detalle(client, ana, partida)
-        suyo = next(p for p in despues["participants"] if p["user_id"] == juan["user"]["id"])
-        assert suyo["tee_color"] == "WHITE"
-
-    @pytest.mark.parametrize(
-        ("barra", "codigo"),
-        [
-            ({"tee_color": "RED", "tee_gender": "FEMALE"}, "INVALID_TEE"),
-            ({"tee_color": "YELLOW"}, None),
-        ],
-    )
-    async def test_a_tee_the_course_does_not_have_or_half_a_tee_is_422(
-        self, client: AsyncClient, barra, codigo
-    ):
-        """W5"""
-        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
-        partida = await _partida(client, ana)
-        hueco = await _hueco(client, ana, partida)
-        token = (await _enlace(client, ana, partida, hueco)).json()["token"]
-
-        r = await _entra(client, juan, token, barra)
-
-        assert r.status_code == 422, r.text
-        # Media barra la frena la validación del cuerpo, antes de mirar el campo
-        assert r.json().get("error_code") == codigo
-        assert (await _enlace(client, ana, partida, hueco)).json()["used_at"] is None
-        client.cookies.clear()
-        assert (await client.get(f"{ENLACES}/{token}")).json()["state"] == "OPEN"
-
-
-class TestUnSoloUso:
     async def test_used_link_says_so_to_the_creator_and_to_anyone_else(self, client: AsyncClient):
         """W6"""
         ana, juan, bea = [await _persona(client, n) for n in ("Ana", "Juan", "Bea")]
@@ -376,8 +324,12 @@ class TestLoQueDijoLaRevision:
         assert vista["state"] == "ALREADY_PLAYING"
         assert (entra.status_code, entra.json()["reason"]) == (409, "ALREADY_PLAYING")
 
-    async def test_a_tee_with_a_tournament_link_is_422(self, client: AsyncClient):
-        """W12"""
+    async def test_join_tournament_link_with_a_tee_ignores_it(self, client: AsyncClient):
+        """
+        W12. Given el enlace de grupo de un torneo
+        When: Bea entra mandando una barra
+        Then: entrar no lleva cuerpo: se ignora, y entra
+        """
         from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import _torneo
 
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
@@ -391,4 +343,4 @@ class TestLoQueDijoLaRevision:
 
         r = await _entra(client, bea, token, {"tee_color": "WHITE", "tee_gender": "MALE"})
 
-        assert (r.status_code, r.json()["error_code"]) == (422, "TEE_ONLY_WITH_PERSONAL_LINK")
+        assert r.status_code == 200, r.text

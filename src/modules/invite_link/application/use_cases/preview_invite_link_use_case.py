@@ -105,7 +105,6 @@ class PreviewInviteLinkUseCase:
             personal=link.is_personal,
             tee_color=barra.tee_color if barra is not None else None,
             tee_gender=barra.tee_gender if barra is not None else None,
-            tee_editable=barra is not None and barra.tee_editable,
         )
 
 

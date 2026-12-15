@@ -108,9 +108,6 @@ from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_u
 from src.modules.invite_link.infrastructure.security.hmac_invite_link_signer import (
     HmacInviteLinkSigner,
 )
-from src.modules.quick_match.application.use_cases.check_slot_tee_use_case import (
-    CheckSlotTeeUseCase,
-)
 from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
     ClaimReservedSlotUseCase,
 )
@@ -203,7 +200,6 @@ def get_destinos_de_los_enlaces(
             user_uow,
             bloqueos=BloqueosEnLaPartidaAdapter(social_uow),
             buzon=buzon,
-            campos=golf_course_uow,
         ),
         PublishClaimedSlotUseCase(quick_match_uow, publicador),
         ApproveLinkRequestsUseCase(
@@ -214,7 +210,6 @@ def get_destinos_de_los_enlaces(
             plazo=plazo,
             buzon=buzon,
         ),
-        CheckSlotTeeUseCase(quick_match_uow, campos=golf_course_uow),
         # La invitación personal de un torneo, aceptada con las reglas de siempre (ADR-067)
         ClaimPersonalInvitationUseCase(
             competition_uow,

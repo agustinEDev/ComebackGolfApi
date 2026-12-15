@@ -219,9 +219,9 @@ def test_old_rows_without_claimed_at_nor_released_claim_still_read():
 
 def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
     """
-    Given un hueco con barra blanca que ocupa Juan con la roja (ADR-067)
+    Given un hueco con barra blanca que ocupa Juan (ADR-067: la barra es fija)
     When se guarda y se lee, y luego se libera
-    Then el hueco recuerda la blanca, Juan juega con la roja y al liberarle vuelve la blanca
+    Then Juan juega con la blanca, el hueco la recuerda y al liberarle vuelve la blanca
     """
     from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
     from src.shared.domain.value_objects.gender import Gender
@@ -229,13 +229,11 @@ def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
     hueco = QuickMatchParticipant.for_guest(
         "Juan", None, tee_color=TeeColor.WHITE, tee_gender=Gender.MALE, reserved_for_link=True
     )
-    ocupado = hueco.claimed_by(
-        UserId(uuid4()), uuid4(), keep_handicap=False, tee=(TeeColor.RED, Gender.FEMALE)
-    )
+    ocupado = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=False)
 
     leido = _ida_y_vuelta(ocupado)
 
-    assert (leido.tee_color, leido.tee_gender) == (TeeColor.RED, Gender.FEMALE)
+    assert (leido.tee_color, leido.tee_gender) == (TeeColor.WHITE, Gender.MALE)
     assert (leido.claimed_slot.tee_color, leido.claimed_slot.tee_gender) == (
         TeeColor.WHITE,
         Gender.MALE,
