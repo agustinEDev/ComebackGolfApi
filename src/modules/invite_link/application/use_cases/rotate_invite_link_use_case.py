@@ -95,14 +95,15 @@ class RotateInviteLinkUseCase:
             # nuevo sigue el orden de los commits y el último hereda bien la aprobación
             ahora = ahora_utc_sin_zona()
             viejo = await el_suyo(repo, request.link_id, user_id)
-            # Su hueco, libre otra vez mirado con el destino bloqueado (ADR-067)
+            vivo = await repo.find_live_for_target(kind, target_id, hueco)
+            if vivo is not None:
+                vivo = await repo.find_by_id_for_update(vivo.id)
+            # Su hueco, libre otra vez mirado con el destino y el enlace vivo bloqueados (una
+            # entrada con el vivo ya ha terminado): ocupado, 404 sin anular nada (ADR-067)
             if hueco is not None and not await hueco_libre(self._destinos, kind, target_id, hueco):
                 raise InviteLinkNotFoundError("Invite link not found")
             # Antes de anular nada: sin presupuesto, el de antes sigue valiendo
             await comprueba_el_presupuesto(repo, user_id, ahora)
-            vivo = await repo.find_live_for_target(kind, target_id, hueco)
-            if vivo is not None:
-                vivo = await repo.find_by_id_for_update(vivo.id)
             for anulado in {viejo, vivo}:
                 if anulado is not None and anulado.is_live:
                     anulado.revoke(ahora)

@@ -13,6 +13,8 @@ creador le puso una; quien entra puede quedarse con ella o cambiarla.
 |      |                                                  | hueco sigue libre. La misma, entra      |
 | T7   | Ya en su hueco, pide otra                        | `already_in`, sin cambiar nada          |
 | T8   | Cuenta sin género y una barra con género         | Entra: la barra dice el género          |
+| T10  | Una barra OTHER del campo (con identificador     | Entra con ella: se busca por color y    |
+|      | guardado, que el cuerpo no trae)                 | género, como al repartir los golpes     |
 | T9   | Mirarla antes de ocupar (su caso de uso, sin     | Otra que no tiene: InvalidTee; la misma |
 |      | bloquear nada)                                   | o ninguna: sin mirar el campo; partida o|
 |      |                                                  | hueco que ya no están: nada; empezada,  |
@@ -243,3 +245,73 @@ async def test_checking_the_tee_before_claiming(qm_uow, golf_course_uow, user_uo
         await caso.execute(pide(("YELLOW", "MALE")))
     await caso.execute(pide(("WHITE", "MALE")))
     assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
+
+
+async def test_an_other_tee_of_the_course_is_found_by_color_and_gender(
+    qm_uow, golf_course_uow, user_uow
+):
+    """T10"""
+    from src.modules.golf_course.domain.entities.golf_course import GolfCourse
+    from src.modules.golf_course.domain.entities.hole import Hole
+    from src.modules.golf_course.domain.entities.tee import Tee
+    from src.modules.golf_course.domain.value_objects.course_type import CourseType
+    from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+    from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+        QuickMatchParticipant,
+    )
+    from src.shared.domain.value_objects.country_code import CountryCode
+    from src.shared.domain.value_objects.scoring_format import ScoringFormat
+
+    creador = await create_user(user_uow, "t10@test.com")
+    tees = [
+        Tee(
+            color=TeeColor.WHITE,
+            gender=Gender.MALE,
+            identifier="White",
+            course_rating=72.0,
+            slope_rating=130,
+        ),
+        Tee(
+            color=TeeColor.OTHER,
+            gender=Gender.MALE,
+            identifier="Championship",
+            course_rating=74.0,
+            slope_rating=138,
+        ),
+    ]
+    campo = GolfCourse.create(
+        name="Campo con Championship",
+        country_code=CountryCode("ES"),
+        course_type=CourseType.STANDARD_18,
+        creator_id=creador.id,
+        tees=tees,
+        holes=[Hole(number=i, par=4, stroke_index=i) for i in range(1, 19)],
+    )
+    campo.approve()
+    async with golf_course_uow:
+        await golf_course_uow.golf_courses.save(campo)
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=creador.id,
+        golf_course_id=campo.id,
+        scoring_format=ScoringFormat.STABLEFORD,
+    )
+    hueco = QuickMatchParticipant.for_guest(
+        "Juan",
+        None,
+        handicap=18.4,
+        tee_color=TeeColor.WHITE,
+        tee_gender=Gender.MALE,
+        reserved_for_link=True,
+    )
+    partida.add_participant(hueco)
+    async with qm_uow:
+        await qm_uow.quick_matches.add(partida)
+    juan = UserId(uuid4())
+
+    await _ocupar(qm_uow, _Campos(golf_course_uow)).execute(
+        _pide(partida, juan, hueco, ("OTHER", "MALE"))
+    )
+
+    assert (await _suya(qm_uow, partida, juan)).tee_color is TeeColor.OTHER

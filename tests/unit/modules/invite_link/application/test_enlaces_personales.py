@@ -36,6 +36,8 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 | PU14 | Otra barra con la partida ya empezada              | BarraFijaError antes de bloquear; ni se  |
 |      |                                                    | ocupa ni se gasta                        |
 | PU15 | Otra barra con un enlace ya gastado                | ALREADY_USED, sin mirar la barra         |
+| PU16 | Doble pulsación: al bloquear, ya lo gastó él       | Se relee la partida: dentro, `already_in`|
+|      |                                                    | ; si ya no está, ALREADY_USED            |
 | PU7  | Creador desactivado, o bloqueo con un jugador      | CLOSED, sin ocupar nada                  |
 | PU8  | El creador con su enlace                           | OWN_LINK                                 |
 | PU9  | Terminada                                          | Aviso que suena y lo suyo se publica     |
@@ -548,3 +550,32 @@ async def test_revoked_personal_link_is_revoked(escena):
         await escena.entrar(enlace.token, UserId.generate())
 
     assert error.value.reason is MotivoNoDisponible.REVOKED
+
+
+@pytest.mark.parametrize("sigue_dentro", [True, False])
+async def test_a_double_tap_rereads_the_match_under_the_lock(escena, sigue_dentro):
+    """PU16"""
+    from datetime import datetime as instante
+
+    partida, enlace, _ = await _personal(escena)
+    juan = UserId.generate()
+    repo = escena.uow.invite_links
+    original = repo.find_by_id_for_update
+
+    async def la_otra_pulsacion_ya_entro(link_id):
+        gastado = await original(link_id)
+        gastado.mark_used(juan, instante(2026, 12, 15))
+        if sigue_dentro:
+            escena.destinos.fichas[partida] = _con_jugadores(escena, partida, juan)
+        return gastado
+
+    repo.find_by_id_for_update = la_otra_pulsacion_ya_entro
+
+    if sigue_dentro:
+        respuesta = await escena.entrar(enlace.token, juan)
+        assert respuesta.already_in is True
+    else:
+        with pytest.raises(InviteLinkNotAvailableError) as error:
+            await escena.entrar(enlace.token, juan)
+        assert error.value.reason is MotivoNoDisponible.ALREADY_USED
+    assert escena.destinos.reclamados == []

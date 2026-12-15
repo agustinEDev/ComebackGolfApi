@@ -43,7 +43,9 @@ async def barra_elegida(
     if not partida.status.is_pending():
         raise TeeLockedError("The tee can only change before the quick match starts.")
     campo = await campos.golf_courses.find_by_id(partida.golf_course_id)
-    if campo is None or not campo.has_tee(*pedida):
+    # Por color y género, como reparte los golpes: una OTHER guarda su identificador, que
+    # el cuerpo no trae (`tee_for`)
+    if campo is None or campo.tee_for(*pedida) is None:
         raise InvalidTeeSelectionError(
             f"{pedida[0].value} is not a valid tee for this golf course."
         )

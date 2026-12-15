@@ -131,7 +131,7 @@ class JoinByInviteLinkUseCase:
         hueco = link.personal_for
         # Gastado: lo dice antes que nada de la barra (se vuelve a mirar con su fila bloqueada)
         if link.is_used:
-            return self._ya_usado(link, ficha, user_id)
+            return await self._ya_usado(link, ficha, user_id)
         await self._mira_la_barra(link, request)
 
         async with self._uow:
@@ -145,7 +145,7 @@ class JoinByInviteLinkUseCase:
             if bloqueado is None or not bloqueado.is_live:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible.REVOKED)
             if bloqueado.is_used:
-                return self._ya_usado(bloqueado, ficha, user_id)
+                return await self._ya_usado(bloqueado, ficha, user_id, releer=True)
             if hueco is not None:
                 # Gastado ANTES de ocupar, y volcado: ocupar confirma la transacción, y se
                 # lleva las dos cosas; si ocupar falla, se deshacen juntas (ADR-067)
@@ -234,14 +234,17 @@ class JoinByInviteLinkUseCase:
             request.tee_gender,
         )
 
-    @staticmethod
-    def _ya_usado(
-        link: InviteLink, ficha: FichaDelDestino, user_id: UserId
+    async def _ya_usado(
+        self, link: InviteLink, ficha: FichaDelDestino, user_id: UserId, releer: bool = False
     ) -> JoinByInviteLinkResponseDTO:
         """
         Uno personal ya gastado: quien lo gastó y sigue dentro, ya está; cualquier otro, o
-        él si el creador le liberó, ALREADY_USED (ADR-067).
+        él si el creador le liberó, ALREADY_USED (ADR-067). Con `releer` (con la fila del
+        enlace bloqueada: una doble pulsación lo acaba de gastar), si lo gastó él se relee
+        la partida sin confirmar nada: la ficha de antes aún no le tenía dentro.
         """
+        if releer and link.used_by == user_id:
+            ficha = await self._destinos.ficha(link.target_kind, link.target_id) or ficha
         if link.used_by != user_id or user_id not in ficha.players:
             raise InviteLinkNotAvailableError(MotivoNoDisponible.ALREADY_USED)
         return JoinByInviteLinkResponseDTO(

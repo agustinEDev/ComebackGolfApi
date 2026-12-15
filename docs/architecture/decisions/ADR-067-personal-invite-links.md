@@ -38,8 +38,10 @@ the match's creator, only for a free slot that can still be claimed (pending, in
 same live link, also once used (`used_at`), so the web can tell. **The slot is created with a
 tee** (422 without it, also when creating and starting at once): its playing handicap counts
 from the start and the creator scores it as any guest until the guest comes in. Getting or
-rotating it checks the slot again after the target's lock, reading the match without
-committing; removing the slot takes that same lock.
+rotating it checks the slot again after the target's lock (rotating, also after the live
+link's: a join in flight has ended), reading the match without committing; removing the slot
+takes that same lock. A double tap waits for the link and, spent by the same user still
+inside (reread without committing), answers `already_in`.
 
 **Single use, atomic.** A chosen tee is checked first, locking nothing. Then the link row is
 locked `FOR UPDATE`, **marked used and flushed before** the slot is claimed under the match's row
