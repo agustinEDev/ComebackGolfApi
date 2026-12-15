@@ -238,8 +238,12 @@ def _su_hueco(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -
     campo, «tu partida rápida».
     """
     es = idioma == "es"
+    # Un torneo, por su nombre (la invitación personal, ADR-067)
+    torneo = _sin_correos(datos.get("competition_name"))
     campo = _sin_correos(datos.get("course_name"))
-    if campo:
+    if torneo:
+        destino = torneo
+    elif campo:
         destino = f"tu partida en {campo}" if es else f"your match at {campo}"
     else:
         destino = "tu partida rápida" if es else "your quick match"

@@ -468,3 +468,14 @@ class EntradaPorEnlaceNoDisponibleError(Exception):
     def __init__(self, motivo: EstadoDeLaEntrada):
         self.motivo = motivo
         super().__init__(f"Cannot join through the invite link: {motivo}")
+
+
+class InvitacionPersonalNoDisponibleError(Exception):
+    """
+    Con el enlace personal de una invitación no se entra (ADR-067): `CLOSED` (no es suya,
+    cerrada, plazo, draft, equipos...), `FULL` (sin plaza) o `TAKEN` (ya es de otra cuenta).
+    """
+
+    def __init__(self, motivo: str):
+        self.motivo = motivo
+        super().__init__(f"Personal invitation not available: {motivo}")

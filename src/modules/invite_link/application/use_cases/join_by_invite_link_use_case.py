@@ -146,22 +146,19 @@ class JoinByInviteLinkUseCase:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible.REVOKED)
             if bloqueado.is_used:
                 return await self._ya_usado(bloqueado, ficha, user_id, releer=True)
-            if hueco is not None:
-                # Gastado ANTES de ocupar, y volcado: ocupar confirma la transacción, y se
-                # lleva las dos cosas; si ocupar falla, se deshacen juntas (ADR-067)
-                bloqueado.mark_used(user_id, ahora_utc_sin_zona())
-                await repo.update(bloqueado)
-            try:
-                # Si pide aprobar cada entrada, lo dice la fila bloqueada (la de ahora)
-                entrada = await self._entra(bloqueado, user_id, request)
-            except DestinoNoDisponibleError as e:
-                # Lo que no se espera (OPEN no puede llegar), cerrado: nunca un 500
-                motivo = _POR_ESTADO.get(e.motivo, MotivoNoDisponible.CLOSED)
-                raise InviteLinkNotAvailableError(motivo) from e
-            except HuecoNoDisponibleError as e:
-                raise InviteLinkNotAvailableError(_POR_HUECO[e.motivo]) from e
-            except DestinoDesaparecidoError as e:
-                raise InviteLinkNotFoundError("Invite link not found") from e
+            # El de una partida, gastado ANTES de ocupar, y volcado: ocupar confirma la
+            # transacción y se lleva las dos cosas; si falla, se deshacen juntas (ADR-067)
+            gasta_antes = hueco is not None and link.target_kind is InviteTargetKind.QUICK_MATCH
+            if gasta_antes:
+                await self._gasta(bloqueado, user_id)
+            # Si pide aprobar cada entrada, lo dice la fila bloqueada (la de ahora)
+            entrada = await self._entra_o_dice_por_que(bloqueado, user_id, request)
+            if hueco is not None and not gasta_antes:
+                # El de un torneo, al aceptarla: aceptar confirma a mitad (las reglas de
+                # siempre de las invitaciones); la invitación, atada al primero, es la que
+                # no deja entrar a otro (ADR-067)
+                otra_vez = await repo.find_by_id_for_update(link.id)
+                await self._gasta(otra_vez or bloqueado, user_id)
 
         logger.info(
             "Invite link %s joined: %s %s by user %s (already in: %s, slot: %s)",
@@ -213,6 +210,29 @@ class JoinByInviteLinkUseCase:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)
 
+    async def _entra_o_dice_por_que(
+        self, link: InviteLink, user_id: UserId, request: JoinByInviteLinkRequestDTO
+    ) -> EntradaEnElDestino:
+        """Entra, o el motivo con su código: los errores del destino, a los del enlace."""
+        # Leído antes: si entrar falla, su transacción se deshace y la fila caduca en la
+        # sesión (leerla después la recargaría fuera de lugar)
+        kind = link.target_kind
+        try:
+            return await self._entra(link, user_id, request)
+        except DestinoNoDisponibleError as e:
+            # Lo que no se espera (OPEN no puede llegar), cerrado: nunca un 500
+            motivo = _POR_ESTADO.get(e.motivo, MotivoNoDisponible.CLOSED)
+            raise InviteLinkNotAvailableError(motivo) from e
+        except HuecoNoDisponibleError as e:
+            raise InviteLinkNotAvailableError(_motivo_del_hueco(kind, e)) from e
+        except DestinoDesaparecidoError as e:
+            raise InviteLinkNotFoundError("Invite link not found") from e
+
+    async def _gasta(self, link: InviteLink, user_id: UserId) -> None:
+        """Lo gasta quien entra (el primero se queda) y lo vuelca."""
+        link.mark_used(user_id, ahora_utc_sin_zona())
+        await self._uow.invite_links.update(link)
+
     async def _mira_la_barra(self, link: InviteLink, request: JoinByInviteLinkRequestDTO) -> None:
         """
         La barra elegida, antes de bloquear el enlace: con uno personal, que el campo la
@@ -224,8 +244,9 @@ class JoinByInviteLinkUseCase:
         """
         if request.tee_color is None:
             return
-        if link.personal_for is None:
-            raise BarraSoloConElPersonalError("A tee only goes with a personal link")
+        if link.personal_for is None or link.target_kind is not InviteTargetKind.QUICK_MATCH:
+            # En un torneo la barra no se elige al entrar (ADR-067)
+            raise BarraSoloConElPersonalError("A tee only goes with a quick match personal link")
         await self._destinos.comprueba_la_barra(
             link.target_kind,
             link.target_id,
@@ -276,3 +297,13 @@ class JoinByInviteLinkUseCase:
             tee_color=request.tee_color,
             tee_gender=request.tee_gender,
         )
+
+
+def _motivo_del_hueco(kind: InviteTargetKind, error: HuecoNoDisponibleError) -> MotivoNoDisponible:
+    """
+    Por qué no se ocupa su sitio: en un torneo, una invitación personal ya atada a otro es un
+    enlace ya usado; en una partida, su hueco que ya no está libre, CLOSED (ADR-067).
+    """
+    if kind is InviteTargetKind.COMPETITION and error.motivo is MotivoDelHueco.SLOT_TAKEN:
+        return MotivoNoDisponible.ALREADY_USED
+    return _POR_HUECO[error.motivo]

@@ -324,6 +324,16 @@ class TestTextoDeQuienOcupaSuHueco:
                 "en",
                 "Juan accepted your WhatsApp invite to your quick match",
             ),
+            (
+                {"competition_id": "c-1", "competition_name": "Copa"},
+                "es",
+                "Juan ha aceptado tu invitación por WhatsApp a Copa",
+            ),
+            (
+                {"competition_id": "c-1", "competition_name": "Copa"},
+                "en",
+                "Juan accepted your WhatsApp invite to Copa",
+            ),
         ],
     )
     def test_one_claim_names_player_and_match(self, datos, idioma, cuerpo):
@@ -335,7 +345,10 @@ class TestTextoDeQuienOcupaSuHueco:
         texto = redacta(PushReason.INVITE_LINK_SLOT_CLAIMED, datos, idioma, actor="Juan")
 
         assert texto.cuerpo == cuerpo
-        assert texto.ruta == "/quick-matches/q-1/scoring"
+        # Una partida, a anotar; un torneo, a su página
+        assert texto.ruta == (
+            "/quick-matches/q-1/scoring" if "quick_match_id" in datos else "/competitions/c-1"
+        )
 
     def test_grouped_claims_name_first_and_count_others(self):
         """

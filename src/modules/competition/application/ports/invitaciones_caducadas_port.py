@@ -19,7 +19,8 @@ class InvitadoQueCaduca:
     """A quién iba una invitación que acaba de caducar: su cuenta, o solo su correo."""
 
     user_id: UserId | None
-    email: str
+    # Nulo en una personal (ADR-067)
+    email: str | None
 
 
 class IInvitacionesCaducadas(ABC):

@@ -10,6 +10,10 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
 | A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
 | A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
+| A12  | Ocupar en un torneo                                | Su invitación personal: atada a    |
+|      |                                                    | otro, SLOT_TAKEN; FULL, CLOSED y el|
+|      |                                                    | perfil, tal cual                   |
+| A13  | Ficha de un torneo con personales                  | Cada una, un sitio                 |
 | A9   | Mirar la barra antes de entrar                     | Su caso de uso; la que no hay,     |
 |      |                                                    | BarraNoValidaError; empezada,      |
 |      |                                                    | BarraFijaError; torneo, nada       |
@@ -78,6 +82,7 @@ def _adaptador(
     publicar=None,
     aprobar=None,
     comprobar=None,
+    ocupar_invitacion=None,
 ):
     class _Repo:
         async def find_by_id(self, _id):
@@ -92,6 +97,7 @@ def _adaptador(
         publicar or _Caso(),
         aprobar or _Caso(),
         comprobar or _Caso(),
+        ocupar_invitacion or _Caso(),
     )
 
 
@@ -272,16 +278,76 @@ async def test_card_of_quick_match_carries_its_players():
     assert resultado.players == frozenset({UserId(ana), UserId(bea)})
 
 
-async def test_claim_with_a_tournament_is_closed_without_touching_anything():
-    """Un torneo no tiene huecos: CLOSED, sin llamar a ocupar (ADR-066)."""
-    from src.modules.invite_link.application.ports.destinos_port import DestinoNoDisponibleError
+@pytest.mark.parametrize(
+    ("error", "esperado"),
+    [
+        ("TAKEN", "SLOT_TAKEN"),
+        ("FULL", "FULL"),
+        ("CLOSED", "CLOSED"),
+        ("genero", "GENDER_REQUIRED"),
+        ("handicap", "HANDICAP_REQUIRED"),
+    ],
+)
+async def test_claim_in_a_tournament_goes_to_its_personal_invitation(error, esperado):
+    """A12: el sitio de un torneo es su invitación personal (ADR-067)."""
+    from src.modules.competition.application.exceptions import (
+        InvitacionPersonalNoDisponibleError,
+    )
+    from src.modules.invite_link.application.ports.destinos_port import (
+        HuecoNoDisponibleError,
+    )
 
-    ocupar = _Caso(error=AssertionError("no se llama"))
+    errores = {
+        "TAKEN": InvitacionPersonalNoDisponibleError("TAKEN"),
+        "FULL": InvitacionPersonalNoDisponibleError("FULL"),
+        "CLOSED": InvitacionPersonalNoDisponibleError("CLOSED"),
+        "genero": GenderRequiredError("x"),
+        "handicap": HandicapRequiredError("x"),
+    }
 
-    with pytest.raises(DestinoNoDisponibleError) as error:
-        await _adaptador(ocupar=ocupar).reclamar(COMP, uuid4(), UserId(uuid4()), uuid4(), uuid4())
+    with pytest.raises(
+        (HuecoNoDisponibleError, DestinoNoDisponibleError, PerfilIncompletoParaEntrarError)
+    ) as capturado:
+        await _adaptador(ocupar_invitacion=_Caso(error=errores[error])).reclamar(
+            COMP, uuid4(), UserId(uuid4()), uuid4(), uuid4()
+        )
 
-    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+    e = capturado.value
+    dicho = e.error_code if isinstance(e, PerfilIncompletoParaEntrarError) else e.motivo.value
+    assert dicho == esperado
+
+
+async def test_claim_in_a_tournament_enters_with_the_invitee_name():
+    """A12: entra, con el nombre que puso el organizador (para el aviso)."""
+    from src.modules.competition.application.dto.invitation_dto import (
+        ClaimPersonalInvitationResponseDTO,
+    )
+
+    class _Apunta(_Caso):
+        def __init__(self):
+            super().__init__(
+                ClaimPersonalInvitationResponseDTO(already_in=False, invitee_name="Juan")
+            )
+            self.pedidos: list = []
+
+        async def execute(self, request):
+            self.pedidos.append(request)
+            return self.resultado
+
+    ocupar = _Apunta()
+    torneo, juan, invitacion = uuid4(), UserId(uuid4()), uuid4()
+
+    entrada = await _adaptador(ocupar_invitacion=ocupar).reclamar(
+        COMP, torneo, juan, uuid4(), invitacion
+    )
+
+    assert (entrada.already_in, entrada.slot_name) == (False, "Juan")
+    pedido = ocupar.pedidos[0]
+    assert (pedido.competition_id, pedido.invitation_id, pedido.user_id) == (
+        torneo,
+        invitacion,
+        juan.value,
+    )
 
 
 @pytest.mark.parametrize(

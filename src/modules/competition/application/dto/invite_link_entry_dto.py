@@ -57,6 +57,11 @@ class CompetitionInviteCardDTO(BaseModel):
         description="Si quien mira (con sesión) ya está invitado: entraría directo aunque el "
         "enlace pida aprobar cada entrada.",
     )
+    personal_invitation_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Las invitaciones personales pendientes (por WhatsApp, ADR-067): cada una "
+        "es el sitio de un enlace personal.",
+    )
 
 
 class ApproveLinkRequestsRequestDTO(BaseModel):

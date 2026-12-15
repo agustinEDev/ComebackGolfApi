@@ -201,6 +201,7 @@ class Reapertura:
         vuelven = self._invitaciones.vuelven
         await self._actividad.invitations_acceptable_again(competition, vuelven)
         await self._actividad.invitations_no_place(competition, self._invitaciones.sin_plaza)
+        # Por correo, a las de quien no tiene cuenta (una personal, sin correo, se salta)
         await self._reenviar(competition, [i for i in vuelven if i.invitee_user_id is None])
 
     async def _reenviar(self, competition: Competition, sin_cuenta: list[Invitation]) -> None:
@@ -219,6 +220,9 @@ class Reapertura:
             )
             return
         for invitacion in sin_cuenta:
+            correo = invitacion.invitee_email
+            if correo is None:
+                continue
             # Del mismo cupo que invitar (V-01): sin él, reabrir mandaba todas otra vez
             if self._cupo is not None and self._cupo.reserva(invitacion.inviter_id) is None:
                 logger.warning(
@@ -231,7 +235,7 @@ class Reapertura:
                 continue
             try:
                 await self._correos.send_invitation_email(
-                    to_email=invitacion.invitee_email,
+                    to_email=correo,
                     invitee_name=None,
                     inviter_name=nombres[invitacion.inviter_id],
                     competition_name=str(competition.name),
@@ -241,7 +245,7 @@ class Reapertura:
             except Exception:
                 logger.warning(
                     "Could not resend the invitation email to %s",
-                    mask_email(invitacion.invitee_email),
+                    mask_email(correo),
                     exc_info=True,
                 )
 

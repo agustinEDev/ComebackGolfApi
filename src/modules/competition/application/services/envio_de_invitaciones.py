@@ -70,10 +70,10 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 class Destinatario:
     """A quién va la invitación, tal como lo resuelve cada caso de uso."""
 
-    # El correo que se guarda en la invitación
-    correo: str
-    # Con el que se busca una pendiente vigente para esa competición
-    correo_de_la_pendiente: str
+    # El correo que se guarda en la invitación; None en una personal (ADR-067)
+    correo: str | None
+    # Con el que se busca una pendiente vigente para esa competición; None, no se busca
+    correo_de_la_pendiente: str | None
     # La cuenta a la que se ata, si se ata a alguna
     user_id: UserId | None
     # Su nombre, para el correo y para la respuesta
@@ -82,6 +82,8 @@ class Destinatario:
     por_correo: bool
     # A dónde va el correo de la invitación; None: al que guarda la invitación
     correo_del_aviso: str | None = None
+    # El nombre de una personal, que viaja por WhatsApp sin correo (ADR-067)
+    nombre_personal: str | None = None
 
 
 @dataclass(frozen=True)
@@ -163,11 +165,16 @@ class EnvioDeInvitaciones:
                 # Verificar no invitation PENDING duplicada
                 # Una pendiente que ya caducó sin que nadie la abriera no impide
                 # invitar otra vez (release social 2)
-                existing_invitation, caducada = await pendiente_vigente(
-                    self._uow,
-                    destinatario.correo_de_la_pendiente,
-                    competition_id,
-                    destinatario.user_id,
+                # Una personal no tiene a quién buscar: cada una es un sitio (ADR-067)
+                existing_invitation, caducada = (
+                    await pendiente_vigente(
+                        self._uow,
+                        destinatario.correo_de_la_pendiente,
+                        competition_id,
+                        destinatario.user_id,
+                    )
+                    if destinatario.correo_de_la_pendiente is not None
+                    else (None, None)
                 )
                 if existing_invitation:
                     raise DuplicateInvitationViolation(
@@ -190,6 +197,7 @@ class EnvioDeInvitaciones:
                     invitee_user_id=destinatario.user_id,
                     personal_message=peticion.personal_message,
                     sent_by_email=destinatario.por_correo,
+                    invitee_name=destinatario.nombre_personal,
                 )
 
                 # Persistir
@@ -225,9 +233,13 @@ class EnvioDeInvitaciones:
             inviter_name = nombre_de_quien_invita(inviter_user, legal)
 
         # Enviar email de invitacion (fuera de la transaccion, no bloquea la creacion)
-        if con_correo:
+        correo = destinatario.correo_del_aviso or invitation.invitee_email
+        if correo is None:
+            # Una personal no manda correo: viaja por WhatsApp (ADR-067)
+            pass
+        elif con_correo:
             await self._enviar_el_correo(
-                destinatario.correo_del_aviso or invitation.invitee_email,
+                correo,
                 destinatario.nombre,
                 inviter_name,
                 competition,
@@ -316,6 +328,9 @@ class EnvioDeInvitaciones:
         Raises:
             InvitationEmailDailyLimitViolation: Sin cupo y sin cuenta a la que atarla
         """
+        if destinatario.correo is None:
+            # Una personal no lleva correo: no gasta del cupo (ADR-067)
+            return False, None
         if self._cupo is None:
             return True, None
         reserva = self._cupo.reserva(inviter_id)

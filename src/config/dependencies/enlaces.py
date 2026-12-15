@@ -30,11 +30,20 @@ from src.modules.competition.application.services.plazo_de_inscripcion import (
 from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
     ApproveLinkRequestsUseCase,
 )
+from src.modules.competition.application.use_cases.claim_personal_invitation_use_case import (
+    ClaimPersonalInvitationUseCase,
+)
 from src.modules.competition.application.use_cases.get_competition_invite_card_use_case import (
     GetCompetitionInviteCardUseCase,
 )
 from src.modules.competition.application.use_cases.join_competition_by_invite_link_use_case import (
     JoinCompetitionByInviteLinkUseCase,
+)
+from src.modules.competition.application.use_cases.respond_to_invitation_use_case import (
+    RespondToInvitationUseCase,
+)
+from src.modules.competition.application.use_cases.send_personal_invitation_use_case import (
+    SendPersonalInvitationUseCase,
 )
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -193,6 +202,13 @@ def get_destinos_de_los_enlaces(
             buzon=buzon,
         ),
         CheckSlotTeeUseCase(quick_match_uow, campos=golf_course_uow),
+        # La invitación personal de un torneo, aceptada con las reglas de siempre (ADR-067)
+        ClaimPersonalInvitationUseCase(
+            competition_uow,
+            RespondToInvitationUseCase(
+                competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
+            ),
+        ),
     )
 
 
@@ -278,3 +294,19 @@ def get_join_by_invite_link_use_case(
 ) -> JoinByInviteLinkUseCase:
     """Entrar con el enlace: si quien invita sigue activo y con la fila del enlace bloqueada."""
     return JoinByInviteLinkUseCase(uow, destinos, firma, bloqueos, aviso, user_uow)
+
+
+def get_send_personal_invitation_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+) -> SendPersonalInvitationUseCase:
+    """
+    Invitar por WhatsApp a un torneo (ADR-067): sin correo ni cupo de correos; el plazo,
+    montado aquí como en los destinos (este submódulo solo importa de `comun`).
+    """
+    plazo = PlazoDeInscripcion(
+        CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, uow.competitions)
+    )
+    return SendPersonalInvitationUseCase(uow, user_uow, actividad=actividad, plazo=plazo)

@@ -20,6 +20,7 @@ from src.config.dependencies import (
     get_respond_to_invitation_use_case,
     get_send_invitation_by_email_use_case,
     get_send_invitation_by_user_id_use_case,
+    get_send_personal_invitation_use_case,
 )
 from src.config.rate_limit import INVITATIONS_PER_USER_LIMIT, cabe, clave_de_usuario
 from src.modules.competition.application.dto.invitation_dto import (
@@ -28,6 +29,7 @@ from src.modules.competition.application.dto.invitation_dto import (
     RespondInvitationResponseDTO,
     SendInvitationByEmailRequestDTO,
     SendInvitationByUserIdRequestDTO,
+    SendPersonalInvitationRequestDTO,
 )
 from src.modules.competition.application.services.equipos_formados import TeamsFormedError
 from src.modules.competition.application.use_cases.cancel_invitation_use_case import (
@@ -47,6 +49,9 @@ from src.modules.competition.application.use_cases.send_invitation_by_email_use_
 )
 from src.modules.competition.application.use_cases.send_invitation_by_user_id_use_case import (
     SendInvitationByUserIdUseCase,
+)
+from src.modules.competition.application.use_cases.send_personal_invitation_use_case import (
+    SendPersonalInvitationUseCase,
 )
 from src.modules.competition.domain.exceptions.competition_violations import (
     CompetitionFullViolation,
@@ -151,6 +156,21 @@ class SendInvitationByEmailBody(BaseModel):
     """Body para enviar invitacion por email."""
 
     invitee_email: EmailStr
+    personal_message: str | None = Field(None, max_length=500)
+
+    @field_validator("personal_message")
+    @classmethod
+    def sin_enlaces(cls, valor: str | None) -> str | None:
+        """Antes que el cupo de invitaciones: un enlace no gasta un intento (SB-05)."""
+        if contiene_enlace(valor):
+            raise ValueError("The message cannot contain links or web addresses.")
+        return valor
+
+
+class SendPersonalInvitationBody(BaseModel):
+    """Invitar por WhatsApp (ADR-067): solo el nombre; sin correo."""
+
+    invitee_name: str = Field(..., min_length=1, max_length=100)
     personal_message: str | None = Field(None, max_length=500)
 
     @field_validator("personal_message")
@@ -269,6 +289,54 @@ async def send_invitation_by_email(
         # Sin plazas no se invita (BE #359): con su codigo en la raiz, para que
         # la pantalla diga por que en su idioma. Con un texto fijo y no el de la
         # excepcion, que lleva el id de la competicion y los recuentos (CodeQL)
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": SIN_PLAZAS, "error_code": e.error_code},
+        )
+
+
+@router.post(
+    "/competitions/{competition_id}/invitations/personal",
+    status_code=status.HTTP_201_CREATED,
+    summary="Invite someone by WhatsApp",
+    description=(
+        "El organizador invita a alguien solo con su nombre (ADR-067): una invitación "
+        "personal, sin correo, que viaja como enlace personal (`POST /invite-links` con "
+        "`personal_for`: el id de la invitación). Al entrar con él, se ata a quien entra y "
+        "se acepta con las reglas de siempre. No manda correo ni gasta del cupo de correos. "
+        "Los mismos errores que invitar: 409 `TEAMS_FORMED`, 409 sin plazas, 429 frenos."
+    ),
+)
+async def send_personal_invitation(
+    competition_id: UUID,
+    body: SendPersonalInvitationBody,
+    current_user: UserResponseDTO = Depends(usuario_con_correo_verificado),  # B-17
+    use_case: SendPersonalInvitationUseCase = Depends(get_send_personal_invitation_use_case),
+):
+    try:
+        request_dto = SendPersonalInvitationRequestDTO(
+            competition_id=competition_id,
+            inviter_id=current_user.id,
+            invitee_name=body.invitee_name,
+            personal_message=body.personal_message,
+        )
+        # Antes que nada: cada petición cuenta, salga bien o mal (B-03)
+        if not cabe(
+            INVITATIONS_PER_USER_LIMIT,
+            "invitations-per-user",
+            clave_de_usuario(str(current_user.id)),
+        ):
+            return _freno_por_hora(_freno_del_organizador())
+        return await use_case.execute(request_dto, is_admin=current_user.is_admin)
+
+    except (InvitationRateLimitViolation, InvitationUserRateLimitViolation) as e:
+        return _freno_por_hora(e)
+    except TeamsFormedError as e:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": TeamsFormedError.MENSAJE, "error_code": e.error_code},
+        )
+    except CompetitionFullViolation as e:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={"detail": SIN_PLAZAS, "error_code": e.error_code},

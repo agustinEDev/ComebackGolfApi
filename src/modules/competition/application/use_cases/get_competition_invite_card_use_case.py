@@ -19,11 +19,15 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import estado_de_la_entrada
+
+# Las personales pendientes que se miran a la vez: más que las plazas de cualquier torneo
+PERSONALES_COMO_MUCHO = 500
 
 
 class GetCompetitionInviteCardUseCase:
@@ -67,6 +71,11 @@ class GetCompetitionInviteCardUseCase:
             )
             abierta = await abierta_al_enlace(self._uow, self._plazo, competicion)
             invitado, cerrada = await self._de_quien_mira(competicion.id, request.viewer_id)
+            # Las personales pendientes y vigentes: cada una, el sitio de su enlace (ADR-067)
+            pendientes = await self._uow.invitations.find_by_competition(
+                competicion.id, InvitationStatus.PENDING, limit=PERSONALES_COMO_MUCHO
+            )
+            personales = [i.id.value for i in pendientes if i.is_personal and not i.is_expired()]
         campos = competicion.golf_courses
         return CompetitionInviteCardDTO(
             creator_id=competicion.creator_id.value,
@@ -80,6 +89,7 @@ class GetCompetitionInviteCardUseCase:
             state=estado_de_la_entrada(abierta=abierta and not cerrada, libres=libres),
             is_private=not competicion.accepts_enrollment_requests(),
             viewer_invited=invitado,
+            personal_invitation_ids=personales,
         )
 
     async def _de_quien_mira(

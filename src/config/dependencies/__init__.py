@@ -224,6 +224,7 @@ from src.config.dependencies.enlaces import (
     get_preview_invite_link_use_case,
     get_revoke_invite_link_use_case,
     get_rotate_invite_link_use_case,
+    get_send_personal_invitation_use_case,
     get_set_invite_link_approval_use_case,
     get_sitio_de_los_enlaces,
 )
@@ -618,6 +619,7 @@ __all__ = [
     "get_send_friend_request_use_case",
     "get_send_invitation_by_email_use_case",
     "get_send_invitation_by_user_id_use_case",
+    "get_send_personal_invitation_use_case",
     "get_sesion_de_las_revocaciones",
     "get_set_activity_sharing_use_case",
     "get_set_avatar_preset_use_case",

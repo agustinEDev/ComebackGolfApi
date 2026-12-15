@@ -23,10 +23,12 @@ from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
 )
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
 class PreviewInviteLinkUseCase:
@@ -133,6 +135,13 @@ def _lo_del_hueco(
     hueco = ficha.hueco(link.personal_for)
     if not activo or (hueco is None and not link.is_used):
         estado = EstadoDeLaVista.CLOSED
+    elif (
+        link.target_kind is InviteTargetKind.COMPETITION
+        and not link.is_used
+        and ficha.state is not EstadoDeLaEntrada.OPEN
+    ):
+        # Un torneo cerrado o lleno lo dice igual que su enlace de grupo (ADR-067)
+        estado = EstadoDeLaVista(ficha.state.value)
     elif link.is_used:
         estado = EstadoDeLaVista.OPEN
     elif quien is not None and quien in ficha.players:

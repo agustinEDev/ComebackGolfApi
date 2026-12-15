@@ -18,6 +18,15 @@ anterior sigue creando enlaces durante el despliegue.
 
 ### Added
 
+- Invitar por WhatsApp a un torneo (además de su enlace de grupo): `POST
+  /competitions/{id}/invitations/personal {invitee_name, personal_message?}` crea una
+  invitación personal, solo con el nombre (sin correo ni cupo de correos; las reglas de
+  invitar de siempre). Su enlace, el personal: `POST /invite-links` con `target_kind:
+  COMPETITION` y `personal_for` = el id de la invitación. Al entrar con él se ata a quien
+  entra y se acepta con las reglas de siempre; atada a otro, `ALREADY_USED`; si falta algo
+  del perfil, queda suya y pendiente. Al organizador, «Juan ha aceptado tu invitación por
+  WhatsApp a Copa». Migración `d4a6c8e0b2f4`: `invitations.invitee_email` admite nulo y
+  `invitations.invitee_name` nueva (una de las dos, siempre).
 - Enlace personal de cada hueco de una partida rápida: `POST /invite-links` con
   `personal_for` (el `participant_id` del hueco). De un solo uso: el primero que entra lo
   gasta (`used_at` en la respuesta), en la misma transacción que ocupa el hueco; después, la

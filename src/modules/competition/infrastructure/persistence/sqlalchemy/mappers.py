@@ -992,7 +992,9 @@ invitations_table = Table(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     ),
-    Column("invitee_email", String(254), nullable=False),
+    # Nulo en una invitación personal, que lleva su nombre (ADR-067)
+    Column("invitee_email", String(254), nullable=True),
+    Column("invitee_name", String(100), nullable=True),
     Column(
         "invitee_user_id",
         UserIdDecorator,
@@ -1639,6 +1641,7 @@ def start_competition_mappers():
                 "_created_at": invitations_table.c.created_at,
                 "_updated_at": invitations_table.c.updated_at,
                 "_sent_by_email": invitations_table.c.sent_by_email,
+                "_invitee_name": invitations_table.c.invitee_name,
             },
         )
 
