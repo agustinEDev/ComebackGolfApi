@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+**La API y la web salen juntas** (la web deja de usar `reserved_slots` y `/claim`).
+
+Invitar por WhatsApp, rediseño tras probarlo en el iPhone (ADR-067, que sustituye la parte de
+la partida rápida de ADR-066). Migración `c3e5a7b9d1f2`: columnas nulas
+`invite_links.parent_target_id` (uno personal guarda su hueco en `target_id` y su partida
+aquí), `used_at` y `used_by` (clave ajena ON DELETE SET NULL, con su índice parcial), y anula
+los enlaces de grupo vivos de las partidas rápidas. No toca el índice único: la versión
+anterior sigue creando enlaces durante el despliegue.
+
+### Added
+
+- Enlace personal de cada hueco de una partida rápida: `POST /invite-links` con
+  `personal_for` (el `participant_id` del hueco). De un solo uso: el primero que entra lo
+  gasta (`used_at` en la respuesta), en la misma transacción que ocupa el hueco; después, la
+  vista previa solo dice `USED` (como uno anulado; la tarjeta, la genérica) y entrar da 409
+  `INVITE_LINK_NOT_AVAILABLE` con `reason: ALREADY_USED` (a quien lo gastó y sigue dentro,
+  `already_in`). Su hueco ya no libre: `CLOSED`. «Sacar otro» de un personal da otro del
+  mismo hueco, solo con el hueco libre (si no, 404). Quitar el hueco anula su enlace.
+- Con sesión, quien ya juega en la partida ve el enlace personal de otro hueco como
+  `ALREADY_PLAYING`.
+- Al entrar con un enlace personal se puede cambiar la barra, solo con la partida sin empezar
+  (la vista previa lo dice en `tee_editable`): `POST /invite-links/{token}/join` admite un
+  cuerpo opcional `{tee_color, tee_gender}`; otra con la partida empezada, 409 `TEE_LOCKED`;
+  una que el campo no tiene, 422 `INVALID_TEE` (sin gastar el enlace); una barra con el enlace
+  de grupo de un torneo, 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Su hándicap de juego y sus golpes
+  salen de la barra nueva; si el creador le libera, el hueco vuelve con la barra que le puso.
+- La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y
+  `tee_gender` del hueco; sin plazas libres y sin el nombre del hueco.
+
+### Changed
+
+- Un hueco reservado (`reserved_for_link`) lleva barra: sin ella, 422 (al añadirlo y al crear
+  y empezar de una vez).
+- El aviso al creador cuando ocupan su hueco dice «Juan ha aceptado tu invitación por
+  WhatsApp a tu partida en X».
+
+### Removed
+
+- El enlace de grupo de la partida rápida: pedirlo o sacar otro de uno viejo da 422
+  `GROUP_LINK_NOT_FOR_QUICK_MATCH`; los vivos se anulan en la migración.
+- `POST /invite-links/{token}/claim` y `reserved_slots` («¿Eres Juan?») en la vista previa.
+
 ## [2.89.0] - 2026-12-14
 
 **La API y la web salen juntas**: la web trae la pantalla `/i/<token>`, la tarjeta del tipo

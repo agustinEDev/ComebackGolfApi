@@ -393,7 +393,6 @@ def test_rotate_and_approval_of_invite_link_have_their_own_per_user_limit(accion
         ("set_invite_link_approval", False, "invite-link-approval"),
         ("preview_invite_link", True, "invite-link-preview"),
         ("join_by_invite_link", True, "invite-link-join"),
-        ("claim_reserved_slot", True, "invite-link-claim"),
         ("invite_link_card", True, None),
     ],
 )

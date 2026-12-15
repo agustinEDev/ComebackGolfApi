@@ -18,10 +18,16 @@ from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 @dataclass(frozen=True)
 class HuecoReservado:
-    """Un hueco reservado sin ocupar de una partida: «¿Eres Juan?» (ADR-066)."""
+    """
+    Un hueco reservado sin ocupar de una partida, con la barra que le puso el creador: la
+    que ve preseleccionada quien abre su enlace personal (ADR-067).
+    """
 
     participant_id: UUID
-    name: str
+    tee_color: str | None = None
+    tee_gender: str | None = None
+    # Si quien lo ocupe puede cambiar la barra: solo con la partida sin empezar
+    tee_editable: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,10 @@ class FichaDelDestino:
     approval_allowed: bool = False
     # Si quien mira (con sesión) ya está invitado por el organizador: entraría directo
     viewer_invited: bool = False
+
+    def hueco(self, participant_id: UUID | None) -> HuecoReservado | None:
+        """Ese hueco, si está libre y se puede ocupar; None si no."""
+        return next((h for h in self.reserved_slots if h.participant_id == participant_id), None)
 
 
 @dataclass(frozen=True)
@@ -81,6 +91,27 @@ class HuecoNoDisponibleError(Exception):
     def __init__(self, motivo: MotivoDelHueco):
         self.motivo = motivo
         super().__init__(f"Reserved slot not available: {motivo}")
+
+
+class BarraNoValidaError(Exception):
+    """La barra que elige quien entra no es del campo de la partida (ADR-067)."""
+
+    error_code = "INVALID_TEE"
+
+    def __init__(self) -> None:
+        super().__init__("Invalid tee for this golf course")
+
+
+class BarraFijaError(Exception):
+    """
+    Quien entra elige otra barra y la partida ya empezó: juega con la del hueco (decisión
+    del dueño, 14 dic 2026, ADR-067).
+    """
+
+    error_code = "TEE_LOCKED"
+
+    def __init__(self) -> None:
+        super().__init__("The tee can only change before the quick match starts")
 
 
 class PerfilIncompletoParaEntrarError(Exception):
@@ -130,14 +161,39 @@ class IDestinosDeLosEnlaces(ABC):
         user_id: UserId,
         link_id: UUID,
         participant_id: UUID,
+        tee_color: str | None = None,
+        tee_gender: str | None = None,
     ) -> EntradaEnElDestino:
         """
         Ocupa con su cuenta el hueco reservado `participant_id` de una partida (ADR-066).
+        Con `tee_color` (y `tee_gender`), juega con esa barra en vez de la del hueco
+        (ADR-067); sin ella, o la misma, con la del hueco.
 
         Raises:
             DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
             HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
+            BarraNoValidaError: Si el campo no tiene esa barra
+            BarraFijaError: Si es otra y la partida ya empezó
             DestinoDesaparecidoError: Si el destino ya no existe
+        """
+
+    @abstractmethod
+    async def comprueba_la_barra(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        participant_id: UUID,
+        tee_color: str,
+        tee_gender: str | None,
+    ) -> None:
+        """
+        Mira, sin bloquear nada, que el campo de la partida tiene la barra que eligió quien
+        entra (si no es la del hueco). Se llama antes de bloquear el enlace: ocupar la vuelve
+        a mirar con la partida bloqueada (ADR-067).
+
+        Raises:
+            BarraNoValidaError: Si el campo no la tiene
+            BarraFijaError: Si es otra que la del hueco y la partida ya empezó
         """
 
     @abstractmethod

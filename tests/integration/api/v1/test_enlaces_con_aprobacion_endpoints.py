@@ -194,7 +194,7 @@ class TestAprobarCadaEntrada:
                 json={"golf_course_id": campo, "scoring_format": "STABLEFORD"},
             )
         ).json()["id"]
-        de_la_partida = await _enlace(client, ana, "QUICK_MATCH", partida)
+        de_la_partida = await _personal(client, ana, partida)
         torneo = await _torneo(client, ana)
         del_torneo = await _enlace(client, ana, "COMPETITION", torneo["id"])
         set_auth_cookies(client, ana["cookies"])
@@ -431,7 +431,7 @@ class TestApagarYVer:
                 json={"golf_course_id": campo, "scoring_format": "STABLEFORD"},
             )
         ).json()["id"]
-        de_la_partida = await _enlace(client, ana, "QUICK_MATCH", partida)
+        de_la_partida = await _personal(client, ana, partida)
 
         en_el_anulado = await _aprobacion(client, ana, viejo["id"], False)
         en_la_partida = await _aprobacion(client, ana, de_la_partida["id"], False)
@@ -522,3 +522,16 @@ class TestApagarYVer:
         assert apagada.json()["approved_count"] == 1
         assert (await _inscripcion(torneo["id"], bea)).status == "REQUESTED"
         assert (await _inscripcion(torneo["id"], carla)).status == "APPROVED"
+
+
+async def _personal(client, ana, partida) -> dict:
+    """El enlace personal de un hueco de la partida: no tiene de grupo (ADR-067)."""
+    from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import hueco_con_enlace
+
+    hueco, _ = await hueco_con_enlace(client, ana, partida, "Juan")
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        ENLACES, json={"target_kind": "QUICK_MATCH", "target_id": partida, "personal_for": hueco}
+    )
+    assert r.status_code == 200, r.text
+    return r.json()

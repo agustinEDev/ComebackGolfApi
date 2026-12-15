@@ -93,6 +93,10 @@ class ClaimedSlot:
     # Quién anotaba el hueco al ocuparlo (el reparto de ese momento): solo lo suyo de la
     # cola entra a nombre de quien lo ocupó (ADR-066). Ausente en los de antes
     covered_by: ParticipantId | None = None
+    # La barra que le puso el creador al hueco: quien lo ocupa puede cambiarla, y vuelve
+    # si le libera (ADR-067). Ausente en los de antes
+    tee_color: TeeColor | None = None
+    tee_gender: Gender | None = None
 
     def tramo(self) -> TramoDelHueco:
         """Lo del anotador del hueco vale de la última liberación (excluida) a ocuparlo."""
@@ -202,16 +206,6 @@ class QuickMatchParticipant:
         return _nombre(self.first_name, self.last_name)
 
     @property
-    def short_guest_name(self) -> str:
-        """
-        El nombre con la inicial del apellido («Juan P.»): el que ve quien abre el enlace,
-        sin sesión (decisión del dueño, 10 dic 2026).
-        """
-        # Su primera letra («<3 Pérez» → «P.»); sin ninguna, sin inicial (nunca «<.»)
-        letra = next((c for c in self.last_name or "" if c.isalpha()), None)
-        return _nombre(self.first_name, f"{letra}." if letra else None)
-
-    @property
     def is_open_slot(self) -> bool:
         """Un hueco reservado que nadie ha ocupado todavía (ADR-066)."""
         return self.is_guest and self.reserved_for_link
@@ -224,11 +218,13 @@ class QuickMatchParticipant:
         claimed_at: datetime | None = None,
         max_hole: int | None = None,
         covered_by: ParticipantId | None = None,
+        tee: tuple[TeeColor, Gender | None] | None = None,
     ) -> "QuickMatchParticipant":
         """
-        El hueco, ocupado por esa cuenta (ADR-066): mismo equipo y barras, y el invitado
-        apuntado para devolverlo. Con `keep_handicap` (ya empezada) juega con el índice
-        del hueco: el fijado o, en una partida de antes de fijarlo, el del invitado.
+        El hueco, ocupado por esa cuenta (ADR-066): mismo equipo, y el invitado apuntado
+        para devolverlo. Con `keep_handicap` (ya empezada) juega con el índice del hueco: el
+        fijado o, en una partida de antes de fijarlo, el del invitado. Juega con la barra
+        `tee` si la eligió al entrar, o con la del hueco (ADR-067).
         """
         # Solo se fija al empezar: un hueco fijado es de una partida ya empezada
         fijado = self.handicap_frozen
@@ -236,6 +232,8 @@ class QuickMatchParticipant:
             self,
             participant_id=ParticipantId(user_id.value),
             user_id=user_id,
+            tee_color=tee[0] if tee is not None else self.tee_color,
+            tee_gender=tee[1] if tee is not None else self.tee_gender,
             first_name=None,
             last_name=None,
             handicap=None,
@@ -255,6 +253,8 @@ class QuickMatchParticipant:
                 ),
                 max_hole=max_hole,
                 covered_by=covered_by,
+                tee_color=self.tee_color,
+                tee_gender=self.tee_gender,
             ),
             # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
             released_claim=None,
@@ -268,7 +268,7 @@ class QuickMatchParticipant:
     ) -> "QuickMatchParticipant":
         """
         El invitado que era antes de que lo ocupara (ADR-066), con el índice fijado si lo
-        había: lo anotado se jugó con él. Con `released_at` (lo liberó el creador), quién lo
+        había (lo anotado se jugó con él) y la barra que le puso el creador (ADR-067). Con `released_at` (lo liberó el creador), quién lo
         ocupaba, cuándo y si se anotaba (`was_scorer`), para lo que anotó sin cobertura
         antes. Si lo deja él (o le quitan), nada: lo de su cola se pierde.
         """
@@ -279,6 +279,9 @@ class QuickMatchParticipant:
             self,
             participant_id=hueco.slot_id,
             user_id=None,
+            # La del creador; uno ocupado antes de guardarla se queda con la de ahora
+            tee_color=hueco.tee_color if hueco.tee_color is not None else self.tee_color,
+            tee_gender=hueco.tee_gender if hueco.tee_color is not None else self.tee_gender,
             first_name=hueco.first_name,
             last_name=hueco.last_name,
             handicap=hueco.handicap,
@@ -348,7 +351,6 @@ class QuickMatchParticipant:
         team: str | None = None,
         tee_color: TeeColor | None = None,
         tee_gender: Gender | None = None,
-        joined_via_link_id: UUID | None = None,
     ) -> "QuickMatchParticipant":
         """Crea un participante registrado (identificado por su UserId)."""
         return cls(
@@ -360,7 +362,6 @@ class QuickMatchParticipant:
             team=team,
             tee_color=tee_color,
             tee_gender=tee_gender,
-            joined_via_link_id=joined_via_link_id,
         )
 
     @classmethod

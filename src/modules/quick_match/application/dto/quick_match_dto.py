@@ -6,37 +6,30 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.golf_course.application.dtos.patron_de_barra import (
+    TEE_COLOR_PATTERN,
+    TEE_GENDER_PATTERN,
+    require_tee_pair,
+)
 from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.domain.entities.quick_match import MAX_NAME_LENGTH, MAX_SCORERS
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     MAX_HANDICAP,
     MIN_HANDICAP,
 )
-from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
-
-# Del enum, no de una lista escrita a mano: añadir un color nuevo no puede
-# dejar la validación de la API por detrás del dominio.
-TEE_COLOR_PATTERN = f"^({'|'.join(TeeColor)})$"
-TEE_GENDER_PATTERN = "^(MALE|FEMALE)$"
 
 
-def _require_tee_color_for_gender(tee_color: str | None, tee_gender: str | None) -> None:
+def require_guest_fields(
+    last_name: str | None, tee_color: str | None, reserved_for_link: bool
+) -> None:
     """
-    El color y el género van juntos: son las dos mitades de la misma identidad.
-
-    Ni un color suelto ni un género suelto señalan una salida concreta, así que
-    se rechaza cualquiera de las dos mitades por separado antes de que el caso
-    de uso pregunte al campo si esa salida existe.
+    Un invitado lleva nombre y apellidos; un hueco reservado basta con el nombre, pero
+    lleva barra: con ella se calcula su hándicap de juego desde el principio (ADR-067).
     """
-    if (tee_color is None) != (tee_gender is None):
-        raise ValueError("tee_color and tee_gender must be provided together.")
-
-
-def require_last_name_unless_reserved(last_name: str | None, reserved_for_link: bool) -> None:
-    """Un invitado lleva nombre y apellidos; un hueco reservado basta con el nombre."""
     if not reserved_for_link and last_name is None:
         raise ValueError("last_name is required unless the slot is reserved for the link.")
+    if reserved_for_link and tee_color is None:
+        raise ValueError("A slot reserved for a personal link needs its tee.")
 
 
 class CreateQuickMatchRequestDTO(BaseModel):
@@ -76,7 +69,7 @@ class CreateQuickMatchRequestDTO(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "CreateQuickMatchRequestDTO":
-        _require_tee_color_for_gender(self.creator_tee_color, self.creator_tee_gender)
+        require_tee_pair(self.creator_tee_color, self.creator_tee_gender)
         return self
 
 
@@ -92,7 +85,7 @@ class AddParticipantRequestDTO(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddParticipantRequestDTO":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_tee_pair(self.tee_color, self.tee_gender)
         return self
 
 
@@ -113,8 +106,8 @@ class AddGuestParticipantRequestDTO(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantRequestDTO":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
-        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
+        require_tee_pair(self.tee_color, self.tee_gender)
+        require_guest_fields(self.last_name, self.tee_color, self.reserved_for_link)
         return self
 
 
@@ -183,7 +176,7 @@ class QuickStartFriendDTO(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "QuickStartFriendDTO":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_tee_pair(self.tee_color, self.tee_gender)
         return self
 
 
@@ -204,8 +197,8 @@ class QuickStartGuestDTO(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "QuickStartGuestDTO":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
-        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
+        require_tee_pair(self.tee_color, self.tee_gender)
+        require_guest_fields(self.last_name, self.tee_color, self.reserved_for_link)
         return self
 
 
@@ -322,8 +315,8 @@ class QuickMatchParticipantDTO(BaseModel):
     reserved_for_link: bool = Field(
         default=False,
         description=(
-            "True si es un hueco reservado para el enlace (ADR-066) que nadie ha ocupado: "
-            "un invitado que se ocupa con `POST /invite-links/{token}/claim`."
+            "True si es un hueco reservado (ADR-066) que nadie ha ocupado: un invitado que "
+            "ocupa con su enlace personal (`POST /invite-links/{token}/join`, ADR-067)."
         ),
     )
     claimed: bool = Field(
@@ -598,26 +591,34 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
 CreateAndStartQuickMatchResponseDTO.model_rebuild()
 
 
-class JoinQuickMatchByLinkRequestDTO(BaseModel):
-    """Quién entra en la partida y con qué enlace, ya comprobado por quien llama (ADR-066)."""
+class BarraElegidaDTO(BaseModel):
+    """La barra que elige al entrar quien ocupa un hueco (ADR-067): las dos mitades o nada."""
+
+    tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
+    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+
+    @model_validator(mode="after")
+    def _tee_gender_requires_color(self) -> "BarraElegidaDTO":
+        require_tee_pair(self.tee_color, self.tee_gender)
+        return self
+
+
+class ClaimReservedSlotRequestDTO(BarraElegidaDTO):
+    """
+    Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066); con la barra
+    que eligió al entrar, si cambia la del hueco (ADR-067).
+    """
 
     quick_match_id: UUID
     user_id: UUID
     invite_link_id: UUID
+    participant_id: UUID
 
 
-class JoinQuickMatchByLinkResponseDTO(BaseModel):
-    """Si ya estaba dentro: entrar dos veces no cambia nada."""
-
-    already_in: bool
-
-
-class ClaimReservedSlotRequestDTO(BaseModel):
-    """Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066)."""
+class CheckSlotTeeRequestDTO(BarraElegidaDTO):
+    """La barra que elige quien va a ocupar ese hueco, para mirarla antes (ADR-067)."""
 
     quick_match_id: UUID
-    user_id: UUID
-    invite_link_id: UUID
     participant_id: UUID
 
 
@@ -648,10 +649,13 @@ class ReleaseReservedSlotRequestDTO(BaseModel):
 
 
 class ReservedSlotDTO(BaseModel):
-    """Un hueco reservado sin ocupar: «¿Eres Juan?» (ADR-066)."""
+    """Un hueco reservado sin ocupar, con la barra que le puso el creador (ADR-067)."""
 
     participant_id: UUID
-    name: str
+    tee_color: str | None = None
+    tee_gender: str | None = None
+    # Si quien lo ocupe puede cambiar la barra: solo sin empezar (ADR-067)
+    tee_editable: bool = False
 
 
 class GetQuickMatchInviteCardRequestDTO(BaseModel):
@@ -670,8 +674,6 @@ class QuickMatchInviteCardDTO(BaseModel):
     )
     golf_course_id: UUID
     format: str = Field(..., description="SINGLES, FOURBALL, FOURSOMES o el del partido libre.")
-    free_places: int
-    state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
     player_ids: list[UUID] = Field(
         default_factory=list, description="Los jugadores con cuenta ya dentro (con el creador)."
     )

@@ -107,3 +107,22 @@ async def create_accepted_friendship(social_uow, user_id_a, user_id_b):
 
 def unique_email(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex[:8]}@test.com"
+
+
+def sin_equipo(partida, participante) -> None:
+    """
+    Mete en una partida por parejas a alguien sin equipo, como quedaron los que entraron con
+    el enlace de grupo antes de ADR-067 (datos de antes: hoy no se puede entrar así).
+    """
+    partida._participants = [*partida._participants, participante]
+
+
+def por_el_enlace(user_id, link_id):
+    """Un jugador con cuenta que entró por un enlace (`joined_via_link_id`), como se guarda."""
+    from dataclasses import replace
+
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+        QuickMatchParticipant,
+    )
+
+    return replace(QuickMatchParticipant.for_user(user_id), joined_via_link_id=link_id)

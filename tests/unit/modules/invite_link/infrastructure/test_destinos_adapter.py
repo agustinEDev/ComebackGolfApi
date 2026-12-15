@@ -8,6 +8,12 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A3   | Entrar: lleno o cerrado en el módulo               | DestinoNoDisponibleError           |
 | A4   | Entrar sin género / sin hándicap                   | GENDER_REQUIRED / HANDICAP_REQUIRED|
 | A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
+| A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
+| A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
+| A9   | Mirar la barra antes de entrar                     | Su caso de uso; la que no hay,     |
+|      |                                                    | BarraNoValidaError; empezada,      |
+|      |                                                    | BarraFijaError; torneo, nada       |
+| A10  | Ocupar con otra barra en una empezada              | BarraFijaError                     |
 """
 
 from datetime import date
@@ -37,10 +43,7 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
     DestinosDeLosEnlacesAdapter,
 )
-from src.modules.quick_match.application.exceptions import (
-    EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
-    QuickMatchNotFoundError,
-)
+from src.modules.quick_match.application.exceptions import QuickMatchNotFoundError
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
@@ -71,10 +74,10 @@ def _adaptador(
     torneo=None,
     entrar_torneo=None,
     partida=None,
-    entrar_partida=None,
     ocupar=None,
     publicar=None,
     aprobar=None,
+    comprobar=None,
 ):
     class _Repo:
         async def find_by_id(self, _id):
@@ -84,11 +87,11 @@ def _adaptador(
         torneo or _Caso(),
         entrar_torneo or _Caso(),
         partida or _Caso(),
-        entrar_partida or _Caso(),
         _Campos(golf_courses=_Repo()),
         ocupar or _Caso(),
         publicar or _Caso(),
         aprobar or _Caso(),
+        comprobar or _Caso(),
     )
 
 
@@ -137,8 +140,6 @@ async def test_card_of_missing_target_is_none(kind, caso):
     [
         (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
         (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
-        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
-        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
     ],
 )
 async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
@@ -147,10 +148,8 @@ async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
     When: se entra
     Then: DestinoNoDisponibleError con el motivo
     """
-    clave = "entrar_torneo" if kind is COMP else "entrar_partida"
-
     with pytest.raises(DestinoNoDisponibleError) as e:
-        await _adaptador(**{clave: _Caso(error=error)}).entrar(
+        await _adaptador(entrar_torneo=_Caso(error=error)).entrar(
             kind, uuid4(), UserId.generate(), uuid4()
         )
 
@@ -180,14 +179,72 @@ async def test_join_with_incomplete_profile_raises_its_code(error, codigo):
 
 async def test_join_missing_target_raises_gone():
     """
-    Given: una partida que se borró
+    Given: un torneo que se borró
     When: se entra
     Then: DestinoDesaparecidoError
     """
     with pytest.raises(DestinoDesaparecidoError):
-        await _adaptador(entrar_partida=_Caso(error=QuickMatchNotFoundError())).entrar(
-            QM, uuid4(), UserId.generate(), uuid4()
+        await _adaptador(entrar_torneo=_Caso(error=CompetitionNotFoundError())).entrar(
+            COMP, uuid4(), UserId.generate(), uuid4()
         )
+
+
+async def test_claim_with_a_tee_the_course_does_not_have_is_invalid_tee():
+    """A7"""
+    from src.modules.invite_link.application.ports.destinos_port import BarraNoValidaError
+    from src.modules.quick_match.application.exceptions import InvalidTeeSelectionError
+
+    ocupar = _Caso(error=InvalidTeeSelectionError("RED is not a valid tee"))
+
+    with pytest.raises(BarraNoValidaError) as e:
+        await _adaptador(ocupar=ocupar).reclamar(
+            QM, uuid4(), UserId(uuid4()), uuid4(), uuid4(), tee_color="RED", tee_gender="FEMALE"
+        )
+
+    assert e.value.error_code == "INVALID_TEE"
+
+
+async def test_claim_with_another_tee_in_a_started_match_is_locked():
+    """A10"""
+    from src.modules.invite_link.application.ports.destinos_port import BarraFijaError
+    from src.modules.quick_match.application.exceptions import TeeLockedError
+
+    with pytest.raises(BarraFijaError):
+        await _adaptador(ocupar=_Caso(error=TeeLockedError("empezada"))).reclamar(
+            QM, uuid4(), UserId(uuid4()), uuid4(), uuid4(), tee_color="RED", tee_gender="FEMALE"
+        )
+
+
+async def test_card_of_quick_match_gives_each_slot_its_tee():
+    """A8"""
+    from datetime import datetime
+
+    from src.modules.invite_link.application.ports.destinos_port import HuecoReservado
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        QuickMatchInviteCardDTO,
+        ReservedSlotDTO,
+    )
+
+    hueco = uuid4()
+    ficha = QuickMatchInviteCardDTO(
+        creator_id=uuid4(),
+        played_at=datetime(2026, 12, 20, 9, 0),
+        golf_course_id=uuid4(),
+        format="STABLEFORD",
+        reserved_slots=[
+            ReservedSlotDTO(
+                participant_id=hueco, tee_color="WHITE", tee_gender="MALE", tee_editable=True
+            )
+        ],
+    )
+
+    resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
+
+    assert resultado.reserved_slots == (HuecoReservado(hueco, "WHITE", "MALE", True),)
+    assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE", True)
+    assert resultado.hueco(uuid4()) is None
+    # Una partida no tiene plazas por enlace: solo sus huecos
+    assert (resultado.free_places, resultado.state) == (None, EstadoDeLaEntrada.CLOSED)
 
 
 async def test_card_of_quick_match_carries_its_players():
@@ -207,8 +264,6 @@ async def test_card_of_quick_match_carries_its_players():
         played_at=datetime(2026, 12, 20, 9, 0),
         golf_course_id=uuid4(),
         format="STABLEFORD",
-        free_places=2,
-        state=EstadoDeLaEntrada.OPEN,
         player_ids=[ana, bea],
     )
 
@@ -303,11 +358,14 @@ async def test_claim_and_publish_reach_the_match_use_cases():
     adaptador = _adaptador(ocupar=ocupar, publicar=publicar)
     partida, juan, hueco = uuid4(), UserId(uuid4()), uuid4()
 
-    entrada = await adaptador.reclamar(QM, partida, juan, uuid4(), hueco)
+    entrada = await adaptador.reclamar(
+        QM, partida, juan, uuid4(), hueco, tee_color="YELLOW", tee_gender="MALE"
+    )
     await adaptador.publica_lo_ocupado(QM, partida, juan)
 
     assert (entrada.already_in, entrada.slot_name, entrada.finished) == (False, "Juan", True)
     assert ocupar.pedidos[0].participant_id == hueco
+    assert (ocupar.pedidos[0].tee_color, ocupar.pedidos[0].tee_gender) == ("YELLOW", "MALE")
     assert (publicar.pedidos[0].quick_match_id, publicar.pedidos[0].user_id) == (
         partida,
         juan.value,
@@ -380,3 +438,43 @@ async def test_join_tournament_passes_on_a_repeated_request(repetida):
         True,
         repetida,
     )
+
+
+async def test_checking_the_tee_asks_the_claim_and_translates_its_error():
+    """A9"""
+    from src.modules.invite_link.application.ports.destinos_port import (
+        BarraFijaError,
+        BarraNoValidaError,
+    )
+    from src.modules.quick_match.application.exceptions import (
+        InvalidTeeSelectionError,
+        TeeLockedError,
+    )
+
+    class _Comprobar:
+        def __init__(self, error=None):
+            self.pedidas: list = []
+            self._error = error
+
+        async def execute(self, request):
+            self.pedidas.append(request)
+            if self._error is not None:
+                raise self._error
+
+    partida, hueco = uuid4(), uuid4()
+    bien = _Comprobar()
+    await _adaptador(comprobar=bien).comprueba_la_barra(QM, partida, hueco, "YELLOW", "MALE")
+    mal = _Comprobar(InvalidTeeSelectionError("RED"))
+    with pytest.raises(BarraNoValidaError):
+        await _adaptador(comprobar=mal).comprueba_la_barra(QM, partida, hueco, "RED", "FEMALE")
+    fija = _Comprobar(TeeLockedError("empezada"))
+    with pytest.raises(BarraFijaError) as error:
+        await _adaptador(comprobar=fija).comprueba_la_barra(QM, partida, hueco, "RED", "FEMALE")
+    assert error.value.error_code == "TEE_LOCKED"
+    torneo = _Comprobar(AssertionError("no se llama"))
+    await _adaptador(comprobar=torneo).comprueba_la_barra(COMP, partida, hueco, "RED", "FEMALE")
+
+    (pedida,) = bien.pedidas
+    assert (pedida.quick_match_id, pedida.participant_id) == (partida, hueco)
+    assert (pedida.tee_color, pedida.tee_gender) == ("YELLOW", "MALE")
+    assert torneo.pedidas == []

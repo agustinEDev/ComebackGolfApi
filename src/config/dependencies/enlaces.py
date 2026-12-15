@@ -93,14 +93,14 @@ from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_u
 from src.modules.invite_link.infrastructure.security.hmac_invite_link_signer import (
     HmacInviteLinkSigner,
 )
+from src.modules.quick_match.application.use_cases.check_slot_tee_use_case import (
+    CheckSlotTeeUseCase,
+)
 from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
     ClaimReservedSlotUseCase,
 )
 from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
     GetQuickMatchInviteCardUseCase,
-)
-from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
-    JoinQuickMatchByInviteLinkUseCase,
 )
 from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
     PublishClaimedSlotUseCase,
@@ -175,12 +175,13 @@ def get_destinos_de_los_enlaces(
             competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
         ),
         GetQuickMatchInviteCardUseCase(quick_match_uow),
-        JoinQuickMatchByInviteLinkUseCase(
-            quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow)
-        ),
         golf_course_uow,
         ClaimReservedSlotUseCase(
-            quick_match_uow, user_uow, bloqueos=BloqueosEnLaPartidaAdapter(social_uow), buzon=buzon
+            quick_match_uow,
+            user_uow,
+            bloqueos=BloqueosEnLaPartidaAdapter(social_uow),
+            buzon=buzon,
+            campos=golf_course_uow,
         ),
         PublishClaimedSlotUseCase(quick_match_uow, publicador),
         ApproveLinkRequestsUseCase(
@@ -191,6 +192,7 @@ def get_destinos_de_los_enlaces(
             plazo=plazo,
             buzon=buzon,
         ),
+        CheckSlotTeeUseCase(quick_match_uow, campos=golf_course_uow),
     )
 
 

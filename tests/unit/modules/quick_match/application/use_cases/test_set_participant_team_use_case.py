@@ -30,6 +30,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.match_format import MatchFormat
+from tests.unit.modules.quick_match.conftest import sin_equipo
 
 pytestmark = pytest.mark.asyncio
 
@@ -42,7 +43,7 @@ async def _escena(qm_uow):
         golf_course_id=GolfCourseId(uuid4()),
         match_format=MatchFormat.FOURBALL,
     )
-    partida.add_participant_without_team(QuickMatchParticipant.for_user(juan))
+    sin_equipo(partida, QuickMatchParticipant.for_user(juan))
     async with qm_uow:
         await qm_uow.quick_matches.add(partida)
     return partida, creador, juan

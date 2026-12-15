@@ -1,5 +1,6 @@
 """
-Las carreras de los enlaces de invitación, sobre PostgreSQL y con los casos de uso (ADR-066).
+Las carreras de los enlaces de invitación, sobre PostgreSQL y con los casos de uso (ADR-066,
+ADR-067).
 
 Sin esperas fijas (BE #156): el orden se fuerza con ganchos en el punto exacto y esperando
 a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
@@ -10,15 +11,40 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      | el torneo                                                  | bloqueo                   |
 | K2   | Se quita la franja entre leer la ficha y bloquear el       | FULL: las rondas se       |
 |      | torneo (lleno sin franjas)                                 | releen tras el bloqueo    |
-| K3   | Dos bloqueados entre sí entran a la vez en una partida     | Entra uno; el otro CLOSED |
+| K3   | Dos bloqueados entre sí entran a la vez en una partida,    | Entra uno; el otro CLOSED |
+|      | cada uno por su hueco                                      |                           |
 | K4   | Dos «sacar otro» a la vez desde enlaces anulados distintos | Dos enlaces distintos;    |
 |      |                                                            | uno vivo, el último       |
 | K5   | Borrar la cuenta mientras crea su enlace                   | El enlace queda anulado   |
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
 | K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
 |      |                                                            | segundo ve el primero     |
-| K8   | Dos ocupan a la vez el mismo hueco reservado               | Lo ocupa uno; el otro     |
-|      |                                                            | SLOT_TAKEN                |
+| K8   | Dos entran a la vez con el mismo enlace personal (sin      | Lo ocupa uno; el otro     |
+|      | barra y cambiándola)                                       | espera al enlace y ve que |
+|      |                                                            | ya se usó: ALREADY_USED   |
+| K12  | El creador saca otro o lo anula mientras alguien entra     | Espera a la entrada: entra|
+|      |                                                            | ; sacar otro, 404 (el     |
+|      |                                                            | hueco ya no está libre);  |
+|      |                                                            | anular, lo anula          |
+| K13  | Falla guardar el enlace gastado                            | Nadie ocupa el hueco      |
+| K15  | El creador pide el enlace de un hueco mientras lo quita    | Pedirlo espera al destino |
+|      | en otra petición                                           | y relee: 404, sin dejar   |
+|      |                                                            | uno vivo                  |
+| K16  | El creador pide el enlace de un hueco y, con el destino ya | Quitar espera a que se    |
+|      | bloqueado (releído el hueco), lo quita en otra petición    | cree y lo anula: no queda |
+|      |                                                            | uno vivo                  |
+| K17  | El creador saca otro desde uno ya anulado del hueco        | Espera al vivo y relee el |
+|      | mientras alguien entra con el vivo                         | hueco: 404, sin anular    |
+| K18  | Doble pulsación: el mismo entra dos veces a la vez         | Entra una vez; la otra,   |
+|      |                                                            | `already_in`              |
+| K19  | Falla guardar el hueco tras volcar el enlace gastado       | Nada queda: enlace sin    |
+|      |                                                            | gastar y hueco libre; al  |
+|      |                                                            | reintentar, entra         |
+| K14  | El creador quita el hueco mientras alguien entra con su    | Sin interbloqueo ni 500:  |
+|      | enlace (y al revés)                                        | quitar espera a la entrada|
+|      |                                                            | y ya no hay hueco; entrar |
+|      |                                                            | espera a quitar y ve el   |
+|      |                                                            | enlace anulado            |
 | K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
 |      | con más solicitudes que plazas                             | una en una; nunca de más  |
 | K10  | Aprobar en bloque falla a medias                           | Nada cambia: el           |
@@ -65,6 +91,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
 )
 from src.modules.invite_link.application.exceptions import (
     InviteLinkNotAvailableError,
+    InviteLinkNotFoundError,
     MotivoNoDisponible,
 )
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
@@ -132,11 +159,14 @@ def _casos(sesion) -> SimpleNamespace:
     )
 
 
-async def _mio(persona, kind, target_id):
+async def _mio(persona, kind, target_id, hueco=None):
     async with _sesion() as sesion:
         return await _casos(sesion).mio.execute(
             GetMyInviteLinkRequestDTO(
-                user_id=persona["user"]["id"], target_kind=kind, target_id=target_id
+                user_id=persona["user"]["id"],
+                target_kind=kind,
+                target_id=target_id,
+                personal_for=hueco,
             )
         )
 
@@ -148,13 +178,33 @@ async def _rotar(persona, link_id):
         )
 
 
-async def _entrar(persona, token, hueco=None):
+async def _entrar(persona, token, barra=(None, None)):
     async with _sesion() as sesion:
         return await _casos(sesion).entrar.execute(
             JoinByInviteLinkRequestDTO(
-                token=token, user_id=persona["user"]["id"], participant_id=hueco
+                token=token,
+                user_id=persona["user"]["id"],
+                tee_color=barra[0],
+                tee_gender=barra[1],
             )
         )
+
+
+async def _hueco(client, ana, partida, nombre) -> str:
+    """Un hueco de la partida de Ana, con barra y hándicap (ADR-067)."""
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        f"/api/v1/quick-matches/{partida}/participants/guest",
+        json={
+            "first_name": nombre,
+            "handicap": 18.0,
+            "tee_color": "WHITE",
+            "tee_gender": "MALE",
+            "reserved_for_link": True,
+        },
+    )
+    assert r.status_code == 201, r.text
+    return next(p for p in r.json()["participants"] if p["name"] == nombre)["participant_id"]
 
 
 async def _aprobacion(persona, link_id, valor: bool):
@@ -320,13 +370,14 @@ async def test_window_removed_between_card_and_lock_rereads_rounds(client, monke
 
 async def test_two_players_blocked_with_each_other_cannot_both_enter(client, monkeypatch):
     """
-    Given: la partida de Ana; Bea bloqueó a Carla
-    When: Bea entra y, con ella ya dentro de la partida bloqueada, Carla también
+    Given: la partida de Ana con dos huecos; Bea bloqueó a Carla
+    When: Bea entra por el suyo y, con ella ya dentro de la partida bloqueada, Carla por el
+          suyo
     Then: entra Bea; Carla, CLOSED: se mira con los que juegan ahora, en la misma
           transacción (K3)
     """
     from src.modules.quick_match.application.use_cases import (
-        join_quick_match_by_invite_link_use_case as caso,
+        claim_reserved_slot_use_case as caso,
     )
 
     ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
@@ -343,7 +394,8 @@ async def test_two_players_blocked_with_each_other_cannot_both_enter(client, mon
     set_auth_cookies(client, bea["cookies"])
     bloqueo = await client.post(f"/api/v1/friends/{carla['user']['id']}/block")
     assert bloqueo.status_code in (200, 201), bloqueo.text
-    enlace = await _mio(ana, QM, partida)
+    de_bea = await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Uno"))
+    de_carla = await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Dos"))
     original = caso.bloquea_la_cuenta_activa
     llegadas: list[int] = []
     bea_dentro = asyncio.Event()
@@ -358,10 +410,10 @@ async def test_two_players_blocked_with_each_other_cannot_both_enter(client, mon
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
     async with _tareas() as tareas:
-        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        primera = asyncio.create_task(_entrar(bea, de_bea.token))
         tareas.append(primera)
         await _al_punto(bea_dentro, primera)
-        resultados = await _junto(primera, _entrar(carla, enlace.token), excepciones=True)
+        resultados = await _junto(primera, _entrar(carla, de_carla.token), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
@@ -481,13 +533,13 @@ async def test_live_link_revoked_after_conflict_retries_insert(client, monkeypat
     original = SQLAlchemyInviteLinkRepository.find_live_for_target
     anulado: list[int] = []
 
-    async def anulado_antes_de_leer(self, kind, target_id):
+    async def anulado_antes_de_leer(self, kind, target_id, personal_for=None):
         if not anulado:
             anulado.append(1)
             await sql_en_la_bd_de_test(
                 "update invite_links set revoked_at = now() where id = :id", id=str(vivo.id)
             )
-        return await original(self, kind, target_id)
+        return await original(self, kind, target_id, personal_for)
 
     monkeypatch.setattr(
         SQLAlchemyInviteLinkRepository, "find_live_for_target", anulado_antes_de_leer
@@ -594,11 +646,13 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
     assert eventos.scalar() == 1
 
 
-async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch):
+@pytest.mark.parametrize("barra", [(None, None), ("YELLOW", "MALE")])
+async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch, barra):
     """
-    Given: la partida de Ana con el hueco de Juan
-    When: Bea lo ocupa y, con ella ya dentro de la partida bloqueada, Carla también
-    Then: lo ocupa Bea; Carla espera a la fila y ve el hueco ocupado: SLOT_TAKEN (K8)
+    Given: la partida de Ana con el hueco de Juan y su enlace personal
+    When: Bea entra con él y, con ella ya dentro de la partida bloqueada, Carla también (sin
+          barra, o las dos cambiándola)
+    Then: lo ocupa Bea; Carla espera a la fila del enlace y lo ve usado: ALREADY_USED (K8)
     """
     from src.modules.quick_match.application.use_cases import (
         claim_reserved_slot_use_case as caso,
@@ -615,17 +669,7 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
             "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
         )
     ).json()["id"]
-    r = await client.post(
-        f"/api/v1/quick-matches/{partida}/participants/guest",
-        json={
-            "first_name": "Juan",
-            "last_name": "Pérez",
-            "handicap": 18.0,
-            "reserved_for_link": True,
-        },
-    )
-    hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]
-    enlace = await _mio(ana, QM, partida)
+    enlace = await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Juan"))
     original = caso.bloquea_la_cuenta_activa
     llegadas: list[int] = []
     bea_dentro = asyncio.Event()
@@ -634,20 +678,21 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
         llegadas.append(1)
         if len(llegadas) == 1:
             bea_dentro.set()
-            await _hasta_que_espere("SELECT quick_matches.%", lambda: len(llegadas) > 1)
+            # Carla espera a la fila del enlace personal, que Bea tiene bloqueada
+            await _hasta_que_espere("SELECT invite_links.%", lambda: len(llegadas) > 1)
         return await original(usuarios, user_id, **kwargs)
 
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
     async with _tareas() as tareas:
-        primera = asyncio.create_task(_entrar(bea, enlace.token, hueco))
+        primera = asyncio.create_task(_entrar(bea, enlace.token, barra))
         tareas.append(primera)
         await _al_punto(bea_dentro, primera)
-        resultados = await _junto(primera, _entrar(carla, enlace.token, hueco), excepciones=True)
+        resultados = await _junto(primera, _entrar(carla, enlace.token, barra), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
-    assert resultados[1].reason is MotivoNoDisponible.SLOT_TAKEN
+    assert resultados[1].reason is MotivoNoDisponible.ALREADY_USED
     dentro = await sql_en_la_bd_de_test(
         "select participants from quick_matches where id = :id", id=partida
     )
@@ -807,3 +852,440 @@ async def test_joining_while_bulk_approving_waits_and_does_not_jump_the_queue(cl
     assert apagada.approved_count == 1
     assert isinstance(de_eva, InviteLinkNotAvailableError)
     assert de_eva.reason is MotivoNoDisponible.FULL
+
+
+async def _partida_con_enlace(client, ana) -> tuple[str, object]:
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    return partida, await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Juan"))
+
+
+@pytest.mark.parametrize("accion", ["rotar", "anular"])
+async def test_rotating_or_revoking_while_someone_enters_waits_for_the_entry(
+    client, monkeypatch, accion
+):
+    """
+    Given: el enlace personal del hueco de Juan
+    When: Bea entra y, con ella ya dentro (el enlace bloqueado y gastado), Ana saca otro o lo
+          anula
+    Then: Ana espera a la entrada y Bea entra; sacar otro da 404 (su hueco ya no está libre)
+          sin anular nada; anular lo anula (K12)
+    """
+    from src.config.dependencies.enlaces import get_revoke_invite_link_use_case
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+    original = caso.bloquea_la_cuenta_activa
+    bea_dentro = asyncio.Event()
+    ana_espera: list[bool] = []
+
+    async def bloquea_esperando_a_ana(usuarios, user_id, **kwargs):
+        bea_dentro.set()
+        ana_espera.append(await _hasta_que_espere("SELECT invite_links.%", lambda: False))
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_esperando_a_ana)
+
+    async def de_ana():
+        if accion == "rotar":
+            return await _rotar(ana, enlace.id)
+        async with _sesion() as sesion:
+            return await get_revoke_invite_link_use_case(get_invite_link_uow(sesion)).execute(
+                InviteLinkActionRequestDTO(user_id=ana["user"]["id"], link_id=enlace.id)
+            )
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        entrada, de_ana_ = await _junto(primera, de_ana(), excepciones=True)
+
+    assert ana_espera == [True]
+    assert entrada.already_in is False
+    fila = (
+        await sql_en_la_bd_de_test(
+            "select revoked_at, used_by from invite_links where id = :id", id=str(enlace.id)
+        )
+    ).one()
+    assert str(fila.used_by) == bea["user"]["id"]
+    if accion == "rotar":
+        assert isinstance(de_ana_, InviteLinkNotFoundError), de_ana_
+        assert fila.revoked_at is None
+    else:
+        assert fila.revoked_at is not None
+    dentro = await sql_en_la_bd_de_test(
+        "select participants from quick_matches where id = :id", id=partida
+    )
+    assert bea["user"]["id"] in {p.get("user_id") for p in dentro.scalar()}
+
+
+async def test_failing_to_save_the_spent_link_claims_nothing(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan, y guardar el enlace gastado que falla
+    When: Bea entra
+    Then: falla, y ni el enlace queda gastado ni el hueco ocupado (K13)
+    """
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+
+    async def falla(self, link):
+        raise RuntimeError("la base se cae")
+
+    monkeypatch.setattr(SQLAlchemyInviteLinkRepository, "update", falla)
+
+    with pytest.raises(RuntimeError):
+        await _entrar(bea, enlace.token)
+
+    fila = (
+        await sql_en_la_bd_de_test(
+            "select used_at from invite_links where id = :id", id=str(enlace.id)
+        )
+    ).one()
+    assert fila.used_at is None
+    dentro = await sql_en_la_bd_de_test(
+        "select participants from quick_matches where id = :id", id=partida
+    )
+    usuarios = {p.get("user_id") for p in dentro.scalar()}
+    assert bea["user"]["id"] not in usuarios
+
+
+def _solo_queda_ana(quitado, ana) -> None:
+    """Quitar salió bien y solo quitó el hueco: en la partida queda Ana, nadie más."""
+    assert not isinstance(quitado, Exception), quitado
+    assert [(p.user_id, p.is_guest) for p in quitado.participants] == [
+        (uuid.UUID(ana["user"]["id"]), False)
+    ]
+
+
+async def _quitar(persona, partida, participante):
+    from src.config.dependencies.partida_rapida import get_remove_quick_match_participant_use_case
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        RemoveParticipantRequestDTO,
+    )
+
+    async with _sesion() as sesion:
+        caso = get_remove_quick_match_participant_use_case(
+            get_quick_match_uow(sesion), get_uow(sesion), sesion
+        )
+        return await caso.execute(
+            RemoveParticipantRequestDTO(
+                quick_match_id=partida,
+                requester_id=persona["user"]["id"],
+                target_participant_id=participante,
+            )
+        )
+
+
+async def test_removing_the_slot_while_someone_enters_waits_without_deadlock(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan
+    When: Bea entra y, con ella ya dentro (enlace y partida bloqueados), Ana quita el hueco
+    Then: Ana espera a la entrada (el enlace primero, como al entrar): Bea entra, y quitar
+          ya no encuentra el hueco (un error del dominio, no un interbloqueo) (K14)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+    from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+        NotQuickMatchParticipantViolation,
+    )
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+    original = caso.bloquea_la_cuenta_activa
+    bea_dentro = asyncio.Event()
+    ana_espera: list[bool] = []
+
+    async def bloquea_esperando_a_ana(usuarios, user_id, **kwargs):
+        bea_dentro.set()
+        ana_espera.append(await _hasta_que_espere("SELECT invite_links.%", lambda: False))
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_esperando_a_ana)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        entrada, quitar = await _junto(
+            primera, _quitar(ana, partida, enlace.personal_for), excepciones=True
+        )
+
+    assert ana_espera == [True]
+    assert entrada.already_in is False
+    assert isinstance(quitar, NotQuickMatchParticipantViolation), quitar
+
+
+async def test_entering_while_the_slot_is_being_removed_sees_it_revoked(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan
+    When: Ana quita el hueco y, con el enlace ya bloqueado por ella, Bea entra con él
+    Then: Bea espera a que se quite y lo ve anulado: REVOKED (K14)
+    """
+    from src.modules.invite_link.infrastructure.adapters import enlaces_de_los_huecos_adapter as ad
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+    ana_dentro = asyncio.Event()
+    bea_espera: list[bool] = []
+
+    anula_original = ad.EnlacesDeLosHuecosAdapter.anula_el_del_hueco
+
+    async def anula_esperando_a_bea(self, quick_match_id, participant_id):
+        ana_dentro.set()
+        bea_espera.append(await _hasta_que_espere("SELECT invite_links.%", lambda: False))
+        return await anula_original(self, quick_match_id, participant_id)
+
+    monkeypatch.setattr(ad.EnlacesDeLosHuecosAdapter, "anula_el_del_hueco", anula_esperando_a_bea)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_quitar(ana, partida, enlace.personal_for))
+        tareas.append(primera)
+        await _al_punto(ana_dentro, primera)
+        quitado, entrada = await _junto(primera, _entrar(bea, enlace.token), excepciones=True)
+
+    assert bea_espera == [True]
+    _solo_queda_ana(quitado, ana)
+    assert isinstance(entrada, InviteLinkNotAvailableError), entrada
+    assert entrada.reason is MotivoNoDisponible.REVOKED
+
+
+async def test_asking_the_link_while_removing_the_slot_waits_and_rereads(client, monkeypatch):
+    """
+    Given: el hueco de Juan, sin enlace todavía
+    When: Ana lo quita y, con el destino ya bloqueado por quitar, pide su enlace en otra
+          petición
+    Then: pedirlo espera al destino, relee el hueco (ya quitado) y da 404: no queda ningún
+          enlace vivo de un hueco quitado (K15)
+    """
+    from src.modules.invite_link.infrastructure.adapters import enlaces_de_los_huecos_adapter as ad
+
+    ana = await _persona(client, "Ana")
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    hueco = await _hueco(client, ana, partida, "Juan")
+    quitando = asyncio.Event()
+    pedir: list[asyncio.Task] = []
+    espero: list[bool] = []
+    anula_original = ad.EnlacesDeLosHuecosAdapter.anula_el_del_hueco
+
+    async def anula_mientras_lo_piden(self, quick_match_id, participant_id):
+        quitando.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT pg_advisory_xact_lock%", lambda: bool(pedir) and pedir[0].done()
+            )
+        )
+        return await anula_original(self, quick_match_id, participant_id)
+
+    monkeypatch.setattr(ad.EnlacesDeLosHuecosAdapter, "anula_el_del_hueco", anula_mientras_lo_piden)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_quitar(ana, partida, hueco))
+        tareas.append(primera)
+        await _al_punto(quitando, primera)
+        pedir.append(asyncio.create_task(_mio(ana, QM, partida, hueco)))
+        tareas.append(pedir[0])
+        quitado, pedido = await _junto(primera, pedir[0], excepciones=True)
+
+    assert espero == [True]
+    _solo_queda_ana(quitado, ana)
+    assert isinstance(pedido, InviteLinkNotFoundError), pedido
+    vivos = await sql_en_la_bd_de_test(
+        "select count(*) from invite_links where parent_target_id = :m and revoked_at is null",
+        m=partida,
+    )
+    assert vivos.scalar() == 0
+
+
+async def test_removing_the_slot_while_its_link_is_being_created_revokes_it(client, monkeypatch):
+    """
+    Given: el hueco de Juan, sin enlace todavía
+    When: Ana pide su enlace y, ya releído el hueco con el destino bloqueado (antes de
+          crearlo), lo quita en otra petición
+    Then: quitar espera al destino (leer el campo no suelta el bloqueo), y anula el enlace
+          recién creado: no queda ninguno vivo de un hueco quitado (K16)
+    """
+    from src.modules.invite_link.application.use_cases import get_my_invite_link_use_case as caso
+
+    ana = await _persona(client, "Ana")
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    hueco = await _hueco(client, ana, partida, "Juan")
+    releido = asyncio.Event()
+    quitar: list[asyncio.Task] = []
+    espero: list[bool] = []
+    original = caso.comprueba_el_presupuesto
+
+    async def presupuesto_mientras_lo_quitan(repo, user_id, ahora):
+        releido.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT pg_advisory_xact_lock%", lambda: bool(quitar) and quitar[0].done()
+            )
+        )
+        return await original(repo, user_id, ahora)
+
+    monkeypatch.setattr(caso, "comprueba_el_presupuesto", presupuesto_mientras_lo_quitan)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_mio(ana, QM, partida, hueco))
+        tareas.append(primera)
+        await _al_punto(releido, primera)
+        quitar.append(asyncio.create_task(_quitar(ana, partida, hueco)))
+        tareas.append(quitar[0])
+        enlace, _ = await _junto(primera, quitar[0])
+
+    assert espero == [True]
+    assert str(enlace.personal_for) == hueco
+    vivos = await sql_en_la_bd_de_test(
+        "select count(*) from invite_links where parent_target_id = :m and revoked_at is null",
+        m=partida,
+    )
+    assert vivos.scalar() == 0
+
+
+async def test_rotating_from_an_old_link_while_someone_enters_with_the_live_one(
+    client, monkeypatch
+):
+    """
+    Given: el hueco de Juan con un enlace anulado (el primero) y el vivo (el segundo)
+    When: Bea entra con el vivo y, con ella dentro, Ana saca otro desde el primero
+    Then: Ana espera al vivo, relee el hueco (ya ocupado) y da 404 sin anular nada (K17)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    _, primero = await _partida_con_enlace(client, ana)
+    vivo = await _rotar(ana, primero.id)
+    original = caso.bloquea_la_cuenta_activa
+    bea_dentro = asyncio.Event()
+    ana_espera: list[bool] = []
+
+    async def bloquea_esperando_a_ana(usuarios, user_id, **kwargs):
+        bea_dentro.set()
+        ana_espera.append(await _hasta_que_espere("SELECT invite_links.%", lambda: False))
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_esperando_a_ana)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, vivo.token))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        entrada, otro = await _junto(primera, _rotar(ana, primero.id), excepciones=True)
+
+    assert ana_espera == [True]
+    assert entrada.already_in is False
+    assert isinstance(otro, InviteLinkNotFoundError), otro
+    fila = (
+        await sql_en_la_bd_de_test(
+            "select revoked_at, used_by from invite_links where id = :id", id=str(vivo.id)
+        )
+    ).one()
+    assert fila.revoked_at is None and str(fila.used_by) == bea["user"]["id"]
+
+
+async def test_a_double_tap_enters_once_and_then_is_already_in(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan
+    When: Bea entra dos veces a la vez (doble pulsación)
+    Then: la primera entra; la segunda espera al enlace, lo ve gastado por ella con ella ya
+          dentro (releído sin confirmar) y da `already_in` (K18)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+
+    bea = await _persona(client, "Bea")
+    ana = await _persona(client, "Ana")
+    _, enlace = await _partida_con_enlace(client, ana)
+    original = caso.bloquea_la_cuenta_activa
+    llegadas: list[int] = []
+    bea_dentro = asyncio.Event()
+
+    async def bloquea_a_la_vez(usuarios, user_id, **kwargs):
+        llegadas.append(1)
+        if len(llegadas) == 1:
+            bea_dentro.set()
+            await _hasta_que_espere("SELECT invite_links.%", lambda: len(llegadas) > 1)
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        resultados = await _junto(primera, _entrar(bea, enlace.token), excepciones=True)
+
+    assert resultados[0].already_in is False
+    assert not isinstance(resultados[1], Exception), resultados[1]
+    assert resultados[1].already_in is True
+
+
+async def test_failing_to_save_the_slot_after_spending_the_link_leaves_nothing(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan, y guardar la partida que falla
+    When: Bea entra (el enlace ya va gastado y volcado), y luego, sin el fallo, otra vez
+    Then: desde otra sesión, el enlace sin gastar y el hueco libre; al reintentar, entra (K19)
+    """
+    from src.modules.quick_match.infrastructure.persistence.sqlalchemy.quick_match_repository import (
+        SQLAlchemyQuickMatchRepository,
+    )
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+    original = SQLAlchemyQuickMatchRepository.update
+
+    async def falla(self, quick_match):
+        raise RuntimeError("la base se cae")
+
+    monkeypatch.setattr(SQLAlchemyQuickMatchRepository, "update", falla)
+    with pytest.raises(RuntimeError):
+        await _entrar(bea, enlace.token)
+
+    fila = (
+        await sql_en_la_bd_de_test(
+            "select used_at from invite_links where id = :id", id=str(enlace.id)
+        )
+    ).one()
+    dentro = await sql_en_la_bd_de_test(
+        "select participants from quick_matches where id = :id", id=partida
+    )
+    assert fila.used_at is None
+    assert bea["user"]["id"] not in {p.get("user_id") for p in dentro.scalar()}
+
+    monkeypatch.setattr(SQLAlchemyQuickMatchRepository, "update", original)
+    otra_vez = await _entrar(bea, enlace.token)
+
+    assert otra_vez.already_in is False

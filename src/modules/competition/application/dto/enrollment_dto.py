@@ -7,11 +7,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.modules.golf_course.application.dtos.patron_de_barra import (
+    TEE_COLOR_PATTERN,
+)
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 
-# El patrón sale del enum, no de una lista escrita a mano: añadir un color nuevo
-# no puede dejar la validación de la API por detrás del dominio.
-TEE_COLOR_PATTERN = f"^({'|'.join(TeeColor)})$"
 TEE_COLOR_DESCRIPTION = f"Color de barras ({', '.join(TeeColor)})."
 
 # ======================================================================================

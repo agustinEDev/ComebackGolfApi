@@ -4,9 +4,8 @@ lo asigna quien invita, y no se empieza hasta que todos lo tengan.
 
 | Caso | Situación                                            | Resultado                           |
 |------|------------------------------------------------------|-------------------------------------|
-| T1   | Fourball: entra sin equipo                           | Dentro, pendiente de equipo         |
-| T2   | Sin equipos (libre o individual): «sin equipo»       | InvalidTeamAssignmentViolation      |
-| T3   | Sin equipo con la partida llena                      | QuickMatchFullViolation             |
+| T1   | Fourball con alguien sin equipo (datos de antes de   | Pendiente de equipo                 |
+|      | ADR-067: hoy no se entra así)                        |                                     |
 | T4   | El creador le asigna el B                            | Con equipo; ya no está pendiente    |
 | T5   | Asignar a un equipo lleno                            | QuickMatchFullViolation             |
 | T6   | Asignar con la partida empezada / sin formato        | Violación de estado / de equipo     |
@@ -34,7 +33,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.match_format import MatchFormat
-from src.shared.domain.value_objects.scoring_format import ScoringFormat
+from tests.unit.modules.quick_match.conftest import sin_equipo
 
 
 def _partida(**formato) -> QuickMatch:
@@ -59,38 +58,10 @@ def test_add_without_team_in_fourball_leaves_participant_pending():
     partida = _partida()
     juan = _jugador()
 
-    partida.add_participant_without_team(juan)
+    sin_equipo(partida, juan)
 
     assert partida.is_participant(juan.participant_id)
     assert partida.participants_without_team() == [juan.participant_id]
-
-
-@pytest.mark.parametrize(
-    "formato",
-    [{"match_format": MatchFormat.SINGLES}, {"scoring_format": ScoringFormat.STABLEFORD}],
-)
-def test_add_without_team_in_format_without_teams_is_rejected(formato):
-    """
-    Given: una partida sin equipos (individual o libre)
-    When: se intenta meter a alguien «sin equipo»
-    Then: InvalidTeamAssignmentViolation: ahí no hay equipo que poner
-    """
-    with pytest.raises(InvalidTeamAssignmentViolation):
-        _partida(**formato).add_participant_without_team(_jugador())
-
-
-def test_add_without_team_when_full_is_rejected():
-    """
-    Given: un Fourball con 4 jugadores
-    When: entra un quinto sin equipo
-    Then: QuickMatchFullViolation
-    """
-    partida = _partida()
-    for _ in range(3):
-        partida.add_participant_without_team(_jugador())
-
-    with pytest.raises(QuickMatchFullViolation):
-        partida.add_participant_without_team(_jugador())
 
 
 def test_assign_team_to_pending_participant():
@@ -101,7 +72,7 @@ def test_assign_team_to_pending_participant():
     """
     partida = _partida()
     juan = _jugador()
-    partida.add_participant_without_team(juan)
+    sin_equipo(partida, juan)
 
     partida.assign_team(juan.participant_id, "B")
 
@@ -118,7 +89,7 @@ def test_assign_team_to_full_team_is_rejected():
     partida = _partida()
     partida.add_participant(QuickMatchParticipant.for_user(UserId(uuid4()), team="A"))
     juan = _jugador()
-    partida.add_participant_without_team(juan)
+    sin_equipo(partida, juan)
 
     with pytest.raises(QuickMatchFullViolation):
         partida.assign_team(juan.participant_id, "A")
@@ -186,7 +157,7 @@ def test_start_with_participant_without_team_is_rejected_with_code():
     partida = _partida()
     partida.add_participant(QuickMatchParticipant.for_user(UserId(uuid4()), team="A"))
     partida.add_participant(QuickMatchParticipant.for_user(UserId(uuid4()), team="B"))
-    partida.add_participant_without_team(_jugador())
+    sin_equipo(partida, _jugador())
 
     with pytest.raises(ParticipantsWithoutTeamViolation) as error:
         partida.start([partida.creator_participant_id])

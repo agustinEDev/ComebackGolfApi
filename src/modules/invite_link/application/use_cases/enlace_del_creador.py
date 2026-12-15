@@ -4,12 +4,14 @@ from uuid import UUID
 
 from src.modules.invite_link.application.dto.invite_link_dto import InviteLinkResponseDTO
 from src.modules.invite_link.application.exceptions import InviteLinkNotFoundError
+from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_repository_interface import (
     InviteLinkRepositoryInterface,
 )
 from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -24,6 +26,8 @@ def como_dto(link: InviteLink, firma: IInviteLinkSigner, sitio: str) -> InviteLi
         url=f"{sitio.rstrip('/')}/i/{token}",
         created_at=link.created_at,
         requires_approval=link.requires_approval,
+        personal_for=link.personal_for,
+        used_at=link.used_at,
     )
 
 
@@ -57,3 +61,15 @@ async def el_suyo(
     if link is None or not link.is_created_by(user_id):
         raise InviteLinkNotFoundError("Invite link not found")
     return link
+
+
+async def hueco_libre(
+    destinos: IDestinosDeLosEnlaces, kind: InviteTargetKind, target_id: UUID, hueco: UUID
+) -> bool:
+    """
+    Si el hueco sigue libre y se puede ocupar, leído otra vez con el destino ya bloqueado: la
+    ficha de una partida se lee sin confirmar la transacción, y quitar el hueco toma el mismo
+    bloqueo (ADR-067).
+    """
+    ficha = await destinos.ficha(kind, target_id)
+    return ficha is not None and ficha.hueco(hueco) is not None

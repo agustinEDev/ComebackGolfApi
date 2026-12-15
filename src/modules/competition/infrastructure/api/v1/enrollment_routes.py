@@ -31,7 +31,6 @@ from src.config.dependencies import (
 )
 from src.modules.competition.application.dto.enrollment_dto import (
     TEE_COLOR_DESCRIPTION,
-    TEE_COLOR_PATTERN,
     CancelEnrollmentRequestDTO,
     CancelEnrollmentResponseDTO,
     ChangeEnrollmentCourseTeeRequestDTO,
@@ -113,6 +112,7 @@ from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
     la_competicion_se_ve,
     la_inscripcion_se_ve,
 )
+from src.modules.golf_course.application.dtos.patron_de_barra import TEE_COLOR_PATTERN
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.domain.entities.user import User
