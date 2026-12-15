@@ -11,7 +11,8 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
 | A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
 | A12  | Ocupar en un torneo                                | Su invitación personal: atada a    |
-|      |                                                    | otro, SLOT_TAKEN; FULL, CLOSED y el|
+|      |                                                    | otro, SLOT_TAKEN; ya juega,        |
+|      |                                                    | ALREADY_PLAYING; FULL, CLOSED y el |
 |      |                                                    | perfil, tal cual                   |
 | A13  | Ficha de un torneo con personales                  | Cada una, un sitio                 |
 | A14  | Ficha de un torneo que mira alguien ya inscrito    | Él, en sus jugadores; si no, nadie |
@@ -283,6 +284,7 @@ async def test_card_of_quick_match_carries_its_players():
     ("error", "esperado"),
     [
         ("TAKEN", "SLOT_TAKEN"),
+        ("ALREADY_PLAYING", "ALREADY_PLAYING"),
         ("FULL", "FULL"),
         ("CLOSED", "CLOSED"),
         ("genero", "GENDER_REQUIRED"),
@@ -301,6 +303,9 @@ async def test_claim_in_a_tournament_goes_to_its_personal_invitation(error, espe
 
     errores = {
         "TAKEN": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.TAKEN),
+        "ALREADY_PLAYING": InvitacionPersonalNoDisponibleError(
+            MotivoDeLaInvitacionPersonal.ALREADY_PLAYING
+        ),
         "FULL": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.FULL),
         "CLOSED": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.CLOSED),
         "genero": GenderRequiredError("x"),

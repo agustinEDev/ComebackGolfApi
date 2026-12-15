@@ -28,6 +28,8 @@ invitación personal, solo con el nombre, que viaja como enlace personal.
 | P11  | Juan vuelve a abrir su enlace, ya dentro             | Vista previa OPEN; entrar, 200 y       |
 |      |                                                      | `already_in`                           |
 | P12  | Pedro, quitado por Ana después de invitar a «Juan»   | 409 CLOSED sin atarla; Juan entra      |
+| P13  | Bea, ya inscrita, abre y usa el enlace de Juan       | Vista previa y entrar, ALREADY_PLAYING |
+|      |                                                      | (409); el enlace, sin gastar           |
 """
 
 import uuid
@@ -397,3 +399,25 @@ class TestLoQueVeCadaUno:
         assert (de_pedro.status_code, de_pedro.json()["reason"]) == (409, "CLOSED")
         assert (estado.status, estado.invitee_user_id) == ("PENDING", None)
         assert de_juan.status_code == 200, de_juan.text
+
+    async def test_join_already_enrolled_already_playing_as_preview(self, client: AsyncClient):
+        """
+        P13. Given Bea, ya inscrita en el torneo de Ana, y el enlace personal de «Juan Pérez»
+        When: Bea lo abre con su sesión y entra
+        Then: la vista previa y entrar dicen lo mismo, ALREADY_PLAYING (409), sin atarla ni
+              gastar el enlace
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo, invitacion, enlace = await _con_enlace(client, ana)
+        otra = (await _invita(client, ana, torneo, "Bea Gil")).json()
+        suyo = await _enlace(client, ana, torneo, otra["id"])
+        assert (await _entra(client, bea, suyo["token"])).status_code == 200
+
+        set_auth_cookies(client, bea["cookies"])
+        vista = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+        r = await _entra(client, bea, enlace["token"])
+        estado = await _estado(invitacion["id"])
+
+        assert vista["state"] == "ALREADY_PLAYING"
+        assert (r.status_code, r.json()["reason"]) == (409, "ALREADY_PLAYING")
+        assert (estado.status, estado.invitee_user_id) == ("PENDING", None)

@@ -20,8 +20,6 @@ NOMBRES_DE_ANTES = (
     "get_register_push_token_use_case",
     # Invitar por WhatsApp a un torneo: la invitación personal (ADR-067, 15 dic 2026)
     "get_send_personal_invitation_use_case",
-    # El plazo de inscripción de los enlaces, montado en un solo sitio (ADR-067)
-    "_plazo_de_los_enlaces",
     "get_delete_push_token_use_case",
     # Las preferencias de la cuenta: idioma y zona horaria (ADR-064, 4 dic 2026)
     "get_update_my_preferences_use_case",
@@ -355,3 +353,7 @@ NOMBRES_DE_ANTES = (
     "security",
     "settings",
 )
+
+# Lo que vive solo en su submódulo, sin reexportarlo: `_lanzador` (ver arriba), `T` y el plazo
+# de inscripción de los enlaces, que solo montan los proveedores de `enlaces` (ADR-067)
+SOLO_EN_SU_SUBMODULO = frozenset({"_lanzador", "T", "_plazo_de_los_enlaces"})

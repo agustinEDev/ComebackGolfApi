@@ -123,6 +123,19 @@ def _freno_por_hora(
     )
 
 
+def _no_se_puede_invitar(e: TeamsFormedError | CompetitionFullViolation) -> JSONResponse:
+    """
+    El 409 de los equipos ya formados (no podría aceptarse, 30 oct 2026) o sin plazas (BE
+    #359): con su código en la raíz, para que la pantalla lo diga en su idioma, y un texto fijo,
+    nunca el de la excepción, que lleva el id de la competición y los recuentos (CodeQL).
+    """
+    detalle = TeamsFormedError.MENSAJE if isinstance(e, TeamsFormedError) else SIN_PLAZAS
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": detalle, "error_code": e.error_code},
+    )
+
+
 def _freno_del_organizador() -> InvitationUserRateLimitViolation:
     """El mismo 429 que el tope por filas, para el freno por peticiones."""
     return InvitationUserRateLimitViolation(
@@ -229,20 +242,8 @@ async def send_invitation_by_user_id(
         InvitationEmailDailyLimitViolation,
     ) as e:
         return _freno_por_hora(e)
-    # Con los equipos formados no podría aceptarse (30 oct 2026)
-    except TeamsFormedError as e:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": TeamsFormedError.MENSAJE, "error_code": e.error_code},
-        )
-    except CompetitionFullViolation as e:
-        # Sin plazas no se invita (BE #359): con su codigo en la raiz, para que
-        # la pantalla diga por que en su idioma. Con un texto fijo y no el de la
-        # excepcion, que lleva el id de la competicion y los recuentos (CodeQL)
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": SIN_PLAZAS, "error_code": e.error_code},
-        )
+    except (TeamsFormedError, CompetitionFullViolation) as e:
+        return _no_se_puede_invitar(e)
 
 
 @router.post(
@@ -279,20 +280,8 @@ async def send_invitation_by_email(
         InvitationEmailDailyLimitViolation,
     ) as e:
         return _freno_por_hora(e)
-    # Con los equipos formados no podría aceptarse (30 oct 2026)
-    except TeamsFormedError as e:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": TeamsFormedError.MENSAJE, "error_code": e.error_code},
-        )
-    except CompetitionFullViolation as e:
-        # Sin plazas no se invita (BE #359): con su codigo en la raiz, para que
-        # la pantalla diga por que en su idioma. Con un texto fijo y no el de la
-        # excepcion, que lleva el id de la competicion y los recuentos (CodeQL)
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": SIN_PLAZAS, "error_code": e.error_code},
-        )
+    except (TeamsFormedError, CompetitionFullViolation) as e:
+        return _no_se_puede_invitar(e)
 
 
 @router.post(
@@ -332,16 +321,8 @@ async def send_personal_invitation(
 
     except (InvitationRateLimitViolation, InvitationUserRateLimitViolation) as e:
         return _freno_por_hora(e)
-    except TeamsFormedError as e:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": TeamsFormedError.MENSAJE, "error_code": e.error_code},
-        )
-    except CompetitionFullViolation as e:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": SIN_PLAZAS, "error_code": e.error_code},
-        )
+    except (TeamsFormedError, CompetitionFullViolation) as e:
+        return _no_se_puede_invitar(e)
 
 
 @router.get(
@@ -398,10 +379,7 @@ async def respond_to_invitation(
             },
         )
     except TeamsFormedError as e:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"detail": TeamsFormedError.MENSAJE, "error_code": e.error_code},
-        )
+        return _no_se_puede_invitar(e)
 
 
 @router.post(

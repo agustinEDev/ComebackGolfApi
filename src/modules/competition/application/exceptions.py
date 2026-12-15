@@ -480,6 +480,8 @@ class MotivoDeLaInvitacionPersonal(StrEnum):
     FULL = "FULL"
     # Ya atada a otra cuenta: el enlace ya lo usó otro
     TAKEN = "TAKEN"
+    # Quien entra ya juega en el torneo (inscripción aprobada)
+    ALREADY_PLAYING = "ALREADY_PLAYING"
 
 
 class InvitacionPersonalNoDisponibleError(Exception):

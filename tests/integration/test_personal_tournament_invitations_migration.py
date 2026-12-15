@@ -74,3 +74,27 @@ def test_migrate_up_and_down_personal_refused_without_name_deleted_on_downgrade(
     engine.dispose()
 
     assert personal not in quedan and por_correo in quedan
+
+
+def test_mapper_invitations_check_same_as_migration():
+    """
+    Given: la tabla de invitaciones del mapper (la que crean los tests sin migraciones)
+    When: se buscan sus restricciones CHECK
+    Then: tiene la de la migración, con su nombre y su expresión: una invitación sin correo ni
+          nombre no entra tampoco ahí
+    """
+    from sqlalchemy import CheckConstraint
+
+    from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers import (
+        invitations_table,
+    )
+
+    checks = {
+        c.name: str(c.sqltext)
+        for c in invitations_table.constraints
+        if isinstance(c, CheckConstraint)
+    }
+
+    assert checks.get("ck_invitations_email_or_name") == (
+        "invitee_email IS NOT NULL OR invitee_name IS NOT NULL"
+    )

@@ -15,6 +15,8 @@ hueco, pero el sitio es su invitación.
 | T6   | Si aceptarla falla (perfil)                        | El enlace sigue sin gastar               |
 | T7   | Atada a otra cuenta, aún sin aceptar               | Con sesión de otro, USED (nada más); de  |
 |      |                                                    | quien la tiene o sin sesión, OPEN        |
+| T9   | Quien ya juega en el torneo entra con el enlace de | ALREADY_PLAYING, como la vista previa,   |
+|      | otro                                               | sin gastar el enlace                     |
 | T8   | Juan vuelve a abrir su propio enlace, ya dentro    | Vista previa OPEN y entrar, `already_in` |
 |      | (y si ya no está inscrito)                         | (USED y ALREADY_USED)                    |
 """
@@ -205,3 +207,23 @@ async def test_reopen_own_link_still_enrolled_already_in(escena):
     assert otra_vez.already_in is True
     assert fuera.state == "USED"
     assert error.value.reason is MotivoNoDisponible.ALREADY_USED
+
+
+async def test_join_already_playing_same_as_preview(escena):
+    """
+    T9. Given Bea, que ya juega en el torneo
+    When: abre y entra con el enlace personal de la invitación de Juan
+    Then: la vista previa y entrar dicen lo mismo, ALREADY_PLAYING, sin gastar el enlace
+    """
+    _, enlace, _ = await _personal(escena)
+    bea = UserId.generate()
+    escena.destinos.dentro.add(bea)
+    escena.destinos.hueco_no_disponible = MotivoDelHueco.ALREADY_PLAYING
+
+    vista = await escena.ver(enlace.token, bea)
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, bea)
+
+    assert vista.state == "ALREADY_PLAYING"
+    assert error.value.reason is MotivoNoDisponible.ALREADY_PLAYING
+    assert (await _guardado(escena, enlace)).used_at is None

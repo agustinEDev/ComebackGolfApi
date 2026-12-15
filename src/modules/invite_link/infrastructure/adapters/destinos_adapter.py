@@ -287,6 +287,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         except InvitacionPersonalNoDisponibleError as e:
             if e.motivo is MotivoDeLaInvitacionPersonal.TAKEN:
                 raise HuecoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN) from e
+            if e.motivo is MotivoDeLaInvitacionPersonal.ALREADY_PLAYING:
+                raise HuecoNoDisponibleError(MotivoDelHueco.ALREADY_PLAYING) from e
             raise DestinoNoDisponibleError(EstadoDeLaEntrada(e.motivo)) from e
         except GenderRequiredError as e:
             raise PerfilIncompletoParaEntrarError("GENDER_REQUIRED") from e

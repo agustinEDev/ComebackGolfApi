@@ -42,7 +42,7 @@ class ClaimPersonalInvitationRequestDTO(BaseModel):
     invitation_id: UUID
     user_id: UUID
     # El enlace por el que entra: se recuerda en su inscripción
-    invite_link_id: UUID | None = None
+    invite_link_id: UUID
 
 
 class ClaimPersonalInvitationResponseDTO(BaseModel):

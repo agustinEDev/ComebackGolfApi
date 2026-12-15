@@ -15,6 +15,8 @@ Invitar por WhatsApp a un torneo (ADR-067): una invitación personal, solo con e
 |      |                                                    | a la de correo, sí                     |
 | W8   | La ficha del enlace, mirada por Juan inscrito, por | Solo de Juan inscrito (aprobado), que  |
 |      | Bea con solicitud y sin sesión                     | ya está; y la lee sin confirmar nada   |
+| W10  | Una personal, sin correo                           | Ni correo ni el aviso de «sin correo  |
+|      |                                                    | por el tope diario» en el log          |
 | W9   | El organizador retira una personal (o una por      | Antes que el torneo, bloquea su enlace |
 |      | correo)                                            | y después lo anula; la de correo, nada |
 """
@@ -357,3 +359,21 @@ async def test_cancel_personal_invitation_revokes_its_link(uows, personal):
         ]
     else:
         assert enlaces.orden == [("torneo", None)]
+
+
+async def test_invite_by_name_no_email_warning(uows, caplog):
+    """
+    W10. Given el torneo de Ana
+    When: Ana invita a «Juan» por WhatsApp
+    Then: ni correo ni el aviso de «creada sin correo por el tope diario»: no lleva correo
+    """
+    import logging
+
+    comp_uow, user_uow = uows
+    ana = await _ayudas._create_user(user_uow, email="ana10@test.com")
+    torneo = await _ayudas._create_active_competition(comp_uow, ana.id)
+
+    with caplog.at_level(logging.WARNING):
+        await SendPersonalInvitationUseCase(comp_uow, user_uow).execute(_pide(torneo, ana))
+
+    assert "created without email" not in caplog.text

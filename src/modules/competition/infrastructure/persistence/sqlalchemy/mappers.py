@@ -1010,6 +1010,12 @@ invitations_table = Table(
     # Tecleando un correo o eligiendo a un usuario: decide qué ve el organizador
     # (auditoría de la fase 6, B-01/B-03; migración d4f6a8c0e2b5)
     Column("sent_by_email", Boolean, nullable=False, server_default="false"),
+    # Una de las dos, siempre: el correo o el nombre de una personal (ADR-067; migración
+    # d4a6c8e0b2f4)
+    CheckConstraint(
+        "invitee_email IS NOT NULL OR invitee_name IS NOT NULL",
+        name="ck_invitations_email_or_name",
+    ),
 )
 
 

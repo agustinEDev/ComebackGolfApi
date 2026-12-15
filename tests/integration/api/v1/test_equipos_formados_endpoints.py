@@ -14,6 +14,7 @@ from datetime import timedelta
 import pytest
 from httpx import AsyncClient
 
+from src.modules.competition.application.services.equipos_formados import TeamsFormedError
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from tests.conftest import (
     activate_competition,
@@ -321,6 +322,8 @@ async def test_e2_con_partidos_no_se_invita(client: AsyncClient):
 
     _es_teams_formed(por_id)
     _es_teams_formed(por_correo)
+    # Con su texto fijo, el de los equipos formados (y no el de sin plazas)
+    assert por_id.json()["detail"] == por_correo.json()["detail"] == TeamsFormedError.MENSAJE
 
 
 async def test_e3_con_partidos_no_se_aprueba(client: AsyncClient):

@@ -213,7 +213,6 @@ from src.config.dependencies.comun import (
     security,
 )
 from src.config.dependencies.enlaces import (
-    _plazo_de_los_enlaces,
     get_aviso_de_entrada_por_enlace,
     get_bloqueos_de_los_enlaces,
     get_cancel_invitation_use_case,
@@ -368,7 +367,6 @@ __all__ = [
     "_de_las_partidas",
     "_generador_al_abrir",
     "_lector_de_avisos",
-    "_plazo_de_los_enlaces",
     "_recent_hole_report_senders",
     "_recent_hole_sample_senders",
     "_servicio_de_apple",

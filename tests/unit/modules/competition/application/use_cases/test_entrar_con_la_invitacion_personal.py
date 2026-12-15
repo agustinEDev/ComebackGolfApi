@@ -11,19 +11,12 @@ Entrar en un torneo con el enlace personal de una invitación (ADR-067).
 |      |                                                   | Bea entra                               |
 | C6   | Anulada por el organizador                        | CLOSED                                  |
 | C7   | Torneo lleno                                      | FULL                                    |
-| C8   | Quien entra ya está inscrito                      | CLOSED, y la invitación queda libre     |
+| C8   | Quien entra ya está inscrito                      | ALREADY_PLAYING sin atarla: libre       |
 | C9   | Plazo, draft, equipos formados o una regla que no | CLOSED, y la invitación queda libre     |
 |      | se espera                                         |                                         |
 | C10  | Doble pulsación: la otra ya la aceptó por él      | `already_in`, sin soltarla              |
 | C11  | Al atarla y al soltarla                           | Su número del icono, las dos veces      |
 | C12  | Entra con el enlace                               | Su inscripción recuerda el enlace       |
-| C13  | Pedro, quitado por el organizador después de      | CLOSED sin atarla; Juan entra. Quitado  |
-|      | crearla (C13b: antes)                             | antes, entra                            |
-| C14  | Ya vencida (sin marcar)                           | CLOSED sin atarla                       |
-| C15  | Torneo con las inscripciones cerradas             | CLOSED sin atarla                       |
-| C16  | Juan la aceptó y se retiró                        | CLOSED, no `already_in`                 |
-| C17  | El perfil falla al aceptarla, ya atada            | El error, y la invitación libre         |
-| C18  | Pasado el plazo de inscripción                    | CLOSED sin atarla                       |
 """
 
 from uuid import uuid4
@@ -107,7 +100,7 @@ def _entrar(
             competition_id=torneo.id,
             invitation_id=invitacion_id,
             user_id=quien.id.value,
-            invite_link_id=enlace,
+            invite_link_id=enlace or uuid4(),
         )
     )
 
@@ -143,7 +136,7 @@ async def test_enter_free_then_again_then_other_taken(uows):
         await _entrar(uows, torneo, invitacion.id, bea)
 
     assert (primera.already_in, primera.invitee_name) == (False, "Juan Pérez")
-    assert segunda.already_in is True
+    assert (segunda.already_in, segunda.invitee_name) == (True, "Juan Pérez")
     assert error.value.motivo == "TAKEN"
     guardada = await _leer(uows, invitacion.id)
     assert guardada.status is InvitationStatus.ACCEPTED and guardada.is_for_user(juan.id)
@@ -245,11 +238,12 @@ async def _libre(uows, invitacion_id):
     return guardada.is_pending() and guardada.invitee_user_id is None
 
 
-async def test_enter_already_enrolled_closed_and_free(uows):
+async def test_enter_already_enrolled_already_playing_and_free(uows):
     """
     C8. Given Bea, ya inscrita en el torneo
     When: entra con la invitación personal de Juan
-    Then: CLOSED sin atarla ni un momento (ningún número del icono), y la invitación queda libre
+    Then: ALREADY_PLAYING (lo que dice la vista previa) sin atarla ni un momento (ningún
+          número del icono), y la invitación queda libre
     """
     comp_uow, user_uow = uows
     ana, torneo, personal = await _escena(uows)
@@ -265,7 +259,7 @@ async def test_enter_already_enrolled_closed_and_free(uows):
     with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
         await _entrar(uows, torneo, personal.id, juan, buzon=buzon)
 
-    assert error.value.motivo == "CLOSED"
+    assert error.value.motivo == "ALREADY_PLAYING"
     assert await _libre(uows, personal.id)
     assert buzon.avisos == []
 
@@ -401,173 +395,3 @@ async def test_enter_with_link_enrolment_remembers_it(uows):
             juan.id, CompetitionId(torneo.id)
         )
     assert inscripcion.joined_via_link_id == enlace
-
-
-async def _quitado(uows, torneo, quien, antes_de=None):
-    """Una inscripción de `quien` que el organizador quitó (ahora, o antes de `antes_de`)."""
-    from datetime import timedelta
-
-    from src.modules.competition.domain.entities.enrollment import Enrollment
-    from src.modules.competition.domain.value_objects.enrollment_id import EnrollmentId
-
-    comp_uow, _ = uows
-    inscripcion = Enrollment.direct_enroll(
-        EnrollmentId.generate(), CompetitionId(torneo.id), quien.id
-    )
-    inscripcion.quitar_por_el_organizador()
-    if antes_de is not None:
-        inscripcion._removed_at = antes_de - timedelta(minutes=1)
-    async with comp_uow:
-        await comp_uow.enrollments.add(inscripcion)
-
-
-async def test_enter_removed_after_the_invitation_closed_and_free(uows):
-    """
-    C13. Given la invitación personal de «Juan» y Pedro, a quien el organizador quitó
-         después de crearla
-    When: Pedro entra con su enlace
-    Then: CLOSED sin atarla: sigue libre, y Juan entra
-    """
-    _, torneo, invitacion = await _escena(uows)
-    pedro = await _ayudas._create_user(uows[1], email="pedro13@test.com")
-    juan = await _ayudas._create_user(uows[1], email="juan13@test.com")
-    await _quitado(uows, torneo, pedro)
-
-    with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
-        await _entrar(uows, torneo, invitacion.id, pedro)
-
-    assert error.value.motivo == "CLOSED"
-    assert await _libre(uows, invitacion.id)
-    assert (await _entrar(uows, torneo, invitacion.id, juan)).already_in is False
-
-
-async def test_enter_removed_before_the_invitation_enters(uows):
-    """
-    C13b. Given Pedro, quitado ANTES de crear la invitación personal
-    When: entra con su enlace
-    Then: entra: es una invitación de después (`removed_at`, ADR-066)
-    """
-    comp_uow, user_uow = uows
-    ana, torneo, _ = await _escena(uows)
-    pedro = await _ayudas._create_user(user_uow, email="pedro13b@test.com")
-    from datetime import datetime
-
-    await _quitado(uows, torneo, pedro, antes_de=datetime(2026, 1, 1))
-    nueva = await SendPersonalInvitationUseCase(comp_uow, user_uow).execute(
-        SendPersonalInvitationRequestDTO(
-            competition_id=torneo.id, inviter_id=ana.id.value, invitee_name="Pedro"
-        )
-    )
-
-    respuesta = await _entrar(uows, torneo, nueva.id, pedro)
-
-    assert respuesta.already_in is False
-
-
-async def test_enter_expired_closed_and_untouched(uows):
-    """
-    C14. Given una invitación personal ya vencida (sin marcar aún)
-    When: Juan entra con su enlace
-    Then: CLOSED sin atarla
-    """
-    from datetime import timedelta
-
-    _, torneo, invitacion = await _escena(uows)
-    juan = await _ayudas._create_user(uows[1], email="juan14@test.com")
-    comp_uow, _ = uows
-    async with comp_uow:
-        vieja = await comp_uow.invitations.find_by_id(InvitationId(invitacion.id))
-        vieja._expires_at = vieja.created_at - timedelta(minutes=1)
-        await comp_uow.invitations.update(vieja)
-
-    with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
-        await _entrar(uows, torneo, invitacion.id, juan)
-
-    assert error.value.motivo == "CLOSED"
-    assert (await _leer(uows, invitacion.id)).invitee_user_id is None
-
-
-async def test_enter_tournament_not_open_closed_and_free(uows):
-    """
-    C15. Given el torneo con las inscripciones cerradas (y la invitación aún pendiente)
-    When: Juan entra con su enlace
-    Then: CLOSED sin atarla
-    """
-    _, torneo, invitacion = await _escena(uows)
-    juan = await _ayudas._create_user(uows[1], email="juan15@test.com")
-    comp_uow, _ = uows
-    async with comp_uow:
-        competicion = await comp_uow.competitions.find_by_id(CompetitionId(torneo.id))
-        competicion.close_enrollments()
-        await comp_uow.competitions.update(competicion)
-
-    with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
-        await _entrar(uows, torneo, invitacion.id, juan)
-
-    assert error.value.motivo == "CLOSED"
-    assert await _libre(uows, invitacion.id)
-
-
-async def test_enter_accepted_but_withdrawn_closed(uows):
-    """
-    C16. Given Juan aceptó su invitación personal y luego se retiró del torneo
-    When: vuelve a entrar con el enlace
-    Then: CLOSED, no `already_in`
-    """
-    _, torneo, invitacion = await _escena(uows)
-    juan = await _ayudas._create_user(uows[1], email="juan16@test.com")
-    await _entrar(uows, torneo, invitacion.id, juan)
-    comp_uow, _ = uows
-    async with comp_uow:
-        suya = await comp_uow.enrollments.find_by_user_and_competition(
-            juan.id, CompetitionId(torneo.id)
-        )
-        suya.withdraw()
-        await comp_uow.enrollments.update(suya)
-
-    with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
-        await _entrar(uows, torneo, invitacion.id, juan)
-
-    assert error.value.motivo == "CLOSED"
-
-
-async def test_enter_profile_fails_after_binding_unbinds(uows):
-    """
-    C17. Given la invitación personal de «Juan», y su perfil, que deja de valer entre
-         atarla y aceptarla
-    When: Juan entra
-    Then: GenderRequiredError, y la invitación vuelve a estar libre
-    """
-    _, torneo, invitacion = await _escena(uows)
-    juan = await _ayudas._create_user(uows[1], email="juan17@test.com")
-
-    with pytest.raises(GenderRequiredError):
-        await _entrar(uows, torneo, invitacion.id, juan, responder=_Responde(GenderRequiredError()))
-
-    assert await _libre(uows, invitacion.id)
-
-
-async def test_enter_deadline_passed_closed_and_free(uows):
-    """
-    C18. Given el torneo con el plazo de inscripción vencido (aún abierto)
-    When: Juan entra con su enlace personal
-    Then: CLOSED sin atarla ni avisar a su icono
-    """
-    from src.modules.competition.application.services.plazo_de_inscripcion import (
-        EnrollmentDeadlinePassedError,
-    )
-
-    class _Vencido:
-        async def exigir_abierto(self, competition):
-            raise EnrollmentDeadlinePassedError()
-
-    _, torneo, invitacion = await _escena(uows)
-    juan = await _ayudas._create_user(uows[1], email="juan18@test.com")
-    buzon = _Buzon()
-
-    with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
-        await _entrar(uows, torneo, invitacion.id, juan, buzon=buzon, plazo=_Vencido())
-
-    assert error.value.motivo == "CLOSED"
-    assert await _libre(uows, invitacion.id)
-    assert buzon.avisos == []

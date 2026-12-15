@@ -233,11 +233,9 @@ class EnvioDeInvitaciones:
             inviter_name = nombre_de_quien_invita(inviter_user, legal)
 
         # Enviar email de invitacion (fuera de la transaccion, no bloquea la creacion)
+        # Una personal no tiene correo: viaja por WhatsApp (ADR-067)
         correo = destinatario.correo_del_aviso or invitation.invitee_email
-        if correo is None:
-            # Una personal no manda correo: viaja por WhatsApp (ADR-067)
-            pass
-        elif con_correo:
+        if correo is not None and con_correo:
             await self._enviar_el_correo(
                 correo,
                 destinatario.nombre,
@@ -245,7 +243,7 @@ class EnvioDeInvitaciones:
                 competition,
                 invitation,
             )
-        else:
+        elif correo is not None:
             self._logger.warning(
                 "Invitation %s of competition %s created without email: inviter %s "
                 "reached %d invitation emails in 24h",
