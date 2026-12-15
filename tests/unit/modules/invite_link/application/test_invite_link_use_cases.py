@@ -123,7 +123,10 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.hueco_no_disponible: str | None = None
         self.reclamados: list[tuple] = []
         self.barras: list[tuple] = []
+        self.comprobadas: list[tuple] = []
         self.barra_no_valida = False
+        # Lo que pasa al ocupar, antes de nada (para mirar el enlace en ese momento)
+        self.al_reclamar = None
         self.con_aprobacion: list[bool] = []
         self.terminada = False
         self.publicadas: list[tuple] = []
@@ -181,12 +184,17 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.dentro.add(user_id)
         return EntradaEnElDestino(already_in=ya)
 
+    async def comprueba_la_barra(self, kind, target_id, participant_id, tee_color, tee_gender):
+        self.comprobadas.append((participant_id, tee_color, tee_gender))
+        if self.barra_no_valida:
+            raise BarraNoValidaError()
+
     async def reclamar(
         self, kind, target_id, user_id, link_id, participant_id, tee_color=None, tee_gender=None
     ):
         self.barras.append((tee_color, tee_gender))
-        if self.barra_no_valida:
-            raise BarraNoValidaError()
+        if self.al_reclamar is not None:
+            await self.al_reclamar()
         if self.hueco_no_disponible is not None:
             raise HuecoNoDisponibleError(self.hueco_no_disponible)
         if self.no_disponible is not None:

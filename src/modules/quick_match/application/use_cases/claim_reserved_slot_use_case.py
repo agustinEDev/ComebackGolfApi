@@ -21,6 +21,7 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 )
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.application.dto.quick_match_dto import (
+    CheckSlotTeeRequestDTO,
     ClaimReservedSlotRequestDTO,
     ClaimReservedSlotResponseDTO,
 )
@@ -109,9 +110,8 @@ class ClaimReservedSlotUseCase:
         user_id = UserId(request.user_id)
         yo = ParticipantId(user_id.value)
         hueco_id = ParticipantId(request.participant_id)
-        # Antes de bloquear la partida: el `async with` del campo confirma a mitad sobre la
-        # sesión compartida y soltaría el bloqueo (como `check_tee_of_match`)
-        barra = await self._barra_elegida(request, hueco_id)
+        # Un solo `async with`: quien llama puede tener bloqueado (y gastado) el enlace en
+        # la misma sesión, y se confirma todo junto al salir (ADR-067)
         async with self._uow:
             partida = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)
@@ -135,6 +135,8 @@ class ClaimReservedSlotUseCase:
                 raise HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN)
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
+            # Con la partida bloqueada: la barra, contra su campo de ahora
+            barra = await self._barra_elegida(partida, hueco, request)
             if partida.status.is_pending():
                 await self._exige_el_perfil(partida, hueco, user_id, barra)
             # El último hoyo anotado al ocupar: lo de la cola del anotador, como mucho uno más
@@ -177,12 +179,37 @@ class ClaimReservedSlotUseCase:
         )
         return next((s for s, cubiertos in reparto.items() if hueco_id in cubiertos), None)
 
+    async def comprueba_la_barra(self, request: CheckSlotTeeRequestDTO) -> None:
+        """
+        Lo de la barra elegida, sin bloquear nada: para mirarla antes de bloquear y gastar
+        el enlace (ADR-067). Ocupar la vuelve a mirar con la partida bloqueada. Si la partida
+        o el hueco ya no están, no dice nada: ocupar dirá por qué.
+
+        Raises:
+            InvalidTeeSelectionError: Si el campo no la tiene (o no hay con qué mirarlo)
+        """
+        if request.tee_color is None:
+            return
+        async with self._uow:
+            partida = await self._uow.quick_matches.find_by_id(QuickMatchId(request.quick_match_id))
+        hueco = (
+            partida.find_participant(ParticipantId(request.participant_id))
+            if partida is not None
+            else None
+        )
+        if partida is not None and hueco is not None:
+            await self._barra_elegida(partida, hueco, request)
+
     async def _barra_elegida(
-        self, request: ClaimReservedSlotRequestDTO, hueco_id: ParticipantId
+        self,
+        partida: QuickMatch,
+        hueco: QuickMatchParticipant,
+        request: ClaimReservedSlotRequestDTO | CheckSlotTeeRequestDTO,
     ) -> tuple[TeeColor, Gender | None] | None:
         """
         La barra que eligió al entrar, si es otra que la del hueco y el campo la tiene;
-        None si no eligió o es la misma (ADR-067).
+        None si no eligió o es la misma (ADR-067). El campo se lee sin `async with`: su
+        commit soltaría el bloqueo de la partida (y el del enlace de quien llama).
 
         Raises:
             InvalidTeeSelectionError: Si el campo no la tiene (o no hay con qué mirarlo)
@@ -191,18 +218,13 @@ class ClaimReservedSlotUseCase:
             return None
         genero = Gender(request.tee_gender) if request.tee_gender else None
         pedida = (TeeColor(request.tee_color), genero)
-        async with self._uow:
-            partida = await self._uow.quick_matches.find_by_id(QuickMatchId(request.quick_match_id))
-        if partida is None:
-            # La lectura con la fila bloqueada dirá que no existe
+        if (hueco.tee_color, hueco.tee_gender) == pedida:
             return None
-        hueco = partida.find_participant(hueco_id)
-        if hueco is not None and (hueco.tee_color, hueco.tee_gender) == pedida:
-            return None
-        campo = None
-        if self._campos is not None:
-            async with self._campos:
-                campo = await self._campos.golf_courses.find_by_id(partida.golf_course_id)
+        campo = (
+            await self._campos.golf_courses.find_by_id(partida.golf_course_id)
+            if self._campos is not None
+            else None
+        )
         if campo is None or not campo.has_tee(*pedida):
             raise InvalidTeeSelectionError(
                 f"{pedida[0].value} is not a valid tee for this golf course."

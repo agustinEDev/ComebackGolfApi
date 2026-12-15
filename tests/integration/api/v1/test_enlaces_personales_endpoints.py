@@ -11,9 +11,15 @@ sobre PostgreSQL (ADR-067, tabla del 14 dic 2026).
 |      | anotado                                                | hoyo ya anotado, con la suya; el hueco |
 |      |                                                        | recuerda la del creador                |
 | W5   | Una barra que el campo no tiene / solo el color        | 422 INVALID_TEE / 422; sin gastarlo    |
-| W6   | Usado: Ana lo vuelve a pedir; Bea entra con él         | Con `used_at`; 409 ALREADY_USED        |
+| W6   | Usado: Ana lo vuelve a pedir; Bea entra con él y lo ve | Con `used_at`; 409 ALREADY_USED; solo  |
+|      |                                                        | USED, y la tarjeta genérica            |
 | W7   | Ana libera a Juan y saca otro                          | El viejo, REVOKED; con el nuevo entra  |
 |      |                                                        | Bea, con la barra que puso Ana         |
+| W8   | Ana quita el hueco                                     | Su enlace, REVOKED                     |
+| W9   | Ocupar falla tras gastarlo (sin hándicap)              | 400; el enlace sigue sin gastar        |
+| W10  | Ana saca otro con Juan aún en el hueco                 | 404; ni anula ni crea                  |
+| W11  | Con sesión, quien ya juega ve el enlace de otro hueco  | ALREADY_PLAYING                        |
+| W12  | Una barra con el enlace de grupo de un torneo          | 422 TEE_ONLY_WITH_PERSONAL_LINK        |
 """
 
 import uuid
@@ -205,8 +211,8 @@ class TestLaBarraAlEntrar:
         r = await _entra(client, juan, token, barra)
 
         assert r.status_code == 422, r.text
-        if codigo is not None:
-            assert r.json()["error_code"] == codigo
+        # Media barra la frena la validación del cuerpo, antes de mirar el campo
+        assert r.json().get("error_code") == codigo
         assert (await _enlace(client, ana, partida, hueco)).json()["used_at"] is None
         client.cookies.clear()
         assert (await client.get(f"{ENLACES}/{token}")).json()["state"] == "OPEN"
@@ -224,8 +230,15 @@ class TestUnSoloUso:
         otra_vez = await _enlace(client, ana, partida, hueco)
         de_bea = await _entra(client, bea, token)
 
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+        tarjeta = await client.get(f"{ENLACES}/{token}/card")
+
         assert otra_vez.json()["used_at"] is not None
         assert (de_bea.status_code, de_bea.json()["reason"]) == (409, "ALREADY_USED")
+        assert vista["state"] == "USED"
+        assert (vista["inviter_name"], vista["course_name"], vista["date"]) == (None, None, None)
+        assert f"/i/{token}" not in tarjeta.text and "Personal" not in tarjeta.text
 
     async def test_release_and_new_link_lets_another_in_with_the_creator_tee(
         self, client: AsyncClient
@@ -257,3 +270,99 @@ class TestUnSoloUso:
         detalle = await _detalle(client, ana, partida)
         suya = next(p for p in detalle["participants"] if p["user_id"] == bea["user"]["id"])
         assert suya["tee_color"] == "WHITE"
+
+
+async def _enlaces_de(partida) -> list:
+    from tests.conftest import sql_en_la_bd_de_test
+
+    filas = await sql_en_la_bd_de_test(
+        "select id, revoked_at, used_at from invite_links where target_id = :m order by created_at",
+        m=partida,
+    )
+    return [(str(f.id), f.revoked_at is not None, f.used_at is not None) for f in filas.all()]
+
+
+class TestLoQueDijoLaRevision:
+    async def test_removing_the_slot_revokes_its_link(self, client: AsyncClient):
+        """W8"""
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida = await _partida(client, ana)
+        hueco = await _hueco(client, ana, partida)
+        token = (await _enlace(client, ana, partida, hueco)).json()["token"]
+
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.delete(f"{PARTIDAS}/{partida}/participants/{hueco}")
+        entra = await _entra(client, juan, token)
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+
+        assert r.status_code == 200, r.text
+        assert (entra.status_code, entra.json()["reason"]) == (409, "REVOKED")
+        assert vista["state"] == "REVOKED"
+
+    async def test_a_failed_claim_leaves_the_link_unspent(self, client: AsyncClient):
+        """W9"""
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida = await _partida(client, ana)
+        hueco = await _hueco(client, ana, partida, handicap=None)
+        token = (await _enlace(client, ana, partida, hueco)).json()["token"]
+
+        r = await _entra(client, juan, token)
+
+        assert (r.status_code, r.json()["error_code"]) == (400, "HANDICAP_REQUIRED")
+        assert [(revocado, usado) for _, revocado, usado in await _enlaces_de(partida)] == [
+            (False, False)
+        ]
+        assert hueco in [
+            p["participant_id"]
+            for p in (await _detalle(client, ana, partida))["participants"]
+            if p["reserved_for_link"]
+        ]
+
+    async def test_rotating_while_he_is_in_the_slot_is_404(self, client: AsyncClient):
+        """W10"""
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida = await _partida(client, ana)
+        hueco = await _hueco(client, ana, partida)
+        enlace = (await _enlace(client, ana, partida, hueco)).json()
+        assert (await _entra(client, juan, enlace["token"])).status_code == 200
+        antes = await _enlaces_de(partida)
+
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(f"{ENLACES}/{enlace['id']}/rotate")
+
+        assert (r.status_code, r.json()["error_code"]) == (404, "INVITE_LINK_NOT_FOUND")
+        assert await _enlaces_de(partida) == antes
+
+    async def test_a_player_sees_another_slot_link_as_already_playing(self, client: AsyncClient):
+        """W11"""
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida = await _partida(client, ana)
+        de_juan = (await _enlace(client, ana, partida, await _hueco(client, ana, partida))).json()
+        otro = await _hueco(client, ana, partida, "Luis")
+        de_luis = (await _enlace(client, ana, partida, otro)).json()
+        assert (await _entra(client, juan, de_juan["token"])).status_code == 200
+
+        set_auth_cookies(client, juan["cookies"])
+        vista = (await client.get(f"{ENLACES}/{de_luis['token']}")).json()
+        entra = await _entra(client, juan, de_luis["token"])
+
+        assert vista["state"] == "ALREADY_PLAYING"
+        assert (entra.status_code, entra.json()["reason"]) == (409, "ALREADY_PLAYING")
+
+    async def test_a_tee_with_a_tournament_link_is_422(self, client: AsyncClient):
+        """W12"""
+        from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import _torneo
+
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        torneo = await _torneo(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+        token = (
+            await client.post(
+                ENLACES, json={"target_kind": "COMPETITION", "target_id": torneo["id"]}
+            )
+        ).json()["token"]
+
+        r = await _entra(client, bea, token, {"tee_color": "WHITE", "tee_gender": "MALE"})
+
+        assert (r.status_code, r.json()["error_code"]) == (422, "TEE_ONLY_WITH_PERSONAL_LINK")

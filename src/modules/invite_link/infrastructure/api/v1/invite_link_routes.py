@@ -14,7 +14,8 @@ Los errores llevan su `error_code` en la raíz y un texto fijo: 404 `INVITE_LINK
 (el mismo para un token malo, uno de un enlace que no existe y uno ajeno) y 409
 `INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK, y con uno
 personal ALREADY_USED o ALREADY_PLAYING). Una partida rápida no tiene enlace de grupo: 422
-`GROUP_LINK_NOT_FOR_QUICK_MATCH`. Una barra que el campo no tiene: 422 `INVALID_TEE`. Crear
+`GROUP_LINK_NOT_FOR_QUICK_MATCH`. Una barra que el campo no tiene: 422 `INVALID_TEE`; una
+barra con un enlace de grupo: 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Crear
 y sacar otro comparten 100 enlaces nuevos al día por usuario: 429
 `INVITE_LINK_LIMIT_REACHED`.
 """
@@ -44,7 +45,11 @@ from src.modules.competition.application.services.genero_obligatorio import (
 from src.modules.competition.application.services.handicap_obligatorio import (
     SIN_HANDICAP_PARA_APUNTARSE,
 )
-from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.golf_course.domain.value_objects.patron_de_barra import (
+    TEE_COLOR_PATTERN,
+    TEE_GENDER_PATTERN,
+    require_tee_pair,
+)
 from src.modules.invite_link.application.dto.invite_link_dto import (
     GetMyInviteLinkRequestDTO,
     InviteLinkActionRequestDTO,
@@ -57,6 +62,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     SetInviteLinkApprovalRequestDTO,
 )
 from src.modules.invite_link.application.exceptions import (
+    BarraSoloConElPersonalError,
     GroupLinkNotSupportedError,
     InviteLinkApprovalNotSupportedError,
     InviteLinkLimitReachedError,
@@ -106,6 +112,9 @@ TEXTOS = {
         "Una partida rápida no tiene enlace de grupo: invita a cada uno con su enlace."
     ),
     BarraNoValidaError.error_code: "Esa barra no es de este campo.",
+    BarraSoloConElPersonalError.error_code: (
+        "La barra se elige al entrar solo con una invitación personal."
+    ),
     # Los mismos textos que al apuntarse o aceptar una invitación
     "GENDER_REQUIRED": SIN_GENERO_PARA_APUNTARSE,
     "HANDICAP_REQUIRED": SIN_HANDICAP_PARA_APUNTARSE,
@@ -131,10 +140,6 @@ _SACAR_OTRO = "invite-link-rotate"
 _APROBACION = "invite-link-approval"
 _VISTA_PREVIA = "invite-link-preview"
 _ENTRAR = "invite-link-join"
-
-# La barra que elige quien entra con un enlace personal, como al apuntar a alguien
-TEE_COLOR_PATTERN = f"^({'|'.join(TeeColor)})$"
-TEE_GENDER_PATTERN = "^(MALE|FEMALE)$"
 
 
 class GetMyInviteLinkBody(BaseModel):
@@ -163,8 +168,7 @@ class JoinByInviteLinkBody(BaseModel):
 
     @model_validator(mode="after")
     def _juntos(self) -> "JoinByInviteLinkBody":
-        if (self.tee_color is None) != (self.tee_gender is None):
-            raise ValueError("tee_color and tee_gender must be provided together.")
+        require_tee_pair(self.tee_color, self.tee_gender)
         return self
 
 
@@ -362,7 +366,7 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
         )
     except PerfilIncompletoParaEntrarError as e:
         return respuesta_con_codigo(status.HTTP_400_BAD_REQUEST, TEXTOS, e.error_code)
-    except BarraNoValidaError as e:
+    except (BarraNoValidaError, BarraSoloConElPersonalError) as e:
         return respuesta_con_codigo(status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code)
 
 
@@ -375,7 +379,8 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
         "enlace personal, ocupa su hueco con lo anotado y lo gasta (un solo uso); el cuerpo "
         "puede traer otra barra (`tee_color` y `tee_gender`), y sin él juega con la del "
         "hueco. 409 INVITE_LINK_NOT_AVAILABLE con `reason` (ALREADY_USED si ya lo usó "
-        "otro); 400 GENDER_REQUIRED o HANDICAP_REQUIRED; 422 INVALID_TEE."
+        "otro; CLOSED si su hueco ya no está libre); 400 GENDER_REQUIRED o HANDICAP_REQUIRED; "
+        "422 INVALID_TEE, o TEE_ONLY_WITH_PERSONAL_LINK con un enlace de grupo."
     ),
 )
 @limiter.shared_limit(limite_de_lo_publico, scope=_ENTRAR)
@@ -420,8 +425,9 @@ async def invite_link_card(
         )
     except InviteLinkNotFoundError:
         vista = None
-    # Uno anulado da la genérica (M1), como uno que no existe: no dice nada de él
-    if vista is None or vista.state == "REVOKED":
+    # Uno anulado o ya gastado da la genérica (M1, ADR-067), como uno que no existe: no
+    # dice nada de él
+    if vista is None or vista.state in ("REVOKED", "USED"):
         vista, url = None, f"{base}/"
     else:
         # La dirección con el token canónico, el que devuelve la vista previa

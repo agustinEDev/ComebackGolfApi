@@ -46,6 +46,7 @@ from src.modules.invite_link.application.ports.destinos_port import (
 )
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.quick_match.application.dto.quick_match_dto import (
+    CheckSlotTeeRequestDTO,
     ClaimReservedSlotRequestDTO,
     GetQuickMatchInviteCardRequestDTO,
     PublishClaimedSlotRequestDTO,
@@ -221,6 +222,29 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         return EntradaEnElDestino(
             already_in=hueco.already_in, slot_name=hueco.slot_name, finished=hueco.finished
         )
+
+    async def comprueba_la_barra(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        participant_id: UUID,
+        tee_color: str,
+        tee_gender: str | None,
+    ) -> None:
+        if kind is not InviteTargetKind.QUICK_MATCH:
+            # Un torneo no tiene huecos: ocupar dirá CLOSED
+            return
+        try:
+            await self._ocupar_hueco.comprueba_la_barra(
+                CheckSlotTeeRequestDTO(
+                    quick_match_id=target_id,
+                    participant_id=participant_id,
+                    tee_color=tee_color,
+                    tee_gender=tee_gender,
+                )
+            )
+        except InvalidTeeSelectionError as e:
+            raise BarraNoValidaError() from e
 
     async def aprueba_las_solicitudes(
         self,

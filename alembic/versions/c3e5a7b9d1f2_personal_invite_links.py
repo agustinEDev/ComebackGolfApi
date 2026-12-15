@@ -4,7 +4,8 @@ ADR-067 (Agustin, 14 dic 2026): la partida rapida deja el enlace de grupo y cada
 por WhatsApp tiene su enlace personal, de un solo uso.
 
 - `invite_links.personal_for`: el hueco para el que es (nulo: uno de grupo).
-- `invite_links.used_at` / `used_by`: quien lo gasto y cuando (su cuenta borrada: nulo).
+- `invite_links.used_at` / `used_by`: quien lo gasto y cuando (su cuenta borrada: nulo),
+  con un indice parcial para que borrar una cuenta no recorra la tabla.
 - El indice unico de uno vivo por destino pasa a valer solo para los de grupo, y otro
   deja uno personal vivo por hueco.
 - Los enlaces de grupo vivos de las partidas rapidas se anulan: ya no existen.
@@ -46,6 +47,12 @@ def upgrade() -> None:
         ["id"],
         ondelete="SET NULL",
     )
+    op.create_index(
+        "ix_invite_links_used_by",
+        "invite_links",
+        ["used_by"],
+        postgresql_where=sa.text("used_by IS NOT NULL"),
+    )
     # Los de grupo de las partidas rapidas, anulados (no hay personales todavia)
     op.execute(
         "UPDATE invite_links SET revoked_at = timezone('utc', now()) "
@@ -83,6 +90,7 @@ def downgrade() -> None:
         unique=True,
         postgresql_where=sa.text("revoked_at IS NULL"),
     )
+    op.drop_index("ix_invite_links_used_by", table_name="invite_links")
     op.drop_constraint("fk_invite_links_used_by", "invite_links", type_="foreignkey")
     op.drop_column("invite_links", "used_by")
     op.drop_column("invite_links", "used_at")

@@ -163,6 +163,24 @@ class IDestinosDeLosEnlaces(ABC):
         """
 
     @abstractmethod
+    async def comprueba_la_barra(
+        self,
+        kind: InviteTargetKind,
+        target_id: UUID,
+        participant_id: UUID,
+        tee_color: str,
+        tee_gender: str | None,
+    ) -> None:
+        """
+        Mira, sin bloquear nada, que el campo de la partida tiene la barra que eligió quien
+        entra (si no es la del hueco). Se llama antes de bloquear el enlace: ocupar la vuelve
+        a mirar con la partida bloqueada (ADR-067).
+
+        Raises:
+            BarraNoValidaError: Si el campo no la tiene
+        """
+
+    @abstractmethod
     async def aprueba_las_solicitudes(
         self,
         kind: InviteTargetKind,

@@ -13,6 +13,9 @@ creador le puso una; quien entra puede quedarse con ella o cambiarla.
 | T6   | En juego, otra que el campo tiene                | Juega con ella, con el índice fijado    |
 | T7   | Ya en su hueco, pide otra                        | `already_in`, sin cambiar nada          |
 | T8   | Cuenta sin género y una barra con género         | Entra: la barra dice el género          |
+| T9   | Mirarla antes de ocupar (sin bloquear nada)      | Otra que no tiene: InvalidTee; la misma |
+|      |                                                  | o ninguna: sin mirar el campo; partida o|
+|      |                                                  | hueco que ya no están: nada             |
 """
 
 from types import SimpleNamespace
@@ -203,3 +206,33 @@ async def test_account_without_gender_enters_with_a_tee_that_has_it(
 
     assert respuesta.already_in is False
     assert (await _suya(qm_uow, partida, juan)).tee_gender is Gender.MALE
+
+
+async def test_checking_the_tee_before_claiming(qm_uow, golf_course_uow, user_uow):
+    """T9"""
+    from src.modules.quick_match.application.dto.quick_match_dto import CheckSlotTeeRequestDTO
+
+    creador = await create_user(user_uow, "t9@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    campos = _Campos(golf_course_uow)
+    caso = _ocupar(qm_uow, campos)
+
+    def pide(barra, partida_id=partida.id.value, hueco_id=hueco.participant_id.value):
+        return CheckSlotTeeRequestDTO(
+            quick_match_id=partida_id,
+            participant_id=hueco_id,
+            tee_color=barra[0],
+            tee_gender=barra[1],
+        )
+
+    await caso.comprueba_la_barra(pide((None, None)))
+    await caso.comprueba_la_barra(pide(("WHITE", "MALE")))
+    assert campos.miradas == 0
+    await caso.comprueba_la_barra(pide(("YELLOW", "MALE")))
+    assert campos.miradas == 1
+    with pytest.raises(InvalidTeeSelectionError):
+        await caso.comprueba_la_barra(pide(("RED", "FEMALE")))
+    await caso.comprueba_la_barra(pide(("RED", "FEMALE"), partida_id=uuid4()))
+    await caso.comprueba_la_barra(pide(("RED", "FEMALE"), hueco_id=uuid4()))
+    assert campos.miradas == 2
+    assert (await _leer(qm_uow, partida)).open_slots() == [hueco]

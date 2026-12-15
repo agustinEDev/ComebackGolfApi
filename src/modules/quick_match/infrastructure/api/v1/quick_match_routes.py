@@ -35,13 +35,17 @@ from src.config.dependencies import (
     get_submit_quick_match_proxy_hole_score_use_case,
 )
 from src.config.rate_limit import limiter
+from src.modules.golf_course.domain.value_objects.patron_de_barra import (
+    TEE_COLOR_PATTERN,
+    TEE_GENDER_PATTERN,
+    require_tee_pair,
+)
 from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.application.dto.quick_match_dto import (
     MAX_HANDICAP,
     MAX_NAME_LENGTH,
     MAX_SCORERS,
     MIN_HANDICAP,
-    TEE_COLOR_PATTERN,
     AddGuestParticipantRequestDTO,
     AddParticipantRequestDTO,
     CreateAndStartQuickMatchRequestDTO,
@@ -140,21 +144,6 @@ router = APIRouter()
 # ======================================================================================
 
 
-TEE_GENDER_PATTERN = "^(MALE|FEMALE)$"
-
-
-def _require_tee_color_for_gender(tee_color: str | None, tee_gender: str | None) -> None:
-    """
-    El color y el género van juntos: son las dos mitades de la misma identidad.
-
-    Ni un color suelto ni un género suelto señalan una salida concreta, así que
-    se rechaza cualquiera de las dos mitades por separado antes de que el caso
-    de uso pregunte al campo si esa salida existe.
-    """
-    if (tee_color is None) != (tee_gender is None):
-        raise ValueError("tee_color and tee_gender must be provided together.")
-
-
 class CreateQuickMatchBody(BaseModel):
     """Body para crear una partida rapida. Exactamente uno de match_format/scoring_format."""
 
@@ -180,7 +169,7 @@ class CreateQuickMatchBody(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "CreateQuickMatchBody":
-        _require_tee_color_for_gender(self.creator_tee_color, self.creator_tee_gender)
+        require_tee_pair(self.creator_tee_color, self.creator_tee_gender)
         return self
 
 
@@ -194,7 +183,7 @@ class AddParticipantBody(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddParticipantBody":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_tee_pair(self.tee_color, self.tee_gender)
         return self
 
 
@@ -224,7 +213,7 @@ class AddGuestParticipantBody(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_tee_pair(self.tee_color, self.tee_gender)
         require_guest_fields(self.last_name, self.tee_color, self.reserved_for_link)
         return self
 

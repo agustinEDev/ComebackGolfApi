@@ -11,6 +11,8 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A6   | Entrar en una partida sin hueco (ya no hay grupo)  | CLOSED, sin tocar nada (ADR-067)   |
 | A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
 | A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
+| A9   | Mirar la barra antes de entrar                     | Se lo pide a ocupar; la que no hay,|
+|      |                                                    | BarraNoValidaError; torneo, nada   |
 """
 
 from datetime import date
@@ -434,3 +436,33 @@ async def test_join_tournament_passes_on_a_repeated_request(repetida):
         True,
         repetida,
     )
+
+
+async def test_checking_the_tee_asks_the_claim_and_translates_its_error():
+    """A9"""
+    from src.modules.invite_link.application.ports.destinos_port import BarraNoValidaError
+    from src.modules.quick_match.application.exceptions import InvalidTeeSelectionError
+
+    class _Ocupar:
+        def __init__(self, error=None):
+            self.pedidas: list = []
+            self._error = error
+
+        async def comprueba_la_barra(self, request):
+            self.pedidas.append(request)
+            if self._error is not None:
+                raise self._error
+
+    partida, hueco = uuid4(), uuid4()
+    bien = _Ocupar()
+    await _adaptador(ocupar=bien).comprueba_la_barra(QM, partida, hueco, "YELLOW", "MALE")
+    mal = _Ocupar(InvalidTeeSelectionError("RED"))
+    with pytest.raises(BarraNoValidaError):
+        await _adaptador(ocupar=mal).comprueba_la_barra(QM, partida, hueco, "RED", "FEMALE")
+    torneo = _Ocupar(AssertionError("no se llama"))
+    await _adaptador(ocupar=torneo).comprueba_la_barra(COMP, partida, hueco, "RED", "FEMALE")
+
+    (pedida,) = bien.pedidas
+    assert (pedida.quick_match_id, pedida.participant_id) == (partida, hueco)
+    assert (pedida.tee_color, pedida.tee_gender) == ("YELLOW", "MALE")
+    assert torneo.pedidas == []

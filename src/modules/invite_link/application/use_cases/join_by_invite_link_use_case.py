@@ -11,6 +11,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     JoinByInviteLinkResponseDTO,
 )
 from src.modules.invite_link.application.exceptions import (
+    BarraSoloConElPersonalError,
     InviteLinkNotAvailableError,
     InviteLinkNotFoundError,
     MotivoNoDisponible,
@@ -52,9 +53,10 @@ _POR_ESTADO = {
     EstadoDeLaEntrada.CLOSED: MotivoNoDisponible.CLOSED,
     EstadoDeLaEntrada.FULL: MotivoNoDisponible.FULL,
 }
-# Con el personal, su hueco ocupado es que ya se usó (ADR-067)
+# Con el personal, su hueco que ya no está libre (quitado, ocupado): CLOSED, como lo dice la
+# vista previa; el enlace gastado se mira antes, con su fila bloqueada (ADR-067)
 _POR_HUECO = {
-    MotivoDelHueco.SLOT_TAKEN: MotivoNoDisponible.ALREADY_USED,
+    MotivoDelHueco.SLOT_TAKEN: MotivoNoDisponible.CLOSED,
     MotivoDelHueco.ALREADY_PLAYING: MotivoNoDisponible.ALREADY_PLAYING,
 }
 
@@ -78,8 +80,9 @@ class JoinByInviteLinkUseCase:
     Con el enlace personal de un hueco (ADR-067) ocupa ese hueco, con la barra que elija
     (o la del hueco), y lo gasta: de un solo uso. Ya gastado: quien lo gastó y sigue dentro,
     `already_in`; cualquier otro (o él, si el creador le liberó), ALREADY_USED. Su hueco
-    ocupado, ALREADY_USED; si ya juega en ella, ALREADY_PLAYING; una barra que el campo no
-    tiene, BarraNoValidaError (sin gastarlo). El aviso dice el hueco (y suena también con
+    que ya no está libre, CLOSED; si ya juega en ella, ALREADY_PLAYING; una barra que el
+    campo no tiene, BarraNoValidaError, mirada antes de bloquear el enlace. El enlace se
+    gasta con su fila bloqueada y antes de ocupar: un fallo al ocupar lo deja sin gastar. El aviso dice el hueco (y suena también con
     la partida terminada). Uno de grupo de una partida rápida ya no está vivo: REVOKED.
     """
 
@@ -103,10 +106,11 @@ class JoinByInviteLinkUseCase:
         """
         Raises:
             InviteLinkNotFoundError: Token malo, enlace inexistente o destino desaparecido
-            InviteLinkNotAvailableError: REVOKED, OWN_LINK, CLOSED, FULL, SLOT_TAKEN o
+            InviteLinkNotAvailableError: REVOKED, OWN_LINK, CLOSED, FULL, ALREADY_USED o
                 ALREADY_PLAYING
             PerfilIncompletoParaEntrarError: Si le falta el género o el hándicap
             BarraNoValidaError: Si la barra elegida no es del campo
+            BarraSoloConElPersonalError: Si trae barra con un enlace de grupo
         """
         user_id = UserId(request.user_id)
         link = await el_del_token(self._uow, self._firma, request.token)
@@ -125,6 +129,7 @@ class JoinByInviteLinkUseCase:
         if not invita_activo(cuenta) or await self._bloqueos.hay_bloqueo(user_id, con_quien):
             raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
         hueco = link.personal_for
+        await self._mira_la_barra(link, request)
 
         async with self._uow:
             repo = self._uow.invite_links
@@ -138,6 +143,11 @@ class JoinByInviteLinkUseCase:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible.REVOKED)
             if bloqueado.is_used:
                 return self._ya_usado(bloqueado, ficha, user_id)
+            if hueco is not None:
+                # Gastado ANTES de ocupar, y volcado: ocupar confirma la transacción, y se
+                # lleva las dos cosas; si ocupar falla, se deshacen juntas (ADR-067)
+                bloqueado.mark_used(user_id, ahora_utc_sin_zona())
+                await repo.update(bloqueado)
             try:
                 # Si pide aprobar cada entrada, lo dice la fila bloqueada (la de ahora)
                 entrada = await self._entra(bloqueado, user_id, request)
@@ -149,9 +159,6 @@ class JoinByInviteLinkUseCase:
                 raise InviteLinkNotAvailableError(_POR_HUECO[e.motivo]) from e
             except DestinoDesaparecidoError as e:
                 raise InviteLinkNotFoundError("Invite link not found") from e
-            if hueco is not None and not entrada.already_in:
-                bloqueado.mark_used(user_id, ahora_utc_sin_zona())
-                await repo.update(bloqueado)
 
         logger.info(
             "Invite link %s joined: %s %s by user %s (already in: %s, slot: %s)",
@@ -202,6 +209,27 @@ class JoinByInviteLinkUseCase:
         except Exception:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)
+
+    async def _mira_la_barra(self, link: InviteLink, request: JoinByInviteLinkRequestDTO) -> None:
+        """
+        La barra elegida, antes de bloquear el enlace: con uno personal, que el campo la
+        tiene (ocupar la vuelve a mirar con la partida bloqueada); con uno de grupo, no vale.
+
+        Raises:
+            BarraNoValidaError: Si el campo no la tiene
+            BarraSoloConElPersonalError: Si el enlace es de grupo
+        """
+        if request.tee_color is None:
+            return
+        if link.personal_for is None:
+            raise BarraSoloConElPersonalError("A tee only goes with a personal link")
+        await self._destinos.comprueba_la_barra(
+            link.target_kind,
+            link.target_id,
+            link.personal_for,
+            request.tee_color,
+            request.tee_gender,
+        )
 
     @staticmethod
     def _ya_usado(

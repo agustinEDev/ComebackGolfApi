@@ -20,10 +20,8 @@ class MotivoNoDisponible(StrEnum):
     REVOKED = "REVOKED"
     # El creador abre su propio enlace: ya es el dueño del destino
     OWN_LINK = "OWN_LINK"
-    # Ocupar un hueco reservado (ADR-066): ya lo ocupó otro, o quien lo pide ya juega
-    SLOT_TAKEN = MotivoDelHueco.SLOT_TAKEN.value
+    # Con uno personal (ADR-067): quien entra ya juega en la partida, o ya lo gastó otro
     ALREADY_PLAYING = MotivoDelHueco.ALREADY_PLAYING.value
-    # Uno personal ya lo gastó otro, o su hueco ya está ocupado (ADR-067)
     ALREADY_USED = "ALREADY_USED"
 
 
@@ -44,6 +42,15 @@ class GroupLinkNotSupportedError(Exception):
     """
 
     error_code = "GROUP_LINK_NOT_FOR_QUICK_MATCH"
+
+
+class BarraSoloConElPersonalError(Exception):
+    """
+    Una barra al entrar solo vale con el enlace personal de un hueco de una partida (ADR-067):
+    con el de grupo de un torneo, la barra se elige al inscribirse.
+    """
+
+    error_code = "TEE_ONLY_WITH_PERSONAL_LINK"
 
 
 class InviteLinkApprovalNotSupportedError(Exception):

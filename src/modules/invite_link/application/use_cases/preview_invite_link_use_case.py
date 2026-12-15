@@ -31,7 +31,8 @@ class PreviewInviteLinkUseCase:
     El nombre de quien invita (`display_name`, la regla única del alias) y lo justo del
     destino: nombre, fecha, campo, formato, plazas libres y estado, con el token canónico.
     El personal de un hueco (ADR-067): su barra, sin plazas, y su estado es el del hueco:
-    OPEN si está libre y se puede ocupar, USED si ya lo gastó otro, CLOSED si no.
+    OPEN si está libre y se puede ocupar, ALREADY_PLAYING si quien mira ya juega, CLOSED si
+    no; gastado, solo USED (salvo a quien lo gastó y sigue dentro).
     Anulado (también al borrar la cuenta del creador): solo su tipo y `REVOKED`, nada más
     (M1). `CLOSED` y sin nombre si quien invita tiene la cuenta desactivada. Un token manipulado, uno de un enlace que no existe y uno
     cuyo destino ya no está: el mismo 404.
@@ -63,6 +64,9 @@ class PreviewInviteLinkUseCase:
         ficha = await self._destinos.ficha(link.target_kind, link.target_id, quien)
         if ficha is None:
             raise InviteLinkNotFoundError("Invite link not found")
+        if link.is_used and not _sigue_dentro(link, ficha, quien):
+            # Gastado, como anulado: nada de la partida ni de quien invita (ADR-067)
+            return InviteLinkPreviewDTO(target_kind=link.target_kind, state="USED", token=token)
         async with self._user_uow:
             cuenta = await self._user_uow.users.find_by_id(link.created_by)
         activo = invita_activo(cuenta)
@@ -95,23 +99,30 @@ class PreviewInviteLinkUseCase:
         )
 
 
+def _sigue_dentro(link: InviteLink, ficha: FichaDelDestino, quien: UserId | None) -> bool:
+    """Si quien mira es quien gastó el enlace y sigue en la partida."""
+    return quien is not None and quien == link.used_by and quien in ficha.players
+
+
 def _lo_del_hueco(
     link: InviteLink, ficha: FichaDelDestino, activo: bool, quien: UserId | None
 ) -> dict[str, object]:
     """
-    El estado y la barra del enlace personal de un hueco (ADR-067): CLOSED si quien invita
-    ya no está activo o el hueco ya no se puede ocupar; USED si ya lo gastó alguien (OPEN
-    para quien lo gastó y sigue dentro: entrar le dice que ya está); y si no, OPEN, con la
-    barra del hueco para pintarla elegida. Sin plazas: es un sitio, no una plaza libre.
+    El estado y la barra del enlace personal de un hueco (ADR-067), como lo diría entrar:
+    CLOSED si quien invita ya no está activo o el hueco ya no se puede ocupar; OPEN para
+    quien lo gastó y sigue dentro (entrar le dice que ya está); ALREADY_PLAYING para quien
+    ya juega en la partida (también el creador); y si no, OPEN, con la barra del hueco para
+    pintarla elegida (null en un hueco de antes sin barra). Sin plazas: es un sitio.
     """
     hueco = ficha.hueco(link.personal_for)
-    if not activo:
+    if not activo or (hueco is None and not link.is_used):
         estado = EstadoDeLaEntrada.CLOSED.value
     elif link.is_used:
-        sigue = quien is not None and quien == link.used_by and quien in ficha.players
-        estado = EstadoDeLaEntrada.OPEN.value if sigue else "USED"
+        estado = EstadoDeLaEntrada.OPEN.value
+    elif quien is not None and quien in ficha.players:
+        estado = "ALREADY_PLAYING"
     else:
-        estado = (EstadoDeLaEntrada.OPEN if hueco is not None else EstadoDeLaEntrada.CLOSED).value
+        estado = EstadoDeLaEntrada.OPEN.value
     barra = hueco if estado == EstadoDeLaEntrada.OPEN.value and not link.is_used else None
     return {
         "state": estado,

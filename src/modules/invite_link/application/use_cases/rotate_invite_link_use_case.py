@@ -40,7 +40,8 @@ class RotateInviteLinkUseCase:
     Solo su creador, y solo si el destino existe y sigue siendo suyo; si no, 404.
 
     El personal de un hueco da otro personal del mismo hueco, sin tocar los demás: así el
-    creador cambia uno usado por alguien que no era (ADR-067). Uno de grupo de una partida
+    creador cambia uno usado por alguien que no era, después de liberarle: el hueco tiene
+    que estar libre, como al pedirlo (ADR-067). Uno de grupo de una partida
     rápida (de antes) no da otro: ya no existen.
     """
 
@@ -74,6 +75,10 @@ class RotateInviteLinkUseCase:
             raise GroupLinkNotSupportedError("Quick matches have no group link")
         ficha = await self._destinos.ficha(kind, target_id)
         if ficha is None or ficha.creator_id != user_id:
+            raise InviteLinkNotFoundError("Invite link not found")
+        if hueco is not None and ficha.hueco(hueco) is None:
+            # Como al pedirlo: otro personal, solo para un hueco libre que se puede ocupar
+            # (si no era él, el creador le libera antes); sin anular ni gastar nada
             raise InviteLinkNotFoundError("Invite link not found")
         async with self._uow:
             repo = self._uow.invite_links

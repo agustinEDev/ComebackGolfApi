@@ -103,8 +103,9 @@ class InviteLinkPreviewDTO(BaseModel):
     )
     state: str = Field(
         ...,
-        description="OPEN, CLOSED, FULL o REVOKED; USED en uno personal que ya gastó otro "
-        "(a quien lo gastó y sigue dentro, OPEN).",
+        description="OPEN, CLOSED, FULL o REVOKED. En uno personal, además: USED si ya lo "
+        "gastó alguien (solo el estado, como REVOKED; a quien lo gastó y sigue dentro, OPEN), "
+        "y ALREADY_PLAYING si quien mira con sesión ya juega en la partida.",
     )
     token: str = Field(..., description="El token canónico del enlace, el que firma el servidor.")
     requires_approval: bool = Field(
@@ -120,7 +121,7 @@ class InviteLinkPreviewDTO(BaseModel):
     tee_color: str | None = Field(
         None,
         description="En uno personal que deja entrar, la barra del hueco, para pintarla "
-        "elegida (quien entra puede cambiarla).",
+        "elegida (quien entra puede cambiarla); null en un hueco de antes sin barra.",
     )
     tee_gender: str | None = Field(None, description="El género de esa barra, MALE o FEMALE.")
 

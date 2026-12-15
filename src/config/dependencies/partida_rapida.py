@@ -3,9 +3,11 @@ Proveedores de la partida rápida.
 """
 
 from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.dependencies.comun import (
     get_buzon_de_avisos,
+    get_db_session,
     get_golf_course_uow,
     get_match_play_scoring,
     get_publish_quick_match_result_use_case,
@@ -17,6 +19,12 @@ from src.config.dependencies.comun import (
 )
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
+)
+from src.modules.invite_link.infrastructure.adapters.enlaces_de_los_huecos_adapter import (
+    EnlacesDeLosHuecosAdapter,
+)
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
+    SQLAlchemyInviteLinkUnitOfWork,
 )
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     QuickMatchActivityInterface,
@@ -160,9 +168,15 @@ def get_add_guest_to_quick_match_use_case(
 def get_remove_quick_match_participant_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    session: AsyncSession = Depends(get_db_session),
 ) -> RemoveParticipantUseCase:
-    """Proveedor del caso de uso RemoveParticipantUseCase."""
-    return RemoveParticipantUseCase(uow, user_uow)
+    """
+    Proveedor del caso de uso RemoveParticipantUseCase: quitar un hueco anula su enlace
+    personal en la misma sesión (ADR-067).
+    """
+    return RemoveParticipantUseCase(
+        uow, user_uow, EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(session))
+    )
 
 
 def get_hide_quick_match_use_case(

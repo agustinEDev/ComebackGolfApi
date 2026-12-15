@@ -845,7 +845,7 @@ async def test_create_and_start_with_a_reserved_slot(qm_uow, golf_course_uow, us
     assert (hueco.name, hueco.reserved_for_link) == ("Juan", True)
 
 
-def test_quick_start_plain_guest_still_needs_a_surname():
+async def test_quick_start_plain_guest_still_needs_a_surname():
     """
     Given: crear y empezar con un invitado normal sin apellido, y con un hueco sin él
     When: se valida

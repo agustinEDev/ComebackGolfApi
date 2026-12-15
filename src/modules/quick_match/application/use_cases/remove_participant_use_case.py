@@ -11,6 +11,10 @@ from src.modules.quick_match.application.exceptions import (
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
+    SIN_ENLACES,
+    IEnlacesDeLosHuecos,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -30,11 +34,20 @@ class RemoveParticipantUseCase:
 
     Autorizacion: el propio participante registrado (leave) o el creador
     (kick, unica via posible para eliminar a un invitado sin cuenta).
+
+    Quitar el hueco libre de un invitado por WhatsApp anula su enlace personal, en la
+    misma transacción (ADR-067).
     """
 
-    def __init__(self, uow: QuickMatchUnitOfWorkInterface, user_uow: UserUnitOfWorkInterface):
+    def __init__(
+        self,
+        uow: QuickMatchUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        enlaces: IEnlacesDeLosHuecos = SIN_ENLACES,
+    ):
         self._uow = uow
         self._user_uow = user_uow
+        self._enlaces = enlaces
 
     async def execute(self, request: RemoveParticipantRequestDTO) -> QuickMatchResponseDTO:
         requester_id = UserId(request.requester_id)
@@ -55,11 +68,16 @@ class RemoveParticipantUseCase:
                     "Only the participant themselves or the creator can remove a participant."
                 )
 
+            quitado = quick_match.find_participant(target_participant_id)
             # Si le quita el creador, se recuerda: el enlace no le deja volver (ADR-066)
             quick_match.remove_participant(
                 target_participant_id, by_creator=is_creator and not is_self_leave
             )
             await self._uow.quick_matches.update(quick_match)
+            if quitado is not None and quitado.is_open_slot:
+                await self._enlaces.anula_el_del_hueco(
+                    quick_match.id.value, target_participant_id.value
+                )
             # Auditoría: solo ids (quién quitó a quién, o si se fue él)
             logger.info(
                 "Quick match %s: participant %s removed by %s (left on own: %s)",

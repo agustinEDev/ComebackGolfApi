@@ -88,6 +88,8 @@ invite_links_table = Table(
         postgresql_where=text(PERSONAL_VIVO),
     ),
     Index("ix_invite_links_created_by", "created_by"),
+    # Borrar una cuenta pone a nulo los que gastó (ADR-067)
+    Index("ix_invite_links_used_by", "used_by", postgresql_where=text("used_by IS NOT NULL")),
     # El último de un destino (`last_for_target`): del que se hereda la aprobación
     Index("ix_invite_links_target_created_at", "target_kind", "target_id", "created_at"),
 )
