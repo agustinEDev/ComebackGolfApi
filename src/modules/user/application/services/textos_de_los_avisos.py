@@ -233,8 +233,9 @@ def _pide_entrar(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int
 
 def _su_hueco(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -> str:
     """
-    «Juan ha ocupado su hueco en tu partida en La Reserva» (ADR-066); agrupados, «Juan y 2
-    más han ocupado sus huecos en …». Sin campo, «tu partida rápida».
+    «Juan ha aceptado tu invitación por WhatsApp a tu partida en La Reserva» (ADR-067):
+    entró en su hueco con su enlace personal; agrupados, «Juan y 2 más han aceptado …». Sin
+    campo, «tu partida rápida».
     """
     es = idioma == "es"
     campo = _sin_correos(datos.get("course_name"))
@@ -245,14 +246,14 @@ def _su_hueco(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -
     if cuantos > 1:
         otros = cuantos - 1
         return (
-            f"{actor} y {otros} más han ocupado sus huecos en {destino}"
+            f"{actor} y {otros} más han aceptado tu invitación por WhatsApp a {destino}"
             if es
-            else f"{actor} and {otros} more took their spots in {destino}"
+            else f"{actor} and {otros} more accepted your WhatsApp invites to {destino}"
         )
     return (
-        f"{actor} ha ocupado su hueco en {destino}"
+        f"{actor} ha aceptado tu invitación por WhatsApp a {destino}"
         if es
-        else f"{actor} took their spot in {destino}"
+        else f"{actor} accepted your WhatsApp invite to {destino}"
     )
 
 

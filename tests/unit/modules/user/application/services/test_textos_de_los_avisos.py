@@ -296,7 +296,10 @@ class TestTextoDeQuienEntraPorElEnlace:
 
 
 class TestTextoDeQuienOcupaSuHueco:
-    """«Juan ha ocupado su hueco en tu partida en X» y, agrupados, «Juan y 2 más» (ADR-066)."""
+    """
+    «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» y, agrupados, «Juan y 2
+    más» (ADR-067).
+    """
 
     @pytest.mark.parametrize(
         ("datos", "idioma", "cuerpo"),
@@ -304,15 +307,23 @@ class TestTextoDeQuienOcupaSuHueco:
             (
                 {"quick_match_id": "q-1", "course_name": "La Reserva"},
                 "es",
-                "Juan ha ocupado su hueco en tu partida en La Reserva",
+                "Juan ha aceptado tu invitación por WhatsApp a tu partida en La Reserva",
             ),
             (
                 {"quick_match_id": "q-1", "course_name": "La Reserva"},
                 "en",
-                "Juan took their spot in your match at La Reserva",
+                "Juan accepted your WhatsApp invite to your match at La Reserva",
             ),
-            ({"quick_match_id": "q-1"}, "es", "Juan ha ocupado su hueco en tu partida rápida"),
-            ({"quick_match_id": "q-1"}, "en", "Juan took their spot in your quick match"),
+            (
+                {"quick_match_id": "q-1"},
+                "es",
+                "Juan ha aceptado tu invitación por WhatsApp a tu partida rápida",
+            ),
+            (
+                {"quick_match_id": "q-1"},
+                "en",
+                "Juan accepted your WhatsApp invite to your quick match",
+            ),
         ],
     )
     def test_one_claim_names_player_and_match(self, datos, idioma, cuerpo):
@@ -330,15 +341,19 @@ class TestTextoDeQuienOcupaSuHueco:
         """
         Given: Tres huecos ocupados en los mismos 10 minutos
         When: Se redactan juntos
-        Then: «Juan y 2 más han ocupado sus huecos en tu partida en La Reserva»
+        Then: «Juan y 2 más han aceptado tu invitación por WhatsApp a tu partida en La Reserva»
         """
         datos = {"quick_match_id": "q-1", "course_name": "La Reserva"}
 
         es = redacta(PushReason.INVITE_LINK_SLOT_CLAIMED, datos, "es", actor="Juan", cuantos=3)
         en = redacta(PushReason.INVITE_LINK_SLOT_CLAIMED, datos, "en", actor="Juan", cuantos=3)
 
-        assert es.cuerpo == "Juan y 2 más han ocupado sus huecos en tu partida en La Reserva"
-        assert en.cuerpo == "Juan and 2 more took their spots in your match at La Reserva"
+        assert es.cuerpo == (
+            "Juan y 2 más han aceptado tu invitación por WhatsApp a tu partida en La Reserva"
+        )
+        assert en.cuerpo == (
+            "Juan and 2 more accepted your WhatsApp invites to your match at La Reserva"
+        )
 
 
 class TestTextoDeQuienPideEntrar:

@@ -6,7 +6,8 @@ Entrar con un enlace de invitación escribe: pide el CSRF firmado para quien ent
 | X1   | Sin `X-CSRF-Token`                                    | 403       |
 | X2   | Con el token de otro usuario (cabecera y cookie)      | 403       |
 | X3   | Con el suyo                                           | 200       |
-| X4   | Ocupar un hueco sin `X-CSRF-Token` / con el de otro   | 403       |
+| X4   | Entrar con un enlace personal sin `X-CSRF-Token` / con| 403       |
+|      | el de otro (ADR-067)                                  |           |
 """
 
 import os
@@ -138,6 +139,8 @@ async def _partida_con_hueco(client: AsyncClient, ana) -> tuple[str, str]:
             "first_name": "Juan",
             "last_name": "Pérez",
             "handicap": 18.0,
+            "tee_color": "WHITE",
+            "tee_gender": "MALE",
             "reserved_for_link": True,
         },
         headers=cabecera,
@@ -146,35 +149,29 @@ async def _partida_con_hueco(client: AsyncClient, ana) -> tuple[str, str]:
     set_auth_cookies(client, ana["cookies"])
     enlace = await client.post(
         "/api/v1/invite-links",
-        json={"target_kind": "QUICK_MATCH", "target_id": partida},
+        json={"target_kind": "QUICK_MATCH", "target_id": partida, "personal_for": hueco},
         headers=cabecera,
     )
     os.environ["TEST_CSRF"] = "true"
     return enlace.json()["token"], hueco
 
 
-async def test_claim_without_or_with_other_users_csrf_is_forbidden(client: AsyncClient):
+async def test_personal_join_without_or_with_other_users_csrf_is_forbidden(client: AsyncClient):
     """
-    Given: el hueco de Juan en la partida de Ana, y Bea con sesión
-    When: Bea lo ocupa sin X-CSRF-Token, y con el de Ana; luego con el suyo
+    Given: el enlace personal del hueco de Juan en la partida de Ana, y Bea con sesión
+    When: Bea entra sin X-CSRF-Token, y con el de Ana; luego con el suyo
     Then: 403, 403 y 200 (X4)
     """
     ana, bea, _ = await _escena(client)
-    token, hueco = await _partida_con_hueco(client, ana)
-    ruta = f"/api/v1/invite-links/{token}/claim"
+    token, _ = await _partida_con_hueco(client, ana)
+    ruta = f"/api/v1/invite-links/{token}/join"
 
     set_auth_cookies(client, bea["cookies"])
-    sin = await client.post(ruta, json={"participant_id": hueco})
+    sin = await client.post(ruta)
     set_auth_cookies(client, {**bea["cookies"], "csrf_token": ana["cookies"]["csrf_token"]})
-    ajeno = await client.post(
-        ruta,
-        json={"participant_id": hueco},
-        headers={"X-CSRF-Token": ana["cookies"]["csrf_token"]},
-    )
+    ajeno = await client.post(ruta, headers={"X-CSRF-Token": ana["cookies"]["csrf_token"]})
     set_auth_cookies(client, bea["cookies"])
-    suyo = await client.post(
-        ruta, json={"participant_id": hueco}, headers={"X-CSRF-Token": bea["cookies"]["csrf_token"]}
-    )
+    suyo = await client.post(ruta, headers={"X-CSRF-Token": bea["cookies"]["csrf_token"]})
 
     assert (sin.status_code, ajeno.status_code) == (403, 403)
     assert suyo.status_code == 200, suyo.text

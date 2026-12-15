@@ -1,5 +1,6 @@
 """
-Los enlaces de invitación por WhatsApp, de punta a punta sobre PostgreSQL (ADR-066).
+Los enlaces de invitación por WhatsApp, de punta a punta sobre PostgreSQL (ADR-066). En una
+partida rápida, el enlace personal de cada hueco (ADR-067).
 
 | Caso | Situación                                              | Resultado                              |
 |------|--------------------------------------------------------|----------------------------------------|
@@ -17,8 +18,9 @@ Los enlaces de invitación por WhatsApp, de punta a punta sobre PostgreSQL (ADR-
 | U4   | Dos a la vez por la última plaza                       | Entra uno; el otro 409 FULL            |
 | U5   | Inscripciones cerradas                                 | 409 CLOSED                             |
 | U6   | Sin género                                             | 400 GENDER_REQUIRED                    |
-| U7   | Partida rápida PENDING, sin ser amigos                 | Participante; el creador lo ve         |
-| U8   | Partida empezada / con 4                               | 409 CLOSED / 409 FULL                  |
+| U7   | Partida rápida PENDING, sin ser amigos, por su hueco   | Participante; el creador lo ve         |
+| U8   | Enlace de grupo de una partida / uno de antes vivo     | 422 GROUP_LINK_NOT_FOR_QUICK_MATCH /   |
+|      |                                                        | 409 REVOKED                            |
 | U9   | El creador con su enlace                               | 409 OWN_LINK                           |
 | U10  | Bloqueado por el creador                               | 409 CLOSED                             |
 | U11  | Correo sin verificar                                   | Entra igual                            |
@@ -192,12 +194,12 @@ class TestLaVistaPrevia:
         assert set(vista) == {
             "target_kind", "inviter_name", "target_name", "date",
             "course_name", "format", "free_places", "state", "token",
-            # Los huecos reservados de una partida (ADR-066): en un torneo, ninguno
-            "reserved_slots",
             # Si el organizador revisará la entrada (ADR-066): este enlace, no
             "requires_approval",
+            # Si es personal y su barra (ADR-067): de grupo, sin barra
+            "personal", "tee_color", "tee_gender",
         }  # fmt: skip
-        assert vista["reserved_slots"] == []
+        assert (vista["personal"], vista["tee_color"]) == (False, None)
 
     async def test_tampered_or_unknown_token_gives_same_404(self, client: AsyncClient):
         """
@@ -486,15 +488,15 @@ class TestEntrarEnUnaPartidaRapida:
 
     async def test_join_pending_match_without_friendship(self, client: AsyncClient):
         """
-        Given: la partida PENDING de Ana y Bea, que no es su amiga
-        When: Bea entra con el enlace
-        Then: es participante y Ana la ve marcada como entrada por el enlace
+        Given: la partida PENDING de Ana con el hueco de Bea, que no es su amiga
+        When: Bea entra con su enlace personal
+        Then: es participante y Ana la ve marcada como entrada por el enlace (U7)
         """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         partida = await self._partida(client, ana)
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
+        _, token = await hueco_con_enlace(client, ana, partida, "Bea")
 
-        r = await _entra(client, bea, enlace["token"])
+        r = await _entra(client, bea, token)
 
         assert r.status_code == 200, r.text
         set_auth_cookies(client, ana["cookies"])
@@ -502,31 +504,73 @@ class TestEntrarEnUnaPartidaRapida:
         marcas = {p["user_id"]: p["joined_via_link"] for p in detalle["participants"]}
         assert marcas == {ana["user"]["id"]: False, bea["user"]["id"]: True}
 
-    async def test_join_started_or_full_match_is_not_available(self, client: AsyncClient):
+    async def test_quick_match_has_no_group_link(self, client: AsyncClient):
         """
-        Given: una partida con 4 jugadores, y luego empezada
-        When: otro entra con el enlace
-        Then: 409 FULL con 4; 409 CLOSED empezada
+        Given: la partida de Ana, y un enlace de grupo suyo de antes que quedó vivo
+        When: Ana pide el de grupo y saca otro del de antes; Bea entra con él y lo ve
+        Then: 422 GROUP_LINK_NOT_FOR_QUICK_MATCH las dos veces; 409 REVOKED; REVOKED (U8)
         """
-        ana = await _persona(client, "Ana")
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         partida = await self._partida(client, ana)
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
-        for nombre in ("Bea", "Carla", "Dora"):
-            assert (
-                await _entra(client, await _persona(client, nombre), enlace["token"])
-            ).status_code == 200
-        quinto = await _persona(client, "Eva")
+        viejo, token = await enlace_de_grupo_de_antes(ana, partida)
 
-        llena = await _entra(client, quinto, enlace["token"])
         set_auth_cookies(client, ana["cookies"])
-        empezar = await client.post(
-            f"/api/v1/quick-matches/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
+        pedir = await client.post(
+            ENLACES, json={"target_kind": "QUICK_MATCH", "target_id": partida}
         )
-        empezada = await _entra(client, quinto, enlace["token"])
+        set_auth_cookies(client, ana["cookies"])
+        otro = await client.post(f"{ENLACES}/{viejo}/rotate")
+        entrar = await _entra(client, bea, token)
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
 
-        assert llena.status_code == 409 and llena.json()["reason"] == "FULL", llena.text
-        assert empezar.status_code == 200, empezar.text
-        assert empezada.status_code == 409 and empezada.json()["reason"] == "CLOSED", empezada.text
+        assert [r.status_code for r in (pedir, otro)] == [422, 422], (pedir.text, otro.text)
+        assert {r.json()["error_code"] for r in (pedir, otro)} == {"GROUP_LINK_NOT_FOR_QUICK_MATCH"}
+        assert (entrar.status_code, entrar.json()["reason"]) == (409, "REVOKED")
+        assert vista["state"] == "REVOKED"
+
+
+async def hueco_con_enlace(client, ana, partida, nombre, **mas) -> tuple[str, str]:
+    """El hueco «nombre» de la partida de Ana (barra amarilla) y su enlace personal."""
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        f"/api/v1/quick-matches/{partida}/participants/guest",
+        json={
+            "first_name": nombre,
+            "handicap": 12.0,
+            "tee_color": "YELLOW",
+            "tee_gender": "MALE",
+            "reserved_for_link": True,
+            **mas,
+        },
+    )
+    assert r.status_code == 201, r.text
+    hueco = next(p for p in r.json()["participants"] if p["name"] == nombre)["participant_id"]
+    set_auth_cookies(client, ana["cookies"])
+    enlace = await client.post(
+        ENLACES, json={"target_kind": "QUICK_MATCH", "target_id": partida, "personal_for": hueco}
+    )
+    assert enlace.status_code == 200, enlace.text
+    return hueco, enlace.json()["token"]
+
+
+async def enlace_de_grupo_de_antes(creador, partida) -> tuple[str, str]:
+    """Un enlace de grupo de una partida rápida vivo, como los de antes de ADR-067."""
+    from src.config.settings import settings
+    from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+    from src.modules.invite_link.infrastructure.security.hmac_invite_link_signer import (
+        HmacInviteLinkSigner,
+    )
+
+    viejo = str(uuid.uuid4())
+    await sql_en_la_bd_de_test(
+        "insert into invite_links (id, target_kind, target_id, created_by, created_at) "
+        "values (:id, 'QUICK_MATCH', :m, :u, timezone('utc', now()))",
+        id=viejo,
+        m=partida,
+        u=creador["user"]["id"],
+    )
+    return viejo, HmacInviteLinkSigner(settings.SECRET_KEY).sign(InviteLinkId(viejo))
 
 
 class TestLaTarjetaDeWhatsApp:
@@ -606,12 +650,12 @@ class TestCuentaBorrada:
 
 
 class TestPartidaPorParejas:
-    async def test_fourball_joiner_waits_for_team_and_creator_assigns_it(self, client: AsyncClient):
+    async def test_fourball_slot_keeps_its_team_and_starts(self, client: AsyncClient):
         """
-        Given: el Fourball de Ana con 3 dentro y Dora, que entra con el enlace
-        When: Ana intenta empezar, le pone el B a Dora y vuelve a empezar
-        Then: Dora entra sin equipo (`team_pending`); empezar da 422
-              PARTICIPANTS_WITHOUT_TEAM; con su equipo, empieza
+        Given: el Fourball de Ana con 3 dentro y el hueco de Dora en el equipo B (un hueco
+               lleva equipo, como cualquier invitado de una por parejas)
+        When: Dora lo ocupa con su enlace y Ana empieza
+        Then: Dora juega en el B, sin equipo pendiente, y la partida empieza
         """
         ana = await _persona(client, "Ana")
         admin = await create_admin_user(
@@ -641,9 +685,9 @@ class TestPartidaPorParejas:
                 json={"friend_user_id": otro["user"]["id"], "team": sitio},
             )
             assert r.status_code == 201, r.text
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
+        _, token = await hueco_con_enlace(client, ana, partida, "Dora", team="B")
         dora = await _persona(client, "Dora")
-        assert (await _entra(client, dora, enlace["token"])).status_code == 200
+        assert (await _entra(client, dora, token)).status_code == 200
 
         set_auth_cookies(client, ana["cookies"])
         detalle = (await client.get(f"/api/v1/quick-matches/{partida}")).json()
@@ -651,19 +695,9 @@ class TestPartidaPorParejas:
         empezar = await client.post(
             f"/api/v1/quick-matches/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
         )
-        equipo = await client.put(
-            f"/api/v1/quick-matches/{partida}/participants/{dora['user']['id']}/team",
-            json={"team": "B"},
-        )
-        otra_vez = await client.post(
-            f"/api/v1/quick-matches/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
-        )
 
-        assert suya["team"] is None and suya["team_pending"] is True
-        assert empezar.status_code == 422, empezar.text
-        assert empezar.json()["error_code"] == "PARTICIPANTS_WITHOUT_TEAM"
-        assert equipo.status_code == 200, equipo.text
-        assert otra_vez.status_code == 200, otra_vez.text
+        assert suya["team"] == "B" and suya["team_pending"] is False
+        assert empezar.status_code == 200, empezar.text
 
 
 async def _hasta_que_alguien_espere_un_candado(o_si, patron: str, tope=500) -> bool:
@@ -754,16 +788,19 @@ class TestQuitadoNoVuelve:
         self, client: AsyncClient
     ):
         """
-        Given: Bea y Carla entraron en la partida con el enlace; Ana quita a Bea y Carla se va
-        When: las dos vuelven con el enlace
-        Then: Bea, 409 CLOSED; Carla, dentro otra vez
+        Given: Bea y Carla entraron en sus huecos con su enlace; Ana quita a Bea y Carla se va
+        When: vuelven con el mismo enlace, y con otro que les saca Ana
+        Then: con el mismo, 409 ALREADY_USED (un solo uso); con otro, Bea 409 CLOSED y
+              Carla dentro otra vez
         """
         ana = await _persona(client, "Ana")
         bea, carla = await _persona(client, "Bea"), await _persona(client, "Carla")
         partida = await TestEntrarEnUnaPartidaRapida()._partida(client, ana)
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
+        huecos = {}
         for persona in (bea, carla):
-            assert (await _entra(client, persona, enlace["token"])).status_code == 200
+            nombre = persona["user"]["first_name"]
+            huecos[nombre] = await hueco_con_enlace(client, ana, partida, nombre)
+            assert (await _entra(client, persona, huecos[nombre][1])).status_code == 200
         set_auth_cookies(client, ana["cookies"])
         quitar = await client.delete(
             f"/api/v1/quick-matches/{partida}/participants/{bea['user']['id']}"
@@ -774,9 +811,21 @@ class TestQuitadoNoVuelve:
         )
         assert (quitar.status_code, irse.status_code) == (200, 200), (quitar.text, irse.text)
 
-        bea_vuelve = await _entra(client, bea, enlace["token"])
-        carla_vuelve = await _entra(client, carla, enlace["token"])
+        mismo = await _entra(client, bea, huecos["Bea"][1])
+        nuevos = {}
+        for nombre, (hueco, _) in huecos.items():
+            set_auth_cookies(client, ana["cookies"])
+            enlace = await client.post(
+                ENLACES,
+                json={"target_kind": "QUICK_MATCH", "target_id": partida, "personal_for": hueco},
+            )
+            set_auth_cookies(client, ana["cookies"])
+            otro = await client.post(f"{ENLACES}/{enlace.json()['id']}/rotate")
+            nuevos[nombre] = otro.json()["token"]
+        bea_vuelve = await _entra(client, bea, nuevos["Bea"])
+        carla_vuelve = await _entra(client, carla, nuevos["Carla"])
 
+        assert (mismo.status_code, mismo.json()["reason"]) == (409, "ALREADY_USED")
         assert bea_vuelve.status_code == 409 and bea_vuelve.json()["reason"] == "CLOSED"
         assert carla_vuelve.status_code == 200, carla_vuelve.text
 
@@ -1001,71 +1050,18 @@ class TestCarreras:
         )
         assert vivos.scalar() == 1
 
-    async def test_two_at_once_for_last_quick_match_place_only_one_enters(
-        self, client: AsyncClient, monkeypatch
-    ):
-        """
-        Given: una partida individual (2 plazas) con Ana dentro
-        When: Bea entra y, con ella ya dentro de su transacción, Carla también
-        Then: entra una; la otra, 409 FULL (la fila de la partida decide)
-        """
-        ana = await _persona(client, "Ana")
-        admin = await create_admin_user(
-            client, f"enl_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Enlace"
-        )
-        campo = await _create_approved_golf_course(client, admin, ana)
-        set_auth_cookies(client, ana["cookies"])
-        partida = (
-            await client.post(
-                "/api/v1/quick-matches", json={"golf_course_id": campo, "match_format": "SINGLES"}
-            )
-        ).json()["id"]
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
-        bea, carla = await _persona(client, "Bea"), await _persona(client, "Carla")
-        client.cookies.clear()
-        llegadas: list[int] = []
-        bea_dentro = asyncio.Event()
-
-        async def entra_bea():
-            return await _propio(bea, "POST", f"{ENLACES}/{enlace['token']}/join")
-
-        from src.modules.quick_match.application.use_cases import (
-            join_quick_match_by_invite_link_use_case as caso,
-        )
-
-        original_bloquea = caso.bloquea_la_cuenta_activa
-
-        async def bloquea_esperando(usuarios, user_id, **kwargs):
-            llegadas.append(1)
-            if len(llegadas) == 1:
-                bea_dentro.set()
-                await _hasta_que_alguien_espere_un_candado(
-                    lambda: len(llegadas) > 1, "SELECT quick_matches.%"
-                )
-            return await original_bloquea(usuarios, user_id, **kwargs)
-
-        monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_esperando)
-
-        primera = asyncio.create_task(entra_bea())
-        await bea_dentro.wait()
-        respuestas = await asyncio.gather(
-            primera, _propio(carla, "POST", f"{ENLACES}/{enlace['token']}/join")
-        )
-
-        assert [r.status_code for r in respuestas] == [200, 409], [r.text for r in respuestas]
-        assert respuestas[1].json()["reason"] == "FULL"
-
 
 class TestPartidaRapidaOtrosNo:
     async def test_own_link_and_block_in_quick_match(self, client: AsyncClient):
         """
-        Given: la partida de Ana; Bea bloqueó a Ana
-        When: Ana entra con su enlace y Bea con el de Ana
+        Given: la partida de Ana con el hueco de Bea; Bea bloqueó a Ana
+        When: Ana entra con el enlace del hueco y Bea con el suyo
         Then: Ana, 409 OWN_LINK; Bea, 409 CLOSED
         """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         partida = await TestEntrarEnUnaPartidaRapida()._partida(client, ana)
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
+        _, token = await hueco_con_enlace(client, ana, partida, "Bea")
+        enlace = {"token": token}
         set_auth_cookies(client, bea["cookies"])
         assert (await client.post(f"/api/v1/friends/{ana['user']['id']}/block")).status_code in (
             200,
@@ -1143,13 +1139,15 @@ class TestRevisionDeSeguridad:
     async def test_quick_match_block_with_any_player_closes(self, client: AsyncClient):
         """
         Given: la partida de Ana con Bea dentro; Carla bloqueó a Bea (no a Ana)
-        When: Carla entra con el enlace
+        When: Carla entra con el enlace de su hueco
         Then: 409 CLOSED (B1)
         """
         ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
         partida = await TestEntrarEnUnaPartidaRapida()._partida(client, ana)
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida)
-        assert (await _entra(client, bea, enlace["token"])).status_code == 200
+        _, de_bea = await hueco_con_enlace(client, ana, partida, "Bea")
+        _, de_carla = await hueco_con_enlace(client, ana, partida, "Carla")
+        enlace = {"token": de_carla}
+        assert (await _entra(client, bea, de_bea)).status_code == 200
         set_auth_cookies(client, carla["cookies"])
         assert (await client.post(f"/api/v1/friends/{bea['user']['id']}/block")).status_code in (
             200,

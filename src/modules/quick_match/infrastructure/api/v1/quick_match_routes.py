@@ -62,7 +62,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     StartQuickMatchRequestDTO,
     SubmitHoleScoreRequestDTO,
     SubmitProxyHoleScoreRequestDTO,
-    require_last_name_unless_reserved,
+    require_guest_fields,
     require_unique,
 )
 from src.modules.quick_match.application.exceptions import (
@@ -206,7 +206,8 @@ class AddGuestParticipantBody(BaseModel):
         None,
         min_length=1,
         max_length=100,
-        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`).",
+        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`), que sí "
+        "lleva barra (ADR-067).",
     )
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
@@ -215,15 +216,16 @@ class AddGuestParticipantBody(BaseModel):
     reserved_for_link: bool = Field(
         False,
         description=(
-            "Reserva el hueco para alguien que lo ocupará con su cuenta y el enlace de "
-            "invitación (ADR-066): «Juan (por WhatsApp)»."
+            "Reserva el hueco para alguien que lo ocupará con su cuenta y su enlace personal "
+            "(ADR-067): «Juan (por WhatsApp)». Lleva barra (422 sin ella); al entrar, quien "
+            "lo ocupa puede cambiarla."
         ),
     )
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
         _require_tee_color_for_gender(self.tee_color, self.tee_gender)
-        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
+        require_guest_fields(self.last_name, self.tee_color, self.reserved_for_link)
         return self
 
 

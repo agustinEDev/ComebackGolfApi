@@ -191,7 +191,8 @@ class TestNombresLimpios:
         D6. Given Ana crea una partida «<script>Sábado</script>» con un hueco «<b>Juan</b>
             <3 Pérez»
         When: se guardan y se ve el enlace
-        Then: los nombres, limpios como el de un torneo; en la vista previa, «Juan P.»
+        Then: los nombres, limpios como el de un torneo; la vista previa de su enlace
+              personal no nombra el hueco (ADR-067)
         """
         from tests.conftest import create_admin_user
         from tests.integration.api.v1.test_quick_match_endpoints import (
@@ -215,18 +216,35 @@ class TestNombresLimpios:
         assert partida.status_code == 201, partida.text
         hueco = await client.post(
             f"/api/v1/quick-matches/{partida.json()['id']}/participants/guest",
-            json={"first_name": "<b>Juan</b>", "last_name": "<3 Pérez", "reserved_for_link": True},
+            json={
+                "first_name": "<b>Juan</b>",
+                "last_name": "<3 Pérez",
+                "tee_color": "WHITE",
+                "tee_gender": "MALE",
+                "reserved_for_link": True,
+            },
         )
         assert hueco.status_code == 201, hueco.text
-        enlace = await _enlace(client, ana, "QUICK_MATCH", partida.json()["id"])
+        invitado = next(p for p in hueco.json()["participants"] if p["is_guest"])
+        set_auth_cookies(client, ana["cookies"])
+        enlace = (
+            await client.post(
+                ENLACES,
+                json={
+                    "target_kind": "QUICK_MATCH",
+                    "target_id": partida.json()["id"],
+                    "personal_for": invitado["participant_id"],
+                },
+            )
+        ).json()
 
         client.cookies.clear()
         vista = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
 
         assert partida.json()["name"] == "Sábado"
-        invitado = next(p for p in hueco.json()["participants"] if p["is_guest"])
         assert (invitado["first_name"], invitado["last_name"]) == ("Juan", "<3 Pérez")
-        assert [h["name"] for h in vista["reserved_slots"]] == ["Juan P."]
+        assert vista["target_name"] == "Sábado"
+        assert "Juan" not in str(vista) and "Pérez" not in str(vista)
 
     @pytest.mark.parametrize("guardado", ["<Juan>", "<b>", "\u200b"])
     async def test_a_match_saved_with_an_old_name_still_loads(self, client, guardado):

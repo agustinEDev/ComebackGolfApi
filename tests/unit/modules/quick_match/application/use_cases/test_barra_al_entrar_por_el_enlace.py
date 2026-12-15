@@ -1,0 +1,205 @@
+"""
+La barra al ocupar el hueco con el enlace personal (ADR-067, decisión del 14 dic 2026): el
+creador le puso una; quien entra puede quedarse con ella o cambiarla.
+
+| Caso | Situación                                        | Resultado                               |
+|------|--------------------------------------------------|-----------------------------------------|
+| T1   | Sin barra                                        | La del hueco; no se mira el campo       |
+| T2   | La misma                                         | La del hueco; no se mira el campo       |
+| T3   | Otra que el campo tiene                          | Juega con ella                          |
+| T4   | Una que el campo no tiene                        | InvalidTeeSelectionError; el hueco      |
+|      |                                                  | sigue libre                             |
+| T5   | Otra, sin campos con que mirarla                 | InvalidTeeSelectionError (no se fía)    |
+| T6   | En juego, otra que el campo tiene                | Juega con ella, con el índice fijado    |
+| T7   | Ya en su hueco, pide otra                        | `already_in`, sin cambiar nada          |
+| T8   | Cuenta sin género y una barra con género         | Entra: la barra dice el género          |
+"""
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.quick_match.application.dto.quick_match_dto import ClaimReservedSlotRequestDTO
+from src.modules.quick_match.application.exceptions import InvalidTeeSelectionError
+from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
+    ClaimReservedSlotUseCase,
+)
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.gender import Gender
+from tests.unit.modules.quick_match.application.use_cases.test_reserved_slots_use_cases import (
+    ENLACE,
+    _Bloqueos,
+    _Buzon,
+    _Cuentas,
+    _guarda,
+    _leer,
+    _partida,
+)
+from tests.unit.modules.quick_match.conftest import create_user
+
+pytestmark = pytest.mark.asyncio
+
+
+class _Campos:
+    """Los campos, contando cuántas veces se miran."""
+
+    def __init__(self, golf_course_uow):
+        self._uow = golf_course_uow
+        self.miradas = 0
+        self.golf_courses = self
+
+    async def __aenter__(self):
+        await self._uow.__aenter__()
+        return self
+
+    async def __aexit__(self, *args):
+        return await self._uow.__aexit__(*args)
+
+    async def find_by_id(self, golf_course_id):
+        self.miradas += 1
+        return await self._uow.golf_courses.find_by_id(golf_course_id)
+
+
+def _ocupar(qm_uow, campos, cuentas=None):
+    return ClaimReservedSlotUseCase(
+        qm_uow,
+        SimpleNamespace(users=cuentas or _Cuentas()),
+        bloqueos=_Bloqueos(),
+        buzon=_Buzon(),
+        campos=campos,
+    )
+
+
+def _pide(partida, quien, hueco, barra=(None, None)):
+    return ClaimReservedSlotRequestDTO(
+        quick_match_id=partida.id.value,
+        user_id=quien.value,
+        invite_link_id=ENLACE,
+        participant_id=hueco.participant_id.value,
+        tee_color=barra[0],
+        tee_gender=barra[1],
+    )
+
+
+async def _suya(qm_uow, partida, quien):
+    return (await _leer(qm_uow, partida)).find_participant(ParticipantId(quien.value))
+
+
+@pytest.mark.parametrize("barra", [(None, None), ("WHITE", "MALE")])
+async def test_without_tee_or_the_same_keeps_the_slot_one(qm_uow, golf_course_uow, user_uow, barra):
+    """T1, T2"""
+    creador = await create_user(user_uow, f"t1{barra[0]}@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    campos = _Campos(golf_course_uow)
+    juan = UserId(uuid4())
+
+    await _ocupar(qm_uow, campos).execute(_pide(partida, juan, hueco, barra))
+
+    suya = await _suya(qm_uow, partida, juan)
+    assert (suya.tee_color, suya.tee_gender) == (TeeColor.WHITE, Gender.MALE)
+    assert campos.miradas == 0
+
+
+async def test_another_tee_of_the_course_is_his(qm_uow, golf_course_uow, user_uow):
+    """T3"""
+    creador = await create_user(user_uow, "t3@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    campos = _Campos(golf_course_uow)
+    juan = UserId(uuid4())
+
+    await _ocupar(qm_uow, campos).execute(_pide(partida, juan, hueco, ("YELLOW", "MALE")))
+
+    suya = await _suya(qm_uow, partida, juan)
+    assert (suya.tee_color, suya.tee_gender) == (TeeColor.YELLOW, Gender.MALE)
+    assert suya.claimed_slot.tee_color is TeeColor.WHITE
+    assert campos.miradas == 1
+
+
+@pytest.mark.parametrize("barra", [("RED", "FEMALE"), ("YELLOW", "FEMALE")])
+async def test_a_tee_the_course_does_not_have_is_refused(qm_uow, golf_course_uow, user_uow, barra):
+    """T4"""
+    creador = await create_user(user_uow, f"t4{barra[0]}{barra[1]}@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+
+    with pytest.raises(InvalidTeeSelectionError):
+        await _ocupar(qm_uow, _Campos(golf_course_uow)).execute(
+            _pide(partida, UserId(uuid4()), hueco, barra)
+        )
+
+    assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
+
+
+async def test_another_tee_without_courses_to_check_is_refused(qm_uow, golf_course_uow, user_uow):
+    """T5"""
+    creador = await create_user(user_uow, "t5@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+
+    with pytest.raises(InvalidTeeSelectionError):
+        await _ocupar(qm_uow, None).execute(
+            _pide(partida, UserId(uuid4()), hueco, ("YELLOW", "MALE"))
+        )
+
+    assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
+
+
+async def test_in_play_another_tee_keeps_the_frozen_index(qm_uow, golf_course_uow, user_uow):
+    """T6"""
+    creador = await create_user(user_uow, "t6@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    partida.start([partida.creator_participant_id])
+    partida.freeze_handicaps({})
+    await _guarda(qm_uow, partida)
+    juan = UserId(uuid4())
+
+    await _ocupar(qm_uow, _Campos(golf_course_uow)).execute(
+        _pide(partida, juan, hueco, ("YELLOW", "MALE"))
+    )
+
+    suya = await _suya(qm_uow, partida, juan)
+    assert suya.tee_color is TeeColor.YELLOW
+    assert suya.handicap_frozen and suya.starting_handicap == 18.4
+
+
+async def test_already_in_his_slot_asking_another_tee_changes_nothing(
+    qm_uow, golf_course_uow, user_uow
+):
+    """T7"""
+    creador = await create_user(user_uow, "t7@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    campos = _Campos(golf_course_uow)
+    juan = UserId(uuid4())
+    await _ocupar(qm_uow, campos).execute(_pide(partida, juan, hueco))
+
+    respuesta = await _ocupar(qm_uow, campos).execute(
+        _pide(partida, juan, hueco, ("YELLOW", "MALE"))
+    )
+
+    assert respuesta.already_in is True
+    assert (await _suya(qm_uow, partida, juan)).tee_color is TeeColor.WHITE
+
+
+async def test_account_without_gender_enters_with_a_tee_that_has_it(
+    qm_uow, golf_course_uow, user_uow
+):
+    """T8"""
+    from dataclasses import replace
+
+    creador = await create_user(user_uow, "t8@test.com")
+    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
+    # Un hueco de antes, sin barra
+    sin_barra = replace(hueco, tee_color=None, tee_gender=None)
+    partida._participants = [
+        sin_barra if p.participant_id == hueco.participant_id else p for p in partida.participants
+    ]
+    await _guarda(qm_uow, partida)
+    juan = UserId(uuid4())
+
+    respuesta = await _ocupar(
+        qm_uow, _Campos(golf_course_uow), cuentas=_Cuentas(gender=None)
+    ).execute(_pide(partida, juan, hueco, ("YELLOW", "MALE")))
+
+    assert respuesta.already_in is False
+    assert (await _suya(qm_uow, partida, juan)).tee_gender is Gender.MALE

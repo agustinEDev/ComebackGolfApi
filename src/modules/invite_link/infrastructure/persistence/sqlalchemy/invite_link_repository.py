@@ -14,12 +14,16 @@ from src.modules.invite_link.domain.repositories.invite_link_repository_interfac
 from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.invite_link.infrastructure.persistence.mappers.invite_link_mapper import (
+    GRUPO_VIVO,
+    PERSONAL_VIVO,
     invite_links_table,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 
 # Insertar, y si choca con uno que se anula a la vez, otra vez
 _INTENTOS = 3
+_INDICE_DE_GRUPO = ["target_kind", "target_id"]
+_INDICE_PERSONAL = ["target_kind", "target_id", "personal_for"]
 
 
 class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
@@ -57,14 +61,14 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
         c = invite_links_table.c
         resultado = await self._session.execute(
             select(InviteLink)
-            .where(c.target_kind == target_kind, c.target_id == target_id)
+            .where(c.target_kind == target_kind, c.target_id == target_id, c.personal_for.is_(None))
             .order_by(c.created_at.desc(), c.id.desc())
             .limit(1)
         )
         return resultado.scalars().first()
 
     async def find_live_for_target(
-        self, target_kind: InviteTargetKind, target_id: UUID
+        self, target_kind: InviteTargetKind, target_id: UUID, personal_for: UUID | None = None
     ) -> InviteLink | None:
         c = invite_links_table.c
         resultado = await self._session.execute(
@@ -73,6 +77,9 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
                 c.target_kind == target_kind,
                 c.target_id == target_id,
                 c.revoked_at.is_(None),
+                c.personal_for.is_(None)
+                if personal_for is None
+                else c.personal_for == personal_for,
             )
             # Releído: el de la sesión pudo anularse en otra transacción
             .execution_options(populate_existing=True)
@@ -107,10 +114,12 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
                     created_at=link.created_at,
                     revoked_at=link.revoked_at,
                     requires_approval=link.requires_approval,
+                    personal_for=link.personal_for,
                 )
                 .on_conflict_do_nothing(
-                    index_elements=["target_kind", "target_id"],
-                    index_where=text("revoked_at IS NULL"),
+                    # El índice de los de grupo, o el de los personales (ADR-067)
+                    index_elements=_INDICE_PERSONAL if link.is_personal else _INDICE_DE_GRUPO,
+                    index_where=text(PERSONAL_VIVO if link.is_personal else GRUPO_VIVO),
                 )
                 .returning(invite_links_table.c.id)
             )
@@ -118,7 +127,9 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
                 guardado = await self.find_by_id(link.id)
                 if guardado is not None:
                     return guardado
-            vivo = await self.find_live_for_target(link.target_kind, link.target_id)
+            vivo = await self.find_live_for_target(
+                link.target_kind, link.target_id, link.personal_for
+            )
             if vivo is not None:
                 return vivo
         raise RuntimeError("Invite link conflict without a live link")

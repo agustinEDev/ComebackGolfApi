@@ -1,4 +1,4 @@
-"""DTO de los enlaces de invitación por WhatsApp (ADR-066)."""
+"""DTO de los enlaces de invitación por WhatsApp (ADR-066, ADR-067)."""
 
 import datetime as dt
 from uuid import UUID
@@ -9,11 +9,15 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 
 
 class GetMyInviteLinkRequestDTO(BaseModel):
-    """El creador pide el enlace de su torneo o su partida rápida."""
+    """
+    El creador pide el enlace de grupo de su torneo, o con `personal_for` el personal de un
+    hueco de su partida rápida (ADR-067).
+    """
 
     user_id: UUID
     target_kind: InviteTargetKind
     target_id: UUID
+    personal_for: UUID | None = None
 
 
 class InviteLinkActionRequestDTO(BaseModel):
@@ -36,6 +40,16 @@ class InviteLinkResponseDTO(BaseModel):
         False,
         description="Si el organizador aprueba cada entrada (solo torneos): quien entra con "
         "él deja su solicitud.",
+    )
+    personal_for: UUID | None = Field(
+        None,
+        description="El hueco (participant_id) de la partida para el que es el enlace "
+        "personal; null en uno de grupo.",
+    )
+    used_at: dt.datetime | None = Field(
+        None,
+        description="Cuándo entró alguien con el enlace personal (de un solo uso); null si "
+        "nadie. Usado, el creador saca otro para ese hueco.",
     )
 
 
@@ -64,13 +78,6 @@ class PreviewInviteLinkRequestDTO(BaseModel):
     viewer_id: UUID | None = None
 
 
-class ReservedSlotPreviewDTO(BaseModel):
-    """Un hueco reservado sin ocupar: «¿Eres Juan?» (ADR-066)."""
-
-    participant_id: UUID = Field(..., description="El id del hueco, para ocuparlo.")
-    name: str = Field(..., description="El nombre que le puso el creador.")
-
-
 class InviteLinkPreviewDTO(BaseModel):
     """
     Lo que se ve de un enlace sin sesión: quién invita (como se le ve, su alias) y lo justo del
@@ -94,29 +101,40 @@ class InviteLinkPreviewDTO(BaseModel):
     free_places: int | None = Field(
         None, description="Plazas libres; null en un torneo con franjas."
     )
-    state: str = Field(..., description="OPEN, CLOSED, FULL o REVOKED.")
+    state: str = Field(
+        ...,
+        description="OPEN, CLOSED, FULL o REVOKED; USED en uno personal que ya gastó otro "
+        "(a quien lo gastó y sigue dentro, OPEN).",
+    )
     token: str = Field(..., description="El token canónico del enlace, el que firma el servidor.")
     requires_approval: bool = Field(
         False,
         description="Si el organizador revisará la entrada (solo torneos): entrar deja una "
         "solicitud.",
     )
-    reserved_slots: list[ReservedSlotPreviewDTO] = Field(
-        default_factory=list,
-        description="Los huecos reservados sin ocupar de una partida, mientras se pueden "
-        "ocupar (`POST /invite-links/{token}/claim`); vacío si el enlace no deja entrar.",
+    personal: bool = Field(
+        False,
+        description="Si es el enlace personal de un hueco de una partida (ADR-067): quien "
+        "entra ocupa ese sitio.",
     )
+    tee_color: str | None = Field(
+        None,
+        description="En uno personal que deja entrar, la barra del hueco, para pintarla "
+        "elegida (quien entra puede cambiarla).",
+    )
+    tee_gender: str | None = Field(None, description="El género de esa barra, MALE o FEMALE.")
 
 
 class JoinByInviteLinkRequestDTO(BaseModel):
     """
-    Alguien con sesión entra con el token del enlace; con `participant_id`, ocupando ese
-    hueco reservado de la partida (ADR-066).
+    Alguien con sesión entra con el token del enlace; con uno personal, en su hueco y con la
+    barra que elija (`tee_color`, `tee_gender`), o la del hueco si no dice (ADR-067).
     """
 
     token: str
     user_id: UUID
-    participant_id: UUID | None = None
+    tee_color: str | None = None
+    tee_gender: str | None = None
 
 
 class JoinByInviteLinkResponseDTO(BaseModel):

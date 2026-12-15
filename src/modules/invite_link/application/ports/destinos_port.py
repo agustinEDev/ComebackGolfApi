@@ -18,10 +18,14 @@ from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 @dataclass(frozen=True)
 class HuecoReservado:
-    """Un hueco reservado sin ocupar de una partida: «¿Eres Juan?» (ADR-066)."""
+    """
+    Un hueco reservado sin ocupar de una partida, con la barra que le puso el creador: la
+    que ve preseleccionada quien abre su enlace personal (ADR-067).
+    """
 
     participant_id: UUID
-    name: str
+    tee_color: str | None = None
+    tee_gender: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,10 @@ class FichaDelDestino:
     approval_allowed: bool = False
     # Si quien mira (con sesión) ya está invitado por el organizador: entraría directo
     viewer_invited: bool = False
+
+    def hueco(self, participant_id: UUID | None) -> HuecoReservado | None:
+        """Ese hueco, si está libre y se puede ocupar; None si no."""
+        return next((h for h in self.reserved_slots if h.participant_id == participant_id), None)
 
 
 @dataclass(frozen=True)
@@ -81,6 +89,15 @@ class HuecoNoDisponibleError(Exception):
     def __init__(self, motivo: MotivoDelHueco):
         self.motivo = motivo
         super().__init__(f"Reserved slot not available: {motivo}")
+
+
+class BarraNoValidaError(Exception):
+    """La barra que elige quien entra no es del campo de la partida (ADR-067)."""
+
+    error_code = "INVALID_TEE"
+
+    def __init__(self) -> None:
+        super().__init__("Invalid tee for this golf course")
 
 
 class PerfilIncompletoParaEntrarError(Exception):
@@ -130,13 +147,18 @@ class IDestinosDeLosEnlaces(ABC):
         user_id: UserId,
         link_id: UUID,
         participant_id: UUID,
+        tee_color: str | None = None,
+        tee_gender: str | None = None,
     ) -> EntradaEnElDestino:
         """
         Ocupa con su cuenta el hueco reservado `participant_id` de una partida (ADR-066).
+        Con `tee_color` (y `tee_gender`), juega con esa barra en vez de la del hueco
+        (ADR-067); sin ella, o la misma, con la del hueco.
 
         Raises:
             DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
             HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
+            BarraNoValidaError: Si el campo no tiene esa barra
             DestinoDesaparecidoError: Si el destino ya no existe
         """
 

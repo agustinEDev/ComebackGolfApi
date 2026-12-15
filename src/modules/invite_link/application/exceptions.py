@@ -23,6 +23,8 @@ class MotivoNoDisponible(StrEnum):
     # Ocupar un hueco reservado (ADR-066): ya lo ocupó otro, o quien lo pide ya juega
     SLOT_TAKEN = MotivoDelHueco.SLOT_TAKEN.value
     ALREADY_PLAYING = MotivoDelHueco.ALREADY_PLAYING.value
+    # Uno personal ya lo gastó otro, o su hueco ya está ocupado (ADR-067)
+    ALREADY_USED = "ALREADY_USED"
 
 
 class InviteLinkNotAvailableError(Exception):
@@ -33,6 +35,15 @@ class InviteLinkNotAvailableError(Exception):
     def __init__(self, reason: MotivoNoDisponible):
         self.reason = reason
         super().__init__(f"Invite link not available: {reason}")
+
+
+class GroupLinkNotSupportedError(Exception):
+    """
+    Una partida rápida no tiene enlace de grupo (ADR-067): cada invitado por WhatsApp tiene
+    su enlace personal, el de su hueco.
+    """
+
+    error_code = "GROUP_LINK_NOT_FOR_QUICK_MATCH"
 
 
 class InviteLinkApprovalNotSupportedError(Exception):

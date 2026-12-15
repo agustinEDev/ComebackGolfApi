@@ -1,4 +1,7 @@
-"""Caso de Uso: entrar con sesión en un torneo o una partida rápida con su enlace (ADR-066)."""
+"""
+Caso de Uso: entrar con sesión con un enlace: en un torneo con el de grupo (ADR-066), o en
+su hueco de una partida rápida con el personal (ADR-067).
+"""
 
 import logging
 from uuid import UUID
@@ -38,6 +41,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
@@ -48,8 +52,9 @@ _POR_ESTADO = {
     EstadoDeLaEntrada.CLOSED: MotivoNoDisponible.CLOSED,
     EstadoDeLaEntrada.FULL: MotivoNoDisponible.FULL,
 }
+# Con el personal, su hueco ocupado es que ya se usó (ADR-067)
 _POR_HUECO = {
-    MotivoDelHueco.SLOT_TAKEN: MotivoNoDisponible.SLOT_TAKEN,
+    MotivoDelHueco.SLOT_TAKEN: MotivoNoDisponible.ALREADY_USED,
     MotivoDelHueco.ALREADY_PLAYING: MotivoNoDisponible.ALREADY_PLAYING,
 }
 
@@ -70,9 +75,12 @@ class JoinByInviteLinkUseCase:
       esa misma transacción (la sesión de la petición), y con ella se suelta la fila.
     - Si ha entrado ahora, se avisa al creador; si el aviso falla, ha entrado igual.
 
-    Con `participant_id` ocupa ese hueco reservado de la partida (ADR-066), con las mismas
-    puertas: en un torneo, CLOSED; ocupado, SLOT_TAKEN; si ya juega en ella,
-    ALREADY_PLAYING. El aviso dice el hueco (y suena también con la partida terminada).
+    Con el enlace personal de un hueco (ADR-067) ocupa ese hueco, con la barra que elija
+    (o la del hueco), y lo gasta: de un solo uso. Ya gastado: quien lo gastó y sigue dentro,
+    `already_in`; cualquier otro (o él, si el creador le liberó), ALREADY_USED. Su hueco
+    ocupado, ALREADY_USED; si ya juega en ella, ALREADY_PLAYING; una barra que el campo no
+    tiene, BarraNoValidaError (sin gastarlo). El aviso dice el hueco (y suena también con
+    la partida terminada). Uno de grupo de una partida rápida ya no está vivo: REVOKED.
     """
 
     def __init__(
@@ -98,6 +106,7 @@ class JoinByInviteLinkUseCase:
             InviteLinkNotAvailableError: REVOKED, OWN_LINK, CLOSED, FULL, SLOT_TAKEN o
                 ALREADY_PLAYING
             PerfilIncompletoParaEntrarError: Si le falta el género o el hándicap
+            BarraNoValidaError: Si la barra elegida no es del campo
         """
         user_id = UserId(request.user_id)
         link = await el_del_token(self._uow, self._firma, request.token)
@@ -115,18 +124,23 @@ class JoinByInviteLinkUseCase:
         con_quien = {link.created_by, *jugadores}
         if not invita_activo(cuenta) or await self._bloqueos.hay_bloqueo(user_id, con_quien):
             raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
-        hueco = request.participant_id
-        if hueco is not None and link.target_kind is not InviteTargetKind.QUICK_MATCH:
-            # Un torneo no tiene huecos reservados
-            raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
+        hueco = link.personal_for
 
         async with self._uow:
-            bloqueado = await self._uow.invite_links.find_by_id_for_share(link.id)
+            repo = self._uow.invite_links
+            # El personal, con su fila bloqueada para escribir: dos a la vez, uno lo gasta
+            bloqueado = await (
+                repo.find_by_id_for_update(link.id)
+                if hueco is not None
+                else repo.find_by_id_for_share(link.id)
+            )
             if bloqueado is None or not bloqueado.is_live:
                 raise InviteLinkNotAvailableError(MotivoNoDisponible.REVOKED)
+            if bloqueado.is_used:
+                return self._ya_usado(bloqueado, ficha, user_id)
             try:
                 # Si pide aprobar cada entrada, lo dice la fila bloqueada (la de ahora)
-                entrada = await self._entra(bloqueado, user_id, hueco)
+                entrada = await self._entra(bloqueado, user_id, request)
             except DestinoNoDisponibleError as e:
                 # Lo que no se espera (OPEN no puede llegar), cerrado: nunca un 500
                 motivo = _POR_ESTADO.get(e.motivo, MotivoNoDisponible.CLOSED)
@@ -135,6 +149,9 @@ class JoinByInviteLinkUseCase:
                 raise InviteLinkNotAvailableError(_POR_HUECO[e.motivo]) from e
             except DestinoDesaparecidoError as e:
                 raise InviteLinkNotFoundError("Invite link not found") from e
+            if hueco is not None and not entrada.already_in:
+                bloqueado.mark_used(user_id, ahora_utc_sin_zona())
+                await repo.update(bloqueado)
 
         logger.info(
             "Invite link %s joined: %s %s by user %s (already in: %s, slot: %s)",
@@ -186,13 +203,28 @@ class JoinByInviteLinkUseCase:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)
 
+    @staticmethod
+    def _ya_usado(
+        link: InviteLink, ficha: FichaDelDestino, user_id: UserId
+    ) -> JoinByInviteLinkResponseDTO:
+        """
+        Uno personal ya gastado: quien lo gastó y sigue dentro, ya está; cualquier otro, o
+        él si el creador le liberó, ALREADY_USED (ADR-067).
+        """
+        if link.used_by != user_id or user_id not in ficha.players:
+            raise InviteLinkNotAvailableError(MotivoNoDisponible.ALREADY_USED)
+        return JoinByInviteLinkResponseDTO(
+            target_kind=link.target_kind, target_id=link.target_id, already_in=True
+        )
+
     async def _entra(
-        self, link: InviteLink, user_id: UserId, hueco: UUID | None
+        self, link: InviteLink, user_id: UserId, request: JoinByInviteLinkRequestDTO
     ) -> EntradaEnElDestino:
         """
-        Entra en una plaza libre (o deja su solicitud, si el enlace pide aprobar cada
-        entrada), o en el hueco reservado `hueco` si lo pide.
+        Con uno de grupo, entra en una plaza libre (o deja su solicitud, si el enlace pide
+        aprobar cada entrada); con uno personal, en su hueco con la barra que elija.
         """
+        hueco = link.personal_for
         if hueco is None:
             return await self._destinos.entrar(
                 link.target_kind,
@@ -202,5 +234,11 @@ class JoinByInviteLinkUseCase:
                 requires_approval=link.requires_approval,
             )
         return await self._destinos.reclamar(
-            link.target_kind, link.target_id, user_id, link.id.value, hueco
+            link.target_kind,
+            link.target_id,
+            user_id,
+            link.id.value,
+            hueco,
+            tee_color=request.tee_color,
+            tee_gender=request.tee_gender,
         )

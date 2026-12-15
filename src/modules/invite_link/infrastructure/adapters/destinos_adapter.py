@@ -1,5 +1,5 @@
 """
-Adaptador: los torneos y las partidas rápidas, vistos desde los enlaces (ADR-066).
+Adaptador: los torneos y las partidas rápidas, vistos desde los enlaces (ADR-066, ADR-067).
 
 Cada módulo aplica sus reglas con sus casos de uso; aquí solo se traducen sus respuestas
 y sus errores a los del puerto, y se pone el nombre del campo.
@@ -34,6 +34,7 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 )
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.invite_link.application.ports.destinos_port import (
+    BarraNoValidaError,
     DestinoDesaparecidoError,
     DestinoNoDisponibleError,
     EntradaEnElDestino,
@@ -47,12 +48,12 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 from src.modules.quick_match.application.dto.quick_match_dto import (
     ClaimReservedSlotRequestDTO,
     GetQuickMatchInviteCardRequestDTO,
-    JoinQuickMatchByLinkRequestDTO,
     PublishClaimedSlotRequestDTO,
 )
 from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
     HuecoReservadoNoDisponibleError,
+    InvalidTeeSelectionError,
     PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
 )
@@ -61,9 +62,6 @@ from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case 
 )
 from src.modules.quick_match.application.use_cases.get_quick_match_invite_card_use_case import (
     GetQuickMatchInviteCardUseCase,
-)
-from src.modules.quick_match.application.use_cases.join_quick_match_by_invite_link_use_case import (
-    JoinQuickMatchByInviteLinkUseCase,
 )
 from src.modules.quick_match.application.use_cases.publish_claimed_slot_use_case import (
     PublishClaimedSlotUseCase,
@@ -80,7 +78,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         ficha_del_torneo: GetCompetitionInviteCardUseCase,
         entrar_en_el_torneo: JoinCompetitionByInviteLinkUseCase,
         ficha_de_la_partida: GetQuickMatchInviteCardUseCase,
-        entrar_en_la_partida: JoinQuickMatchByInviteLinkUseCase,
         golf_course_uow: GolfCourseUnitOfWorkInterface,
         ocupar_hueco: ClaimReservedSlotUseCase,
         publicar_lo_ocupado: PublishClaimedSlotUseCase,
@@ -89,7 +86,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         self._ficha_del_torneo = ficha_del_torneo
         self._entrar_en_el_torneo = entrar_en_el_torneo
         self._ficha_de_la_partida = ficha_de_la_partida
-        self._entrar_en_la_partida = entrar_en_la_partida
         self._golf_course_uow = golf_course_uow
         # Ocupar un hueco reservado de una partida (ADR-066)
         self._ocupar_hueco = ocupar_hueco
@@ -147,7 +143,9 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             state=partida.state,
             players=frozenset(UserId(i) for i in partida.player_ids),
             reserved_slots=tuple(
-                HuecoReservado(participant_id=h.participant_id, name=h.name)
+                HuecoReservado(
+                    participant_id=h.participant_id, tee_color=h.tee_color, tee_gender=h.tee_gender
+                )
                 for h in partida.reserved_slots
             ),
         )
@@ -160,35 +158,31 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         link_id: UUID,
         requires_approval: bool = False,
     ) -> EntradaEnElDestino:
+        if kind is not InviteTargetKind.COMPETITION:
+            # Una partida rápida solo se ocupa por su hueco, con el enlace personal (ADR-067)
+            raise DestinoNoDisponibleError(EstadoDeLaEntrada.CLOSED)
         try:
-            if kind is InviteTargetKind.COMPETITION:
-                torneo = await self._entrar_en_el_torneo.execute(
-                    JoinCompetitionByLinkRequestDTO(
-                        competition_id=target_id,
-                        user_id=user_id.value,
-                        invite_link_id=link_id,
-                        requires_approval=requires_approval,
-                    )
-                )
-                return EntradaEnElDestino(
-                    already_in=torneo.already_in,
-                    pending_approval=torneo.pending_approval,
-                    repeated_request=torneo.repeated_request,
-                )
-            partida = await self._entrar_en_la_partida.execute(
-                JoinQuickMatchByLinkRequestDTO(
-                    quick_match_id=target_id, user_id=user_id.value, invite_link_id=link_id
+            torneo = await self._entrar_en_el_torneo.execute(
+                JoinCompetitionByLinkRequestDTO(
+                    competition_id=target_id,
+                    user_id=user_id.value,
+                    invite_link_id=link_id,
+                    requires_approval=requires_approval,
                 )
             )
-            return EntradaEnElDestino(already_in=partida.already_in)
-        except (TorneoNoDisponibleError, PartidaNoDisponibleError) as e:
+        except TorneoNoDisponibleError as e:
             raise DestinoNoDisponibleError(e.motivo) from e
         except GenderRequiredError as e:
             raise PerfilIncompletoParaEntrarError("GENDER_REQUIRED") from e
         except HandicapRequiredError as e:
             raise PerfilIncompletoParaEntrarError("HANDICAP_REQUIRED") from e
-        except (CompetitionNotFoundError, QuickMatchNotFoundError) as e:
+        except CompetitionNotFoundError as e:
             raise DestinoDesaparecidoError() from e
+        return EntradaEnElDestino(
+            already_in=torneo.already_in,
+            pending_approval=torneo.pending_approval,
+            repeated_request=torneo.repeated_request,
+        )
 
     async def reclamar(
         self,
@@ -197,6 +191,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         user_id: UserId,
         link_id: UUID,
         participant_id: UUID,
+        tee_color: str | None = None,
+        tee_gender: str | None = None,
     ) -> EntradaEnElDestino:
         if kind is not InviteTargetKind.QUICK_MATCH:
             # Un torneo no tiene huecos reservados
@@ -208,8 +204,12 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                     user_id=user_id.value,
                     invite_link_id=link_id,
                     participant_id=participant_id,
+                    tee_color=tee_color,
+                    tee_gender=tee_gender,
                 )
             )
+        except InvalidTeeSelectionError as e:
+            raise BarraNoValidaError() from e
         except PartidaNoDisponibleError as e:
             raise DestinoNoDisponibleError(e.motivo) from e
         except HuecoReservadoNoDisponibleError as e:

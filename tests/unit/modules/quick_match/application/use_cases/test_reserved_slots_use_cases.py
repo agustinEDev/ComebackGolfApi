@@ -31,6 +31,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.application.dto.quick_match_dto import (
     AddGuestParticipantRequestDTO,
     ClaimReservedSlotRequestDTO,
@@ -76,6 +77,7 @@ from src.modules.user.domain.value_objects.aviso_push import PushKind
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.gender import Gender
 from src.shared.domain.value_objects.scoring_format import ScoringFormat
 from tests.unit.modules.quick_match.conftest import create_golf_course, create_user
 
@@ -161,7 +163,14 @@ async def _partida(qm_uow, golf_course_uow, creador: UserId):
         golf_course_id=campo.id,
         scoring_format=ScoringFormat.STABLEFORD,
     )
-    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", handicap=18.4, reserved_for_link=True)
+    hueco = QuickMatchParticipant.for_guest(
+        "Juan",
+        "Pérez",
+        handicap=18.4,
+        tee_color=TeeColor.WHITE,
+        tee_gender=Gender.MALE,
+        reserved_for_link=True,
+    )
     partida.add_participant(hueco)
     async with qm_uow:
         await qm_uow.quick_matches.add(partida)
@@ -237,6 +246,8 @@ async def test_creator_reserves_slot_for_the_link(qm_uow, golf_course_uow, user_
             first_name="Luis",
             last_name="Gil",
             handicap=12.0,
+            tee_color="WHITE",
+            tee_gender="MALE",
             reserved_for_link=True,
         )
     )
@@ -571,11 +582,11 @@ async def test_card_lists_open_slots_and_is_open_while_claimable(qm_uow, golf_co
         GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
     )
 
-    # `state` es solo «hay plaza libre» (en juego, no); los huecos van aparte, con el
-    # nombre y la inicial del apellido (decisión del dueño)
+    # `state` es solo «hay plaza libre» (en juego, no); los huecos van aparte, con su
+    # barra y sin su nombre (ADR-067)
     assert ficha.state is EstadoDeLaEntrada.CLOSED
-    assert [(h.participant_id, h.name) for h in ficha.reserved_slots] == [
-        (hueco.participant_id.value, "Juan P.")
+    assert [(h.participant_id, h.tee_color, h.tee_gender) for h in ficha.reserved_slots] == [
+        (hueco.participant_id.value, "WHITE", "MALE")
     ]
 
 
@@ -637,6 +648,8 @@ async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_u
             quick_match_id=partida.id.value,
             requester_id=creador.id.value,
             first_name="Luis",
+            tee_color="YELLOW",
+            tee_gender="MALE",
             reserved_for_link=True,
         )
     )
@@ -646,10 +659,18 @@ async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_u
 
     luis = next(p for p in respuesta.participants if p.first_name == "Luis")
     assert (luis.name, luis.last_name) == ("Luis", None)
-    assert "Luis" in [h.name for h in ficha.reserved_slots]
+    assert luis.participant_id in [h.participant_id for h in ficha.reserved_slots]
     with pytest.raises(ValidationError):
         AddGuestParticipantRequestDTO(
             quick_match_id=partida.id.value, requester_id=creador.id.value, first_name="Ana"
+        )
+    # Un hueco por WhatsApp sin barra, tampoco (ADR-067)
+    with pytest.raises(ValidationError):
+        AddGuestParticipantRequestDTO(
+            quick_match_id=partida.id.value,
+            requester_id=creador.id.value,
+            first_name="Ana",
+            reserved_for_link=True,
         )
 
 
@@ -809,7 +830,11 @@ async def test_create_and_start_with_a_reserved_slot(qm_uow, golf_course_uow, us
             creator_id=creador.id.value,
             golf_course_id=campo.id.value,
             scoring_format="STABLEFORD",
-            participants=[QuickStartGuestDTO(first_name="Juan", reserved_for_link=True)],
+            participants=[
+                QuickStartGuestDTO(
+                    first_name="Juan", tee_color="WHITE", tee_gender="MALE", reserved_for_link=True
+                )
+            ],
             scorer_user_ids=[creador.id.value],
         )
     )
@@ -824,7 +849,8 @@ def test_quick_start_plain_guest_still_needs_a_surname():
     """
     Given: crear y empezar con un invitado normal sin apellido, y con un hueco sin él
     When: se valida
-    Then: el invitado, rechazado; el hueco, válido (Q1)
+    Then: el invitado, rechazado; el hueco, válido con su barra y sin ella rechazado (Q1,
+          ADR-067)
     """
     from pydantic import ValidationError
 
@@ -832,7 +858,12 @@ def test_quick_start_plain_guest_still_needs_a_surname():
 
     with pytest.raises(ValidationError):
         QuickStartGuestDTO(first_name="Ana")
-    assert QuickStartGuestDTO(first_name="Juan", reserved_for_link=True).last_name is None
+    with pytest.raises(ValidationError):
+        QuickStartGuestDTO(first_name="Juan", reserved_for_link=True)
+    hueco = QuickStartGuestDTO(
+        first_name="Juan", tee_color="WHITE", tee_gender="MALE", reserved_for_link=True
+    )
+    assert hueco.last_name is None
 
 
 async def _con_hueco(qm_uow, golf_course_uow, creador, hueco, **formato):

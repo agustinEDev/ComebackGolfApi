@@ -1,0 +1,389 @@
+"""
+Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 14 dic 2026).
+
+| Caso | Situación                                          | Resultado                                |
+|------|----------------------------------------------------|------------------------------------------|
+| PE1  | El creador pide el enlace de un hueco libre        | Uno personal; pedirlo otra vez, el mismo |
+| PE2  | Hueco ocupado, que no es hueco, ajeno o de torneo  | InviteLinkNotFoundError                  |
+| PE3  | El enlace de grupo de una partida                  | GroupLinkNotSupportedError               |
+| PE4  | Sacar otro del personal                            | El de antes anulado; otro del mismo hueco|
+|      |                                                    | (el de otro hueco sigue vivo)            |
+| PE5  | Sacar otro de uno de grupo de una partida (viejo)  | GroupLinkNotSupportedError               |
+| PE6  | Sacar otro desde uno ya anulado del hueco          | Anula el vivo del hueco; queda uno       |
+| PV1  | Vista previa del personal                          | OPEN, personal, con la barra del hueco   |
+| PV2  | Vista previa de uno ya usado                       | USED; a quien lo usó y sigue, OPEN       |
+| PV3  | El hueco ya no está libre (quitado, fuera de plazo)| CLOSED                                   |
+| PV4  | Quien invita, desactivado                          | CLOSED, sin su nombre ni la barra        |
+| PU1  | Entrar con él, cambiando la barra                  | Ocupa SU hueco con esa barra; se gasta;  |
+|      |                                                    | aviso con el nombre del hueco            |
+| PU2  | Entrar sin barra                                   | Ocupa su hueco con la que tenía          |
+| PU3  | Otro entra con uno ya usado                        | ALREADY_USED, sin tocar la partida       |
+| PU4  | Quien lo usó vuelve a entrar                       | `already_in`, sin aviso                  |
+| PU5  | El hueco ya ocupado / quien entra ya juega         | ALREADY_USED / ALREADY_PLAYING           |
+| PU6  | Una barra que el campo no tiene                    | BarraNoValidaError; no se gasta          |
+| PU7  | Creador desactivado, o bloqueo con un jugador      | CLOSED, sin ocupar nada                  |
+| PU8  | El creador con su enlace                           | OWN_LINK                                 |
+| PU9  | Terminada                                          | Aviso que suena y lo suyo se publica     |
+|      |                                                    | después; si publicar falla, ha entrado   |
+| PU10 | Uno de grupo de una partida que quedó vivo         | REVOKED                                  |
+| PU11 | Uno personal anulado                               | REVOKED                                  |
+"""
+
+from datetime import datetime
+from uuid import uuid4
+
+import pytest
+
+from src.modules.invite_link.application.exceptions import (
+    GroupLinkNotSupportedError,
+    InviteLinkNotAvailableError,
+    InviteLinkNotFoundError,
+    MotivoNoDisponible,
+)
+from src.modules.invite_link.application.ports.destinos_port import (
+    BarraNoValidaError,
+    HuecoReservado,
+)
+from src.modules.invite_link.domain.entities.invite_link import InviteLink
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
+from tests.unit.modules.invite_link.application.test_invite_link_use_cases import (
+    COMP,
+    QM,
+    _Escena,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def escena():
+    return _Escena()
+
+
+def _partida(escena, *huecos, **mas):
+    return escena.destinos.alta(
+        instante=datetime(2026, 12, 20, 9),
+        huecos=[HuecoReservado(h, "WHITE", "MALE") for h in huecos],
+        **mas,
+    )
+
+
+async def _personal(escena, **mas):
+    hueco = uuid4()
+    partida = _partida(escena, hueco, **mas)
+    enlace = await escena.mio(partida, kind=QM, hueco=hueco)
+    return partida, enlace, hueco
+
+
+async def test_creator_gets_the_personal_link_of_a_free_slot_once(escena):
+    """PE1"""
+    partida, enlace, hueco = await _personal(escena)
+
+    otra_vez = await escena.mio(partida, kind=QM, hueco=hueco)
+
+    assert enlace.personal_for == hueco
+    assert enlace.target_id == partida
+    assert enlace.used_at is None
+    assert enlace.url.endswith(f"/i/{enlace.token}")
+    assert otra_vez.id == enlace.id
+
+
+async def test_personal_link_of_no_free_slot_or_of_someone_else_is_not_found(escena):
+    """PE2"""
+    hueco = uuid4()
+    partida = _partida(escena, hueco)
+    torneo = escena.destinos.alta()
+
+    for pedido in (
+        {"target": partida, "kind": QM, "hueco": uuid4()},
+        {"target": partida, "kind": QM, "hueco": hueco, "quien": UserId.generate()},
+        {"target": torneo, "kind": COMP, "hueco": hueco},
+        {"target": uuid4(), "kind": QM, "hueco": hueco},
+    ):
+        with pytest.raises(InviteLinkNotFoundError):
+            await escena.mio(**pedido)
+
+
+async def test_group_link_of_a_quick_match_is_not_supported(escena):
+    """PE3"""
+    partida = _partida(escena, uuid4())
+
+    with pytest.raises(GroupLinkNotSupportedError):
+        await escena.mio(partida, kind=QM)
+
+
+async def test_rotating_a_personal_link_revokes_it_and_keeps_the_slot(escena):
+    """PE4"""
+    juan, luis = uuid4(), uuid4()
+    partida = _partida(escena, juan, luis)
+    de_juan = await escena.mio(partida, kind=QM, hueco=juan)
+    de_luis = await escena.mio(partida, kind=QM, hueco=luis)
+
+    nuevo = await escena.otro(de_juan.id)
+
+    assert nuevo.id != de_juan.id
+    assert nuevo.personal_for == juan
+    assert (await escena.ver(de_juan.token)).state == "REVOKED"
+    assert (await escena.ver(nuevo.token)).state == "OPEN"
+    assert (await escena.ver(de_luis.token)).state == "OPEN"
+    # Pedirlo después da el nuevo
+    assert (await escena.mio(partida, kind=QM, hueco=juan)).id == nuevo.id
+
+
+async def test_rotating_an_old_group_link_of_a_quick_match_is_not_supported(escena):
+    """PE5"""
+    partida = _partida(escena, uuid4())
+    viejo = InviteLink.create(QM, partida, escena.creador, datetime(2026, 12, 1))
+    await escena.uow.invite_links.add_unless_one_is_live(viejo)
+
+    with pytest.raises(GroupLinkNotSupportedError):
+        await escena.otro(viejo.id.value)
+
+
+async def test_rotating_from_an_old_revoked_one_revokes_the_live_one_of_the_slot(escena):
+    """PE6"""
+    partida, primero, hueco = await _personal(escena)
+    segundo = await escena.otro(primero.id)
+
+    tercero = await escena.otro(primero.id)
+
+    assert (await escena.ver(segundo.token)).state == "REVOKED"
+    assert (await escena.ver(tercero.token)).state == "OPEN"
+    assert (await escena.mio(partida, kind=QM, hueco=hueco)).id == tercero.id
+
+
+async def test_preview_with_inactive_creator_is_closed_without_name_nor_tee(escena):
+    """PV4"""
+    _, enlace, _ = await _personal(escena)
+    escena.cuenta.is_active = False
+
+    vista = await escena.ver(enlace.token)
+
+    assert (vista.state, vista.inviter_name) == ("CLOSED", None)
+    assert (vista.tee_color, vista.tee_gender) == (None, None)
+
+
+async def test_preview_of_personal_link_shows_the_slot_tee(escena):
+    """PV1"""
+    _, enlace, _ = await _personal(escena)
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.state == "OPEN"
+    assert vista.personal is True
+    assert (vista.tee_color, vista.tee_gender) == ("WHITE", "MALE")
+    assert vista.inviter_name == "Agus"
+    assert vista.course_name == "La Reserva"
+    assert vista.free_places is None
+
+
+async def test_preview_of_used_link_says_used_except_to_who_used_it(escena):
+    """PV2"""
+    partida, enlace, _ = await _personal(escena)
+    juan = UserId.generate()
+    await escena.entrar(enlace.token, juan)
+    escena.destinos.fichas[partida] = _con_jugadores(escena, partida, juan)
+
+    assert (await escena.ver(enlace.token)).state == "USED"
+    assert (await escena.ver(enlace.token, UserId.generate())).state == "USED"
+    assert (await escena.ver(enlace.token, juan)).state == "OPEN"
+    # Si el creador le liberó, ya no está dentro: usado también para él
+    escena.destinos.fichas[partida] = _con_jugadores(escena, partida)
+    liberado = await escena.ver(enlace.token, juan)
+    assert liberado.state == "USED"
+    # El hueco vuelve a estar libre, pero un enlace usado no enseña su barra
+    assert (liberado.tee_color, liberado.tee_gender) == (None, None)
+
+
+def _con_jugadores(escena, partida, *jugadores):
+    from dataclasses import replace
+
+    return replace(escena.destinos.fichas[partida], players=frozenset({escena.creador, *jugadores}))
+
+
+async def test_preview_when_the_slot_is_not_free_anymore_is_closed(escena):
+    """PV3"""
+    from dataclasses import replace
+
+    partida, enlace, _ = await _personal(escena)
+    escena.destinos.fichas[partida] = replace(escena.destinos.fichas[partida], reserved_slots=())
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.state == "CLOSED"
+    assert (vista.tee_color, vista.tee_gender) == (None, None)
+
+
+async def test_join_claims_his_slot_with_the_tee_and_spends_the_link(escena):
+    """PU1"""
+    partida, enlace, hueco = await _personal(escena)
+    juan = UserId.generate()
+
+    respuesta = await escena.entrar(enlace.token, juan, ("YELLOW", "MALE"))
+
+    assert respuesta.already_in is False
+    assert respuesta.target_id == partida
+    assert escena.destinos.reclamados == [(QM, partida, juan, enlace.id, hueco)]
+    assert escena.destinos.barras == [("YELLOW", "MALE")]
+    assert escena.destinos.entradas == []
+    assert escena.aviso.huecos == ["Juan Pérez"]
+    guardado = await escena.uow.invite_links.find_by_id(enlace_id(enlace))
+    assert guardado.used_by == juan and guardado.used_at is not None
+
+
+def enlace_id(enlace):
+    from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+
+    return InviteLinkId(enlace.id)
+
+
+async def test_join_without_tee_keeps_the_slot_one(escena):
+    """PU2"""
+    _, enlace, _ = await _personal(escena)
+
+    await escena.entrar(enlace.token, UserId.generate())
+
+    assert escena.destinos.barras == [(None, None)]
+
+
+async def test_someone_else_with_a_used_link_gets_already_used(escena):
+    """PU3"""
+    _, enlace, _ = await _personal(escena)
+    await escena.entrar(enlace.token, UserId.generate())
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert error.value.reason is MotivoNoDisponible.ALREADY_USED
+    assert len(escena.destinos.reclamados) == 1
+    assert len(escena.aviso.avisados) == 1
+
+
+async def test_who_used_it_joining_again_is_already_in(escena):
+    """PU4"""
+    partida, enlace, _ = await _personal(escena)
+    juan = UserId.generate()
+    await escena.entrar(enlace.token, juan)
+    escena.destinos.fichas[partida] = _con_jugadores(escena, partida, juan)
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is True
+    assert len(escena.destinos.reclamados) == 1
+    assert len(escena.aviso.avisados) == 1
+    # Liberado por el creador: ya no está dentro, y el enlace ya no le vale
+    escena.destinos.fichas[partida] = _con_jugadores(escena, partida)
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, juan)
+    assert error.value.reason is MotivoNoDisponible.ALREADY_USED
+
+
+@pytest.mark.parametrize(
+    ("motivo", "dice"),
+    [
+        (MotivoDelHueco.SLOT_TAKEN, MotivoNoDisponible.ALREADY_USED),
+        (MotivoDelHueco.ALREADY_PLAYING, MotivoNoDisponible.ALREADY_PLAYING),
+    ],
+)
+async def test_taken_slot_or_player_inside(escena, motivo, dice):
+    """PU5"""
+    _, enlace, _ = await _personal(escena)
+    escena.destinos.hueco_no_disponible = motivo
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert error.value.reason is dice
+    assert escena.aviso.avisados == []
+    assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
+
+
+async def test_a_tee_the_course_does_not_have_is_refused_without_spending(escena):
+    """PU6"""
+    _, enlace, _ = await _personal(escena)
+    escena.destinos.barra_no_valida = True
+
+    with pytest.raises(BarraNoValidaError):
+        await escena.entrar(enlace.token, UserId.generate(), ("RED", "FEMALE"))
+
+    assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
+    assert escena.aviso.avisados == []
+
+
+async def test_inactive_creator_or_block_with_a_player_is_closed(escena):
+    """PU7"""
+    bea, juan = UserId.generate(), UserId.generate()
+    _, enlace, _ = await _personal(escena, jugadores=(escena.creador, bea))
+    escena.cuenta.is_active = False
+    with pytest.raises(InviteLinkNotAvailableError) as inactivo:
+        await escena.entrar(enlace.token, juan)
+    escena.cuenta.is_active = True
+    escena.bloqueos.parejas.add(frozenset({bea, juan}))
+
+    with pytest.raises(InviteLinkNotAvailableError) as bloqueado:
+        await escena.entrar(enlace.token, juan)
+
+    assert inactivo.value.reason is bloqueado.value.reason is MotivoNoDisponible.CLOSED
+    assert escena.destinos.reclamados == []
+
+
+async def test_creator_with_his_own_personal_link_is_own_link(escena):
+    """PU8"""
+    _, enlace, _ = await _personal(escena)
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, escena.creador)
+
+    assert error.value.reason is MotivoNoDisponible.OWN_LINK
+
+
+async def test_finished_match_notifies_and_publishes_after_even_if_it_fails(escena):
+    """PU9"""
+    partida, enlace, _ = await _personal(escena)
+    escena.destinos.terminada = True
+    escena.destinos.falla_al_publicar = True
+    juan = UserId.generate()
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is False
+    assert escena.destinos.publicadas == [(QM, partida, juan)]
+    assert escena.aviso.huecos == ["Juan Pérez"]
+
+
+async def test_in_play_does_not_publish(escena):
+    """PU9: en juego no hay nada que publicar"""
+    _, enlace, _ = await _personal(escena)
+
+    await escena.entrar(enlace.token, UserId.generate())
+
+    assert escena.destinos.publicadas == []
+
+
+async def test_old_group_link_of_a_quick_match_left_live_is_revoked(escena):
+    """PU10"""
+    partida = _partida(escena, uuid4())
+    viejo = InviteLink.create(QM, partida, escena.creador, datetime(2026, 12, 1))
+    await escena.uow.invite_links.add_unless_one_is_live(viejo)
+    from src.modules.invite_link.domain.value_objects.invite_link_id import InviteLinkId
+
+    token = escena.firma.sign(InviteLinkId(viejo.id.value))
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(token, UserId.generate())
+
+    assert error.value.reason is MotivoNoDisponible.REVOKED
+    assert (await escena.ver(token)).state == "REVOKED"
+    assert escena.destinos.entradas == [] and escena.destinos.reclamados == []
+
+
+async def test_revoked_personal_link_is_revoked(escena):
+    """PU11"""
+    _, enlace, _ = await _personal(escena)
+    await escena.anular(enlace.id)
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate())
+
+    assert error.value.reason is MotivoNoDisponible.REVOKED

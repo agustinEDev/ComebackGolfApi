@@ -19,7 +19,6 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H12  | Liberar fuera de plazo                               | SlotClaimWindowClosedViolation         |
 | H13  | Ocuparla terminada                                   | No anota: el reparto de una cerrada no |
 |      |                                                      | cambia                                 |
-| H14  | Nombre corto del hueco (vista pública)               | «Juan P.», o «Juan» sin apellido       |
 """
 
 from datetime import timedelta
@@ -500,18 +499,6 @@ def test_claim_completed_match_does_not_make_him_a_scorer():
     partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
 
     assert partida.scorer_ids == [partida.creator_participant_id]
-
-
-def test_short_name_shows_only_the_initial_of_the_surname():
-    """
-    Given: el hueco «Juan Pérez» y el hueco «Luis», sin apellido
-    When: se pide su nombre corto (el de la vista pública)
-    Then: «Juan P.» y «Luis» (H14)
-    """
-    juan = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
-    luis = QuickMatchParticipant.for_guest("Luis", None, reserved_for_link=True)
-
-    assert (juan.short_guest_name, luis.short_guest_name) == ("Juan P.", "Luis")
 
 
 def test_reopening_makes_who_claimed_a_finished_slot_a_scorer():

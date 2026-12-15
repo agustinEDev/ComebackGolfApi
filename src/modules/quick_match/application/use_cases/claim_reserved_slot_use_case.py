@@ -6,12 +6,20 @@ El creador guardó el sitio de «Juan» (un invitado marcado); Juan lo ocupa y d
 él: conserva lo anotado (sus golpes pasan a su cuenta), juega con el índice del hueco si
 ya empezó y anota él. Se puede sin empezar, en juego y hasta 48 h después de terminar
 (`SLOT_CLAIM_WINDOW`, un plazo propio; ADR-066). Quien llama ya ha comprobado el enlace.
+
+Juega con la barra del hueco, o con otra del campo que elija al entrar (ADR-067): su
+hándicap de juego, sus golpes recibidos y los netos de lo ya anotado salen de ella al
+leerse (no se guarda nada calculado).
 """
 
 from collections.abc import Callable
 from datetime import datetime
 from typing import cast
 
+from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
+    GolfCourseUnitOfWorkInterface,
+)
+from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.application.dto.quick_match_dto import (
     ClaimReservedSlotRequestDTO,
     ClaimReservedSlotResponseDTO,
@@ -19,6 +27,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
 from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError,
     HuecoReservadoNoDisponibleError,
+    InvalidTeeSelectionError,
     PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
 )
@@ -48,6 +57,7 @@ from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.gender import Gender
 from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 
@@ -72,8 +82,15 @@ class ClaimReservedSlotUseCase:
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
         cobertura: ScoringCoverageService | None = None,
+        campos: GolfCourseUnitOfWorkInterface | None = None,
     ):
+        """
+        Args:
+            campos: Para mirar que el campo tiene la barra elegida al entrar; sin ellos,
+                no se acepta otra barra que la del hueco
+        """
         self._uow = uow
+        self._campos = campos
         # El reparto de anotadores, para saber quién anotaba el hueco al ocuparlo (ADR-066)
         self._cobertura = cobertura or ScoringCoverageService()
         self._user_uow = user_uow
@@ -87,10 +104,14 @@ class ClaimReservedSlotUseCase:
             QuickMatchNotFoundError: Si la partida no existe
             EntradaPorEnlaceNoDisponibleError: CLOSED
             HuecoReservadoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
+            InvalidTeeSelectionError: Si el campo no tiene la barra elegida
         """
         user_id = UserId(request.user_id)
         yo = ParticipantId(user_id.value)
         hueco_id = ParticipantId(request.participant_id)
+        # Antes de bloquear la partida: el `async with` del campo confirma a mitad sobre la
+        # sesión compartida y soltaría el bloqueo (como `check_tee_of_match`)
+        barra = await self._barra_elegida(request, hueco_id)
         async with self._uow:
             partida = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)
@@ -115,7 +136,7 @@ class ClaimReservedSlotUseCase:
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
             if partida.status.is_pending():
-                await self._exige_el_perfil(partida, hueco, user_id)
+                await self._exige_el_perfil(partida, hueco, user_id, barra)
             # El último hoyo anotado al ocupar: lo de la cola del anotador, como mucho uno más
             ultimo = await self._uow.quick_match_hole_scores.last_scored_hole(partida.id)
             partida.claim_slot(
@@ -125,6 +146,7 @@ class ClaimReservedSlotUseCase:
                 ahora,
                 last_hole=ultimo,
                 covered_by=self._quien_lo_anota(partida, hueco_id),
+                tee=barra,
             )
             # Lo anotado del invitado pasa a ser suyo
             await self._uow.quick_match_hole_scores.reassign_participant(partida.id, hueco_id, yo)
@@ -155,20 +177,57 @@ class ClaimReservedSlotUseCase:
         )
         return next((s for s, cubiertos in reparto.items() if hueco_id in cubiertos), None)
 
+    async def _barra_elegida(
+        self, request: ClaimReservedSlotRequestDTO, hueco_id: ParticipantId
+    ) -> tuple[TeeColor, Gender | None] | None:
+        """
+        La barra que eligió al entrar, si es otra que la del hueco y el campo la tiene;
+        None si no eligió o es la misma (ADR-067).
+
+        Raises:
+            InvalidTeeSelectionError: Si el campo no la tiene (o no hay con qué mirarlo)
+        """
+        if request.tee_color is None:
+            return None
+        genero = Gender(request.tee_gender) if request.tee_gender else None
+        pedida = (TeeColor(request.tee_color), genero)
+        async with self._uow:
+            partida = await self._uow.quick_matches.find_by_id(QuickMatchId(request.quick_match_id))
+        if partida is None:
+            # La lectura con la fila bloqueada dirá que no existe
+            return None
+        hueco = partida.find_participant(hueco_id)
+        if hueco is not None and (hueco.tee_color, hueco.tee_gender) == pedida:
+            return None
+        campo = None
+        if self._campos is not None:
+            async with self._campos:
+                campo = await self._campos.golf_courses.find_by_id(partida.golf_course_id)
+        if campo is None or not campo.has_tee(*pedida):
+            raise InvalidTeeSelectionError(
+                f"{pedida[0].value} is not a valid tee for this golf course."
+            )
+        return pedida
+
     async def _exige_el_perfil(
-        self, partida: QuickMatch, hueco: QuickMatchParticipant, user_id: UserId
+        self,
+        partida: QuickMatch,
+        hueco: QuickMatchParticipant,
+        user_id: UserId,
+        barra: tuple[TeeColor, Gender | None] | None,
     ) -> None:
         """
         Sin empezar, lo que hace falta para jugar, como al entrar en un torneo: hándicap en
-        un Stableford o un Medal con hándicap (vale el del hueco), y género si el hueco no
-        tiene barras. Empezada, lo fijado manda (R6).
+        un Stableford o un Medal con hándicap (vale el del hueco), y género si la barra con
+        la que juega (la elegida o la del hueco) no lo dice. Empezada, lo fijado manda (R6).
         """
         # Existe: se acaba de bloquear activa
         cuenta = cast(User, await self._user_uow.users.find_by_id(user_id))
         juega_por_puntos = partida.scoring_format is not None and partida.uses_handicap()
         if juega_por_puntos and hueco.handicap is None and cuenta.handicap is None:
             raise PerfilIncompletoParaOcuparError("HANDICAP_REQUIRED")
-        if hueco.tee_gender is None and cuenta.gender is None:
+        genero = barra[1] if barra is not None else hueco.tee_gender
+        if genero is None and cuenta.gender is None:
             raise PerfilIncompletoParaOcuparError("GENDER_REQUIRED")
 
     async def _puede_entrar(self, partida: QuickMatch, user_id: UserId, ahora: datetime) -> None:

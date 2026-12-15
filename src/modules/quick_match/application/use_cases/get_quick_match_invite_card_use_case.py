@@ -21,7 +21,7 @@ class GetQuickMatchInviteCardUseCase:
     """
     Su creador, nombre, día, campo, formato, plazas y estado (OPEN solo si hay plaza libre
     sin empezar); de sus jugadores, solo los huecos reservados sin ocupar, mientras se
-    pueden ocupar, con el nombre y la inicial del apellido («Juan P.», ADR-066).
+    pueden ocupar, con su barra y sin su nombre (el enlace personal de cada uno, ADR-067).
     """
 
     def __init__(
@@ -46,7 +46,11 @@ class GetQuickMatchInviteCardUseCase:
         estado = estado_de_la_entrada(abierta=partida.status.is_pending(), libres=libres)
         huecos = (
             [
-                ReservedSlotDTO(participant_id=h.participant_id.value, name=h.short_guest_name)
+                ReservedSlotDTO(
+                    participant_id=h.participant_id.value,
+                    tee_color=h.tee_color.value if h.tee_color else None,
+                    tee_gender=h.tee_gender.value if h.tee_gender else None,
+                )
                 for h in partida.open_slots()
             ]
             if partida.slots_claimable_at(self._reloj())

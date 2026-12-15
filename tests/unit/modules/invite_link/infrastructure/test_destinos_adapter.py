@@ -8,6 +8,9 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A3   | Entrar: lleno o cerrado en el módulo               | DestinoNoDisponibleError           |
 | A4   | Entrar sin género / sin hándicap                   | GENDER_REQUIRED / HANDICAP_REQUIRED|
 | A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
+| A6   | Entrar en una partida sin hueco (ya no hay grupo)  | CLOSED, sin tocar nada (ADR-067)   |
+| A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
+| A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
 """
 
 from datetime import date
@@ -37,10 +40,7 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
     DestinosDeLosEnlacesAdapter,
 )
-from src.modules.quick_match.application.exceptions import (
-    EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
-    QuickMatchNotFoundError,
-)
+from src.modules.quick_match.application.exceptions import QuickMatchNotFoundError
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
@@ -71,7 +71,6 @@ def _adaptador(
     torneo=None,
     entrar_torneo=None,
     partida=None,
-    entrar_partida=None,
     ocupar=None,
     publicar=None,
     aprobar=None,
@@ -84,7 +83,6 @@ def _adaptador(
         torneo or _Caso(),
         entrar_torneo or _Caso(),
         partida or _Caso(),
-        entrar_partida or _Caso(),
         _Campos(golf_courses=_Repo()),
         ocupar or _Caso(),
         publicar or _Caso(),
@@ -137,8 +135,6 @@ async def test_card_of_missing_target_is_none(kind, caso):
     [
         (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
         (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
-        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
-        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
     ],
 )
 async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
@@ -147,10 +143,8 @@ async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
     When: se entra
     Then: DestinoNoDisponibleError con el motivo
     """
-    clave = "entrar_torneo" if kind is COMP else "entrar_partida"
-
     with pytest.raises(DestinoNoDisponibleError) as e:
-        await _adaptador(**{clave: _Caso(error=error)}).entrar(
+        await _adaptador(entrar_torneo=_Caso(error=error)).entrar(
             kind, uuid4(), UserId.generate(), uuid4()
         )
 
@@ -180,14 +174,71 @@ async def test_join_with_incomplete_profile_raises_its_code(error, codigo):
 
 async def test_join_missing_target_raises_gone():
     """
-    Given: una partida que se borró
+    Given: un torneo que se borró
     When: se entra
     Then: DestinoDesaparecidoError
     """
     with pytest.raises(DestinoDesaparecidoError):
-        await _adaptador(entrar_partida=_Caso(error=QuickMatchNotFoundError())).entrar(
+        await _adaptador(entrar_torneo=_Caso(error=CompetitionNotFoundError())).entrar(
+            COMP, uuid4(), UserId.generate(), uuid4()
+        )
+
+
+async def test_join_a_quick_match_without_slot_is_closed_without_touching_anything():
+    """A6: una partida rápida ya no tiene enlace de grupo; solo se ocupa su hueco."""
+    nada = _Caso(error=AssertionError("no se llama"))
+
+    with pytest.raises(DestinoNoDisponibleError) as e:
+        await _adaptador(entrar_torneo=nada, ocupar=nada).entrar(
             QM, uuid4(), UserId.generate(), uuid4()
         )
+
+    assert e.value.motivo is EstadoDeLaEntrada.CLOSED
+
+
+async def test_claim_with_a_tee_the_course_does_not_have_is_invalid_tee():
+    """A7"""
+    from src.modules.invite_link.application.ports.destinos_port import BarraNoValidaError
+    from src.modules.quick_match.application.exceptions import InvalidTeeSelectionError
+
+    ocupar = _Caso(error=InvalidTeeSelectionError("RED is not a valid tee"))
+
+    with pytest.raises(BarraNoValidaError) as e:
+        await _adaptador(ocupar=ocupar).reclamar(
+            QM, uuid4(), UserId(uuid4()), uuid4(), uuid4(), tee_color="RED", tee_gender="FEMALE"
+        )
+
+    assert e.value.error_code == "INVALID_TEE"
+
+
+async def test_card_of_quick_match_gives_each_slot_its_tee():
+    """A8"""
+    from datetime import datetime
+
+    from src.modules.invite_link.application.ports.destinos_port import HuecoReservado
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        QuickMatchInviteCardDTO,
+        ReservedSlotDTO,
+    )
+
+    hueco = uuid4()
+    ficha = QuickMatchInviteCardDTO(
+        creator_id=uuid4(),
+        played_at=datetime(2026, 12, 20, 9, 0),
+        golf_course_id=uuid4(),
+        format="STABLEFORD",
+        free_places=2,
+        state=EstadoDeLaEntrada.OPEN,
+        reserved_slots=[
+            ReservedSlotDTO(participant_id=hueco, tee_color="WHITE", tee_gender="MALE")
+        ],
+    )
+
+    resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
+
+    assert resultado.reserved_slots == (HuecoReservado(hueco, "WHITE", "MALE"),)
+    assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE")
+    assert resultado.hueco(uuid4()) is None
 
 
 async def test_card_of_quick_match_carries_its_players():
@@ -303,11 +354,14 @@ async def test_claim_and_publish_reach_the_match_use_cases():
     adaptador = _adaptador(ocupar=ocupar, publicar=publicar)
     partida, juan, hueco = uuid4(), UserId(uuid4()), uuid4()
 
-    entrada = await adaptador.reclamar(QM, partida, juan, uuid4(), hueco)
+    entrada = await adaptador.reclamar(
+        QM, partida, juan, uuid4(), hueco, tee_color="YELLOW", tee_gender="MALE"
+    )
     await adaptador.publica_lo_ocupado(QM, partida, juan)
 
     assert (entrada.already_in, entrada.slot_name, entrada.finished) == (False, "Juan", True)
     assert ocupar.pedidos[0].participant_id == hueco
+    assert (ocupar.pedidos[0].tee_color, ocupar.pedidos[0].tee_gender) == ("YELLOW", "MALE")
     assert (publicar.pedidos[0].quick_match_id, publicar.pedidos[0].user_id) == (
         partida,
         juan.value,

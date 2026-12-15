@@ -1,5 +1,6 @@
 """
-Las carreras de los enlaces de invitación, sobre PostgreSQL y con los casos de uso (ADR-066).
+Las carreras de los enlaces de invitación, sobre PostgreSQL y con los casos de uso (ADR-066,
+ADR-067).
 
 Sin esperas fijas (BE #156): el orden se fuerza con ganchos en el punto exacto y esperando
 a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
@@ -10,15 +11,17 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      | el torneo                                                  | bloqueo                   |
 | K2   | Se quita la franja entre leer la ficha y bloquear el       | FULL: las rondas se       |
 |      | torneo (lleno sin franjas)                                 | releen tras el bloqueo    |
-| K3   | Dos bloqueados entre sí entran a la vez en una partida     | Entra uno; el otro CLOSED |
+| K3   | Dos bloqueados entre sí entran a la vez en una partida,    | Entra uno; el otro CLOSED |
+|      | cada uno por su hueco                                      |                           |
 | K4   | Dos «sacar otro» a la vez desde enlaces anulados distintos | Dos enlaces distintos;    |
 |      |                                                            | uno vivo, el último       |
 | K5   | Borrar la cuenta mientras crea su enlace                   | El enlace queda anulado   |
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
 | K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
 |      |                                                            | segundo ve el primero     |
-| K8   | Dos ocupan a la vez el mismo hueco reservado               | Lo ocupa uno; el otro     |
-|      |                                                            | SLOT_TAKEN                |
+| K8   | Dos entran a la vez con el mismo enlace personal           | Lo ocupa uno; el otro     |
+|      |                                                            | espera al enlace y ve que |
+|      |                                                            | ya se usó: ALREADY_USED   |
 | K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
 |      | con más solicitudes que plazas                             | una en una; nunca de más  |
 | K10  | Aprobar en bloque falla a medias                           | Nada cambia: el           |
@@ -132,11 +135,14 @@ def _casos(sesion) -> SimpleNamespace:
     )
 
 
-async def _mio(persona, kind, target_id):
+async def _mio(persona, kind, target_id, hueco=None):
     async with _sesion() as sesion:
         return await _casos(sesion).mio.execute(
             GetMyInviteLinkRequestDTO(
-                user_id=persona["user"]["id"], target_kind=kind, target_id=target_id
+                user_id=persona["user"]["id"],
+                target_kind=kind,
+                target_id=target_id,
+                personal_for=hueco,
             )
         )
 
@@ -148,13 +154,28 @@ async def _rotar(persona, link_id):
         )
 
 
-async def _entrar(persona, token, hueco=None):
+async def _entrar(persona, token):
     async with _sesion() as sesion:
         return await _casos(sesion).entrar.execute(
-            JoinByInviteLinkRequestDTO(
-                token=token, user_id=persona["user"]["id"], participant_id=hueco
-            )
+            JoinByInviteLinkRequestDTO(token=token, user_id=persona["user"]["id"])
         )
+
+
+async def _hueco(client, ana, partida, nombre) -> str:
+    """Un hueco de la partida de Ana, con barra y hándicap (ADR-067)."""
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        f"/api/v1/quick-matches/{partida}/participants/guest",
+        json={
+            "first_name": nombre,
+            "handicap": 18.0,
+            "tee_color": "WHITE",
+            "tee_gender": "MALE",
+            "reserved_for_link": True,
+        },
+    )
+    assert r.status_code == 201, r.text
+    return next(p for p in r.json()["participants"] if p["name"] == nombre)["participant_id"]
 
 
 async def _aprobacion(persona, link_id, valor: bool):
@@ -320,13 +341,14 @@ async def test_window_removed_between_card_and_lock_rereads_rounds(client, monke
 
 async def test_two_players_blocked_with_each_other_cannot_both_enter(client, monkeypatch):
     """
-    Given: la partida de Ana; Bea bloqueó a Carla
-    When: Bea entra y, con ella ya dentro de la partida bloqueada, Carla también
+    Given: la partida de Ana con dos huecos; Bea bloqueó a Carla
+    When: Bea entra por el suyo y, con ella ya dentro de la partida bloqueada, Carla por el
+          suyo
     Then: entra Bea; Carla, CLOSED: se mira con los que juegan ahora, en la misma
           transacción (K3)
     """
     from src.modules.quick_match.application.use_cases import (
-        join_quick_match_by_invite_link_use_case as caso,
+        claim_reserved_slot_use_case as caso,
     )
 
     ana, bea, carla = [await _persona(client, n) for n in ("Ana", "Bea", "Carla")]
@@ -343,7 +365,8 @@ async def test_two_players_blocked_with_each_other_cannot_both_enter(client, mon
     set_auth_cookies(client, bea["cookies"])
     bloqueo = await client.post(f"/api/v1/friends/{carla['user']['id']}/block")
     assert bloqueo.status_code in (200, 201), bloqueo.text
-    enlace = await _mio(ana, QM, partida)
+    de_bea = await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Uno"))
+    de_carla = await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Dos"))
     original = caso.bloquea_la_cuenta_activa
     llegadas: list[int] = []
     bea_dentro = asyncio.Event()
@@ -358,10 +381,10 @@ async def test_two_players_blocked_with_each_other_cannot_both_enter(client, mon
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
     async with _tareas() as tareas:
-        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        primera = asyncio.create_task(_entrar(bea, de_bea.token))
         tareas.append(primera)
         await _al_punto(bea_dentro, primera)
-        resultados = await _junto(primera, _entrar(carla, enlace.token), excepciones=True)
+        resultados = await _junto(primera, _entrar(carla, de_carla.token), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
@@ -481,13 +504,13 @@ async def test_live_link_revoked_after_conflict_retries_insert(client, monkeypat
     original = SQLAlchemyInviteLinkRepository.find_live_for_target
     anulado: list[int] = []
 
-    async def anulado_antes_de_leer(self, kind, target_id):
+    async def anulado_antes_de_leer(self, kind, target_id, personal_for=None):
         if not anulado:
             anulado.append(1)
             await sql_en_la_bd_de_test(
                 "update invite_links set revoked_at = now() where id = :id", id=str(vivo.id)
             )
-        return await original(self, kind, target_id)
+        return await original(self, kind, target_id, personal_for)
 
     monkeypatch.setattr(
         SQLAlchemyInviteLinkRepository, "find_live_for_target", anulado_antes_de_leer
@@ -596,9 +619,9 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
 
 async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch):
     """
-    Given: la partida de Ana con el hueco de Juan
-    When: Bea lo ocupa y, con ella ya dentro de la partida bloqueada, Carla también
-    Then: lo ocupa Bea; Carla espera a la fila y ve el hueco ocupado: SLOT_TAKEN (K8)
+    Given: la partida de Ana con el hueco de Juan y su enlace personal
+    When: Bea entra con él y, con ella ya dentro de la partida bloqueada, Carla también
+    Then: lo ocupa Bea; Carla espera a la fila del enlace y lo ve usado: ALREADY_USED (K8)
     """
     from src.modules.quick_match.application.use_cases import (
         claim_reserved_slot_use_case as caso,
@@ -615,17 +638,7 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
             "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
         )
     ).json()["id"]
-    r = await client.post(
-        f"/api/v1/quick-matches/{partida}/participants/guest",
-        json={
-            "first_name": "Juan",
-            "last_name": "Pérez",
-            "handicap": 18.0,
-            "reserved_for_link": True,
-        },
-    )
-    hueco = next(p for p in r.json()["participants"] if p["is_guest"])["participant_id"]
-    enlace = await _mio(ana, QM, partida)
+    enlace = await _mio(ana, QM, partida, await _hueco(client, ana, partida, "Juan"))
     original = caso.bloquea_la_cuenta_activa
     llegadas: list[int] = []
     bea_dentro = asyncio.Event()
@@ -634,20 +647,21 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
         llegadas.append(1)
         if len(llegadas) == 1:
             bea_dentro.set()
-            await _hasta_que_espere("SELECT quick_matches.%", lambda: len(llegadas) > 1)
+            # Carla espera a la fila del enlace personal, que Bea tiene bloqueada
+            await _hasta_que_espere("SELECT invite_links.%", lambda: len(llegadas) > 1)
         return await original(usuarios, user_id, **kwargs)
 
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
     async with _tareas() as tareas:
-        primera = asyncio.create_task(_entrar(bea, enlace.token, hueco))
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
         tareas.append(primera)
         await _al_punto(bea_dentro, primera)
-        resultados = await _junto(primera, _entrar(carla, enlace.token, hueco), excepciones=True)
+        resultados = await _junto(primera, _entrar(carla, enlace.token), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
-    assert resultados[1].reason is MotivoNoDisponible.SLOT_TAKEN
+    assert resultados[1].reason is MotivoNoDisponible.ALREADY_USED
     dentro = await sql_en_la_bd_de_test(
         "select participants from quick_matches where id = :id", id=partida
     )
