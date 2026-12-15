@@ -20,6 +20,9 @@ from src.config.dependencies.comun import (
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
+from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adapter import (
+    BloqueosEnLaPartidaAdapter,
+)
 from src.modules.invite_link.infrastructure.adapters.enlaces_de_los_huecos_adapter import (
     EnlacesDeLosHuecosAdapter,
 )
@@ -152,7 +155,9 @@ def get_create_and_start_quick_match_use_case(
     buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CreateAndStartQuickMatchUseCase:
     """Proveedor del caso de uso CreateAndStartQuickMatchUseCase (FE #848)."""
-    return CreateAndStartQuickMatchUseCase(uow, golf_course_uow, social_uow, user_uow, buzon)
+    return CreateAndStartQuickMatchUseCase(
+        uow, golf_course_uow, social_uow, user_uow, buzon, BloqueosEnLaPartidaAdapter(social_uow)
+    )
 
 
 def get_add_friend_to_quick_match_use_case(
@@ -162,7 +167,9 @@ def get_add_friend_to_quick_match_use_case(
     golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
 ) -> AddFriendToQuickMatchUseCase:
     """Proveedor del caso de uso AddFriendToQuickMatchUseCase."""
-    return AddFriendToQuickMatchUseCase(uow, social_uow, user_uow, golf_course_uow)
+    return AddFriendToQuickMatchUseCase(
+        uow, social_uow, user_uow, golf_course_uow, BloqueosEnLaPartidaAdapter(social_uow)
+    )
 
 
 def get_add_guest_to_quick_match_use_case(

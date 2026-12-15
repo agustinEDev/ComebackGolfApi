@@ -4,7 +4,8 @@ PostgreSQL (ADR-067, 15 dic 2026).
 
 | Caso | Situación                                              | Resultado                              |
 |------|--------------------------------------------------------|----------------------------------------|
-| X1   | Ana guarda la partida sin empezar, prepara un sitio y  | 201 `prepared`; el enlace sale; vista  |
+| X1   | Ana guarda la partida sin empezar, prepara un sitio    | 201 `prepared` (el reintento, 200); el |
+|      | (y lo reintenta) y                                     | enlace sale; vista                     |
 |      | pide su enlace; Juan lo abre y entra antes de          | previa CLOSED y entrar 409 CLOSED;     |
 |      | confirmarlo; Ana lo confirma; Juan entra               | confirmado, OPEN con la blanca y entra |
 | X2   | Ana cierra el formulario: quita el sitio               | Su enlace, REVOKED                     |
@@ -24,6 +25,8 @@ PostgreSQL (ADR-067, 15 dic 2026).
 |      | sitio / borrarla                                       |                                        |
 | X11  | Dos crean a la vez con el mismo id de la web           | Una partida: 201 y 200 con el mismo id |
 | X12  | Cancelar el asistente cuando Juan ya ocupó su sitio    | El aviso a Ana de que entró, borrado   |
+| X13  | El reintento no ve la que ya hay y choca al guardarla  | 200 con la misma (el choque de la      |
+|      | (la clave primaria)                                    | clave se traduce), no un 500           |
 """
 
 import uuid
@@ -96,6 +99,7 @@ class TestElSitioDeWhatsApp:
         partida = await _partida(client, ana)
 
         sitio, preparado = await _prepara(client, ana, partida)
+        _, otra_vez = await _prepara(client, ana, partida, sitio)
         enlace = await _enlace(client, ana, partida, sitio)
         token = enlace.json()["token"]
         antes = await _vista(client, token)
@@ -105,6 +109,8 @@ class TestElSitioDeWhatsApp:
         entra = await _entra(client, juan, token)
 
         assert preparado.status_code == 201, preparado.text
+        # El reintento: la misma partida, sin preparar otro
+        assert otra_vez.status_code == 200, otra_vez.text
         suyo = next(p for p in preparado.json()["participants"] if p["participant_id"] == sitio)
         assert (suyo["prepared"], suyo["first_name"], suyo["tee_color"]) == (True, None, None)
         assert enlace.status_code == 200, enlace.text
@@ -405,3 +411,42 @@ class TestElSitioDeWhatsApp:
         assert antes == 1
         assert borrada.status_code == 204, borrada.text
         assert await _avisos() == 0
+
+    async def test_create_retry_collides_on_save_same_match(self, client: AsyncClient, monkeypatch):
+        """
+        X13. Given la partida del asistente ya creada con el id de la web
+        When: un reintento con ese id no la ve al mirar (se cruzaron) y choca al guardarla
+        Then: 200 con la misma: el choque de la clave primaria se traduce, no es un 500
+        """
+        from src.modules.quick_match.application.use_cases import (
+            create_quick_match_use_case as caso,
+        )
+
+        ana = await _persona(client, "Ana")
+        otra = await _partida_de_antes(client, ana)
+        campo = (await _detalle(client, ana, otra))["golf_course_id"]
+        web = str(uuid.uuid4())
+        cuerpo = {
+            "quick_match_id": web,
+            "golf_course_id": campo,
+            "scoring_format": "STABLEFORD",
+            "from_wizard": True,
+        }
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(PARTIDAS, json=cuerpo)).status_code == 201
+        original = caso.la_que_ya_hay
+        vistas: list = []
+
+        async def no_la_ve_la_primera_vez(uow, quick_match_id, creator_id):
+            vistas.append(1)
+            if len(vistas) == 1:
+                return None
+            return await original(uow, quick_match_id, creator_id)
+
+        monkeypatch.setattr(caso, "la_que_ya_hay", no_la_ve_la_primera_vez)
+
+        set_auth_cookies(client, ana["cookies"])
+        otra_vez = await client.post(PARTIDAS, json=cuerpo)
+
+        assert (otra_vez.status_code, otra_vez.json()["id"]) == (200, web)
+        assert len(vistas) == 2

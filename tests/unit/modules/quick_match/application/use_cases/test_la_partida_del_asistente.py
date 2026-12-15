@@ -15,6 +15,10 @@ del 15 dic 2026).
 | G6   | Un reintento tardío de preparar un sitio ya quitado| La partida, sin tocarla: no revive     |
 |      | (formulario cerrado) o ya ocupado                  |                                        |
 | G7   | Dos crean a la vez con el mismo id de la web       | La segunda, la misma (`created` false) |
+| G8   | Falla al guardar por otra cosa                     | El error sigue su camino               |
+| G9   | Confirmar un sitio en una pendiente antigua        | NotFromWizardError                     |
+| G10  | Añadir a un amigo (o iniciar con él) con un bloqueo| PlayersBlockedError, sin añadirlo; sin |
+|      | con quien ya entró por su enlace                   | bloqueo, entra                         |
 """
 
 from uuid import uuid4
@@ -203,8 +207,10 @@ async def test_prepare_slot_late_retry_does_not_revive(qm_uow, golf_course_uow, 
 
     respuesta = await _prepara(qm_uow, user_uow, creada.quick_match.id, ana, sitio)
 
-    assert [p.participant_id for p in respuesta.participants] == [i.value for i in antes]
-    assert all(not p.prepared for p in respuesta.participants)
+    assert respuesta.created is False
+    partes = respuesta.quick_match.participants
+    assert [p.participant_id for p in partes] == [i.value for i in antes]
+    assert all(not p.prepared for p in partes)
 
 
 async def test_create_same_web_id_at_once_returns_same(qm_uow, golf_course_uow, user_uow):
@@ -219,11 +225,182 @@ async def test_create_same_web_id_at_once_returns_same(qm_uow, golf_course_uow, 
     original = qm_uow.quick_matches.add
 
     async def la_otra_gano(partida):
+        # La otra petición la guardó antes: al guardar esta, el id ya está
         await original(partida)
-        raise RuntimeError("duplicate key value violates unique constraint")
+        await original(partida)
 
     qm_uow.quick_matches.add = la_otra_gano
 
     resultado = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, quick_match_id=web)
 
     assert (resultado.created, resultado.quick_match.id) == (False, web)
+
+
+async def test_create_other_saving_error_propagates(qm_uow, golf_course_uow, user_uow):
+    """
+    G8. Given el id de la web, y un fallo al guardar que no es el de un id repetido
+    When: Ana crea la partida
+    Then: el error sigue su camino (no se toma por un reintento)
+    """
+    ana = await create_user(user_uow, "g8@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+
+    original = qm_uow.quick_matches.add
+
+    async def falla(partida):
+        # Guardada, pero falla otra cosa: no es un reintento, aunque la partida ya esté
+        await original(partida)
+        raise RuntimeError("database is gone")
+
+    qm_uow.quick_matches.add = falla
+
+    with pytest.raises(RuntimeError, match="database is gone"):
+        await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, quick_match_id=uuid4())
+
+
+async def test_confirm_slot_in_old_pending_raises(qm_uow, golf_course_uow, user_uow):
+    """
+    G9. Given una partida sin empezar de antes (no del asistente) con un hueco libre
+    When: Ana lo confirma como un sitio de WhatsApp
+    Then: NotFromWizardError, como al prepararlo
+    """
+    from src.modules.quick_match.application.dto.quick_match_dto import ConfirmSlotRequestDTO
+    from src.modules.quick_match.application.exceptions import NotFromWizardError
+    from src.modules.quick_match.application.use_cases.confirm_slot_use_case import (
+        ConfirmSlotUseCase,
+    )
+
+    ana = await create_user(user_uow, "g9@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    vieja = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo)
+    sitio = ParticipantId(uuid4())
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(vieja.quick_match.id))
+        partida.prepare_slot(sitio)
+        await qm_uow.quick_matches.update(partida)
+
+    with pytest.raises(NotFromWizardError):
+        await ConfirmSlotUseCase(qm_uow, user_uow, golf_course_uow).execute(
+            ConfirmSlotRequestDTO(
+                quick_match_id=vieja.quick_match.id,
+                requester_id=ana.id.value,
+                participant_id=sitio.value,
+                first_name="Juan",
+                tee_color="WHITE",
+                tee_gender="MALE",
+            )
+        )
+
+
+class _Bloqueos:
+    def __init__(self, con: set):
+        self._con = con
+        self.preguntas: list = []
+
+    async def hay_bloqueo(self, uno, otros):
+        self.preguntas.append((uno, set(otros)))
+        return uno in self._con
+
+
+@pytest.mark.parametrize("bloqueado", [True, False])
+async def test_add_friend_blocked_with_who_joined_by_link_refused(
+    qm_uow, golf_course_uow, social_uow, user_uow, bloqueado
+):
+    """
+    G10. Given la partida de Ana en la que Juan ya entró con su enlace, y Bea, amiga de Ana,
+         con (o sin) un bloqueo con Juan
+    When: Ana añade a Bea, y lo mismo al iniciar la guardada con Bea
+    Then: con bloqueo, PlayersBlockedError sin añadirla; sin él, entra
+    """
+    from src.modules.quick_match.application.dto.quick_match_dto import AddParticipantRequestDTO
+    from src.modules.quick_match.application.exceptions import PlayersBlockedError
+    from src.modules.quick_match.application.use_cases.add_friend_to_quick_match_use_case import (
+        AddFriendToQuickMatchUseCase,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+    from tests.unit.modules.quick_match.conftest import create_accepted_friendship
+
+    ana = await create_user(user_uow, f"g10a{bloqueado}@test.com")
+    juan = await create_user(user_uow, f"g10j{bloqueado}@test.com")
+    bea = await create_user(user_uow, f"g10b{bloqueado}@test.com")
+    await create_accepted_friendship(social_uow, ana.id, bea.id)
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
+    sitio = ParticipantId(uuid4())
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+        partida.prepare_slot(sitio)
+        partida.confirm_slot(sitio, "Juan", None, TeeColor.WHITE, None)
+        partida.claim_slot(sitio, juan.id, uuid4(), ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(partida)
+    bloqueos = _Bloqueos({bea.id} if bloqueado else set())
+    caso = AddFriendToQuickMatchUseCase(qm_uow, social_uow, user_uow, golf_course_uow, bloqueos)
+    pide = AddParticipantRequestDTO(
+        quick_match_id=creada.quick_match.id,
+        requester_id=ana.id.value,
+        friend_user_id=bea.id.value,
+    )
+
+    if bloqueado:
+        with pytest.raises(PlayersBlockedError):
+            await caso.execute(pide)
+    else:
+        await caso.execute(pide)
+
+    async with qm_uow:
+        guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+    assert guardada.is_participant(ParticipantId(bea.id.value)) is not bloqueado
+    assert bloqueos.preguntas == [(bea.id, {ana.id, juan.id})]
+
+
+async def test_start_saved_with_friend_blocked_with_joined_refused(
+    qm_uow, golf_course_uow, social_uow, user_uow
+):
+    """
+    G10. Given la partida del asistente en la que Juan ya entró con su enlace, y Bea, amiga de
+         Ana, con un bloqueo con Juan
+    When: Ana la inicia con Bea como amiga
+    Then: PlayersBlockedError (409 PLAYERS_BLOCKED), y sigue sin empezar
+    """
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        CreateAndStartQuickMatchRequestDTO,
+    )
+    from src.modules.quick_match.application.exceptions import PlayersBlockedError
+    from src.modules.quick_match.application.use_cases.create_and_start_quick_match_use_case import (
+        CreateAndStartQuickMatchUseCase,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+    from tests.unit.modules.quick_match.conftest import create_accepted_friendship
+
+    ana = await create_user(user_uow, "g10s@test.com")
+    juan = await create_user(user_uow, "g10sj@test.com")
+    bea = await create_user(user_uow, "g10sb@test.com")
+    await create_accepted_friendship(social_uow, ana.id, bea.id)
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
+    sitio = ParticipantId(uuid4())
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+        partida.prepare_slot(sitio)
+        partida.confirm_slot(sitio, "Juan", None, TeeColor.WHITE, None)
+        partida.claim_slot(sitio, juan.id, uuid4(), ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(partida)
+
+    with pytest.raises(PlayersBlockedError):
+        await CreateAndStartQuickMatchUseCase(
+            qm_uow, golf_course_uow, social_uow, user_uow, bloqueos=_Bloqueos({bea.id})
+        ).execute(
+            CreateAndStartQuickMatchRequestDTO(
+                quick_match_id=creada.quick_match.id,
+                creator_id=ana.id.value,
+                golf_course_id=campo.id.value,
+                scoring_format="STABLEFORD",
+                participants=[{"kind": "FRIEND", "friend_user_id": bea.id.value}],
+                scorer_user_ids=[ana.id.value],
+            )
+        )
+
+    async with qm_uow:
+        guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+    assert guardada.status.is_pending()
+    assert not guardada.is_participant(ParticipantId(bea.id.value))

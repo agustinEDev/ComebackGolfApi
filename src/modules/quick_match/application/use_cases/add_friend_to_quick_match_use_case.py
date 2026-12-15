@@ -14,6 +14,10 @@ from src.modules.quick_match.application.exceptions import (
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.application.ports.bloqueos_con_los_jugadores_interface import (
+    IBloqueosConLosJugadores,
+)
+from src.modules.quick_match.application.services.bloqueos_al_anadir import exige_sin_bloqueos
 from src.modules.quick_match.application.services.roster_checks import (
     check_friends,
     check_tee_of_match,
@@ -50,8 +54,11 @@ class AddFriendToQuickMatchUseCase:
         social_uow: SocialUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         golf_course_uow: GolfCourseUnitOfWorkInterface,
+        bloqueos: IBloqueosConLosJugadores | None = None,
     ):
         self._uow = uow
+        # Un bloqueo con quien ya juega (entró con su enlace) cierra la puerta (ADR-067)
+        self._bloqueos = bloqueos
         self._social_uow = social_uow
         self._user_uow = user_uow
         self._golf_course_uow = golf_course_uow
@@ -92,6 +99,7 @@ class AddFriendToQuickMatchUseCase:
                 self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
             )
 
+            await exige_sin_bloqueos(self._bloqueos, quick_match, [friend_id])
             participant = QuickMatchParticipant.for_user(
                 friend_id,
                 team=request.team,

@@ -4,7 +4,8 @@ abrir el formulario (sin nombre ni barra) y se confirma al «Añadir y enviar».
 
 | Caso | Situación                                          | Resultado                              |
 |------|----------------------------------------------------|----------------------------------------|
-| U1   | El creador lo prepara; reintenta con el mismo id   | `prepared`, sin nombre; uno solo       |
+| U1   | El creador lo prepara; reintenta con el mismo id   | `prepared`, sin nombre; uno solo; el   |
+|      |                                                    | reintento, `created` false             |
 | U2   | Otro lo prepara / la partida no existe             | NotQuickMatchCreatorError / NotFound   |
 | U3   | Confirmarlo con nombre, apellidos y barra          | Con su nombre y barra, ya no preparado |
 | U4   | Confirmarlo con una barra que el campo no tiene,   | InvalidTeeSelectionError /             |
@@ -99,10 +100,11 @@ async def test_prepare_slot_by_creator_prepared_once(qm_uow, golf_course_uow, us
     ana, partida = await _partida(qm_uow, golf_course_uow, user_uow, "u1@test.com")
     sitio = uuid4()
 
-    await _prepara(qm_uow, user_uow, partida, ana, sitio)
+    primera = await _prepara(qm_uow, user_uow, partida, ana, sitio)
     otra_vez = await _prepara(qm_uow, user_uow, partida, ana, sitio)
 
-    suyos = [p for p in otra_vez.participants if p.participant_id == sitio]
+    assert (primera.created, otra_vez.created) == (True, False)
+    suyos = [p for p in otra_vez.quick_match.participants if p.participant_id == sitio]
     assert len(suyos) == 1
     assert suyos[0].prepared and suyos[0].reserved_for_link
     assert (suyos[0].first_name, suyos[0].tee_color) == (None, None)

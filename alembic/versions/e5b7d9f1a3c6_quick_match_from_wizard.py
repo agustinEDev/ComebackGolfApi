@@ -10,8 +10,8 @@ Una columna no nula con valor por defecto constante (solo catalogo), sin indice:
 transaccion y vale en modo offline (`--sql`). La version anterior, durante el despliegue,
 no la conoce y la deja a `false`.
 
-Volver atras: las pendientes del asistente se borran y se anulan los enlaces personales de
-sus huecos. Pueden llevar sitios preparados sin nombre, que la version anterior no sabe
+Volver atras: las pendientes del asistente se borran, se anulan los enlaces personales de
+sus huecos y se olvidan los avisos al creador de quien entro con ellos. Pueden llevar sitios preparados sin nombre, que la version anterior no sabe
 leer (un invitado sin nombre); se iban a borrar a las 24 h de todos modos.
 
 Revision ID: e5b7d9f1a3c6
@@ -37,6 +37,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Los avisos al creador de quien entró con su enlace en ellas: abrirían una que no existe
+    op.execute(
+        "DELETE FROM activity_events WHERE type = 'INVITE_LINK_SLOT_CLAIMED' "
+        "AND payload->>'quick_match_id' IN "
+        "(SELECT id::text FROM quick_matches WHERE from_wizard AND status = 'PENDING')"
+    )
     op.execute(
         "UPDATE invite_links SET revoked_at = timezone('UTC', now()) "
         "WHERE revoked_at IS NULL AND parent_target_id IN "

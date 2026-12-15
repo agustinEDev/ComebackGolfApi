@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.modules.social.application.dto.forget_slot_claims_dto import ForgetSlotClaimsRequestDTO
 from src.modules.social.application.dto.invite_link_joined_dto import (
     PublishInviteLinkJoinedRequestDTO,
 )
@@ -57,12 +58,14 @@ async def test_forget_slot_claims_only_of_that_match():
         await _caso(social, buzon).execute(_ocupo(partida, jugador))
 
     async with social:
-        borrados = await ForgetSlotClaimsUseCase(social).execute(str(borrada), [JUAN, BEA])
+        borrados = await ForgetSlotClaimsUseCase(social).execute(
+            ForgetSlotClaimsRequestDTO(quick_match_id=borrada, player_ids=[JUAN.value, BEA.value])
+        )
 
     quedan = [
         e.payload["quick_match_id"]
         for e in social.activity_events._events
         if e.type is ActivityEventType.INVITE_LINK_SLOT_CLAIMED
     ]
-    assert borrados == 2
+    assert borrados.forgotten == 2
     assert quedan == [str(otra)]

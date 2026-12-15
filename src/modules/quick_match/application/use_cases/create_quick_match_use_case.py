@@ -9,10 +9,13 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     CreateQuickMatchRequestDTO,
     CreateQuickMatchResponseDTO,
 )
-from src.modules.quick_match.application.exceptions import QuickMatchIdTakenError
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.application.services.la_que_ya_hay import la_que_ya_hay
 from src.modules.quick_match.application.services.roster_checks import check_course_and_tees
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.repositories.quick_match_repository_interface import (
+    DuplicateQuickMatchIdError,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -92,9 +95,9 @@ class CreateQuickMatchUseCase:
                 # Su cuenta, activa y bloqueada hasta guardar (ADR-059)
                 await bloquea_la_cuenta_activa(self._user_uow.users, quick_match.creator_id)
                 await self._uow.quick_matches.add(quick_match)
-        except Exception:
+        except DuplicateQuickMatchIdError:
             # Dos reintentos que se cruzan con el mismo id: la otra la guardó antes. Si es
-            # suya, la misma; si no está, el error era otro y sigue su camino
+            # suya, la misma; de otro, 409
             ya = await self._la_que_hay(quick_match.id, creator_id)
             if ya is None:
                 raise
@@ -111,12 +114,9 @@ class CreateQuickMatchUseCase:
         self, quick_match_id: QuickMatchId, creator_id: UserId
     ) -> CreateQuickMatchResponseDTO | None:
         """La partida con ese id si ya existe (`created` false); de otro creador, 409."""
-        async with self._uow:
-            ya = await self._uow.quick_matches.find_by_id(quick_match_id)
+        ya = await la_que_ya_hay(self._uow, quick_match_id, creator_id)
         if ya is None:
             return None
-        if ya.creator_id != creator_id:
-            raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
         return CreateQuickMatchResponseDTO(
             quick_match=await QuickMatchDTOMapper.to_response_dto(
                 ya, self._user_uow, requester_id=creator_id

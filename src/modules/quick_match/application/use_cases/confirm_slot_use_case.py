@@ -10,6 +10,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
 )
 from src.modules.quick_match.application.exceptions import (
     InvalidParticipantError,
+    NotFromWizardError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
 )
@@ -31,7 +32,7 @@ class ConfirmSlotUseCase:
     """
     Al «Añadir y enviar», el sitio preparado recibe su nombre, apellidos (opcionales) y
     barra (obligatoria, del campo de la partida): desde entonces su enlace vale. También
-    corrige un hueco libre ya confirmado. Solo el creador, sin empezar.
+    corrige un hueco libre ya confirmado. Solo el creador, sin empezar y en la del asistente.
     """
 
     def __init__(
@@ -49,6 +50,7 @@ class ConfirmSlotUseCase:
         Raises:
             QuickMatchNotFoundError: Si la partida no existe
             NotQuickMatchCreatorError: Si no es su creador
+            NotFromWizardError: Si no es la que guardó el asistente
             InvalidTeeSelectionError: Si el campo no tiene esa barra
             InvalidQuickMatchStatusViolation: Si ya empezó
             SlotNotAvailableViolation: Si no es un hueco libre
@@ -71,6 +73,9 @@ class ConfirmSlotUseCase:
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
             if quick_match.creator_id != requester_id:
                 raise NotQuickMatchCreatorError("Only the quick match creator can name slots.")
+            if not quick_match.from_wizard:
+                # Como prepararlo: solo en la del asistente (no lo usa nada más)
+                raise NotFromWizardError("Only the wizard's pending match takes WhatsApp slots.")
             try:
                 quick_match.confirm_slot(
                     ParticipantId(request.participant_id),

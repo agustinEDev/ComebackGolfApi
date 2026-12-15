@@ -142,3 +142,12 @@ class NotFromWizardError(Exception):
     """
 
     error_code = "QUICK_MATCH_NOT_FROM_WIZARD"
+
+
+class PlayersBlockedError(Exception):
+    """
+    Entre un amigo que se añade y alguien que ya juega en la partida hay un bloqueo (en
+    cualquier sentido): no se añade. 409 con un texto genérico, sin decir quién ni con quién.
+    """
+
+    error_code = "PLAYERS_BLOCKED"

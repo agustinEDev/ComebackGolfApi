@@ -15,10 +15,14 @@ from src.modules.quick_match.application.exceptions import (
     FriendUserNotFoundError,
     InvalidParticipantError,
     PendingSettingsChangedError,
-    QuickMatchIdTakenError,
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.application.ports.bloqueos_con_los_jugadores_interface import (
+    IBloqueosConLosJugadores,
+)
+from src.modules.quick_match.application.services.bloqueos_al_anadir import exige_sin_bloqueos
+from src.modules.quick_match.application.services.la_que_ya_hay import la_que_ya_hay
 from src.modules.quick_match.application.services.numero_del_icono import numeros_de_la_partida
 from src.modules.quick_match.application.services.roster_checks import (
     Tee,
@@ -27,6 +31,9 @@ from src.modules.quick_match.application.services.roster_checks import (
     profile_handicaps,
 )
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.repositories.quick_match_repository_interface import (
+    DuplicateQuickMatchIdError,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -81,8 +88,11 @@ class CreateAndStartQuickMatchUseCase:
         social_uow: SocialUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
+        bloqueos: IBloqueosConLosJugadores | None = None,
     ):
         self._uow = uow
+        # Al iniciar la guardada: un amigo con un bloqueo con quien ya entró (ADR-067)
+        self._bloqueos = bloqueos
         self._golf_course_uow = golf_course_uow
         self._social_uow = social_uow
         self._user_uow = user_uow
@@ -98,11 +108,8 @@ class CreateAndStartQuickMatchUseCase:
         # Un reintento con el mismo id: la que ya hay, sin volver a validar
         # nada —se validó al crearla— ni crear otra. Si es la que el asistente guardó sin
         # empezar (con los sitios de WhatsApp, ADR-067), se completa y se empieza
-        async with self._uow:
-            ya = await self._uow.quick_matches.find_by_id(quick_match_id)
+        ya = await la_que_ya_hay(self._uow, quick_match_id, creator_id)
         if ya is not None:
-            if ya.creator_id != creator_id:
-                raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
             # Solo la que guardó el asistente: otra pendiente con ese id, como antes
             if ya.status.is_pending() and ya.from_wizard:
                 return await self._empieza_la_pendiente(ya, request)
@@ -153,10 +160,10 @@ class CreateAndStartQuickMatchUseCase:
                     )
                 await self._uow.quick_matches.add(quick_match)
                 await self._buzon.encola(numeros_de_la_partida(quick_match))
-        except Exception:
+        except DuplicateQuickMatchIdError:
             # Dos reintentos que se cruzan: los dos vieron que no existía y la
             # otra petición la guardó antes. No es un fallo: es la misma
-            # partida. Si no está, el error era otro y sigue su camino
+            # partida (de otro creador, 409)
             existing = await self._already_created(quick_match_id, creator_id)
             if existing is None:
                 raise
@@ -232,6 +239,16 @@ class CreateAndStartQuickMatchUseCase:
                     await bloquea_la_cuenta_activa(
                         self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
                     )
+                # Un bloqueo entre un amigo que se añade y quien ya entró con su enlace
+                await exige_sin_bloqueos(
+                    self._bloqueos,
+                    quick_match,
+                    [
+                        f
+                        for f in friend_ids
+                        if not quick_match.is_participant(ParticipantId(f.value))
+                    ],
+                )
                 self._monta(quick_match, request, guardada=True)
                 # Los perfiles, antes de empezar (ver StartQuickMatchUseCase), y dentro
                 # de la transacción: también los que entraron con su enlace
@@ -271,13 +288,8 @@ class CreateAndStartQuickMatchUseCase:
         self, quick_match_id: QuickMatchId, creator_id: UserId
     ) -> CreateAndStartQuickMatchResponseDTO | None:
         """La partida con ese id si ya la creó este creador; de otro, 409."""
-        async with self._uow:
-            existing = await self._uow.quick_matches.find_by_id(quick_match_id)
-        if existing is None:
-            return None
-        if existing.creator_id != creator_id:
-            raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
-        return await self._la_que_hay(existing, creator_id)
+        existing = await la_que_ya_hay(self._uow, quick_match_id, creator_id)
+        return None if existing is None else await self._la_que_hay(existing, creator_id)
 
     @staticmethod
     def _participant(player: QuickStartFriendDTO | QuickStartGuestDTO) -> QuickMatchParticipant:

@@ -2,7 +2,7 @@
 
 from src.modules.quick_match.application.dto.quick_match_dto import (
     PrepareSlotRequestDTO,
-    QuickMatchResponseDTO,
+    PrepareSlotResponseDTO,
 )
 from src.modules.quick_match.application.exceptions import (
     NotFromWizardError,
@@ -39,7 +39,7 @@ class PrepareSlotUseCase:
         self._uow = uow
         self._user_uow = user_uow
 
-    async def execute(self, request: PrepareSlotRequestDTO) -> QuickMatchResponseDTO:
+    async def execute(self, request: PrepareSlotRequestDTO) -> PrepareSlotResponseDTO:
         """
         Raises:
             QuickMatchNotFoundError: Si la partida no existe
@@ -74,8 +74,11 @@ class PrepareSlotUseCase:
                 quick_match.prepare_slot(sitio, request.team)
                 await self._uow.quick_matches.update(quick_match)
 
-        return await QuickMatchDTOMapper.to_response_dto(
-            quick_match, self._user_uow, requester_id=requester_id
+        return PrepareSlotResponseDTO(
+            quick_match=await QuickMatchDTOMapper.to_response_dto(
+                quick_match, self._user_uow, requester_id=requester_id
+            ),
+            created=not reintento,
         )
 
 

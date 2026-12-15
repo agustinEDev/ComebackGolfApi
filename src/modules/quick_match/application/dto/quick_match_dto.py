@@ -139,7 +139,13 @@ class DeletePendingQuickMatchResponseDTO(BaseModel):
     """La partida borrada."""
 
     quick_match_id: UUID
-    deleted: bool = True
+
+
+class PrepareSlotResponseDTO(BaseModel):
+    """La partida con el sitio, y si se acaba de preparar (un reintento: false)."""
+
+    quick_match: "QuickMatchResponseDTO"
+    created: bool
 
 
 class ConfirmSlotRequestDTO(BaseModel):
@@ -651,6 +657,7 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
 
 CreateAndStartQuickMatchResponseDTO.model_rebuild()
 CreateQuickMatchResponseDTO.model_rebuild()
+PrepareSlotResponseDTO.model_rebuild()
 
 
 class ClaimReservedSlotRequestDTO(BaseModel):

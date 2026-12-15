@@ -5,6 +5,7 @@ from collections.abc import Callable
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_repository_interface import (
+    DuplicateQuickMatchIdError,
     QuickMatchRepositoryInterface,
 )
 from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
@@ -23,6 +24,8 @@ class InMemoryQuickMatchRepository(QuickMatchRepositoryInterface):
         self._al_borrar = al_borrar
 
     async def add(self, quick_match: QuickMatch) -> None:
+        if quick_match.id in self._quick_matches:
+            raise DuplicateQuickMatchIdError(str(quick_match.id.value))
         self._quick_matches[quick_match.id] = quick_match
 
     async def update(self, quick_match: QuickMatch) -> None:

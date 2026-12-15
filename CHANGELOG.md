@@ -60,9 +60,9 @@ anterior sigue creando enlaces durante el despliegue.
     enlaces anulados (las demás pendientes siguen cancelándose a los 7 días).
   - `POST /quick-matches/{id}/participants/slot {participant_id, team?}` (creador, sin
     empezar): un sitio preparado, sin nombre ni barra (`prepared: true` en el participante),
-    con el id que genera la web (reintentar no crea otro, ni revive uno ya quitado u ocupado; el
-    de otro participante o de una cuenta, 409). Solo en la del asistente; en otra, 409
-    `QUICK_MATCH_NOT_FROM_WIZARD`. Su enlace se pide como el de
+    con el id que genera la web (201; reintentar, 200 sin crear otro, ni revive uno ya quitado u
+    ocupado; el de otro participante o de una cuenta, 409). Prepararlo y confirmarlo, solo en la
+    del asistente; en otra, 409 `QUICK_MATCH_NOT_FROM_WIZARD`. Su enlace se pide como el de
     cualquier hueco (`POST /invite-links` con `personal_for`); hasta confirmarlo, su vista
     previa y entrar dicen `CLOSED`.
   - `PATCH /quick-matches/{id}/participants/{participant_id}/slot {first_name, last_name?,
@@ -71,7 +71,8 @@ anterior sigue creando enlaces durante el despliegue.
   - Empezar con un sitio sin confirmar: 409 `SLOT_NOT_CONFIRMED`.
   - `POST /quick-matches/start` con el id de una partida guardada sin empezar (del asistente)
     la completa con los jugadores de la petición (un amigo que ya entró con su enlace no se
-    repite) y la empieza; con otro campo, formato, porcentaje, modo o barra del creador, 409
+    repite; uno con un bloqueo con quien ya entró, 409 `PLAYERS_BLOCKED`, también al añadir un
+    amigo a una partida sin empezar) y la empieza; con otro campo, formato, porcentaje, modo o barra del creador, 409
     `PENDING_SETTINGS_CHANGED`. Otra pendiente con ese id se devuelve sin tocar, como antes.
   - `DELETE /quick-matches/{id}` (creador, solo la del asistente sin empezar; 204; otra
     pendiente, 409 `QUICK_MATCH_NOT_FROM_WIZARD`): «Cancelar» el asistente la borra con sus
