@@ -26,6 +26,8 @@ class HuecoReservado:
     participant_id: UUID
     tee_color: str | None = None
     tee_gender: str | None = None
+    # Si quien lo ocupe puede cambiar la barra: solo con la partida sin empezar
+    tee_editable: bool = False
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,18 @@ class BarraNoValidaError(Exception):
         super().__init__("Invalid tee for this golf course")
 
 
+class BarraFijaError(Exception):
+    """
+    Quien entra elige otra barra y la partida ya empezó: juega con la del hueco (decisión
+    del dueño, 14 dic 2026, ADR-067).
+    """
+
+    error_code = "TEE_LOCKED"
+
+    def __init__(self) -> None:
+        super().__init__("The tee can only change before the quick match starts")
+
+
 class PerfilIncompletoParaEntrarError(Exception):
     """
     Le falta algo de su perfil para entrar (`GENDER_REQUIRED`, `HANDICAP_REQUIRED`): la
@@ -159,6 +173,7 @@ class IDestinosDeLosEnlaces(ABC):
             DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
             HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
             BarraNoValidaError: Si el campo no tiene esa barra
+            BarraFijaError: Si es otra y la partida ya empezó
             DestinoDesaparecidoError: Si el destino ya no existe
         """
 
@@ -178,6 +193,7 @@ class IDestinosDeLosEnlaces(ABC):
 
         Raises:
             BarraNoValidaError: Si el campo no la tiene
+            BarraFijaError: Si es otra que la del hueco y la partida ya empezó
         """
 
     @abstractmethod

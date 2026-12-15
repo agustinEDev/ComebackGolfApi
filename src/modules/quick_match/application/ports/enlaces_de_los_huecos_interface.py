@@ -12,11 +12,22 @@ class IEnlacesDeLosHuecos(ABC):
     """
 
     @abstractmethod
+    async def bloquea_el_del_hueco(self, quick_match_id: UUID, participant_id: UUID) -> None:
+        """
+        Bloquea, antes que la partida, el destino del enlace y el enlace personal vivo de ese
+        participante si es un hueco: el mismo orden que entrar con él (primero el enlace,
+        luego la partida) y que pedir uno (el destino), sin interbloqueos (ADR-067).
+        """
+
+    @abstractmethod
     async def anula_el_del_hueco(self, quick_match_id: UUID, participant_id: UUID) -> None:
         """Anula el enlace personal vivo de ese hueco, si lo tiene (se ha quitado el hueco)."""
 
 
 class _SinEnlaces(IEnlacesDeLosHuecos):
+    async def bloquea_el_del_hueco(self, quick_match_id: UUID, participant_id: UUID) -> None:
+        return None
+
     async def anula_el_del_hueco(self, quick_match_id: UUID, participant_id: UUID) -> None:
         return None
 

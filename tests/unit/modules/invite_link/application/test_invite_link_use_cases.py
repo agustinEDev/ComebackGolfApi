@@ -56,6 +56,7 @@ from src.modules.invite_link.application.exceptions import (
 )
 from src.modules.invite_link.application.ports.bloqueos_port import IBloqueosDeLosEnlaces
 from src.modules.invite_link.application.ports.destinos_port import (
+    BarraFijaError,
     BarraNoValidaError,
     DestinoNoDisponibleError,
     EntradaEnElDestino,
@@ -125,6 +126,8 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.barras: list[tuple] = []
         self.comprobadas: list[tuple] = []
         self.barra_no_valida = False
+        self.barra_fija = False
+        self.tras_leer = None
         # Lo que pasa al ocupar, antes de nada (para mirar el enlace en ese momento)
         self.al_reclamar = None
         self.con_aprobacion: list[bool] = []
@@ -164,6 +167,10 @@ class _Destinos(IDestinosDeLosEnlaces):
 
     async def ficha(self, kind, target_id, viewer=None):
         ficha = self.fichas.get(target_id)
+        # Lo que cambia entre esta lectura y la siguiente (otra petición a la vez)
+        if self.tras_leer is not None:
+            cambio, self.tras_leer = self.tras_leer, None
+            cambio()
         if ficha is None or viewer is None:
             return ficha
         return replace(ficha, viewer_invited=viewer in self.invitados)
@@ -188,6 +195,8 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.comprobadas.append((participant_id, tee_color, tee_gender))
         if self.barra_no_valida:
             raise BarraNoValidaError()
+        if self.barra_fija:
+            raise BarraFijaError()
 
     async def reclamar(
         self, kind, target_id, user_id, link_id, participant_id, tee_color=None, tee_gender=None
@@ -745,6 +754,7 @@ async def test_preview_of_revoked_link_says_only_kind_and_state(escena):
         "personal": False,
         "tee_color": None,
         "tee_gender": None,
+        "tee_editable": False,
     }
     assert vista.state == "REVOKED"
 

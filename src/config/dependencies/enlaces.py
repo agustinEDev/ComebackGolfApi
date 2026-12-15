@@ -93,6 +93,9 @@ from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_u
 from src.modules.invite_link.infrastructure.security.hmac_invite_link_signer import (
     HmacInviteLinkSigner,
 )
+from src.modules.quick_match.application.use_cases.check_slot_tee_use_case import (
+    CheckSlotTeeUseCase,
+)
 from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
     ClaimReservedSlotUseCase,
 )
@@ -189,6 +192,7 @@ def get_destinos_de_los_enlaces(
             plazo=plazo,
             buzon=buzon,
         ),
+        CheckSlotTeeUseCase(quick_match_uow, campos=golf_course_uow),
     )
 
 

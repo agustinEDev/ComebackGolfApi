@@ -3,7 +3,10 @@ El enlace de invitación que se comparte por WhatsApp (ADR-066, ADR-067).
 
 De grupo: uno vivo por torneo, del creador. Personal (`personal_for`): uno vivo por hueco
 de una partida rápida, de un solo uso (`used_at`, `used_by`). La partida rápida ya no
-tiene enlace de grupo: uno de antes no está vivo. No
+tiene enlace de grupo: uno de antes no está vivo. En la tabla, uno personal guarda su hueco
+en `target_id` y su partida en `parent_target_id`: el índice único de siempre (uno vivo por
+`target_id`) vale para los dos, y la versión anterior sigue funcionando durante el
+despliegue (ADR-067). No
 guarda nada secreto: el token se calcula con la clave del servidor a partir del id, así
 que el creador puede volver a ver el mismo enlace y una copia de la BD no da tokens que
 funcionen. «Sacar otro» anula este y crea uno nuevo; anular es poner `revoked_at`.
@@ -35,14 +38,14 @@ class InviteLink:
     ):
         self._id = id
         self._target_kind = target_kind
-        self._target_id = target_id
+        # Uno personal: su hueco en `_target_id` y su destino en `_parent_target_id`
+        self._target_id = target_id if personal_for is None else personal_for
+        self._parent_target_id = None if personal_for is None else target_id
         self._created_by = created_by
         self._created_at = created_at
         self._revoked_at = revoked_at
         # El organizador aprueba cada entrada de un torneo (ADR-066)
         self._requires_approval = requires_approval
-        # El hueco de la partida para el que es (ADR-067); None, uno de grupo
-        self._personal_for = personal_for
         # El primero que entra con uno personal lo gasta
         self._used_at = used_at
         self._used_by = used_by
@@ -81,7 +84,8 @@ class InviteLink:
 
     @property
     def target_id(self) -> UUID:
-        return self._target_id
+        """El destino: el torneo o la partida (también en uno personal)."""
+        return self._parent_target_id if self._parent_target_id is not None else self._target_id
 
     @property
     def created_by(self) -> UserId:
@@ -107,11 +111,11 @@ class InviteLink:
     @property
     def personal_for(self) -> UUID | None:
         """El hueco para el que es (ADR-067); None en uno de grupo."""
-        return self._personal_for
+        return self._target_id if self._parent_target_id is not None else None
 
     @property
     def is_personal(self) -> bool:
-        return self._personal_for is not None
+        return self._parent_target_id is not None
 
     @property
     def used_at(self) -> datetime | None:
@@ -139,7 +143,7 @@ class InviteLink:
         partida rápida ya no (ADR-067): los de antes se anularon al quitarlos.
         """
         de_grupo_de_partida = (
-            self._personal_for is None and self._target_kind is InviteTargetKind.QUICK_MATCH
+            not self.is_personal and self._target_kind is InviteTargetKind.QUICK_MATCH
         )
         return self._revoked_at is None and not de_grupo_de_partida
 

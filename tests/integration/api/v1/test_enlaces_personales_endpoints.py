@@ -7,9 +7,10 @@ sobre PostgreSQL (ADR-067, tabla del 14 dic 2026).
 | W1   | Ana pide el enlace del hueco de Juan dos veces         | El mismo, personal, sin usar           |
 | W2   | El de un amigo, un invitado normal o un hueco ajeno    | 404 INVITE_LINK_NOT_FOUND              |
 | W3   | Juan entra en juego sin cambiar la barra               | Su hándicap de juego, el del hueco     |
-| W4   | Juan entra en juego con otra barra, con un hoyo        | Su hándicap de juego y los golpes del  |
-|      | anotado                                                | hoyo ya anotado, con la suya; el hueco |
-|      |                                                        | recuerda la del creador                |
+| W4   | Juan entra sin empezar con otra barra                  | Su hándicap de juego, con la suya; la  |
+|      |                                                        | vista previa decía que se podía        |
+| W4b  | Juan entra en juego con otra barra / con la misma      | 409 TEE_LOCKED sin gastarlo (la vista  |
+|      |                                                        | previa lo decía) / entra               |
 | W5   | Una barra que el campo no tiene / solo el color        | 422 INVALID_TEE / 422; sin gastarlo    |
 | W6   | Usado: Ana lo vuelve a pedir; Bea entra con él y lo ve | Con `used_at`; 409 ALREADY_USED; solo  |
 |      |                                                        | USED, y la tarjeta genérica            |
@@ -166,7 +167,7 @@ class TestLaBarraAlEntrar:
             == (antes["playing_handicap"])
         )
 
-    async def test_changing_the_tee_recalculates_his_playing_handicap_and_strokes(
+    async def test_changing_the_tee_before_starting_recalculates_his_playing_handicap(
         self, client: AsyncClient
     ):
         """W4"""
@@ -174,23 +175,47 @@ class TestLaBarraAlEntrar:
         partida = await _partida(client, ana)
         hueco = await _hueco(client, ana, partida)
         token = (await _enlace(client, ana, partida, hueco)).json()["token"]
-        await _en_juego_con_un_hoyo(client, ana, partida, hueco)
         antes = _golpes_de(await _detalle(client, ana, partida), hueco)
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
 
         r = await _entra(client, juan, token, {"tee_color": "YELLOW", "tee_gender": "MALE"})
 
+        assert vista["tee_editable"] is True
         assert r.status_code == 200, r.text
         despues = await _detalle(client, ana, partida)
         suyo = next(p for p in despues["participants"] if p["user_id"] == juan["user"]["id"])
         assert (suyo["tee_color"], suyo["tee_gender"]) == ("YELLOW", "MALE")
-        golpes = _golpes_de(despues, juan["user"]["id"])
         # Con 18,4 y el 95 % del Stableford: 21 golpes desde blancas (72,5 / 135) y 18 desde
         # amarillas (70,2 / 128)
-        assert (antes["playing_handicap"], golpes["playing_handicap"]) == (21, 18)
-        # El hoyo 1, ya anotado (índice 1), pasa de recibir 2 golpes a recibir 1
-        assert (antes["strokes_by_hole"]["1"], golpes["strokes_by_hole"]["1"]) == (2, 1)
-        hoyo_1 = [s for s in despues["hole_scores"] if s["participant_id"] == juan["user"]["id"]]
-        assert [s["hole_number"] for s in hoyo_1] == [1]
+        assert antes["playing_handicap"] == 21
+        assert _golpes_de(despues, juan["user"]["id"])["playing_handicap"] == 18
+
+    async def test_in_play_another_tee_is_locked_and_the_same_one_enters(self, client: AsyncClient):
+        """W4b"""
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        partida = await _partida(client, ana)
+        hueco = await _hueco(client, ana, partida)
+        token = (await _enlace(client, ana, partida, hueco)).json()["token"]
+        await _en_juego_con_un_hoyo(client, ana, partida, hueco)
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{token}")).json()
+
+        otra = await _entra(client, juan, token, {"tee_color": "YELLOW", "tee_gender": "MALE"})
+        sin_gastar = (await _enlace(client, ana, partida, hueco)).json()["used_at"]
+        misma = await _entra(client, juan, token, {"tee_color": "WHITE", "tee_gender": "MALE"})
+
+        assert (vista["state"], vista["tee_color"], vista["tee_editable"]) == (
+            "OPEN",
+            "WHITE",
+            False,
+        )
+        assert (otra.status_code, otra.json()["error_code"]) == (409, "TEE_LOCKED")
+        assert sin_gastar is None
+        assert misma.status_code == 200, misma.text
+        despues = await _detalle(client, ana, partida)
+        suyo = next(p for p in despues["participants"] if p["user_id"] == juan["user"]["id"])
+        assert suyo["tee_color"] == "WHITE"
 
     @pytest.mark.parametrize(
         ("barra", "codigo"),
@@ -276,7 +301,8 @@ async def _enlaces_de(partida) -> list:
     from tests.conftest import sql_en_la_bd_de_test
 
     filas = await sql_en_la_bd_de_test(
-        "select id, revoked_at, used_at from invite_links where target_id = :m order by created_at",
+        "select id, revoked_at, used_at from invite_links "
+        "where target_id = :m or parent_target_id = :m order by created_at",
         m=partida,
     )
     return [(str(f.id), f.revoked_at is not None, f.used_at is not None) for f in filas.all()]

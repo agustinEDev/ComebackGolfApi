@@ -27,6 +27,14 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 |      |                                                            | hueco ya no está libre);  |
 |      |                                                            | anular, lo anula          |
 | K13  | Falla guardar el enlace gastado                            | Nadie ocupa el hueco      |
+| K15  | El creador pide el enlace de un hueco mientras lo quita    | Pedirlo espera al destino |
+|      | en otra petición                                           | y relee: 404, sin dejar   |
+|      |                                                            | uno vivo                  |
+| K14  | El creador quita el hueco mientras alguien entra con su    | Sin interbloqueo ni 500:  |
+|      | enlace (y al revés)                                        | quitar espera a la entrada|
+|      |                                                            | y ya no hay hueco; entrar |
+|      |                                                            | espera a quitar y ve el   |
+|      |                                                            | enlace anulado            |
 | K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
 |      | con más solicitudes que plazas                             | una en una; nunca de más  |
 | K10  | Aprobar en bloque falla a medias                           | Nada cambia: el           |
@@ -940,3 +948,150 @@ async def test_failing_to_save_the_spent_link_claims_nothing(client, monkeypatch
     )
     usuarios = {p.get("user_id") for p in dentro.scalar()}
     assert bea["user"]["id"] not in usuarios
+
+
+async def _quitar(persona, partida, participante):
+    from src.config.dependencies.partida_rapida import get_remove_quick_match_participant_use_case
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        RemoveParticipantRequestDTO,
+    )
+
+    async with _sesion() as sesion:
+        caso = get_remove_quick_match_participant_use_case(
+            get_quick_match_uow(sesion), get_uow(sesion), sesion
+        )
+        return await caso.execute(
+            RemoveParticipantRequestDTO(
+                quick_match_id=partida,
+                requester_id=persona["user"]["id"],
+                target_participant_id=participante,
+            )
+        )
+
+
+async def test_removing_the_slot_while_someone_enters_waits_without_deadlock(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan
+    When: Bea entra y, con ella ya dentro (enlace y partida bloqueados), Ana quita el hueco
+    Then: Ana espera a la entrada (el enlace primero, como al entrar): Bea entra, y quitar
+          ya no encuentra el hueco (un error del dominio, no un interbloqueo) (K14)
+    """
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+    from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+        NotQuickMatchParticipantViolation,
+    )
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+    original = caso.bloquea_la_cuenta_activa
+    bea_dentro = asyncio.Event()
+    ana_espera: list[bool] = []
+
+    async def bloquea_esperando_a_ana(usuarios, user_id, **kwargs):
+        bea_dentro.set()
+        ana_espera.append(await _hasta_que_espere("SELECT invite_links.%", lambda: False))
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_esperando_a_ana)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(primera)
+        await _al_punto(bea_dentro, primera)
+        entrada, quitar = await _junto(
+            primera, _quitar(ana, partida, enlace.personal_for), excepciones=True
+        )
+
+    assert ana_espera == [True]
+    assert entrada.already_in is False
+    assert isinstance(quitar, NotQuickMatchParticipantViolation), quitar
+
+
+async def test_entering_while_the_slot_is_being_removed_sees_it_revoked(client, monkeypatch):
+    """
+    Given: el enlace personal del hueco de Juan
+    When: Ana quita el hueco y, con el enlace ya bloqueado por ella, Bea entra con él
+    Then: Bea espera a que se quite y lo ve anulado: REVOKED (K14)
+    """
+    from src.modules.invite_link.infrastructure.adapters import enlaces_de_los_huecos_adapter as ad
+
+    ana, bea = [await _persona(client, n) for n in ("Ana", "Bea")]
+    partida, enlace = await _partida_con_enlace(client, ana)
+    ana_dentro = asyncio.Event()
+    bea_espera: list[bool] = []
+
+    anula_original = ad.EnlacesDeLosHuecosAdapter.anula_el_del_hueco
+
+    async def anula_esperando_a_bea(self, quick_match_id, participant_id):
+        ana_dentro.set()
+        bea_espera.append(await _hasta_que_espere("SELECT invite_links.%", lambda: False))
+        return await anula_original(self, quick_match_id, participant_id)
+
+    monkeypatch.setattr(ad.EnlacesDeLosHuecosAdapter, "anula_el_del_hueco", anula_esperando_a_bea)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_quitar(ana, partida, enlace.personal_for))
+        tareas.append(primera)
+        await _al_punto(ana_dentro, primera)
+        _, entrada = await _junto(primera, _entrar(bea, enlace.token), excepciones=True)
+
+    assert bea_espera == [True]
+    assert isinstance(entrada, InviteLinkNotAvailableError), entrada
+    assert entrada.reason is MotivoNoDisponible.REVOKED
+
+
+async def test_asking_the_link_while_removing_the_slot_waits_and_rereads(client, monkeypatch):
+    """
+    Given: el hueco de Juan, sin enlace todavía
+    When: Ana lo quita y, con el destino ya bloqueado por quitar, pide su enlace en otra
+          petición
+    Then: pedirlo espera al destino, relee el hueco (ya quitado) y da 404: no queda ningún
+          enlace vivo de un hueco quitado (K15)
+    """
+    from src.modules.invite_link.infrastructure.adapters import enlaces_de_los_huecos_adapter as ad
+
+    ana = await _persona(client, "Ana")
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    hueco = await _hueco(client, ana, partida, "Juan")
+    quitando = asyncio.Event()
+    pedir: list[asyncio.Task] = []
+    espero: list[bool] = []
+    anula_original = ad.EnlacesDeLosHuecosAdapter.anula_el_del_hueco
+
+    async def anula_mientras_lo_piden(self, quick_match_id, participant_id):
+        quitando.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT pg_advisory_xact_lock%", lambda: bool(pedir) and pedir[0].done()
+            )
+        )
+        return await anula_original(self, quick_match_id, participant_id)
+
+    monkeypatch.setattr(ad.EnlacesDeLosHuecosAdapter, "anula_el_del_hueco", anula_mientras_lo_piden)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_quitar(ana, partida, hueco))
+        tareas.append(primera)
+        await _al_punto(quitando, primera)
+        pedir.append(asyncio.create_task(_mio(ana, QM, partida, hueco)))
+        tareas.append(pedir[0])
+        _, pedido = await _junto(primera, pedir[0], excepciones=True)
+
+    assert espero == [True]
+    assert isinstance(pedido, InviteLinkNotFoundError), pedido
+    vivos = await sql_en_la_bd_de_test(
+        "select count(*) from invite_links where parent_target_id = :m and revoked_at is null",
+        m=partida,
+    )
+    assert vivos.scalar() == 0

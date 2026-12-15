@@ -8,6 +8,7 @@ los personales de un mismo destino no se mezclan.
 |      | creado después                                       | último de grupo, también; el         |
 |      |                                                      | personal, por su hueco               |
 | R2   | Solo uno personal                                    | Ninguno de grupo, vivo ni último     |
+| R3   | El personal de un hueco, buscado en otro destino     | Ninguno: el hueco y su destino       |
 """
 
 import uuid
@@ -66,3 +67,17 @@ async def test_only_a_personal_link_is_no_group_link(client):
 
         assert await repo.find_live_for_target(COMP, destino) is None
         assert await repo.last_for_target(COMP, destino) is None
+
+
+async def test_a_personal_link_is_found_only_with_its_own_target(client):
+    """R3"""
+    ana, destino, otro, hueco = await _creador(client), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with _sesion() as sesion:
+        repo = SQLAlchemyInviteLinkRepository(sesion)
+        await repo.add_unless_one_is_live(
+            InviteLink.create(COMP, destino, ana, ahora_utc_sin_zona(), personal_for=hueco)
+        )
+        await sesion.commit()
+
+        assert await repo.find_live_for_target(COMP, otro, hueco) is None
+        assert (await repo.find_live_for_target(COMP, destino, hueco)).target_id == destino

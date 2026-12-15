@@ -16,23 +16,27 @@ from src.modules.invite_link.infrastructure.persistence.in_memory.in_memory_invi
 class InMemoryInviteLinkUnitOfWork(InviteLinkUnitOfWorkInterface):
     """
     Una transacción de mentira: lo de dentro de un `async with` que falla se deshace, como
-    en la base (el enlace gastado con una entrada que no llega a hacerse, ADR-067).
+    en la base (el enlace gastado con una entrada que no llega a hacerse, ADR-067); los
+    anidados, con una pila de instantáneas.
     """
 
     def __init__(self) -> None:
         self._invite_links = InMemoryInviteLinkRepository()
+        self._instantaneas: list[dict] = []
 
     @property
     def invite_links(self) -> InviteLinkRepositoryInterface:
         return self._invite_links
 
     async def __aenter__(self):
-        self._antes = copy.deepcopy(self._invite_links._links)
+        # Una pila: cada `async with` anidado guarda la suya y la quita al salir
+        self._instantaneas.append(copy.deepcopy(self._invite_links._links))
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
+        antes = self._instantaneas.pop()
         if exc_type is not None:
-            self._invite_links._links = self._antes
+            self._invite_links._links = antes
 
     async def commit(self) -> None:
         return None

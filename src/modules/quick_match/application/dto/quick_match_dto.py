@@ -657,6 +657,8 @@ class ReservedSlotDTO(BaseModel):
     participant_id: UUID
     tee_color: str | None = None
     tee_gender: str | None = None
+    # Si quien lo ocupe puede cambiar la barra: solo sin empezar (ADR-067)
+    tee_editable: bool = False
 
 
 class GetQuickMatchInviteCardRequestDTO(BaseModel):

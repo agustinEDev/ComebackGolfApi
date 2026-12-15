@@ -5,11 +5,11 @@ La migración de los enlaces personales (c3e5a7b9d1f2, ADR-067), ida y vuelta co
 |------|---------------------------------------------------|-----------------------------------------|
 | M1   | Al subir: uno de grupo vivo de una partida rápida | Anulado                                 |
 | M2   | Al subir: uno de grupo vivo de un torneo          | Sigue vivo                              |
-| M3   | Al bajar: uno personal vivo                       | Anulado (sin la columna chocaría con el |
-|      |                                                   | de grupo de su partida); los demás igual|
-| M4   | Subir otra vez                                    | Sin error                               |
-| M5   | Arriba, los índices                               | Uno de grupo vivo por destino, uno      |
-|      |                                                   | personal por hueco, y el de `used_by`   |
+| M3   | Arriba, dos personales vivos de una partida y el  | Caben; y el INSERT de la versión        |
+|      | INSERT con el ON CONFLICT de la versión anterior  | anterior funciona (despliegue sin corte)|
+| M4   | Al bajar: uno personal vivo                       | Anulado; los demás igual                |
+| M5   | Subir otra vez                                    | Sin error; el índice único, el de       |
+|      |                                                   | siempre, y el de `used_by`              |
 """
 
 import uuid
@@ -26,10 +26,11 @@ ANTERIOR = "a9c1e3f5b7d8"
 PERSONALES = "c3e5a7b9d1f2"
 
 
-def _enlace(conn, kind: str, creador: str, personal_for: str | None = None) -> str:
+def _enlace(conn, kind: str, creador: str, partida: str | None = None) -> str:
+    """Uno de grupo; con `partida`, uno personal (su hueco en `target_id`)."""
     enlace = str(uuid.uuid4())
-    columnas = ", personal_for" if personal_for else ""
-    valor = ", :hueco" if personal_for else ""
+    columnas = ", parent_target_id" if partida else ""
+    valor = ", :partida" if partida else ""
     conn.execute(
         text(
             f"INSERT INTO invite_links (id, target_kind, target_id, created_by, created_at"
@@ -40,10 +41,22 @@ def _enlace(conn, kind: str, creador: str, personal_for: str | None = None) -> s
             "kind": kind,
             "destino": str(uuid.uuid4()),
             "creador": creador,
-            "hueco": personal_for,
+            "partida": partida,
         },
     )
     return enlace
+
+
+def _como_la_version_anterior(conn, creador: str) -> None:
+    """El INSERT de crear un enlace de la versión anterior, con su ON CONFLICT."""
+    conn.execute(
+        text(
+            "INSERT INTO invite_links (id, target_kind, target_id, created_by, created_at, "
+            "requires_approval) VALUES (:id, 'COMPETITION', :t, :c, now(), false) "
+            "ON CONFLICT (target_kind, target_id) WHERE revoked_at IS NULL DO NOTHING"
+        ),
+        {"id": str(uuid.uuid4()), "t": str(uuid.uuid4()), "c": creador},
+    )
 
 
 def _anulados(conn) -> dict[str, bool]:
@@ -51,7 +64,7 @@ def _anulados(conn) -> dict[str, bool]:
     return {str(f.id): f.anulado for f in filas}
 
 
-def test_up_revokes_quick_match_group_links_and_down_revokes_personal_ones(
+def test_up_and_down_with_data_and_the_old_version_still_inserting(
     base_desechable,  # noqa: F811
 ):
     _alembic(base_desechable, "upgrade", ANTERIOR)
@@ -62,13 +75,15 @@ def test_up_revokes_quick_match_group_links_and_down_revokes_personal_ones(
         de_torneo = _enlace(conn, "COMPETITION", ana)
 
     _alembic(base_desechable, "upgrade", PERSONALES)
+    partida = str(uuid.uuid4())
     with engine.begin() as conn:
         subida = _anulados(conn)
-        personal = _enlace(conn, "QUICK_MATCH", ana, personal_for=str(uuid.uuid4()))
+        personales = [_enlace(conn, "QUICK_MATCH", ana, partida) for _ in range(2)]
+        _como_la_version_anterior(conn, ana)
 
     _alembic(base_desechable, "downgrade", ANTERIOR)
     with engine.begin() as conn:
-        bajada = _anulados(conn)
+        bajada = {k: v for k, v in _anulados(conn).items() if k in {de_partida, *personales}}
     _alembic(base_desechable, "upgrade", PERSONALES)
     with engine.begin() as conn:
         indices = {
@@ -80,7 +95,6 @@ def test_up_revokes_quick_match_group_links_and_down_revokes_personal_ones(
     engine.dispose()
 
     assert subida == {de_partida: True, de_torneo: False}
-    assert bajada == {de_partida: True, de_torneo: False, personal: True}
-    assert "personal_for IS NULL" in indices["uq_invite_links_live_target"]
-    assert "personal_for IS NOT NULL" in indices["uq_invite_links_live_personal"]
+    assert bajada == {de_partida: True, **dict.fromkeys(personales, True)}
+    assert indices["uq_invite_links_live_target"].endswith("WHERE (revoked_at IS NULL)")
     assert "used_by IS NOT NULL" in indices["ix_invite_links_used_by"]

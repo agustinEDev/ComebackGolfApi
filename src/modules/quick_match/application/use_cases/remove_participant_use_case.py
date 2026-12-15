@@ -55,6 +55,10 @@ class RemoveParticipantUseCase:
         target_participant_id = ParticipantId(request.target_participant_id)
 
         async with self._uow:
+            # El enlace del hueco (si lo es) antes que la partida, como al entrar con él
+            await self._enlaces.bloquea_el_del_hueco(
+                request.quick_match_id, target_participant_id.value
+            )
             quick_match = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)
             )

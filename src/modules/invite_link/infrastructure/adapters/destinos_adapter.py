@@ -34,6 +34,7 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 )
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.invite_link.application.ports.destinos_port import (
+    BarraFijaError,
     BarraNoValidaError,
     DestinoDesaparecidoError,
     DestinoNoDisponibleError,
@@ -57,6 +58,10 @@ from src.modules.quick_match.application.exceptions import (
     InvalidTeeSelectionError,
     PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
+    TeeLockedError,
+)
+from src.modules.quick_match.application.use_cases.check_slot_tee_use_case import (
+    CheckSlotTeeUseCase,
 )
 from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
     ClaimReservedSlotUseCase,
@@ -83,6 +88,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         ocupar_hueco: ClaimReservedSlotUseCase,
         publicar_lo_ocupado: PublishClaimedSlotUseCase,
         aprobar_las_del_enlace: ApproveLinkRequestsUseCase,
+        comprobar_barra: CheckSlotTeeUseCase,
     ):
         self._ficha_del_torneo = ficha_del_torneo
         self._entrar_en_el_torneo = entrar_en_el_torneo
@@ -93,6 +99,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         self._publicar_lo_ocupado = publicar_lo_ocupado
         # Al apagar «aprobar cada entrada», las solicitudes del enlace entran solas
         self._aprobar_las_del_enlace = aprobar_las_del_enlace
+        # La barra elegida, antes de bloquear el enlace (ADR-067)
+        self._comprobar_barra = comprobar_barra
 
     async def _campo(self, golf_course_id: UUID | None) -> str | None:
         if golf_course_id is None:
@@ -145,7 +153,10 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             players=frozenset(UserId(i) for i in partida.player_ids),
             reserved_slots=tuple(
                 HuecoReservado(
-                    participant_id=h.participant_id, tee_color=h.tee_color, tee_gender=h.tee_gender
+                    participant_id=h.participant_id,
+                    tee_color=h.tee_color,
+                    tee_gender=h.tee_gender,
+                    tee_editable=h.tee_editable,
                 )
                 for h in partida.reserved_slots
             ),
@@ -211,6 +222,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             )
         except InvalidTeeSelectionError as e:
             raise BarraNoValidaError() from e
+        except TeeLockedError as e:
+            raise BarraFijaError() from e
         except PartidaNoDisponibleError as e:
             raise DestinoNoDisponibleError(e.motivo) from e
         except HuecoReservadoNoDisponibleError as e:
@@ -235,7 +248,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             # Un torneo no tiene huecos: ocupar dirá CLOSED
             return
         try:
-            await self._ocupar_hueco.comprueba_la_barra(
+            await self._comprobar_barra.execute(
                 CheckSlotTeeRequestDTO(
                     quick_match_id=target_id,
                     participant_id=participant_id,
@@ -245,6 +258,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             )
         except InvalidTeeSelectionError as e:
             raise BarraNoValidaError() from e
+        except TeeLockedError as e:
+            raise BarraFijaError() from e
 
     async def aprueba_las_solicitudes(
         self,

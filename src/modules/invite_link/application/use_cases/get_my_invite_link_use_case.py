@@ -16,7 +16,10 @@ from src.modules.invite_link.application.exceptions import (
 from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
 from src.modules.invite_link.application.presupuesto_de_enlaces import comprueba_el_presupuesto
-from src.modules.invite_link.application.use_cases.enlace_del_creador import como_dto
+from src.modules.invite_link.application.use_cases.enlace_del_creador import (
+    como_dto,
+    hueco_libre,
+)
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
@@ -81,8 +84,11 @@ class GetMyInviteLinkUseCase:
             await repo.lock_target(request.target_kind, request.target_id)
             link = await repo.find_live_for_target(request.target_kind, request.target_id, hueco)
             if link is None:
-                # Uno nuevo, solo para un hueco libre que se puede ocupar
-                if hueco is not None and ficha.hueco(hueco) is None:
+                # Uno nuevo, solo para un hueco libre que se puede ocupar, mirado otra vez
+                # con el destino bloqueado: quitar el hueco toma el mismo bloqueo (ADR-067)
+                if hueco is not None and not await hueco_libre(
+                    self._destinos, request.target_kind, request.target_id, hueco
+                ):
                     raise InviteLinkNotFoundError("Invite link not found")
                 ahora = ahora_utc_sin_zona()
                 # Solo uno nuevo gasta del presupuesto: pedir el vivo, no

@@ -10,12 +10,14 @@ creador le puso una; quien entra puede quedarse con ella o cambiarla.
 | T4   | Una que el campo no tiene                        | InvalidTeeSelectionError; el hueco      |
 |      |                                                  | sigue libre                             |
 | T5   | Otra, sin campos con que mirarla                 | InvalidTeeSelectionError (no se fía)    |
-| T6   | En juego, otra que el campo tiene                | Juega con ella, con el índice fijado    |
+| T6   | En juego, otra (aunque el campo la tenga)        | TeeLockedError: sin empezar, solo; el   |
+|      |                                                  | hueco sigue libre. La misma, entra      |
 | T7   | Ya en su hueco, pide otra                        | `already_in`, sin cambiar nada          |
 | T8   | Cuenta sin género y una barra con género         | Entra: la barra dice el género          |
-| T9   | Mirarla antes de ocupar (sin bloquear nada)      | Otra que no tiene: InvalidTee; la misma |
-|      |                                                  | o ninguna: sin mirar el campo; partida o|
-|      |                                                  | hueco que ya no están: nada             |
+| T9   | Mirarla antes de ocupar (su caso de uso, sin     | Otra que no tiene: InvalidTee; la misma |
+|      | bloquear nada)                                   | o ninguna: sin mirar el campo; partida o|
+|      |                                                  | hueco que ya no están: nada; empezada,  |
+|      |                                                  | TeeLockedError                          |
 """
 
 from types import SimpleNamespace
@@ -148,21 +150,31 @@ async def test_another_tee_without_courses_to_check_is_refused(qm_uow, golf_cour
     assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
 
 
-async def test_in_play_another_tee_keeps_the_frozen_index(qm_uow, golf_course_uow, user_uow):
+async def test_in_play_another_tee_is_locked_but_the_same_one_enters(
+    qm_uow, golf_course_uow, user_uow
+):
     """T6"""
+    from src.modules.quick_match.application.exceptions import TeeLockedError
+
     creador = await create_user(user_uow, "t6@test.com")
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
     partida.start([partida.creator_participant_id])
     partida.freeze_handicaps({})
     await _guarda(qm_uow, partida)
-    juan = UserId(uuid4())
+    campos = _Campos(golf_course_uow)
 
-    await _ocupar(qm_uow, _Campos(golf_course_uow)).execute(
-        _pide(partida, juan, hueco, ("YELLOW", "MALE"))
-    )
+    with pytest.raises(TeeLockedError) as error:
+        await _ocupar(qm_uow, campos).execute(
+            _pide(partida, UserId(uuid4()), hueco, ("YELLOW", "MALE"))
+        )
+    assert error.value.error_code == "TEE_LOCKED"
+    assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
+    assert campos.miradas == 0
+    juan = UserId(uuid4())
+    await _ocupar(qm_uow, campos).execute(_pide(partida, juan, hueco, ("WHITE", "MALE")))
 
     suya = await _suya(qm_uow, partida, juan)
-    assert suya.tee_color is TeeColor.YELLOW
+    assert suya.tee_color is TeeColor.WHITE
     assert suya.handicap_frozen and suya.starting_handicap == 18.4
 
 
@@ -211,11 +223,15 @@ async def test_account_without_gender_enters_with_a_tee_that_has_it(
 async def test_checking_the_tee_before_claiming(qm_uow, golf_course_uow, user_uow):
     """T9"""
     from src.modules.quick_match.application.dto.quick_match_dto import CheckSlotTeeRequestDTO
+    from src.modules.quick_match.application.exceptions import TeeLockedError
+    from src.modules.quick_match.application.use_cases.check_slot_tee_use_case import (
+        CheckSlotTeeUseCase,
+    )
 
     creador = await create_user(user_uow, "t9@test.com")
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
     campos = _Campos(golf_course_uow)
-    caso = _ocupar(qm_uow, campos)
+    caso = CheckSlotTeeUseCase(qm_uow, campos)
 
     def pide(barra, partida_id=partida.id.value, hueco_id=hueco.participant_id.value):
         return CheckSlotTeeRequestDTO(
@@ -225,14 +241,21 @@ async def test_checking_the_tee_before_claiming(qm_uow, golf_course_uow, user_uo
             tee_gender=barra[1],
         )
 
-    await caso.comprueba_la_barra(pide((None, None)))
-    await caso.comprueba_la_barra(pide(("WHITE", "MALE")))
+    await caso.execute(pide((None, None)))
+    await caso.execute(pide(("WHITE", "MALE")))
     assert campos.miradas == 0
-    await caso.comprueba_la_barra(pide(("YELLOW", "MALE")))
+    await caso.execute(pide(("YELLOW", "MALE")))
     assert campos.miradas == 1
     with pytest.raises(InvalidTeeSelectionError):
-        await caso.comprueba_la_barra(pide(("RED", "FEMALE")))
-    await caso.comprueba_la_barra(pide(("RED", "FEMALE"), partida_id=uuid4()))
-    await caso.comprueba_la_barra(pide(("RED", "FEMALE"), hueco_id=uuid4()))
+        await caso.execute(pide(("RED", "FEMALE")))
+    await caso.execute(pide(("RED", "FEMALE"), partida_id=uuid4()))
+    await caso.execute(pide(("RED", "FEMALE"), hueco_id=uuid4()))
     assert campos.miradas == 2
+    with pytest.raises(InvalidTeeSelectionError):
+        await CheckSlotTeeUseCase(qm_uow).execute(pide(("YELLOW", "MALE")))
+    partida.start([partida.creator_participant_id])
+    await _guarda(qm_uow, partida)
+    with pytest.raises(TeeLockedError):
+        await caso.execute(pide(("YELLOW", "MALE")))
+    await caso.execute(pide(("WHITE", "MALE")))
     assert (await _leer(qm_uow, partida)).open_slots() == [hueco]

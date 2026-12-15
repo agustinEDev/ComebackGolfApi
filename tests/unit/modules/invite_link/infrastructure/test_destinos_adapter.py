@@ -11,8 +11,10 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A6   | Entrar en una partida sin hueco (ya no hay grupo)  | CLOSED, sin tocar nada (ADR-067)   |
 | A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
 | A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
-| A9   | Mirar la barra antes de entrar                     | Se lo pide a ocupar; la que no hay,|
-|      |                                                    | BarraNoValidaError; torneo, nada   |
+| A9   | Mirar la barra antes de entrar                     | Su caso de uso; la que no hay,     |
+|      |                                                    | BarraNoValidaError; empezada,      |
+|      |                                                    | BarraFijaError; torneo, nada       |
+| A10  | Ocupar con otra barra en una empezada              | BarraFijaError                     |
 """
 
 from datetime import date
@@ -76,6 +78,7 @@ def _adaptador(
     ocupar=None,
     publicar=None,
     aprobar=None,
+    comprobar=None,
 ):
     class _Repo:
         async def find_by_id(self, _id):
@@ -89,6 +92,7 @@ def _adaptador(
         ocupar or _Caso(),
         publicar or _Caso(),
         aprobar or _Caso(),
+        comprobar or _Caso(),
     )
 
 
@@ -213,6 +217,17 @@ async def test_claim_with_a_tee_the_course_does_not_have_is_invalid_tee():
     assert e.value.error_code == "INVALID_TEE"
 
 
+async def test_claim_with_another_tee_in_a_started_match_is_locked():
+    """A10"""
+    from src.modules.invite_link.application.ports.destinos_port import BarraFijaError
+    from src.modules.quick_match.application.exceptions import TeeLockedError
+
+    with pytest.raises(BarraFijaError):
+        await _adaptador(ocupar=_Caso(error=TeeLockedError("empezada"))).reclamar(
+            QM, uuid4(), UserId(uuid4()), uuid4(), uuid4(), tee_color="RED", tee_gender="FEMALE"
+        )
+
+
 async def test_card_of_quick_match_gives_each_slot_its_tee():
     """A8"""
     from datetime import datetime
@@ -232,14 +247,16 @@ async def test_card_of_quick_match_gives_each_slot_its_tee():
         free_places=2,
         state=EstadoDeLaEntrada.OPEN,
         reserved_slots=[
-            ReservedSlotDTO(participant_id=hueco, tee_color="WHITE", tee_gender="MALE")
+            ReservedSlotDTO(
+                participant_id=hueco, tee_color="WHITE", tee_gender="MALE", tee_editable=True
+            )
         ],
     )
 
     resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
 
-    assert resultado.reserved_slots == (HuecoReservado(hueco, "WHITE", "MALE"),)
-    assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE")
+    assert resultado.reserved_slots == (HuecoReservado(hueco, "WHITE", "MALE", True),)
+    assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE", True)
     assert resultado.hueco(uuid4()) is None
 
 
@@ -440,27 +457,37 @@ async def test_join_tournament_passes_on_a_repeated_request(repetida):
 
 async def test_checking_the_tee_asks_the_claim_and_translates_its_error():
     """A9"""
-    from src.modules.invite_link.application.ports.destinos_port import BarraNoValidaError
-    from src.modules.quick_match.application.exceptions import InvalidTeeSelectionError
+    from src.modules.invite_link.application.ports.destinos_port import (
+        BarraFijaError,
+        BarraNoValidaError,
+    )
+    from src.modules.quick_match.application.exceptions import (
+        InvalidTeeSelectionError,
+        TeeLockedError,
+    )
 
-    class _Ocupar:
+    class _Comprobar:
         def __init__(self, error=None):
             self.pedidas: list = []
             self._error = error
 
-        async def comprueba_la_barra(self, request):
+        async def execute(self, request):
             self.pedidas.append(request)
             if self._error is not None:
                 raise self._error
 
     partida, hueco = uuid4(), uuid4()
-    bien = _Ocupar()
-    await _adaptador(ocupar=bien).comprueba_la_barra(QM, partida, hueco, "YELLOW", "MALE")
-    mal = _Ocupar(InvalidTeeSelectionError("RED"))
+    bien = _Comprobar()
+    await _adaptador(comprobar=bien).comprueba_la_barra(QM, partida, hueco, "YELLOW", "MALE")
+    mal = _Comprobar(InvalidTeeSelectionError("RED"))
     with pytest.raises(BarraNoValidaError):
-        await _adaptador(ocupar=mal).comprueba_la_barra(QM, partida, hueco, "RED", "FEMALE")
-    torneo = _Ocupar(AssertionError("no se llama"))
-    await _adaptador(ocupar=torneo).comprueba_la_barra(COMP, partida, hueco, "RED", "FEMALE")
+        await _adaptador(comprobar=mal).comprueba_la_barra(QM, partida, hueco, "RED", "FEMALE")
+    fija = _Comprobar(TeeLockedError("empezada"))
+    with pytest.raises(BarraFijaError) as error:
+        await _adaptador(comprobar=fija).comprueba_la_barra(QM, partida, hueco, "RED", "FEMALE")
+    assert error.value.error_code == "TEE_LOCKED"
+    torneo = _Comprobar(AssertionError("no se llama"))
+    await _adaptador(comprobar=torneo).comprueba_la_barra(COMP, partida, hueco, "RED", "FEMALE")
 
     (pedida,) = bien.pedidas
     assert (pedida.quick_match_id, pedida.participant_id) == (partida, hueco)

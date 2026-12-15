@@ -11,9 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Invitar por WhatsApp, rediseño tras probarlo en el iPhone (ADR-067, que sustituye la parte de
 la partida rápida de ADR-066). Migración `c3e5a7b9d1f2`: columnas nulas
-`invite_links.personal_for`, `used_at` y `used_by` (clave ajena ON DELETE SET NULL, con su
-índice parcial), los dos índices únicos parciales (uno de grupo vivo por destino, uno personal vivo por hueco) y anula
-los enlaces de grupo vivos de las partidas rápidas.
+`invite_links.parent_target_id` (uno personal guarda su hueco en `target_id` y su partida
+aquí), `used_at` y `used_by` (clave ajena ON DELETE SET NULL, con su índice parcial), y anula
+los enlaces de grupo vivos de las partidas rápidas. No toca el índice único: la versión
+anterior sigue creando enlaces durante el despliegue.
 
 ### Added
 
@@ -26,12 +27,12 @@ los enlaces de grupo vivos de las partidas rápidas.
   mismo hueco, solo con el hueco libre (si no, 404). Quitar el hueco anula su enlace.
 - Con sesión, quien ya juega en la partida ve el enlace personal de otro hueco como
   `ALREADY_PLAYING`.
-- Al entrar con un enlace personal se puede cambiar la barra: `POST
-  /invite-links/{token}/join` admite un cuerpo opcional `{tee_color, tee_gender}`; una que el
-  campo no tiene, 422 `INVALID_TEE` (sin gastar el enlace); una barra con el enlace de grupo
-  de un torneo, 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Su hándicap de juego, sus golpes
-  y los netos de lo ya anotado salen de la barra nueva; si el creador le libera, el hueco
-  vuelve con la barra que le puso.
+- Al entrar con un enlace personal se puede cambiar la barra, solo con la partida sin empezar
+  (la vista previa lo dice en `tee_editable`): `POST /invite-links/{token}/join` admite un
+  cuerpo opcional `{tee_color, tee_gender}`; otra con la partida empezada, 409 `TEE_LOCKED`;
+  una que el campo no tiene, 422 `INVALID_TEE` (sin gastar el enlace); una barra con el enlace
+  de grupo de un torneo, 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Su hándicap de juego y sus golpes
+  salen de la barra nueva; si el creador le libera, el hueco vuelve con la barra que le puso.
 - La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y
   `tee_gender` del hueco; sin plazas libres y sin el nombre del hueco.
 

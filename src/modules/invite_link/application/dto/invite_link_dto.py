@@ -124,6 +124,12 @@ class InviteLinkPreviewDTO(BaseModel):
         "elegida (quien entra puede cambiarla); null en un hueco de antes sin barra.",
     )
     tee_gender: str | None = Field(None, description="El género de esa barra, MALE o FEMALE.")
+    tee_editable: bool = Field(
+        False,
+        description="En uno personal que deja entrar, si quien entra puede cambiar la barra: "
+        "solo con la partida sin empezar; empezada, juega con la del hueco (otra: 409 "
+        "TEE_LOCKED).",
+    )
 
 
 class JoinByInviteLinkRequestDTO(BaseModel):

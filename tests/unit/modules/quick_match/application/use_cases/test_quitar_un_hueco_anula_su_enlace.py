@@ -7,6 +7,8 @@ Quitar el hueco de un invitado por WhatsApp anula su enlace personal (ADR-067).
 |      |                                                    | transacción                          |
 | Q2   | Quita a quien lo ocupó (vuelve el hueco), a un     | No se anula nada                     |
 |      | invitado normal, o se va un jugador                |                                      |
+| Q3   | Cualquier quitar                                   | Bloquea antes el enlace de ese       |
+|      |                                                    | participante (el orden de entrar)    |
 """
 
 from uuid import uuid4
@@ -34,9 +36,14 @@ pytestmark = pytest.mark.asyncio
 class _Enlaces(IEnlacesDeLosHuecos):
     def __init__(self):
         self.anulados: list = []
+        self.orden: list = []
+
+    async def bloquea_el_del_hueco(self, quick_match_id, participant_id):
+        self.orden.append(("bloquea", participant_id))
 
     async def anula_el_del_hueco(self, quick_match_id, participant_id):
         self.anulados.append((quick_match_id, participant_id))
+        self.orden.append(("anula", participant_id))
 
 
 async def _partida(qm_uow, golf_course_uow, creador):
@@ -75,6 +82,11 @@ async def test_removing_a_free_slot_revokes_its_personal_link(qm_uow, golf_cours
     )
 
     assert enlaces.anulados == [(partida.id.value, hueco.participant_id.value)]
+    # Q3: primero se bloquea su enlace, luego (con la partida) se anula
+    assert enlaces.orden == [
+        ("bloquea", hueco.participant_id.value),
+        ("anula", hueco.participant_id.value),
+    ]
 
 
 async def test_removing_anyone_else_revokes_nothing(qm_uow, golf_course_uow, user_uow):
@@ -92,3 +104,4 @@ async def test_removing_anyone_else_revokes_nothing(qm_uow, golf_course_uow, use
     await caso.execute(_quita(partida, creador.id, normal.participant_id.value))
 
     assert enlaces.anulados == []
+    assert [accion for accion, _ in enlaces.orden] == ["bloquea", "bloquea"]

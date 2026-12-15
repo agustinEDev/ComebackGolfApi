@@ -585,9 +585,9 @@ async def test_card_lists_open_slots_and_is_open_while_claimable(qm_uow, golf_co
     # `state` es solo «hay plaza libre» (en juego, no); los huecos van aparte, con su
     # barra y sin su nombre (ADR-067)
     assert ficha.state is EstadoDeLaEntrada.CLOSED
-    assert [(h.participant_id, h.tee_color, h.tee_gender) for h in ficha.reserved_slots] == [
-        (hueco.participant_id.value, "WHITE", "MALE")
-    ]
+    assert [
+        (h.participant_id, h.tee_color, h.tee_gender, h.tee_editable) for h in ficha.reserved_slots
+    ] == [(hueco.participant_id.value, "WHITE", "MALE", False)]
 
 
 async def test_card_after_window_is_closed_without_slots(qm_uow, golf_course_uow, user_uow):
@@ -659,7 +659,9 @@ async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_u
 
     luis = next(p for p in respuesta.participants if p.first_name == "Luis")
     assert (luis.name, luis.last_name) == ("Luis", None)
-    assert luis.participant_id in [h.participant_id for h in ficha.reserved_slots]
+    assert [
+        h.tee_editable for h in ficha.reserved_slots if h.participant_id == luis.participant_id
+    ] == [True]
     with pytest.raises(ValidationError):
         AddGuestParticipantRequestDTO(
             quick_match_id=partida.id.value, requester_id=creador.id.value, first_name="Ana"

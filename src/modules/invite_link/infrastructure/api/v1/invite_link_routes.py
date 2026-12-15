@@ -70,6 +70,7 @@ from src.modules.invite_link.application.exceptions import (
     InviteLinkNotFoundError,
 )
 from src.modules.invite_link.application.ports.destinos_port import (
+    BarraFijaError,
     BarraNoValidaError,
     PerfilIncompletoParaEntrarError,
 )
@@ -112,6 +113,9 @@ TEXTOS = {
         "Una partida rápida no tiene enlace de grupo: invita a cada uno con su enlace."
     ),
     BarraNoValidaError.error_code: "Esa barra no es de este campo.",
+    BarraFijaError.error_code: (
+        "La partida ya ha empezado: juegas con la barra que te puso quien te invitó."
+    ),
     BarraSoloConElPersonalError.error_code: (
         "La barra se elige al entrar solo con una invitación personal."
     ),
@@ -366,8 +370,14 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
         )
     except PerfilIncompletoParaEntrarError as e:
         return respuesta_con_codigo(status.HTTP_400_BAD_REQUEST, TEXTOS, e.error_code)
-    except (BarraNoValidaError, BarraSoloConElPersonalError) as e:
-        return respuesta_con_codigo(status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code)
+    except (BarraNoValidaError, BarraSoloConElPersonalError, BarraFijaError) as e:
+        # La barra fija es del estado de la partida (409); las otras, del cuerpo (422)
+        estado = (
+            status.HTTP_409_CONFLICT
+            if isinstance(e, BarraFijaError)
+            else status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+        return respuesta_con_codigo(estado, TEXTOS, e.error_code)
 
 
 @router.post(
@@ -377,8 +387,8 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
     description=(
         "Con sesión y CSRF; sin correo verificado. Ya dentro: 200 con `already_in`. Con un "
         "enlace personal, ocupa su hueco con lo anotado y lo gasta (un solo uso); el cuerpo "
-        "puede traer otra barra (`tee_color` y `tee_gender`), y sin él juega con la del "
-        "hueco. 409 INVITE_LINK_NOT_AVAILABLE con `reason` (ALREADY_USED si ya lo usó "
+        "puede traer otra barra (`tee_color` y `tee_gender`), solo con la partida sin "
+        "empezar (si no, 409 TEE_LOCKED), y sin él juega con la del hueco. 409 INVITE_LINK_NOT_AVAILABLE con `reason` (ALREADY_USED si ya lo usó "
         "otro; CLOSED si su hueco ya no está libre); 400 GENDER_REQUIRED o HANDICAP_REQUIRED; "
         "422 INVALID_TEE, o TEE_ONLY_WITH_PERSONAL_LINK con un enlace de grupo."
     ),

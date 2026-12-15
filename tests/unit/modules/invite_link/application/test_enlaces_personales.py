@@ -12,6 +12,8 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 | PE6  | Sacar otro desde uno ya anulado del hueco          | Anula el vivo del hueco; queda uno       |
 | PE7  | Sacar otro con el hueco ya no libre                | InviteLinkNotFoundError; ni anula ni     |
 |      |                                                    | gasta presupuesto                        |
+| PE8  | Quitan el hueco entre la primera lectura y el      | Pedirlo o sacar otro: se relee con el    |
+|      | bloqueo del destino                                | destino bloqueado: 404, sin crear nada   |
 | PV1  | Vista previa del personal                          | OPEN, personal, con la barra del hueco   |
 | PV2  | Vista previa de uno ya usado                       | USED y nada más; a quien lo usó y sigue, |
 |      |                                                    | OPEN                                     |
@@ -31,6 +33,8 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 | PU12 | Al ocupar                                          | El enlace ya va gastado: el commit de    |
 |      |                                                    | ocupar se lleva las dos cosas            |
 | PU13 | Una barra con el enlace de grupo de un torneo      | BarraSoloConElPersonalError, sin entrar  |
+| PU14 | Otra barra con la partida ya empezada              | BarraFijaError antes de bloquear; ni se  |
+|      |                                                    | ocupa ni se gasta                        |
 | PU7  | Creador desactivado, o bloqueo con un jugador      | CLOSED, sin ocupar nada                  |
 | PU8  | El creador con su enlace                           | OWN_LINK                                 |
 | PU9  | Terminada                                          | Aviso que suena y lo suyo se publica     |
@@ -71,17 +75,17 @@ def escena():
     return _Escena()
 
 
-def _partida(escena, *huecos, **mas):
+def _partida(escena, *huecos, editable=True, **mas):
     return escena.destinos.alta(
         instante=datetime(2026, 12, 20, 9),
-        huecos=[HuecoReservado(h, "WHITE", "MALE") for h in huecos],
+        huecos=[HuecoReservado(h, "WHITE", "MALE", editable) for h in huecos],
         **mas,
     )
 
 
-async def _personal(escena, **mas):
+async def _personal(escena, editable=True, **mas):
     hueco = uuid4()
-    partida = _partida(escena, hueco, **mas)
+    partida = _partida(escena, hueco, editable=editable, **mas)
     enlace = await escena.mio(partida, kind=QM, hueco=hueco)
     return partida, enlace, hueco
 
@@ -178,6 +182,34 @@ async def test_rotating_when_the_slot_is_not_free_is_not_found_and_spends_nothin
     assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).is_live
 
 
+async def test_slot_removed_after_the_first_read_is_reread_after_locking(escena):
+    """PE8"""
+    from dataclasses import replace
+
+    hueco = uuid4()
+    partida = _partida(escena, hueco)
+
+    def quitan_el_hueco():
+        escena.destinos.fichas[partida] = replace(
+            escena.destinos.fichas[partida], reserved_slots=()
+        )
+
+    escena.destinos.tras_leer = quitan_el_hueco
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.mio(partida, kind=QM, hueco=hueco)
+    assert escena.uow.invite_links._links == {}
+
+    escena.destinos.fichas[partida] = replace(
+        escena.destinos.fichas[partida], reserved_slots=(HuecoReservado(hueco, "WHITE", "MALE"),)
+    )
+    enlace = await escena.mio(partida, kind=QM, hueco=hueco)
+    escena.destinos.tras_leer = quitan_el_hueco
+    with pytest.raises(InviteLinkNotFoundError):
+        await escena.otro(enlace.id)
+    assert len(escena.uow.invite_links._links) == 1
+    assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).is_live
+
+
 async def test_preview_for_someone_already_playing_says_so(escena):
     """PV5"""
     bea = UserId.generate()
@@ -213,8 +245,12 @@ async def test_preview_of_personal_link_shows_the_slot_tee(escena):
 
     assert vista.state == "OPEN"
     assert vista.personal is True
-    assert (vista.tee_color, vista.tee_gender) == ("WHITE", "MALE")
+    assert (vista.tee_color, vista.tee_gender, vista.tee_editable) == ("WHITE", "MALE", True)
     assert vista.inviter_name == "Agus"
+    # Empezada: la barra del hueco, sin poder cambiarla (decisión del dueño)
+    _, empezada, _ = await _personal(escena, editable=False)
+    fija = await escena.ver(empezada.token)
+    assert (fija.state, fija.tee_color, fija.tee_editable) == ("OPEN", "WHITE", False)
     assert vista.course_name == "La Reserva"
     assert vista.free_places is None
 
@@ -246,6 +282,7 @@ async def test_preview_of_used_link_says_used_except_to_who_used_it(escena):
         "personal": False,
         "tee_color": None,
         "tee_gender": None,
+        "tee_editable": False,
     }
     # Si el creador le liberó, ya no está dentro (y el hueco vuelve): usado también para él
     escena.destinos.fichas[partida] = replace(
@@ -375,6 +412,20 @@ async def test_a_tee_the_course_does_not_have_is_refused_without_spending(escena
     assert escena.aviso.avisados == []
     assert escena.destinos.comprobadas == [(enlace.personal_for, "RED", "FEMALE")]
     assert escena.destinos.reclamados == [] and escena.destinos.barras == []
+
+
+async def test_another_tee_in_a_started_match_is_locked_before_anything(escena):
+    """PU14"""
+    from src.modules.invite_link.application.ports.destinos_port import BarraFijaError
+
+    _, enlace, _ = await _personal(escena, editable=False)
+    escena.destinos.barra_fija = True
+
+    with pytest.raises(BarraFijaError):
+        await escena.entrar(enlace.token, UserId.generate(), ("YELLOW", "MALE"))
+
+    assert escena.destinos.reclamados == []
+    assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
 
 
 async def test_the_link_is_already_spent_when_claiming(escena):

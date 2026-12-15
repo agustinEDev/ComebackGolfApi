@@ -38,8 +38,9 @@ class GetQuickMatchInviteCardUseCase:
             QuickMatchNotFoundError: Si no existe
         """
         quick_match_id = request.quick_match_id
-        async with self._uow:
-            partida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
+        # Sin `async with`: solo lee, y no confirma la transacción de quien llama (pedir un
+        # enlace personal la vuelve a leer con el destino bloqueado, ADR-067)
+        partida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
         if partida is None:
             raise QuickMatchNotFoundError(f"Quick match not found: {quick_match_id}")
         libres = partida.free_places()
@@ -50,6 +51,7 @@ class GetQuickMatchInviteCardUseCase:
                     participant_id=h.participant_id.value,
                     tee_color=h.tee_color.value if h.tee_color else None,
                     tee_gender=h.tee_gender.value if h.tee_gender else None,
+                    tee_editable=partida.status.is_pending(),
                 )
                 for h in partida.open_slots()
             ]

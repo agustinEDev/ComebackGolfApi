@@ -13,7 +13,11 @@ from src.modules.invite_link.application.exceptions import (
 from src.modules.invite_link.application.ports.destinos_port import IDestinosDeLosEnlaces
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
 from src.modules.invite_link.application.presupuesto_de_enlaces import comprueba_el_presupuesto
-from src.modules.invite_link.application.use_cases.enlace_del_creador import como_dto, el_suyo
+from src.modules.invite_link.application.use_cases.enlace_del_creador import (
+    como_dto,
+    el_suyo,
+    hueco_libre,
+)
 from src.modules.invite_link.domain.entities.invite_link import InviteLink
 from src.modules.invite_link.domain.repositories.invite_link_unit_of_work_interface import (
     InviteLinkUnitOfWorkInterface,
@@ -91,6 +95,9 @@ class RotateInviteLinkUseCase:
             # nuevo sigue el orden de los commits y el último hereda bien la aprobación
             ahora = ahora_utc_sin_zona()
             viejo = await el_suyo(repo, request.link_id, user_id)
+            # Su hueco, libre otra vez mirado con el destino bloqueado (ADR-067)
+            if hueco is not None and not await hueco_libre(self._destinos, kind, target_id, hueco):
+                raise InviteLinkNotFoundError("Invite link not found")
             # Antes de anular nada: sin presupuesto, el de antes sigue valiendo
             await comprueba_el_presupuesto(repo, user_id, ahora)
             vivo = await repo.find_live_for_target(kind, target_id, hueco)

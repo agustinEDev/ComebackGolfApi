@@ -19,6 +19,16 @@ class EnlacesDeLosHuecosAdapter(IEnlacesDeLosHuecos):
     def __init__(self, uow: InviteLinkUnitOfWorkInterface):
         self._uow = uow
 
+    async def bloquea_el_del_hueco(self, quick_match_id: UUID, participant_id: UUID) -> None:
+        repo = self._uow.invite_links
+        # El destino, como pedir y sacar otro; luego la fila del enlace, como entrar
+        await repo.lock_target(InviteTargetKind.QUICK_MATCH, quick_match_id)
+        vivo = await repo.find_live_for_target(
+            InviteTargetKind.QUICK_MATCH, quick_match_id, participant_id
+        )
+        if vivo is not None:
+            await repo.find_by_id_for_update(vivo.id)
+
     async def anula_el_del_hueco(self, quick_match_id: UUID, participant_id: UUID) -> None:
         repo = self._uow.invite_links
         vivo = await repo.find_live_for_target(

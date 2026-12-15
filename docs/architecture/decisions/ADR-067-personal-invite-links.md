@@ -23,18 +23,22 @@ of a quick match (`POST /invite-links` without `personal_for`) or rotating an ol
 `GROUP_LINK_NOT_FOR_QUICK_MATCH`; the old ones are revoked by migration `c3e5a7b9d1f2`, and the
 entity never treats one as live. Friends are still added directly; a guest still by hand.
 
-**Same link, one more column.** `invite_links.personal_for` (the slot's `participant_id`; null
-for a group link) and `used_at` / `used_by` (FK `ON DELETE SET NULL`, partial index). Unique partial indexes:
-one live group link per target, one live personal link per (target, slot); `ON CONFLICT`
-repeats the predicate. Token, signature, budget (100 new links a day), account and target locks,
-audit lines and logs without tokens: as in ADR-066.
+**Same table, no index swap.** A personal link stores its slot in `target_id` and its match in
+the new `parent_target_id` (null for a group link); the entity still exposes `target_id` (the
+match) and `personal_for` (the slot). So the unique index of ADR-066 (one live link per
+`target_id`) means one per target and one per slot, and **the old version keeps inserting with
+its `ON CONFLICT` during Render's deploy**: no index to drop later. Plus `used_at` / `used_by`
+(FK `ON DELETE SET NULL`, partial index). Token, signature, budget (100 new links a day), audit
+lines and logs without tokens: as in ADR-066.
 
 **Creating it.** `POST /invite-links {target_kind: QUICK_MATCH, target_id, personal_for}`, only
 the match's creator, only for a free slot that can still be claimed (pending, in progress or
 48 h after finishing); otherwise the same 404 `INVITE_LINK_NOT_FOUND`. Asking again gives the
 same live link, also once used (`used_at`), so the web can tell. **The slot is created with a
 tee** (422 without it, also when creating and starting at once): its playing handicap counts
-from the start and the creator scores it as any guest until the guest comes in.
+from the start and the creator scores it as any guest until the guest comes in. Getting or
+rotating it checks the slot again after the target's lock, reading the match without
+committing; removing the slot takes that same lock.
 
 **Single use, atomic.** A chosen tee is checked first, locking nothing. Then the link row is
 locked `FOR UPDATE`, **marked used and flushed before** the slot is claimed under the match's row
@@ -47,16 +51,19 @@ give it back. A slot no longer free answers `CLOSED`, as the preview; a player a
 match, `ALREADY_PLAYING` (the preview too, with a session). **If it was not him**, the creator
 releases him (ADR-066) and rotates the personal link (only for a free slot, else the same 404,
 nothing spent): the old one is revoked, the new one is the same slot's; others are untouched.
-**Removing the slot revokes its link** in the same transaction (port `IEnlacesDeLosHuecos`).
+**Removing the slot revokes its link** in the same transaction (port `IEnlacesDeLosHuecos`). Lock
+order, everywhere: the target (advisory), then the link row, then the match row: removing the slot
+locks its link before the match, as joining does; no deadlock.
 
 **Choosing the tee on entering.** The preview of a personal link has `personal: true` and, while
 it lets in, the slot's `tee_color` / `tee_gender`, to show it selected. `POST .../join` takes an
 optional body `{tee_color, tee_gender}` (together or not at all). None, or the same: the slot's.
-Another: checked against the course before locking the link and again under the match's lock,
-reading the course without committing (422 `INVALID_TEE`, nothing spent), and he plays with it,
-in any status. A tee with a tournament's group link: 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Nothing computed is stored: playing handicap, strokes per
-hole, nets and standings of the holes already scored follow from the tee on read; a finished
-match rewrites the published results as any claim does. The slot remembers the creator's tee
+Another: **only before the match starts** (owner, 14 Dec 2026; the preview says `tee_editable`);
+started or finished, 409 `TEE_LOCKED` and he plays with the slot's. It is checked (its own use
+case) before locking the link and again under the match's lock, reading the course without
+committing (422 `INVALID_TEE`, nothing spent). A tee with a tournament's group link: 422
+`TEE_ONLY_WITH_PERSONAL_LINK`. Nothing computed is stored: his playing handicap and strokes
+follow from the tee on read. The slot remembers the creator's tee
 (`claimed_slot.tee_color/tee_gender`) and gets it back if the creator releases him. The gender
 needed to play comes from the tee he plays with.
 
@@ -74,5 +81,6 @@ ADR-066's group link); the slot window, the offline queue, release and its notic
 
 - No more impostor race in a group chat; one more link per guest (budget unchanged).
 - Re-entering after leaving needs a new link from the creator.
-- **Rollback:** downgrade `c3e5a7b9d1f2` first (it revokes the live personal links and brings
-  back the old index, which an older API's `ON CONFLICT` needs); the web goes back with it.
+- **Deploy and rollback:** the older API runs on the migrated table (it sees a personal link as
+  a group link to an unknown target: 404). Rolling back, downgrade `c3e5a7b9d1f2` (it revokes
+  the live personal links); the web goes back with it.

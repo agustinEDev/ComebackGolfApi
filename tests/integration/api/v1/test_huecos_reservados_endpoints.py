@@ -564,7 +564,8 @@ class TestRevisionDeLaRama:
         """
         Given: la partida de Ana empezada, con el hueco de Juan libre
         When: se ve su enlace
-        Then: OPEN (el hueco se puede ocupar en juego), con su barra (N2)
+        Then: OPEN (el hueco se puede ocupar en juego), con su barra, que no se puede
+              cambiar (N2)
         """
         ana = await _persona(client, "Ana")
         partida, _, token = await _partida_con_hueco(client, ana)
@@ -574,7 +575,12 @@ class TestRevisionDeLaRama:
         vista = (await client.get(f"{ENLACES}/{token}")).json()
 
         assert (vista["state"], vista["free_places"]) == ("OPEN", None)
-        assert (vista["tee_color"], vista["tee_gender"]) == ("WHITE", "MALE")
+        # En juego, con la barra del hueco y sin poder cambiarla (decisión del dueño)
+        assert (vista["tee_color"], vista["tee_gender"], vista["tee_editable"]) == (
+            "WHITE",
+            "MALE",
+            False,
+        )
 
     async def test_singles_result_follows_who_holds_the_slot(self, client: AsyncClient):
         """
