@@ -28,6 +28,8 @@ class HuecoReservado:
     tee_gender: str | None = None
     # Si quien lo ocupe puede cambiar la barra: solo con la partida sin empezar
     tee_editable: bool = False
+    # Una invitación personal de torneo ya atada a una cuenta que aún no la aceptó
+    taken_by: UserId | None = None
 
 
 @dataclass(frozen=True)

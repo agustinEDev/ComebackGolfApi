@@ -1,6 +1,7 @@
 """Excepciones compartidas de la capa de aplicación del módulo Competition."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar
 
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -470,12 +471,20 @@ class EntradaPorEnlaceNoDisponibleError(Exception):
         super().__init__(f"Cannot join through the invite link: {motivo}")
 
 
-class InvitacionPersonalNoDisponibleError(Exception):
-    """
-    Con el enlace personal de una invitación no se entra (ADR-067): `CLOSED` (no es suya,
-    cerrada, plazo, draft, equipos...), `FULL` (sin plaza) o `TAKEN` (ya es de otra cuenta).
-    """
+class MotivoDeLaInvitacionPersonal(StrEnum):
+    """Por qué no se entra con el enlace personal de una invitación (ADR-067)."""
 
-    def __init__(self, motivo: str):
+    # No es suya, anulada, caducada, plazo, draft, equipos formados...
+    CLOSED = "CLOSED"
+    # Sin plaza
+    FULL = "FULL"
+    # Ya atada a otra cuenta: el enlace ya lo usó otro
+    TAKEN = "TAKEN"
+
+
+class InvitacionPersonalNoDisponibleError(Exception):
+    """Con el enlace personal de una invitación no se entra, con su motivo (ADR-067)."""
+
+    def __init__(self, motivo: MotivoDeLaInvitacionPersonal):
         self.motivo = motivo
-        super().__init__(f"Personal invitation not available: {motivo}")
+        super().__init__(f"Personal invitation not available: {motivo.value}")

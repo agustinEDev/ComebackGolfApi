@@ -11,6 +11,12 @@ Entrar en un torneo con el enlace personal de una invitación (ADR-067).
 |      |                                                   | pendiente; Bea, TAKEN; con género, entra|
 | C6   | Anulada por el organizador                        | CLOSED                                  |
 | C7   | Torneo lleno                                      | FULL                                    |
+| C8   | Quien entra ya está inscrito                      | CLOSED, y la invitación queda libre     |
+| C9   | Plazo, draft, equipos formados o una regla que no | CLOSED, y la invitación queda libre     |
+|      | se espera                                         |                                         |
+| C10  | Doble pulsación: la otra ya la aceptó por él      | `already_in`, sin soltarla              |
+| C11  | Al atarla y al soltarla                           | Su número del icono, las dos veces      |
+| C12  | Entra con el enlace                               | Su inscripción recuerda el enlace       |
 """
 
 from uuid import uuid4
@@ -72,13 +78,24 @@ async def _escena(uows, plazas=24):
     return ana, torneo, invitacion
 
 
-def _entrar(uows, torneo, invitacion_id, quien):
+class _Buzon:
+    def __init__(self):
+        self.avisos: list = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+
+def _entrar(uows, torneo, invitacion_id, quien, buzon=None, enlace=None, responder=None):
     comp_uow, user_uow = uows
     return ClaimPersonalInvitationUseCase(
-        comp_uow, RespondToInvitationUseCase(comp_uow, user_uow)
+        comp_uow, responder or RespondToInvitationUseCase(comp_uow, user_uow), buzon or _Buzon()
     ).execute(
         ClaimPersonalInvitationRequestDTO(
-            competition_id=torneo.id, invitation_id=invitacion_id, user_id=quien.id.value
+            competition_id=torneo.id,
+            invitation_id=invitacion_id,
+            user_id=quien.id.value,
+            invite_link_id=enlace,
         )
     )
 
@@ -196,3 +213,144 @@ async def test_a_full_tournament_is_full(uows):
         await _entrar(uows, torneo, invitacion.id, juan)
 
     assert error.value.motivo == "FULL"
+
+
+async def _libre(uows, invitacion_id):
+    guardada = await _leer(uows, invitacion_id)
+    return guardada.is_pending() and guardada.invitee_user_id is None
+
+
+async def test_someone_already_enrolled_leaves_it_free(uows):
+    """C8"""
+    comp_uow, user_uow = uows
+    ana, torneo, personal = await _escena(uows)
+    juan = await _ayudas._create_user(user_uow, email="juan8@test.com")
+    otra = await SendPersonalInvitationUseCase(comp_uow, user_uow).execute(
+        SendPersonalInvitationRequestDTO(
+            competition_id=torneo.id, inviter_id=ana.id.value, invitee_name="Otro"
+        )
+    )
+    await _entrar(uows, torneo, otra.id, juan)
+
+    with pytest.raises(InvitacionPersonalNoDisponibleError) as error:
+        await _entrar(uows, torneo, personal.id, juan)
+
+    assert error.value.motivo == "CLOSED"
+    assert await _libre(uows, personal.id)
+
+
+class _Responde:
+    """Un responder que falla con lo que se le diga (o acepta y luego falla)."""
+
+    def __init__(self, error, uows=None, acepta=False):
+        self._error, self._uows, self._acepta = error, uows, acepta
+
+    async def execute(self, request):
+        if self._acepta:
+            comp_uow, _ = self._uows
+            async with comp_uow:
+                invitacion = await comp_uow.invitations.find_by_id(
+                    InvitationId(request.invitation_id)
+                )
+                invitacion.accept(
+                    respondida_por=__import__(
+                        "src.modules.user.domain.value_objects.user_id", fromlist=["UserId"]
+                    ).UserId(request.user_id)
+                )
+                await comp_uow.invitations.update(invitacion)
+        raise self._error
+
+
+@pytest.mark.parametrize("error", ["plazo", "draft", "equipos", "otra", "lleno"])
+async def test_what_closes_the_tournament_leaves_it_free(uows, error):
+    """C9"""
+    from src.modules.competition.application.services.baja_de_la_competicion import (
+        DraftInProgressError,
+    )
+    from src.modules.competition.application.services.equipos_formados import (
+        TeamsFormedError,
+    )
+    from src.modules.competition.application.services.plazo_de_inscripcion import (
+        EnrollmentDeadlinePassedError,
+    )
+    from src.shared.domain.exceptions.business_rule_violation import BusinessRuleViolation
+
+    errores = {
+        "plazo": EnrollmentDeadlinePassedError(),
+        "draft": DraftInProgressError("draft"),
+        "equipos": TeamsFormedError("equipos"),
+        "otra": BusinessRuleViolation("una regla que no se espera"),
+        "lleno": __import__(
+            "src.modules.competition.domain.exceptions.competition_violations",
+            fromlist=["CompetitionFullViolation"],
+        ).CompetitionFullViolation("lleno"),
+    }
+    _, torneo, invitacion = await _escena(uows)
+    juan = await _ayudas._create_user(uows[1], email=f"juan9{error}@test.com")
+
+    with pytest.raises(InvitacionPersonalNoDisponibleError) as capturado:
+        await _entrar(uows, torneo, invitacion.id, juan, responder=_Responde(errores[error]))
+
+    assert capturado.value.motivo == ("FULL" if error == "lleno" else "CLOSED")
+    assert await _libre(uows, invitacion.id)
+
+
+async def test_a_double_tap_finds_it_accepted_by_him(uows):
+    """C10"""
+    from src.modules.competition.domain.exceptions.competition_violations import (
+        InvalidInvitationStatusViolation,
+    )
+
+    _, torneo, invitacion = await _escena(uows)
+    juan = await _ayudas._create_user(uows[1], email="juan10@test.com")
+    tarde = _Responde(InvalidInvitationStatusViolation("ya aceptada"), uows, acepta=True)
+
+    respuesta = await _entrar(uows, torneo, invitacion.id, juan, responder=tarde)
+
+    assert respuesta.already_in is True
+    guardada = await _leer(uows, invitacion.id)
+    assert guardada.status is InvitationStatus.ACCEPTED and guardada.is_for_user(juan.id)
+
+
+async def test_binding_and_unbinding_update_his_badge(uows):
+    """C11"""
+    from src.modules.competition.application.services.plazo_de_inscripcion import (
+        EnrollmentDeadlinePassedError,
+    )
+
+    _, torneo, invitacion = await _escena(uows)
+    juan = await _ayudas._create_user(uows[1], email="juan11@test.com")
+    buzon = _Buzon()
+
+    with pytest.raises(InvitacionPersonalNoDisponibleError):
+        await _entrar(
+            uows,
+            torneo,
+            invitacion.id,
+            juan,
+            buzon=buzon,
+            responder=_Responde(EnrollmentDeadlinePassedError()),
+        )
+
+    assert [(a.user_id, a.kind.value) for a in buzon.avisos] == [
+        (juan.id, "BADGE"),
+        (juan.id, "BADGE"),
+    ]
+
+
+async def test_his_enrolment_remembers_the_link(uows):
+    """C12"""
+    from uuid import uuid4 as otro
+
+    _, torneo, invitacion = await _escena(uows)
+    juan = await _ayudas._create_user(uows[1], email="juan12@test.com")
+    enlace = otro()
+
+    await _entrar(uows, torneo, invitacion.id, juan, enlace=enlace)
+
+    comp_uow, _ = uows
+    async with comp_uow:
+        inscripcion = await comp_uow.enrollments.find_by_user_and_competition(
+            juan.id, CompetitionId(torneo.id)
+        )
+    assert inscripcion.joined_via_link_id == enlace

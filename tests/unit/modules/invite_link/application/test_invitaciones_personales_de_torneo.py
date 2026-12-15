@@ -13,6 +13,8 @@ hueco, pero el sitio es su invitación.
 | T5   | Vista previa                                       | OPEN, personal, sin barra; el torneo     |
 |      |                                                    | lleno o cerrado lo dice                  |
 | T6   | Si aceptarla falla (perfil)                        | El enlace sigue sin gastar               |
+| T7   | Atada a otra cuenta, aún sin aceptar               | Con sesión de otro, USED (nada más); de  |
+|      |                                                    | quien la tiene o sin sesión, OPEN        |
 """
 
 from dataclasses import replace
@@ -134,3 +136,18 @@ async def test_a_failed_acceptance_leaves_the_link_unspent(escena):
         await escena.entrar(enlace.token, UserId.generate())
 
     assert (await _guardado(escena, enlace)).used_at is None
+
+
+async def test_bound_to_someone_else_reads_used_to_others(escena):
+    """T7"""
+    juan, bea = UserId.generate(), UserId.generate()
+    invitacion = uuid4()
+    torneo = escena.destinos.alta(huecos=[HuecoReservado(invitacion, taken_by=juan)])
+    enlace = await escena.mio(torneo, kind=COMP, hueco=invitacion)
+
+    de_bea = await escena.ver(enlace.token, bea)
+    de_juan = await escena.ver(enlace.token, juan)
+    sin_sesion = await escena.ver(enlace.token)
+
+    assert (de_bea.state, de_bea.inviter_name, de_bea.target_name) == ("USED", None, None)
+    assert (de_juan.state, sin_sesion.state) == ("OPEN", "OPEN")

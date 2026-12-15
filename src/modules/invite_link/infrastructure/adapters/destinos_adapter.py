@@ -21,6 +21,7 @@ from src.modules.competition.application.exceptions import (
     CompetitionNotFoundError,
     EntradaPorEnlaceNoDisponibleError as TorneoNoDisponibleError,
     InvitacionPersonalNoDisponibleError,
+    MotivoDeLaInvitacionPersonal,
 )
 from src.modules.competition.application.services.genero_obligatorio import GenderRequiredError
 from src.modules.competition.application.services.handicap_obligatorio import (
@@ -159,7 +160,11 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                 viewer_invited=torneo.viewer_invited,
                 # Cada invitación personal pendiente, el sitio de su enlace (ADR-067)
                 reserved_slots=tuple(
-                    HuecoReservado(participant_id=i) for i in torneo.personal_invitation_ids
+                    HuecoReservado(
+                        participant_id=p.invitation_id,
+                        taken_by=UserId(p.bound_user_id) if p.bound_user_id else None,
+                    )
+                    for p in torneo.personal_invitations
                 ),
             )
         try:
@@ -234,7 +239,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         tee_gender: str | None = None,
     ) -> EntradaEnElDestino:
         if kind is InviteTargetKind.COMPETITION:
-            return await self._entra_con_la_invitacion(target_id, user_id, participant_id)
+            return await self._entra_con_la_invitacion(target_id, user_id, link_id, participant_id)
         try:
             with _errores_de_la_barra():
                 hueco = await self._ocupar_hueco.execute(
@@ -260,7 +265,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         )
 
     async def _entra_con_la_invitacion(
-        self, target_id: UUID, user_id: UserId, invitacion_id: UUID
+        self, target_id: UUID, user_id: UserId, link_id: UUID, invitacion_id: UUID
     ) -> EntradaEnElDestino:
         """
         El sitio de un torneo es su invitación personal (ADR-067): se ata a quien entra y
@@ -269,11 +274,14 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         try:
             entrada = await self._ocupar_invitacion.execute(
                 ClaimPersonalInvitationRequestDTO(
-                    competition_id=target_id, invitation_id=invitacion_id, user_id=user_id.value
+                    competition_id=target_id,
+                    invitation_id=invitacion_id,
+                    user_id=user_id.value,
+                    invite_link_id=link_id,
                 )
             )
         except InvitacionPersonalNoDisponibleError as e:
-            if e.motivo == "TAKEN":
+            if e.motivo is MotivoDeLaInvitacionPersonal.TAKEN:
                 raise HuecoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN) from e
             raise DestinoNoDisponibleError(EstadoDeLaEntrada(e.motivo)) from e
         except GenderRequiredError as e:

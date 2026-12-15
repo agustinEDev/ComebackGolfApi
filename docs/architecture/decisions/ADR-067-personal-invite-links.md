@@ -75,25 +75,25 @@ needed to play comes from the tee he plays with.
 format; a personal one has no free places and never names the slot. Revoked: only kind and
 `REVOKED`. A slot from before ADR-067 may have no tee: `tee_color` null, the web asks for none.
 
-**Tournaments.** Besides their group link, «invite someone by WhatsApp» is a **personal
-invitation**: `POST /competitions/{id}/invitations/personal {invitee_name}` (organiser's rules,
-deadline, places, hourly limits; no email, nor the email quota; `invitee_email` null and
-`invitee_name`, migration `d4a6c8e0b2f4`). Its link is the personal link whose `personal_for` is
-the invitation (open while it is pending). Joining binds it to whoever enters and accepts it with
-the rules of every invitation; bound to someone else, `ALREADY_USED`. Accepting commits as it
-goes, so the link is spent after it (the binding is what keeps others out); a failed acceptance
-(no gender) leaves it bound to him and pending. No tee on entering (422). The organiser sees the
-name; nothing of the invitee in the preview or the card.
+**Tournaments.** Besides their group link, a **personal invitation**: `POST /competitions/{id}/
+invitations/personal {invitee_name}` (its creator only, as its link; deadline, places, hourly
+limits; no email nor quota; `invitee_email` null, `invitee_name`, migration `d4a6c8e0b2f4`). Its
+link has the invitation as `personal_for` (while pending). Joining binds it to whoever enters
+(his badge counts it) and accepts it with the rules of every invitation, and the enrolment keeps
+the link; bound to someone else, `ALREADY_USED` (the preview says `USED` to others signed in).
+It is spent after accepting (accepting commits as it goes). If it cannot be accepted (enrolled,
+deadline, draft, teams, full) it is unbound; if only his profile fails it stays his, with the
+usual notices. No tee (422). The organiser sees the name, or the bound account.
 
 **Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, usual
 budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» (or «a Copa»).
+
 **Kept.** Team assignment for whoever joined a pairs match without a team (old data), the slot
 window, the offline queue, release and its notices.
 
 ## Consequences
 
-- No more impostor race in a group chat; one more link per guest (budget unchanged).
-- Re-entering after leaving needs a new link from the creator.
+- No impostor race in a group chat; a link per guest; re-entering needs a new one.
 - **Deploy and rollback:** the older API runs on the migrated table (it sees a personal link as
   a group link to an unknown target: 404). Rolling back, downgrade `c3e5a7b9d1f2` (it revokes
   the live personal links); the web goes back with it.

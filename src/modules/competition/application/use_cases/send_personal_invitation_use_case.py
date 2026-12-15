@@ -3,8 +3,9 @@ Caso de Uso: invitar a alguien a un torneo por WhatsApp (ADR-067).
 
 Una invitación personal, solo con el nombre: sin correo ni cuenta. Viaja como enlace
 personal (`/i/<token>`) y se ata a quien entra con él, que la acepta con las reglas de
-siempre. Las del organizador, el estado, el plazo, las plazas y los frenos por hora, como
-cualquier invitación; no manda correo ni gasta del cupo de correos.
+siempre. El estado, el plazo, las plazas y los frenos por hora, como cualquier invitación;
+no manda correo ni gasta del cupo de correos. Solo el creador del torneo (ni un admin): la
+misma regla que pedir su enlace, que es de quien lo crea.
 """
 
 import logging
@@ -15,12 +16,6 @@ from src.modules.competition.application.dto.invitation_dto import (
 )
 from src.modules.competition.application.ports.competition_activity_publisher_interface import (
     CompetitionActivityPublisherInterface,
-)
-from src.modules.competition.application.ports.cupo_de_correos_de_invitacion_port import (
-    ICupoDeCorreosDeInvitacion,
-)
-from src.modules.competition.application.ports.invitation_email_service_interface import (
-    IInvitationEmailService,
 )
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
 from src.modules.competition.application.services.envio_de_invitaciones import (
@@ -51,19 +46,16 @@ class SendPersonalInvitationUseCase:
         self,
         uow: CompetitionUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
-        email_service: IInvitationEmailService | None = None,
         actividad: CompetitionActivityPublisherInterface | None = None,
         plazo: PlazoDeInscripcion | None = None,
-        cupo: ICupoDeCorreosDeInvitacion | None = None,
     ):
         self._user_uow = user_uow
+        # Sin correos ni cupo: una personal no manda correo
         self._envio = EnvioDeInvitaciones(
-            uow, user_uow, email_service, AvisosDeActividad(actividad), plazo, logger, cupo
+            uow, user_uow, None, AvisosDeActividad(actividad), plazo, logger
         )
 
-    async def execute(
-        self, request: SendPersonalInvitationRequestDTO, is_admin: bool = False
-    ) -> InvitationResponseDTO:
+    async def execute(self, request: SendPersonalInvitationRequestDTO) -> InvitationResponseDTO:
         """
         Raises:
             Las del organizador, el estado, el plazo, las plazas y los frenos por hora
@@ -87,7 +79,8 @@ class SendPersonalInvitationUseCase:
                 competition_ref=request.competition_id,
                 inviter_id=inviter_id,
                 personal_message=request.personal_message,
-                is_admin=is_admin,
+                # Solo su creador: un admin no pide su enlace (ADR-067)
+                is_admin=False,
             ),
             destinatario_de,
         )

@@ -139,6 +139,15 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.shared.infrastructure.http.dominio_de_las_cookies import web_principal
 
 
+def _plazo_de_los_enlaces(
+    golf_course_uow: GolfCourseUnitOfWorkInterface, competition_uow: CompetitionUnitOfWorkInterface
+) -> PlazoDeInscripcion:
+    """El plazo de inscripción, montado como `get_plazo_de_inscripcion`, en un solo sitio."""
+    return PlazoDeInscripcion(
+        CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
+    )
+
+
 def get_invite_link_uow(
     session: AsyncSession = Depends(get_db_session),
 ) -> InviteLinkUnitOfWorkInterface:
@@ -175,9 +184,7 @@ def get_destinos_de_los_enlaces(
     # Lo de quien ocupa el hueco de una terminada sale con la sesión de Actividad, después
     # de guardar, como al terminarla (ADR-066)
     publicador = QuickMatchAchievementsPublisher(logros, resultado)
-    plazo = PlazoDeInscripcion(
-        CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, competition_uow.competitions)
-    )
+    plazo = _plazo_de_los_enlaces(golf_course_uow, competition_uow)
     return DestinosDeLosEnlacesAdapter(
         GetCompetitionInviteCardUseCase(competition_uow, plazo, usuarios=user_uow.users),
         JoinCompetitionByInviteLinkUseCase(
@@ -208,6 +215,7 @@ def get_destinos_de_los_enlaces(
             RespondToInvitationUseCase(
                 competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
             ),
+            buzon,
         ),
     )
 
@@ -306,7 +314,6 @@ def get_send_personal_invitation_use_case(
     Invitar por WhatsApp a un torneo (ADR-067): sin correo ni cupo de correos; el plazo,
     montado aquí como en los destinos (este submódulo solo importa de `comun`).
     """
-    plazo = PlazoDeInscripcion(
-        CompetitionTimezoneFromCourse(golf_course_uow.golf_courses, uow.competitions)
+    return SendPersonalInvitationUseCase(
+        uow, user_uow, actividad=actividad, plazo=_plazo_de_los_enlaces(golf_course_uow, uow)
     )
-    return SendPersonalInvitationUseCase(uow, user_uow, actividad=actividad, plazo=plazo)

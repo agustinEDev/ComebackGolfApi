@@ -14,7 +14,17 @@ invitación personal, solo con el nombre, que viaja como enlace personal.
 | P4   | Juan sin género                                      | 400 GENDER_REQUIRED, el enlace sin     |
 |      |                                                      | gastar; Bea, ALREADY_USED              |
 | P5   | Ana la anula                                         | Su enlace dice CLOSED                  |
-| P6   | Sin ser el organizador / sin nombre                  | 403 / 422                              |
+| P6   | Sin ser el organizador / sin nombre / nombre que se  | 403 / 422 / 422                        |
+|      | queda vacío al limpiarlo                             |                                        |
+| P7   | Las listas: pendiente, atada (sin género) y aceptada | El organizador ve el nombre y luego la |
+|      |                                                      | cuenta; Juan, en «Mis invitaciones»,   |
+|      |                                                      | la atada y la aceptada                 |
+| P8   | En espera al cerrar y reabierta                      | Cerrada, el enlace dice CLOSED;        |
+|      |                                                      | reabierta, vuelve a servir             |
+| P9   | Doble pulsación a la vez                             | Las dos 200; una entra, la otra        |
+|      |                                                      | `already_in`                           |
+| P10  | El enlace de una invitación por correo, o de una     | 404: solo las personales vigentes      |
+|      | personal caducada                                    |                                        |
 """
 
 import uuid
@@ -145,9 +155,13 @@ class TestEntrarConElla:
         _, invitacion, enlace = await _con_enlace(client, ana)
 
         r = await _entra(client, juan, enlace["token"])
+        set_auth_cookies(client, bea["cookies"])
+        vista_de_bea = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
         de_bea = await _entra(client, bea, enlace["token"])
 
         assert (r.status_code, r.json()["error_code"]) == (400, "GENDER_REQUIRED")
+        # Atada a Juan: a Bea, con sesión, ya está usada
+        assert vista_de_bea["state"] == "USED"
         usado = await sql_en_la_bd_de_test(
             "select used_at from invite_links where id = :i", i=enlace["id"]
         )
@@ -180,7 +194,119 @@ class TestEntrarConElla:
 
         ajena = await _invita(client, bea, torneo)
         sin_nombre = await _invita(client, ana, torneo, nombre="")
+        vacio = await _invita(client, ana, torneo, nombre="<b></b>  ")
 
         assert ajena.status_code == 403, ajena.text
         assert sin_nombre.status_code == 422, sin_nombre.text
+        assert vacio.status_code == 422, vacio.text
         assert uuid.UUID(torneo["id"])
+
+
+class TestLoQueVeCadaUno:
+    async def test_the_lists_show_pending_bound_and_accepted(self, client: AsyncClient):
+        """P7"""
+        ana = await _persona(client, "Ana")
+        juan = await _persona(client, "Juan", gender=None)
+        torneo, invitacion, enlace = await _con_enlace(client, ana)
+
+        async def del_organizador():
+            set_auth_cookies(client, ana["cookies"])
+            lista = await client.get(f"/api/v1/competitions/{torneo['id']}/invitations")
+            return next(i for i in lista.json()["invitations"] if i["id"] == invitacion["id"])
+
+        async def de_juan():
+            set_auth_cookies(client, juan["cookies"])
+            mias = await client.get("/api/v1/invitations/me")
+            return [i for i in mias.json()["invitations"] if i["id"] == invitacion["id"]]
+
+        pendiente = await del_organizador()
+        antes = await de_juan()
+        assert (await _entra(client, juan, enlace["token"])).status_code == 400
+        atada = await del_organizador()
+        suya = await de_juan()
+        set_auth_cookies(client, juan["cookies"])
+        await client.patch("/api/v1/users/profile", json={"gender": "MALE"})
+        aceptada_ahora = await _entra(client, juan, enlace["token"])
+        aceptada = await del_organizador()
+
+        assert (pendiente["invitee_name"], pendiente["invitee_user_id"]) == ("Juan Pérez", None)
+        assert antes == []
+        assert atada["invitee_user_id"] == juan["user"]["id"]
+        assert atada["invitee_name"] and atada["invitee_email"] is None
+        assert [(i["status"], i["invitee_email"]) for i in suya] == [("PENDING", None)]
+        assert aceptada_ahora.status_code == 200, aceptada_ahora.text
+        assert (aceptada["status"], aceptada["invitee_user_id"]) == (
+            "ACCEPTED",
+            juan["user"]["id"],
+        )
+
+    async def test_on_hold_when_closing_and_back_when_reopening(self, client: AsyncClient):
+        """P8"""
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        torneo, invitacion, enlace = await _con_enlace(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+        cerrar = await client.post(f"/api/v1/competitions/{torneo['id']}/close-enrollments")
+        en_espera = (await _estado(invitacion["id"])).status
+        client.cookies.clear()
+        cerrada = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+        set_auth_cookies(client, ana["cookies"])
+        reabrir = await client.post(f"/api/v1/competitions/{torneo['id']}/reopen-enrollments")
+        client.cookies.clear()
+        reabierta = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+        entra = await _entra(client, juan, enlace["token"])
+
+        assert cerrar.status_code == 200, cerrar.text
+        assert en_espera == "ON_HOLD"
+        assert cerrada["state"] == "CLOSED"
+        assert reabrir.status_code == 200, reabrir.text
+        assert reabierta["state"] == "OPEN"
+        assert entra.status_code == 200, entra.text
+
+    async def test_a_simultaneous_double_tap_enters_once(self, client: AsyncClient):
+        """P9"""
+        import asyncio
+
+        from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import _propio
+
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        _, invitacion, enlace = await _con_enlace(client, ana)
+        ruta = f"{ENLACES}/{enlace['token']}/join"
+
+        una, otra = await asyncio.gather(_propio(juan, "POST", ruta), _propio(juan, "POST", ruta))
+
+        assert (una.status_code, otra.status_code) == (200, 200), (una.text, otra.text)
+        assert sorted([una.json()["already_in"], otra.json()["already_in"]]) == [False, True]
+        assert (await _estado(invitacion["id"])).status == "ACCEPTED"
+
+    async def test_only_open_personal_invitations_have_a_link(self, client: AsyncClient):
+        """P10"""
+        ana = await _persona(client, "Ana")
+        torneo = await _torneo(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+        por_correo = await client.post(
+            f"/api/v1/competitions/{torneo['id']}/invitations/by-email",
+            json={"invitee_email": f"p10_{uuid.uuid4().hex[:6]}@test.com"},
+        )
+        caducada = (await _invita(client, ana, torneo)).json()
+        await sql_en_la_bd_de_test(
+            "update invitations set expires_at = timezone('utc', now()) - interval '1 minute' "
+            "where id = :i",
+            i=caducada["id"],
+        )
+
+        respuestas = []
+        for invitacion_id in (por_correo.json()["id"], caducada["id"]):
+            set_auth_cookies(client, ana["cookies"])
+            respuestas.append(
+                await client.post(
+                    ENLACES,
+                    json={
+                        "target_kind": "COMPETITION",
+                        "target_id": torneo["id"],
+                        "personal_for": invitacion_id,
+                    },
+                )
+            )
+
+        assert por_correo.status_code == 201, por_correo.text
+        assert [r.status_code for r in respuestas] == [404, 404]

@@ -68,6 +68,7 @@ from src.modules.competition.infrastructure.api.v1.puerta_de_la_privada import (
     la_competicion_se_ve,
 )
 from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.shared.domain.services.texto_limpio import limpia_texto
 from src.shared.domain.services.texto_sin_enlaces import contiene_enlace
 from src.shared.infrastructure.http.paginacion import parametro_page
 
@@ -137,49 +138,48 @@ router = APIRouter()
 # ======================================================================================
 
 
-class SendInvitationByUserIdBody(BaseModel):
+class _ConMensaje(BaseModel):
+    """El mensaje de cualquier invitación, con su única validación (SB-05)."""
+
+    personal_message: str | None = Field(None, max_length=500)
+
+    @field_validator("personal_message")
+    @classmethod
+    def sin_enlaces(cls, valor: str | None) -> str | None:
+        """Antes que el cupo de invitaciones: un enlace no gasta un intento (SB-05)."""
+        if contiene_enlace(valor):
+            raise ValueError("The message cannot contain links or web addresses.")
+        return valor
+
+
+class SendInvitationByUserIdBody(_ConMensaje):
     """Body para enviar invitacion por user_id."""
 
     invitee_user_id: UUID
-    personal_message: str | None = Field(None, max_length=500)
-
-    @field_validator("personal_message")
-    @classmethod
-    def sin_enlaces(cls, valor: str | None) -> str | None:
-        """Antes que el cupo de invitaciones: un enlace no gasta un intento (SB-05)."""
-        if contiene_enlace(valor):
-            raise ValueError("The message cannot contain links or web addresses.")
-        return valor
 
 
-class SendInvitationByEmailBody(BaseModel):
+class SendInvitationByEmailBody(_ConMensaje):
     """Body para enviar invitacion por email."""
 
     invitee_email: EmailStr
-    personal_message: str | None = Field(None, max_length=500)
-
-    @field_validator("personal_message")
-    @classmethod
-    def sin_enlaces(cls, valor: str | None) -> str | None:
-        """Antes que el cupo de invitaciones: un enlace no gasta un intento (SB-05)."""
-        if contiene_enlace(valor):
-            raise ValueError("The message cannot contain links or web addresses.")
-        return valor
 
 
-class SendPersonalInvitationBody(BaseModel):
+class SendPersonalInvitationBody(_ConMensaje):
     """Invitar por WhatsApp (ADR-067): solo el nombre; sin correo."""
 
     invitee_name: str = Field(..., min_length=1, max_length=100)
-    personal_message: str | None = Field(None, max_length=500)
 
-    @field_validator("personal_message")
+    @field_validator("invitee_name")
     @classmethod
-    def sin_enlaces(cls, valor: str | None) -> str | None:
-        """Antes que el cupo de invitaciones: un enlace no gasta un intento (SB-05)."""
-        if contiene_enlace(valor):
-            raise ValueError("The message cannot contain links or web addresses.")
-        return valor
+    def nombre_limpio(cls, valor: str) -> str:
+        """
+        Limpio como se guarda; vacío al limpiarlo («<b></b>», espacios), 422 aquí: antes del
+        freno por hora (ADR-067).
+        """
+        limpio = limpia_texto(valor)
+        if not limpio:
+            raise ValueError("invitee_name cannot be empty.")
+        return limpio
 
 
 class RespondInvitationBody(BaseModel):
@@ -304,6 +304,7 @@ async def send_invitation_by_email(
         "personal, sin correo, que viaja como enlace personal (`POST /invite-links` con "
         "`personal_for`: el id de la invitación). Al entrar con él, se ata a quien entra y "
         "se acepta con las reglas de siempre. No manda correo ni gasta del cupo de correos. "
+        "Solo el creador del torneo (ni un admin), como pedir su enlace. "
         "Los mismos errores que invitar: 409 `TEAMS_FORMED`, 409 sin plazas, 429 frenos."
     ),
 )
@@ -327,7 +328,7 @@ async def send_personal_invitation(
             clave_de_usuario(str(current_user.id)),
         ):
             return _freno_por_hora(_freno_del_organizador())
-        return await use_case.execute(request_dto, is_admin=current_user.is_admin)
+        return await use_case.execute(request_dto)
 
     except (InvitationRateLimitViolation, InvitationUserRateLimitViolation) as e:
         return _freno_por_hora(e)

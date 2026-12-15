@@ -9,7 +9,8 @@ viaja como enlace personal y se ata a quien entra con él.
 | I3   | Nombre sucio / larguísimo                      | Se limpia / ValueError                  |
 | I4   | La de siempre, con correo                      | No es personal; su nombre, ninguno      |
 | I5   | Se ata a quien entra                           | Es para él; atarla a otro después,      |
-|      |                                                | PersonalInvitationTakenViolation        |
+|      |                                                | ValueError (quien la ata lo mira antes) |
+| I8   | Se suelta                                      | Libre otra vez; aceptada o de otro, no  |
 | I6   | Una con correo no se ata así                   | ValueError                              |
 | I7   | Sin correo, no es para ningún correo           | `is_for_email` False                    |
 """
@@ -19,9 +20,6 @@ from uuid import uuid4
 import pytest
 
 from src.modules.competition.domain.entities.invitation import Invitation
-from src.modules.competition.domain.exceptions.competition_violations import (
-    PersonalInvitationTakenViolation,
-)
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -91,7 +89,7 @@ def test_it_binds_to_whoever_enters_and_then_to_nobody_else():
     invitacion.bind_to(juan)
 
     assert invitacion.is_for_user(juan)
-    with pytest.raises(PersonalInvitationTakenViolation):
+    with pytest.raises(ValueError):
         invitacion.bind_to(otro)
 
 
@@ -111,3 +109,21 @@ def test_an_email_invitation_is_not_bound_this_way():
 def test_without_email_it_is_for_no_email():
     """I7"""
     assert _personal().is_for_email("juan@example.com") is False
+
+
+def test_unbinding_frees_it_but_not_an_accepted_one_nor_someone_elses():
+    """I8"""
+    juan, otro = UserId(uuid4()), UserId(uuid4())
+    libre = _personal()
+    libre.bind_to(juan)
+    libre.unbind_from(otro)
+    assert libre.is_for_user(juan)
+
+    libre.unbind_from(juan)
+
+    assert libre.invitee_user_id is None
+    aceptada = _personal()
+    aceptada.bind_to(juan)
+    aceptada.accept(respondida_por=juan)
+    aceptada.unbind_from(juan)
+    assert aceptada.is_for_user(juan)

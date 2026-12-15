@@ -129,6 +129,9 @@ class JoinByInviteLinkUseCase:
         if not invita_activo(cuenta) or await self._bloqueos.hay_bloqueo(user_id, con_quien):
             raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
         hueco = link.personal_for
+        # Leídos ya: entrar en un torneo confirma y, si algo se deshace (una doble pulsación),
+        # la fila caduca en la sesión y no se puede volver a leer aquí
+        enlace_id, kind, destino = link.id, link.target_kind, link.target_id
         # Gastado: lo dice antes que nada de la barra (se vuelve a mirar con su fila bloqueada)
         if link.is_used:
             return await self._ya_usado(link, ficha, user_id)
@@ -157,14 +160,14 @@ class JoinByInviteLinkUseCase:
                 # El de un torneo, al aceptarla: aceptar confirma a mitad (las reglas de
                 # siempre de las invitaciones); la invitación, atada al primero, es la que
                 # no deja entrar a otro (ADR-067)
-                otra_vez = await repo.find_by_id_for_update(link.id)
+                otra_vez = await repo.find_by_id_for_update(enlace_id)
                 await self._gasta(otra_vez or bloqueado, user_id)
 
         logger.info(
             "Invite link %s joined: %s %s by user %s (already in: %s, slot: %s)",
-            link.id,
-            link.target_kind.value,
-            link.target_id,
+            enlace_id,
+            kind.value,
+            destino,
             user_id.value,
             entrada.already_in,
             hueco,
@@ -174,8 +177,8 @@ class JoinByInviteLinkUseCase:
         if not entrada.already_in and not entrada.repeated_request:
             await self._despues_de_entrar(link, ficha, user_id, hueco, entrada)
         return JoinByInviteLinkResponseDTO(
-            target_kind=link.target_kind,
-            target_id=link.target_id,
+            target_kind=kind,
+            target_id=destino,
             already_in=entrada.already_in,
             pending_approval=entrada.pending_approval,
         )

@@ -15,7 +15,6 @@ from ..exceptions.competition_violations import (
     InvalidInvitationStatusViolation,
     InvitationExpiredViolation,
     InvitationOnHoldViolation,
-    PersonalInvitationTakenViolation,
 )
 from ..value_objects.competition_id import CompetitionId
 from ..value_objects.invitation_id import InvitationId
@@ -286,15 +285,24 @@ class Invitation:
         Ata una personal a quien entra con su enlace (ADR-067): el primero se la queda.
 
         Raises:
-            ValueError: Si no es personal
-            PersonalInvitationTakenViolation: Si ya es de otra cuenta
+            ValueError: Si no es personal, o ya es de otra cuenta (quien la ata lo mira antes)
         """
         if not self.is_personal:
             raise ValueError("Solo una invitacion personal se ata con su enlace")
         if self._invitee_user_id is not None and self._invitee_user_id != user_id:
-            raise PersonalInvitationTakenViolation("This personal invitation is taken.")
+            raise ValueError("La invitacion personal ya es de otra cuenta")
         self._invitee_user_id = user_id
         self._updated_at = ahora_utc_sin_zona()
+
+    def unbind_from(self, user_id: UserId) -> None:
+        """
+        Suelta una personal que se ató a quien no pudo entrar (inscrito ya, plazo, draft,
+        equipos, sin plaza): vuelve a quedar libre para el invitado de verdad (ADR-067). Una
+        ya aceptada, o atada a otro, no se toca.
+        """
+        if self.is_personal and self.is_for_user(user_id) and self.is_open():
+            self._invitee_user_id = None
+            self._updated_at = ahora_utc_sin_zona()
 
     def accept(self, respondida_por: UserId | None = None) -> None:
         """Acepta la invitacion (PENDING -> ACCEPTED). Sin invitado atado, la ata a quien

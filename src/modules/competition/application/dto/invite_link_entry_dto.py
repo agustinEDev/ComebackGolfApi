@@ -37,6 +37,13 @@ class GetCompetitionInviteCardRequestDTO(BaseModel):
     viewer_id: UUID | None = None
 
 
+class PersonalInvitationSlotDTO(BaseModel):
+    """Una invitación personal pendiente y a quién está atada, si a alguien (ADR-067)."""
+
+    invitation_id: UUID
+    bound_user_id: UUID | None = None
+
+
 class CompetitionInviteCardDTO(BaseModel):
     """Lo que el enlace enseña de un torneo, también de uno privado (ADR-066)."""
 
@@ -57,10 +64,10 @@ class CompetitionInviteCardDTO(BaseModel):
         description="Si quien mira (con sesión) ya está invitado: entraría directo aunque el "
         "enlace pida aprobar cada entrada.",
     )
-    personal_invitation_ids: list[UUID] = Field(
+    personal_invitations: list["PersonalInvitationSlotDTO"] = Field(
         default_factory=list,
         description="Las invitaciones personales pendientes (por WhatsApp, ADR-067): cada una "
-        "es el sitio de un enlace personal.",
+        "es el sitio de un enlace personal, con la cuenta a la que ya está atada.",
     )
 
 

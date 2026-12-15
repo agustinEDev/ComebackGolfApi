@@ -292,15 +292,16 @@ async def test_claim_in_a_tournament_goes_to_its_personal_invitation(error, espe
     """A12: el sitio de un torneo es su invitación personal (ADR-067)."""
     from src.modules.competition.application.exceptions import (
         InvitacionPersonalNoDisponibleError,
+        MotivoDeLaInvitacionPersonal,
     )
     from src.modules.invite_link.application.ports.destinos_port import (
         HuecoNoDisponibleError,
     )
 
     errores = {
-        "TAKEN": InvitacionPersonalNoDisponibleError("TAKEN"),
-        "FULL": InvitacionPersonalNoDisponibleError("FULL"),
-        "CLOSED": InvitacionPersonalNoDisponibleError("CLOSED"),
+        "TAKEN": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.TAKEN),
+        "FULL": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.FULL),
+        "CLOSED": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.CLOSED),
         "genero": GenderRequiredError("x"),
         "handicap": HandicapRequiredError("x"),
     }

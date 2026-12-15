@@ -7,7 +7,8 @@ Invitar por WhatsApp a un torneo (ADR-067): una invitación personal, solo con e
 |      |                                                    | cuenta; el organizador ve el nombre    |
 | W2   | Dos con el mismo nombre                            | Dos invitaciones (cada una, un sitio)  |
 | W3   | No manda correo ni gasta del cupo de correos       | Sin correo; el cupo, intacto           |
-| W4   | Otro usuario                                       | NotCompetitionCreatorError             |
+| W4   | Otro usuario, también un admin                     | NotCompetitionCreatorError: solo su    |
+|      |                                                    | creador, como pedir su enlace          |
 | W5   | Los invitados de una personal y una por correo     | Sin error: la personal no lleva correo |
 | W6   | La ficha del enlace: una personal caducada         | No cuenta como sitio                   |
 | W7   | Al reabrir, una personal que vuelve                | No se le manda correo (no lo tiene);   |
@@ -42,18 +43,6 @@ class _Correos:
         return True
 
 
-class _Cupo:
-    def __init__(self):
-        self.reservas = 0
-
-    def reserva(self, inviter_id):
-        self.reservas += 1
-        return object()
-
-    def devuelve(self, reserva):
-        self.reservas -= 1
-
-
 def _pide(torneo, quien, nombre="Juan Pérez"):
     return SendPersonalInvitationRequestDTO(
         competition_id=torneo.id, inviter_id=quien.id.value, invitee_name=nombre
@@ -77,11 +66,7 @@ async def test_the_organiser_invites_someone_by_name(uows):
     comp_uow, user_uow = uows
     ana = await _ayudas._create_user(user_uow, email="ana@test.com")
     torneo = await _ayudas._create_active_competition(comp_uow, ana.id)
-    correos, cupo = _Correos(), _Cupo()
-
-    respuesta = await SendPersonalInvitationUseCase(
-        comp_uow, user_uow, email_service=correos, cupo=cupo
-    ).execute(_pide(torneo, ana))
+    respuesta = await SendPersonalInvitationUseCase(comp_uow, user_uow).execute(_pide(torneo, ana))
 
     assert respuesta.status == "PENDING"
     assert (respuesta.invitee_email, respuesta.invitee_user_id) == (None, None)
@@ -89,7 +74,6 @@ async def test_the_organiser_invites_someone_by_name(uows):
     async with comp_uow:
         guardada = await comp_uow.invitations.find_by_id(InvitationId(respuesta.id))
     assert guardada.is_personal and guardada.invitee_name == "Juan Pérez"
-    assert correos.enviados == [] and cupo.reservas == 0
 
 
 async def test_two_with_the_same_name_are_two_invitations(uows):
@@ -112,6 +96,10 @@ async def test_someone_else_cannot_invite(uows):
     bea = await _ayudas._create_user(user_uow, email="bea3@test.com")
     torneo = await _ayudas._create_active_competition(comp_uow, ana.id)
 
+    with pytest.raises(NotCompetitionCreatorError):
+        await SendPersonalInvitationUseCase(comp_uow, user_uow).execute(_pide(torneo, bea))
+    # Un admin tampoco: no podría pedir su enlace
+    bea._is_admin = True
     with pytest.raises(NotCompetitionCreatorError):
         await SendPersonalInvitationUseCase(comp_uow, user_uow).execute(_pide(torneo, bea))
 
@@ -179,7 +167,7 @@ async def test_an_expired_personal_invitation_is_not_a_place(uows):
         GetCompetitionInviteCardRequestDTO(competition_id=torneo.id)
     )
 
-    assert ficha.personal_invitation_ids == [viva.id]
+    assert [p.invitation_id for p in ficha.personal_invitations] == [viva.id]
 
 
 async def test_reopening_sends_no_email_to_a_personal_invitation(uows):

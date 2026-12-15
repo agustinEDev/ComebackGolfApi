@@ -227,15 +227,6 @@ class InvitationOnHoldViolation(InvalidInvitationStatusViolation):
         super().__init__(self.MENSAJE)
 
 
-class PersonalInvitationTakenViolation(BusinessRuleViolation):
-    """
-    La invitación personal ya es de otra cuenta: la ocupó el primero que entró con su
-    enlace (ADR-067).
-    """
-
-    error_code = "PERSONAL_INVITATION_TAKEN"
-
-
 class InvitationCompetitionStatusViolation(BusinessRuleViolation):
     """Lanzada cuando el estado de la competicion no permite invitaciones."""
 

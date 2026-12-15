@@ -71,7 +71,7 @@ class PreviewInviteLinkUseCase:
         ficha = await self._destinos.ficha(link.target_kind, link.target_id, quien)
         if ficha is None:
             raise InviteLinkNotFoundError("Invite link not found")
-        if link.is_used and not _sigue_dentro(link, ficha, quien):
+        if (link.is_used and not _sigue_dentro(link, ficha, quien)) or _de_otro(link, ficha, quien):
             # Gastado, como anulado: nada de la partida ni de quien invita (ADR-067)
             return InviteLinkPreviewDTO(
                 target_kind=link.target_kind, state=EstadoDeLaVista.USED, token=token
@@ -107,6 +107,20 @@ class PreviewInviteLinkUseCase:
             tee_gender=barra.tee_gender if barra is not None else None,
             tee_editable=barra is not None and barra.tee_editable,
         )
+
+
+def _de_otro(link: InviteLink, ficha: FichaDelDestino, quien: UserId | None) -> bool:
+    """
+    Con sesión, una personal de torneo atada a otra cuenta que aún no la aceptó: como gastada,
+    lo mismo que diría entrar (ADR-067).
+    """
+    hueco = ficha.hueco(link.personal_for)
+    return (
+        quien is not None
+        and hueco is not None
+        and hueco.taken_by is not None
+        and hueco.taken_by != quien
+    )
 
 
 def _sigue_dentro(link: InviteLink, ficha: FichaDelDestino, quien: UserId | None) -> bool:

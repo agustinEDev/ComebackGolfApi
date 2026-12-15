@@ -5,8 +5,7 @@ nombre; la invitacion viaja como enlace personal y se ata a quien entra con el.
 
 - `invitations.invitee_email` pasa a admitir nulo (la personal no lleva correo).
 - `invitations.invitee_name`: el nombre de la personal (nulo en las demas).
-- Una invitacion lleva correo o nombre (CHECK, NOT VALID y luego VALIDATE: todas las de
-  antes llevan correo).
+- Una invitacion lleva correo o nombre (CHECK; todas las de antes llevan correo).
 
 Solo catalogo y una comprobacion de una tabla pequena: va en la transaccion, y vale en
 modo offline (`--sql`). La version anterior, durante el despliegue, no crea personales.
@@ -29,11 +28,11 @@ depends_on = None
 def upgrade() -> None:
     op.add_column("invitations", sa.Column("invitee_name", sa.String(100), nullable=True))
     op.alter_column("invitations", "invitee_email", existing_type=sa.String(254), nullable=True)
-    op.execute(
-        "ALTER TABLE invitations ADD CONSTRAINT ck_invitations_email_or_name "
-        "CHECK (invitee_email IS NOT NULL OR invitee_name IS NOT NULL) NOT VALID"
+    op.create_check_constraint(
+        "ck_invitations_email_or_name",
+        "invitations",
+        "invitee_email IS NOT NULL OR invitee_name IS NOT NULL",
     )
-    op.execute("ALTER TABLE invitations VALIDATE CONSTRAINT ck_invitations_email_or_name")
 
 
 def downgrade() -> None:
