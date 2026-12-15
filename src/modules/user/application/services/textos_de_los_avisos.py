@@ -243,6 +243,9 @@ def _su_hueco(datos: Mapping[str, str], idioma: str, actor: str, cuantos: int) -
     campo = _sin_correos(datos.get("course_name"))
     if torneo:
         destino = torneo
+    elif datos.get("competition_id"):
+        # Sin su nombre (al limpiarlo no queda nada): un torneo, como `_por_el_enlace`
+        destino = "tu torneo" if es else "your tournament"
     elif campo:
         destino = f"tu partida en {campo}" if es else f"your match at {campo}"
     else:

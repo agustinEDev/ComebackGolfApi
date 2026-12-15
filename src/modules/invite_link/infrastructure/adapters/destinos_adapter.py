@@ -158,6 +158,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                 state=torneo.state,
                 approval_allowed=torneo.is_private,
                 viewer_invited=torneo.viewer_invited,
+                personal_state=torneo.personal_state,
+                full_slots=frozenset(torneo.no_room_personal_invitations),
                 # Quien mira y ya juega en él: quien usó su enlace personal y sigue (ADR-067)
                 players=frozenset({viewer})
                 if viewer is not None and torneo.viewer_enrolled

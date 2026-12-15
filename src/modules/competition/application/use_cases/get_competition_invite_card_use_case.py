@@ -15,7 +15,10 @@ from src.modules.competition.application.services.invitado_por_el_organizador im
     invitado_por_el_organizador,
 )
 from src.modules.competition.application.services.plazo_de_inscripcion import PlazoDeInscripcion
-from src.modules.competition.application.services.puerta_del_enlace import abierta_al_enlace
+from src.modules.competition.application.services.puerta_del_enlace import (
+    abierta_a_la_invitacion,
+    abierta_al_enlace,
+)
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
@@ -69,6 +72,8 @@ class GetCompetitionInviteCardUseCase:
             else None
         )
         abierta = await abierta_al_enlace(self._uow, self._plazo, competicion)
+        # La de una invitación personal, con sus reglas (ADR-067)
+        a_la_invitacion = await abierta_a_la_invitacion(self._uow, self._plazo, competicion)
         invitado, cerrada, inscrito = await self._de_quien_mira(competicion.id, request.viewer_id)
         # Las personales pendientes y vigentes: cada una, el sitio de su enlace (ADR-067)
         personales = [
@@ -93,6 +98,11 @@ class GetCompetitionInviteCardUseCase:
             is_private=not competicion.accepts_enrollment_requests(),
             viewer_invited=invitado,
             personal_invitations=personales,
+            personal_state=estado_de_la_entrada(abierta=a_la_invitacion, libres=libres),
+            no_room_personal_invitations=[
+                i.value
+                for i in await self._uow.invitations.find_no_room_personal_ids(competicion.id)
+            ],
             viewer_enrolled=inscrito,
         )
 

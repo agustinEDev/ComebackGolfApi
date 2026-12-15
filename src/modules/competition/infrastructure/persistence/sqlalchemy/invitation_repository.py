@@ -328,6 +328,16 @@ class SQLAlchemyInvitationRepository(InvitationRepositoryInterface):
         )
         return [(f.id, f.invitee_user_id) for f in await self._session.execute(stmt)]
 
+    async def find_no_room_personal_ids(self, competition_id: CompetitionId) -> list[InvitationId]:
+        """Por SQL, solo los ids."""
+        c = invitations_table.c
+        stmt = select(c.id).where(
+            c.competition_id == competition_id,
+            c.invitee_email.is_(None),
+            c.status == InvitationStatus.NO_ROOM,
+        )
+        return list((await self._session.execute(stmt)).scalars())
+
     async def count_by_competition(
         self,
         competition_id: CompetitionId,

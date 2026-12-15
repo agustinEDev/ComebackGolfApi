@@ -11,6 +11,8 @@ viaja como enlace personal y se ata a quien entra con él.
 | I5   | Se ata a quien entra                           | Es para él; atarla a otro después,      |
 |      |                                                | ValueError (quien la ata lo mira antes) |
 | I8   | Se suelta                                      | Libre otra vez; aceptada o de otro, no  |
+| I9   | Se suelta una que caducó o se quedó sin plaza  | Libre otra vez (si vuelve, no es suya)  |
+|      | mientras estaba atada                          |                                         |
 | I6   | Una con correo no se ata así                   | ValueError                              |
 | I7   | Sin correo, no es para ningún correo           | `is_for_email` False                    |
 """
@@ -159,3 +161,26 @@ def test_unbind_open_frees_accepted_or_other_kept():
     aceptada.accept(respondida_por=juan)
     aceptada.unbind_from(juan)
     assert aceptada.is_for_user(juan)
+
+
+@pytest.mark.parametrize("cierre", ["caducada", "sin_plaza"])
+def test_unbind_expired_or_no_room_frees(cierre):
+    """
+    I9. Given una personal atada a Juan que, entre medias, caducó o se quedó sin plaza
+    When: se suelta de Juan
+    Then: queda libre: si vuelve (reabrir), no es de Juan
+    """
+    from datetime import timedelta
+
+    juan = UserId(uuid4())
+    invitacion = _personal()
+    invitacion.bind_to(juan)
+    if cierre == "caducada":
+        invitacion._expires_at = invitacion.created_at - timedelta(minutes=1)
+        invitacion.check_expiration()
+    else:
+        invitacion.reject_for_no_room()
+
+    invitacion.unbind_from(juan)
+
+    assert invitacion.invitee_user_id is None

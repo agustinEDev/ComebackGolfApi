@@ -147,15 +147,19 @@ def _lo_del_hueco(
     pintarla elegida (null en un hueco de antes sin barra). Sin plazas: es un sitio.
     """
     hueco = ficha.hueco(link.personal_for)
-    if not activo or (hueco is None and not link.is_used):
+    torneo = link.target_kind is InviteTargetKind.COMPETITION and not link.is_used
+    # En un torneo, con las reglas de aceptar una invitación, no las del enlace de grupo
+    del_torneo = ficha.personal_state or ficha.state
+    if not activo:
         estado = EstadoDeLaVista.CLOSED
-    elif (
-        link.target_kind is InviteTargetKind.COMPETITION
-        and not link.is_used
-        and ficha.state is not EstadoDeLaEntrada.OPEN
-    ):
-        # Un torneo cerrado o lleno lo dice igual que su enlace de grupo (ADR-067)
-        estado = EstadoDeLaVista(ficha.state.value)
+    elif torneo and link.personal_for in ficha.full_slots:
+        # La invitación se quedó sin plaza: llena (caducada o anulada, cerrada)
+        estado = EstadoDeLaVista.FULL
+    elif hueco is None and not link.is_used:
+        estado = EstadoDeLaVista.CLOSED
+    elif torneo and del_torneo is not EstadoDeLaEntrada.OPEN:
+        # Un torneo cerrado o lleno para una invitación (ADR-067)
+        estado = EstadoDeLaVista(del_torneo.value)
     elif link.is_used:
         estado = EstadoDeLaVista.OPEN
     elif quien is not None and quien in ficha.players:

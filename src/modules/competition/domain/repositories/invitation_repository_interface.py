@@ -199,6 +199,10 @@ class InvitationRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def find_no_room_personal_ids(self, competition_id: CompetitionId) -> list[InvitationId]:
+        """Las invitaciones personales de una competición que se quedaron sin plaza (ADR-067)."""
+
+    @abstractmethod
     async def count_by_competition(
         self,
         competition_id: CompetitionId,

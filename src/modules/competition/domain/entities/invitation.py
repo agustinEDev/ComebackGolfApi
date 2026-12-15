@@ -297,10 +297,15 @@ class Invitation:
     def unbind_from(self, user_id: UserId) -> None:
         """
         Suelta una personal que se ató a quien no pudo entrar (inscrito ya, plazo, draft,
-        equipos, sin plaza): vuelve a quedar libre para el invitado de verdad (ADR-067). Una
-        ya aceptada, o atada a otro, no se toca.
+        equipos, sin plaza): vuelve a quedar libre para el invitado de verdad (ADR-067),
+        también si entre medias caducó o se quedó sin plaza (si vuelve, no es suya). Una ya
+        aceptada, o atada a otro, no se toca.
         """
-        if self.is_personal and self.is_for_user(user_id) and self.is_open():
+        if (
+            self.is_personal
+            and self.is_for_user(user_id)
+            and self._status is not InvitationStatus.ACCEPTED
+        ):
             self._invitee_user_id = None
             self._updated_at = ahora_utc_sin_zona()
 

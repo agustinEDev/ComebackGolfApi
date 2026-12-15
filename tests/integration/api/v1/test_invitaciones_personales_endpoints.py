@@ -28,6 +28,7 @@ invitación personal, solo con el nombre, que viaja como enlace personal.
 | P11  | Juan vuelve a abrir su enlace, ya dentro             | Vista previa OPEN; entrar, 200 y       |
 |      |                                                      | `already_in`                           |
 | P12  | Pedro, quitado por Ana después de invitar a «Juan»   | 409 CLOSED sin atarla; Juan entra      |
+| P14  | La personal se quedó sin plaza (NO_ROOM)             | Su enlace dice FULL (y entrar, FULL)   |
 | P13  | Bea, ya inscrita, abre y usa el enlace de Juan       | Vista previa y entrar, ALREADY_PLAYING |
 |      |                                                      | (409); el enlace, sin gastar           |
 """
@@ -421,3 +422,23 @@ class TestLoQueVeCadaUno:
         assert vista["state"] == "ALREADY_PLAYING"
         assert (r.status_code, r.json()["reason"]) == (409, "ALREADY_PLAYING")
         assert (estado.status, estado.invitee_user_id) == ("PENDING", None)
+
+    async def test_preview_no_room_personal_full(self, client: AsyncClient):
+        """
+        P14. Given la invitación personal de «Juan Pérez», con su enlace, que se quedó sin
+             plaza (NO_ROOM, como al llenarse el torneo)
+        When: se abre su enlace y Juan entra
+        Then: su enlace dice FULL, y entrar, FULL
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        _, invitacion, enlace = await _con_enlace(client, ana)
+        await sql_en_la_bd_de_test(
+            "update invitations set status = 'NO_ROOM' where id = :i", i=invitacion["id"]
+        )
+
+        client.cookies.clear()
+        vista = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+        r = await _entra(client, juan, enlace["token"])
+
+        assert vista["state"] == "FULL"
+        assert (r.status_code, r.json()["reason"]) == (409, "FULL")

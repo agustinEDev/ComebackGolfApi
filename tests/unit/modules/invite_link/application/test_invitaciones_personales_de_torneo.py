@@ -15,6 +15,10 @@ hueco, pero el sitio es su invitación.
 | T6   | Si aceptarla falla (perfil)                        | El enlace sigue sin gastar               |
 | T7   | Atada a otra cuenta, aún sin aceptar               | Con sesión de otro, USED (nada más); de  |
 |      |                                                    | quien la tiene o sin sesión, OPEN        |
+| T10  | Vista previa: el estado de una personal (sus       | Abierta aunque el grupo esté cerrado;   |
+|      | reglas), no el del enlace de grupo                 | cerrada aunque el grupo esté abierto    |
+| T11  | Vista previa: la personal se quedó sin plaza, o se | FULL; CLOSED                            |
+|      | anuló                                              |                                         |
 | T9   | Quien ya juega en el torneo entra con el enlace de | ALREADY_PLAYING, como la vista previa,   |
 |      | otro                                               | sin gastar el enlace                     |
 | T8   | Juan vuelve a abrir su propio enlace, ya dentro    | Vista previa OPEN y entrar, `already_in` |
@@ -227,3 +231,48 @@ async def test_join_already_playing_same_as_preview(escena):
     assert vista.state == "ALREADY_PLAYING"
     assert error.value.reason is MotivoNoDisponible.ALREADY_PLAYING
     assert (await _guardado(escena, enlace)).used_at is None
+
+
+@pytest.mark.parametrize(
+    ("grupo", "personal", "esperado"),
+    [
+        (EstadoDeLaEntrada.CLOSED, EstadoDeLaEntrada.OPEN, "OPEN"),
+        (EstadoDeLaEntrada.OPEN, EstadoDeLaEntrada.CLOSED, "CLOSED"),
+        (EstadoDeLaEntrada.OPEN, EstadoDeLaEntrada.FULL, "FULL"),
+    ],
+)
+async def test_preview_personal_state_by_invitation_rules(escena, grupo, personal, esperado):
+    """
+    T10. Given un torneo cuyo enlace de grupo dice una cosa y una invitación personal otra
+         (equipos que se deshacen al aceptarla, draft abierto, sin plazas)
+    When: se ve la vista previa del enlace personal
+    Then: dice lo de la invitación personal
+    """
+    torneo, enlace, _ = await _personal(escena)
+    escena.destinos.fichas[torneo] = replace(
+        escena.destinos.fichas[torneo], state=grupo, personal_state=personal
+    )
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.state == esperado
+
+
+@pytest.mark.parametrize(("sin_plaza", "esperado"), [(True, "FULL"), (False, "CLOSED")])
+async def test_preview_personal_no_room_full_cancelled_closed(escena, sin_plaza, esperado):
+    """
+    T11. Given el enlace de una invitación personal que ya no es un sitio: se quedó sin plaza
+         (o se anuló o caducó)
+    When: se ve su vista previa
+    Then: FULL (o CLOSED)
+    """
+    torneo, enlace, invitacion = await _personal(escena)
+    escena.destinos.fichas[torneo] = replace(
+        escena.destinos.fichas[torneo],
+        reserved_slots=(),
+        full_slots=frozenset({invitacion}) if sin_plaza else frozenset(),
+    )
+
+    vista = await escena.ver(enlace.token)
+
+    assert vista.state == esperado

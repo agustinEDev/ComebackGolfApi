@@ -126,11 +126,11 @@ class ClaimPersonalInvitationUseCase:
                 )
             )
         except _SIN_PLAZA as e:
-            await self._la_suelta(invitacion_id, user_id)
+            await self._suelta_sin_tapar(invitacion_id, user_id)
             raise InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.FULL) from e
         except PerfilIncompletoError:
             # Se miró antes de atarla; si cambió entre medias, tampoco se la queda
-            await self._la_suelta(invitacion_id, user_id)
+            await self._suelta_sin_tapar(invitacion_id, user_id)
             raise
         except (*_CERRADA, BusinessRuleViolation) as e:
             # Una doble pulsación: la otra ya la aceptó por él
@@ -142,7 +142,7 @@ class ClaimPersonalInvitationUseCase:
                     invitacion_id.value,
                     type(e).__name__,
                 )
-            await self._la_suelta(invitacion_id, user_id)
+            await self._suelta_sin_tapar(invitacion_id, user_id)
             raise InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.CLOSED) from e
         except BaseException:
             # Lo que no se espera (la base de datos, que no sea suya, una petición cancelada):
@@ -182,7 +182,11 @@ class ClaimPersonalInvitationUseCase:
             inscrito = suya is not None and suya.is_approved()
             if invitacion.status is InvitationStatus.ACCEPTED:
                 # Ya la aceptó él: si sigue inscrito, ya está; si se fue, cerrada
-                if inscrito:
+                if inscrito and suya is not None:
+                    # Si al entrar no llegó a recordar el enlace, lo recuerda ahora
+                    if suya.joined_via_link_id is None:
+                        suya.recuerda_el_enlace(request.invite_link_id)
+                        await self._uow.enrollments.update(suya)
                     return invitacion.invitee_name, True
                 raise InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.CLOSED)
             if not invitacion.is_open() or invitacion.is_expired():

@@ -334,6 +334,17 @@ class TestTextoDeQuienOcupaSuHueco:
                 "en",
                 "Juan accepted your WhatsApp invite to Copa",
             ),
+            # Sin el nombre del torneo (al limpiarlo no queda nada): un torneo, no una partida
+            (
+                {"competition_id": "c-1", "competition_name": "juan@example.com"},
+                "es",
+                "Juan ha aceptado tu invitación por WhatsApp a tu torneo",
+            ),
+            (
+                {"competition_id": "c-1"},
+                "en",
+                "Juan accepted your WhatsApp invite to your tournament",
+            ),
         ],
     )
     def test_one_claim_names_player_and_match(self, datos, idioma, cuerpo):

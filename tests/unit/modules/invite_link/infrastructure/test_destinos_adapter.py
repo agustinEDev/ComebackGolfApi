@@ -15,6 +15,8 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 |      |                                                    | ALREADY_PLAYING; FULL, CLOSED y el |
 |      |                                                    | perfil, tal cual                   |
 | A13  | Ficha de un torneo con personales                  | Cada una, un sitio                 |
+| A15  | Ficha de un torneo: el estado de una personal y las| Tal cual, en `personal_state` y     |
+|      | personales sin plaza                               | `full_slots`                       |
 | A14  | Ficha de un torneo que mira alguien ya inscrito    | Él, en sus jugadores; si no, nadie |
 | A9   | Mirar la barra antes de entrar                     | Su caso de uso; la que no hay,     |
 |      |                                                    | BarraNoValidaError; empezada,      |
@@ -605,3 +607,29 @@ async def test_card_of_tournament_viewer_enrolled_is_a_player(inscrito):
     resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4(), juan)
 
     assert resultado.players == (frozenset({juan}) if inscrito else frozenset())
+
+
+async def test_card_of_tournament_carries_personal_state_and_no_room():
+    """
+    A15. Given un torneo cuyo enlace de grupo está cerrado, pero una personal se aceptaría, y
+         una personal sin plaza
+    When: se pide su ficha
+    Then: lleva el estado de una personal y las sin plaza, aparte
+    """
+    sin_plaza = uuid4()
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="CLOSED",
+        is_private=True,
+        personal_state="OPEN",
+        no_room_personal_invitations=[sin_plaza],
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.state is EstadoDeLaEntrada.CLOSED
+    assert resultado.personal_state is EstadoDeLaEntrada.OPEN
+    assert resultado.full_slots == frozenset({sin_plaza})

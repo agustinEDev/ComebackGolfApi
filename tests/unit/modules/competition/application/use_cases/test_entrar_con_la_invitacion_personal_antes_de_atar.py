@@ -15,6 +15,10 @@ de atarla, y lo que la suelta si falla después.
 |      | NotInviteeError, una cancelación)                 |                                         |
 | C21  | Y soltarla también falla                          | Sale el error de aceptarla, no el de    |
 |      |                                                   | soltarla                                |
+| C22  | Falla recordar el enlace tras aceptarla           | Al reintentar, `already_in` y la        |
+|      |                                                   | inscripción ya recuerda el enlace       |
+| C23  | Sin plaza, cerrada o perfil, y soltarla falla     | Sale FULL, CLOSED o el del perfil, no   |
+|      |                                                   | el de soltarla                          |
 | C20  | Al organizador le rechaza la solicitud entre      | CLOSED: libre y pendiente para Juan (no |
 |      | atarla y aceptarla                                | se retira como superada)                |
 """
@@ -309,3 +313,76 @@ async def test_enter_unbinding_also_fails_original_error(uows, monkeypatch):
 
     with pytest.raises(RuntimeError):
         await _entrar(uows, torneo, invitacion.id, juan, responder=_Responde(RuntimeError("caída")))
+
+
+async def test_enter_remembering_link_fails_retry_already_in_and_remembers(uows, monkeypatch):
+    """
+    C22. Given Juan entra y, ya aceptada, falla recordar el enlace en su inscripción
+    When: vuelve a entrar con el mismo enlace
+    Then: `already_in`, y su inscripción ya recuerda el enlace
+    """
+    from uuid import uuid4
+
+    from src.modules.competition.application.use_cases.claim_personal_invitation_use_case import (
+        ClaimPersonalInvitationUseCase,
+    )
+
+    original = ClaimPersonalInvitationUseCase._recuerda_el_enlace
+
+    async def falla(self, request, user_id):
+        raise RuntimeError("Base de datos caída")
+
+    _, torneo, invitacion = await _escena(uows)
+    juan = await _ayudas._create_user(uows[1], email="juan22@test.com")
+    enlace = uuid4()
+    monkeypatch.setattr(ClaimPersonalInvitationUseCase, "_recuerda_el_enlace", falla)
+    with pytest.raises(RuntimeError):
+        await _entrar(uows, torneo, invitacion.id, juan, enlace=enlace)
+    monkeypatch.setattr(ClaimPersonalInvitationUseCase, "_recuerda_el_enlace", original)
+
+    otra_vez = await _entrar(uows, torneo, invitacion.id, juan, enlace=enlace)
+
+    comp_uow, _ = uows
+    async with comp_uow:
+        suya = await comp_uow.enrollments.find_by_user_and_competition(
+            juan.id, CompetitionId(torneo.id)
+        )
+    assert otra_vez.already_in is True
+    assert suya.joined_via_link_id == enlace
+
+
+@pytest.mark.parametrize("caso", ["lleno", "cerrada", "perfil"])
+async def test_enter_fails_and_unbinding_fails_original_reason(uows, monkeypatch, caso):
+    """
+    C23. Given aceptarla falla sin plaza, por algo que la cierra o por el perfil, y soltarla
+         falla también
+    When: Juan entra
+    Then: sale FULL, CLOSED o el error del perfil (el de soltarla solo se apunta)
+    """
+    from src.modules.competition.application.services.equipos_formados import TeamsFormedError
+    from src.modules.competition.application.use_cases.claim_personal_invitation_use_case import (
+        ClaimPersonalInvitationUseCase,
+    )
+    from src.modules.competition.domain.exceptions.competition_violations import (
+        CompetitionFullViolation,
+    )
+
+    async def falla_al_soltar(self, invitacion_id, user_id):
+        raise ValueError("también caída")
+
+    monkeypatch.setattr(ClaimPersonalInvitationUseCase, "_la_suelta", falla_al_soltar)
+    errores = {
+        "lleno": CompetitionFullViolation("lleno"),
+        "cerrada": TeamsFormedError("equipos"),
+        "perfil": GenderRequiredError(),
+    }
+    _, torneo, invitacion = await _escena(uows)
+    juan = await _ayudas._create_user(uows[1], email=f"juan23{caso}@test.com")
+
+    with pytest.raises((InvitacionPersonalNoDisponibleError, GenderRequiredError)) as error:
+        await _entrar(uows, torneo, invitacion.id, juan, responder=_Responde(errores[caso]))
+
+    if caso == "perfil":
+        assert isinstance(error.value, GenderRequiredError)
+    else:
+        assert error.value.motivo == ("FULL" if caso == "lleno" else "CLOSED")

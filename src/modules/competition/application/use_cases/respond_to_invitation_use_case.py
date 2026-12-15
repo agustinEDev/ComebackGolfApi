@@ -149,8 +149,7 @@ class RespondToInvitationUseCase:
             invitation = await self._releer_pendiente(invitation_id, action)
 
             # Verificar current_user es invitee
-            if not self._es_el_invitado(invitation, current_user_id, current_user_email):
-                raise NotInviteeError("You are not the invitee of this invitation.")
+            self._exige_que_sea_suya(invitation, current_user_id, current_user_email)
 
             # Se decide con la invitacion releida con su fila bloqueada, y antes la
             # competicion: el mismo orden que retirar. Sin bloqueo, aceptar y
@@ -159,6 +158,8 @@ class RespondToInvitationUseCase:
             if action == "ACCEPT":
                 await self._uow.competitions.find_by_id_for_update(invitation.competition_id)
             invitation = await self._releer_pendiente(invitation_id, action, bloqueada=True)
+            # Y otra vez con su fila bloqueada: una personal pudo soltarse entre medias
+            self._exige_que_sea_suya(invitation, current_user_id, current_user_email)
 
             # Si tenía cuenta al invitarle (y por tanto aviso en Actividad), antes de que
             # responder la ate a quien responde
@@ -345,6 +346,17 @@ class RespondToInvitationUseCase:
         if not invitation or not invitation.is_pending():
             raise InvalidInvitationStatusViolation("Invitation is no longer pending.")
         return invitation
+
+    @classmethod
+    def _exige_que_sea_suya(
+        cls, invitation: Invitation, user_id: UserId, email: str | None
+    ) -> None:
+        """
+        Raises:
+            NotInviteeError: Si quien responde no es su invitado
+        """
+        if not cls._es_el_invitado(invitation, user_id, email):
+            raise NotInviteeError("You are not the invitee of this invitation.")
 
     @staticmethod
     def _es_el_invitado(invitation: Invitation, user_id: UserId, email: str | None) -> bool:

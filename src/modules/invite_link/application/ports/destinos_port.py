@@ -56,6 +56,10 @@ class FichaDelDestino:
     approval_allowed: bool = False
     # Si quien mira (con sesión) ya está invitado por el organizador: entraría directo
     viewer_invited: bool = False
+    # En un torneo, si se entra ahora con una invitación personal (sus reglas, ADR-067); y
+    # las personales que se quedaron sin plaza
+    personal_state: EstadoDeLaEntrada | None = None
+    full_slots: frozenset[UUID] = frozenset()
 
     def hueco(self, participant_id: UUID | None) -> HuecoReservado | None:
         """Ese hueco, si está libre y se puede ocupar; None si no."""

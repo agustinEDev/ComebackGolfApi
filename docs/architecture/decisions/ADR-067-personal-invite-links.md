@@ -76,13 +76,13 @@ format; a personal one has no free places and never names the slot. Revoked: onl
 `REVOKED`. A slot from before ADR-067 may have no tee: `tee_color` null, the web asks for none.
 
 **Tournaments.** Besides the group link, a **personal invitation**: `POST
-/competitions/{id}/invitations/personal {invitee_name}` (creator only; deadline, places, hourly
-limits; no email nor quota; `invitee_email` null, migration `d4a6c8e0b2f4`); its link has it as
-`personal_for`. Unbound, join checks expiry, state, deadline, enrolled (`ALREADY_PLAYING`, as the
-preview), removed after it and profile (400); then binds and accepts it (committing as it goes);
-any failure unbinds it. Spent after; the enrolment keeps it. Bound to another, `ALREADY_USED`
-(preview `USED`). Used and still enrolled: `OPEN`, `already_in`; gone, `CLOSED`. Cancelling revokes
-its link (target locked first); the card never commits. No tee (422). Organiser: name or account.
+/competitions/{id}/invitations/personal {invitee_name}` (creator only; usual limits, no email nor
+quota; `invitee_email` null, migration `d4a6c8e0b2f4`); its link has it as `personal_for`. Unbound,
+join checks expiry, state, deadline, enrolled (`ALREADY_PLAYING`), removed after it and profile
+(400); then binds and accepts it; any failure (or rejecting him meanwhile) unbinds it. Spent after;
+the enrolment keeps it. Bound to another, `ALREADY_USED`. Used and still enrolled: `OPEN`,
+`already_in`; gone, `CLOSED`. Preview as accepting an invitation (teams undone if no matches; draft
+closes; `NO_ROOM`: `FULL`). Cancelling revokes its link. No tee (422).
 
 **Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, usual
 budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» (or «a Copa»).

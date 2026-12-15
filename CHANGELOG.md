@@ -30,7 +30,10 @@ anterior sigue creando enlaces durante el despliegue.
   Si aceptarla falla después (draft, equipos, sin plaza, o algo inesperado), vuelve a quedar
   libre. Quien la usó
   y sigue inscrito vuelve a abrirla: vista previa `OPEN` y entrar, `already_in`; si se fue,
-  `CLOSED`. Retirarla anula su enlace (`REVOKED`). Solo la crea el creador del torneo. Su
+  `CLOSED`. Su vista previa sigue las reglas de aceptar una invitación (con equipos que aún se
+  deshacen, abierta; con el draft abierto, cerrada; sin plaza, `FULL`). Retirarla anula su
+  enlace (`REVOKED`), no si ya estaba aceptada; rechazar la solicitud de quien la tenía atada
+  la suelta. Solo la crea el creador del torneo. Su
   inscripción recuerda el enlace. Al organizador, «Juan ha aceptado tu invitación por
   WhatsApp a Copa». Migración `d4a6c8e0b2f4`: `invitations.invitee_email` admite nulo y
   `invitations.invitee_name` nueva (una de las dos, siempre). Volver atrás esa migración BORRA

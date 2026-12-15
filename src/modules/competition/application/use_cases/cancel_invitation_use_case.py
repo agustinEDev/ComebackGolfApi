@@ -32,6 +32,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
     CompetitionUnitOfWorkInterface,
 )
 from src.modules.competition.domain.value_objects.invitation_id import InvitationId
+from src.modules.competition.domain.value_objects.invitation_status import InvitationStatus
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
@@ -112,7 +113,9 @@ class CancelInvitationUseCase:
             # su número encolado si le contaba
             hecho = await retirar_la_invitacion(self._uow, invitation)
             await encolar_sus_numeros(self._buzon, self._usuarios, [hecho])
-            if personal and not invitation.is_open():
+            # Su enlace, solo si se retiró ahora o ya había caducado: el de una ya respondida
+            # (aceptada) sigue siendo el de quien entró con él
+            if personal and (hecho.retirada or invitation.status is InvitationStatus.EXPIRED):
                 await self._enlaces.anula_el_de_la_invitacion(
                     invitation.competition_id.value, invitation.id.value
                 )
