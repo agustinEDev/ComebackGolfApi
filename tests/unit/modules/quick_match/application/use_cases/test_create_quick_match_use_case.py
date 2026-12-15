@@ -31,13 +31,15 @@ class TestCreateQuickMatchUseCase:
         golf_course = await create_golf_course(golf_course_uow, creator.id)
 
         use_case = CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow)
-        response = await use_case.execute(
-            CreateQuickMatchRequestDTO(
-                creator_id=creator.id.value,
-                golf_course_id=golf_course.id.value,
-                match_format="SINGLES",
+        response = (
+            await use_case.execute(
+                CreateQuickMatchRequestDTO(
+                    creator_id=creator.id.value,
+                    golf_course_id=golf_course.id.value,
+                    match_format="SINGLES",
+                )
             )
-        )
+        ).quick_match
 
         assert response.status == "PENDING"
         assert response.creator_id == creator.id.value
@@ -49,13 +51,15 @@ class TestCreateQuickMatchUseCase:
         golf_course = await create_golf_course(golf_course_uow, creator.id)
 
         use_case = CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow)
-        response = await use_case.execute(
-            CreateQuickMatchRequestDTO(
-                creator_id=creator.id.value,
-                golf_course_id=golf_course.id.value,
-                scoring_format="STABLEFORD",
+        response = (
+            await use_case.execute(
+                CreateQuickMatchRequestDTO(
+                    creator_id=creator.id.value,
+                    golf_course_id=golf_course.id.value,
+                    scoring_format="STABLEFORD",
+                )
             )
-        )
+        ).quick_match
 
         assert response.match_format is None
         assert response.scoring_format == "STABLEFORD"
@@ -66,15 +70,17 @@ class TestCreateQuickMatchUseCase:
         golf_course = await create_golf_course(golf_course_uow, creator.id)
 
         use_case = CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow)
-        response = await use_case.execute(
-            CreateQuickMatchRequestDTO(
-                creator_id=creator.id.value,
-                golf_course_id=golf_course.id.value,
-                match_format="SINGLES",
-                creator_tee_color="YELLOW",
-                creator_tee_gender="MALE",
+        response = (
+            await use_case.execute(
+                CreateQuickMatchRequestDTO(
+                    creator_id=creator.id.value,
+                    golf_course_id=golf_course.id.value,
+                    match_format="SINGLES",
+                    creator_tee_color="YELLOW",
+                    creator_tee_gender="MALE",
+                )
             )
-        )
+        ).quick_match
 
         assert response.participants[0].tee_color == "YELLOW"
         assert response.participants[0].tee_gender == "MALE"

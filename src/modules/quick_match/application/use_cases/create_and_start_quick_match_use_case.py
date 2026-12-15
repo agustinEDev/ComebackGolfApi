@@ -103,7 +103,8 @@ class CreateAndStartQuickMatchUseCase:
         if ya is not None:
             if ya.creator_id != creator_id:
                 raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
-            if ya.status.is_pending():
+            # Solo la que guardó el asistente: otra pendiente con ese id, como antes
+            if ya.status.is_pending() and ya.from_wizard:
                 return await self._empieza_la_pendiente(ya, request)
             return await self._la_que_hay(ya, creator_id)
 

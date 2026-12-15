@@ -133,3 +133,12 @@ class PendingSettingsChangedError(Exception):
     """
 
     error_code = "PENDING_SETTINGS_CHANGED"
+
+
+class NotFromWizardError(Exception):
+    """
+    Preparar un sitio de WhatsApp, o borrar la partida, solo en la que el asistente guardó sin
+    empezar (`from_wizard`, ADR-067): otra pendiente se cancela con `/cancel`. 409.
+    """
+
+    error_code = "QUICK_MATCH_NOT_FROM_WIZARD"

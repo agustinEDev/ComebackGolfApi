@@ -62,6 +62,9 @@ async def borra_la_pendiente(
         await enlaces.anula_el_del_hueco(actual.id.value, hueco)
     jugadores = [p.user_id for p in actual.participants if p.user_id is not None]
     await actividad.forget(str(actual.id.value), jugadores)
+    # Y los avisos al creador de quienes entraron con su enlace (abrirían una que no existe)
+    ocuparon = [p.user_id for p in actual.participants if p.claimed_slot and p.user_id]
+    await actividad.forget_slot_claims(str(actual.id.value), ocuparon)
     await uow.quick_matches.delete(actual)
     await buzon.encola(numeros_de_la_partida(actual))
     return actual

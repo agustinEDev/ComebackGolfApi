@@ -52,19 +52,21 @@ row, the match row, then accounts; reads on the way never commit.
 preview shows it, the gender to play comes from it, and a released slot gets it back.
 
 **From the wizard, in one tap** (15 Dec 2026). Opening «Add by WhatsApp» saves the match pending
-(`POST /quick-matches {quick_match_id, from_wizard: true}`, idempotent: a retry gives the same,
-200) and a slot `POST .../participants/slot {participant_id, team?}` (web id, not an account;
-`prepared`, no name nor tee), then gets its link: the URL is ready before «Add and send» sets
-`PATCH .../participants/{id}/slot {first_name, last_name?, tee_color, tee_gender?, team?}`. Until
-then the link is `CLOSED` and the match cannot start (409 `SLOT_NOT_CONFIRMED`); closing the form
-removes the slot (link revoked). The wizard's pending match (`from_wizard`, migration
-`e5b7d9f1a3c6`) is not in «My matches» until it starts. «Confirm and start»: `POST
-/quick-matches/start` with its id adds the roster (a friend already in by link is skipped) and
-starts it; other course, format, allowance, mode or creator tee: 409 `PENDING_SETTINGS_CHANGED`.
-«Cancel»: `DELETE /quick-matches/{id}` (pending only): links locked first and revoked, its Activity
-forgotten, then deleted (no notice to who joined: there is no «cancelled» one). Abandoned, the
-hourly closing deletes it so 24 h after creation; other pending matches keep 7 days and are
-cancelled.
+with `POST /quick-matches {quick_match_id, from_wizard: true}` (idempotent, also when two cross: a
+retry gives the same, 200; `from_wizard` is set only here, migration `e5b7d9f1a3c6`) and a slot
+`POST .../participants/slot {participant_id, team?}` (web id, not an account; only in the wizard's
+match, else 409 `QUICK_MATCH_NOT_FROM_WIZARD`; a late retry of a removed or claimed slot changes
+nothing), then gets its link: the URL is ready before «Add and send» sets `PATCH
+.../participants/{id}/slot {first_name, last_name?, tee_color, tee_gender?, team?}`. Until then the
+link is `CLOSED` and the match cannot start (409 `SLOT_NOT_CONFIRMED`); closing the form removes
+the slot (link revoked). The wizard's match is not in «My matches» until it starts. «Confirm and
+start»: `POST /quick-matches/start` with its id adds the roster (a friend already in by link is
+skipped) and starts it; other course, format, allowance, mode or creator tee: 409
+`PENDING_SETTINGS_CHANGED`; another pending match with that id is returned untouched, as before.
+«Cancel»: `DELETE /quick-matches/{id}` (the wizard's pending match only): links locked first and
+revoked, its Activity and the creator's «joined by WhatsApp» notices forgotten, then deleted (no
+notice to who joined: there is no «cancelled» one). Abandoned, the hourly closing deletes it so 24
+h after creation; other pending matches keep 7 days and are cancelled.
 
 **Preview and card.** Common to group and personal links: inviter, target name, date, course,
 format; a personal one has no free places and never names the slot. Revoked: only kind and

@@ -20,6 +20,10 @@ PostgreSQL (ADR-067, 15 dic 2026).
 | X8   | Crear la del asistente con el id de la web, y          | 201 y luego 200 la misma; no sale en   |
 |      | reintentarlo                                           | «Mis partidas» hasta empezar           |
 | X9   | «Confirmar e iniciar» con otros ajustes                | 409 PENDING_SETTINGS_CHANGED           |
+| X10  | Una pendiente de antes (no del asistente): preparar un | 409 QUICK_MATCH_NOT_FROM_WIZARD los dos|
+|      | sitio / borrarla                                       |                                        |
+| X11  | Dos crean a la vez con el mismo id de la web           | Una partida: 201 y 200 con el mismo id |
+| X12  | Cancelar el asistente cuando Juan ya ocupó su sitio    | El aviso a Ana de que entró, borrado   |
 """
 
 import uuid
@@ -34,11 +38,24 @@ from tests.integration.api.v1.test_enlaces_personales_endpoints import (
     _detalle,
     _enlace,
     _entra,
-    _partida,
+    _partida as _partida_de_antes,
     _persona,
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+
+
+async def _partida(client, ana, **mas) -> str:
+    """Una partida del asistente sin empezar (Stableford), en un campo nuevo."""
+    de_antes = await _partida_de_antes(client, ana)
+    campo = (await _detalle(client, ana, de_antes))["golf_course_id"]
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        PARTIDAS,
+        json={"golf_course_id": campo, "scoring_format": "STABLEFORD", "from_wizard": True, **mas},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
 
 
 async def _prepara(client, ana, partida, sitio=None):
@@ -237,7 +254,12 @@ class TestElSitioDeWhatsApp:
         detalle = await _detalle(client, ana, partida)
         set_auth_cookies(client, ana["cookies"])
         parejas = await client.post(
-            PARTIDAS, json={"golf_course_id": detalle["golf_course_id"], "match_format": "FOURBALL"}
+            PARTIDAS,
+            json={
+                "golf_course_id": detalle["golf_course_id"],
+                "match_format": "FOURBALL",
+                "from_wizard": True,
+            },
         )
 
         _, ya_esta = await _prepara(client, ana, partida, ana["user"]["id"])
@@ -254,7 +276,7 @@ class TestElSitioDeWhatsApp:
         Then: 201 y luego 200 con la misma; no sale en «Mis partidas» hasta empezar
         """
         ana = await _persona(client, "Ana")
-        otra = await _partida(client, ana)
+        otra = await _partida_de_antes(client, ana)
         campo = (await _detalle(client, ana, otra))["golf_course_id"]
         web = str(uuid.uuid4())
         cuerpo = {
@@ -305,3 +327,81 @@ class TestElSitioDeWhatsApp:
         )
 
         assert (r.status_code, r.json()["error_code"]) == (409, "PENDING_SETTINGS_CHANGED")
+
+    async def test_old_pending_prepare_or_delete_409(self, client: AsyncClient):
+        """
+        X10. Given una partida sin empezar de antes (no del asistente)
+        When: Ana prepara un sitio en ella, y la intenta borrar
+        Then: 409 QUICK_MATCH_NOT_FROM_WIZARD las dos veces; sigue ahí (se cancela con /cancel)
+        """
+        ana = await _persona(client, "Ana")
+        vieja = await _partida_de_antes(client, ana)
+
+        _, preparar = await _prepara(client, ana, vieja)
+        set_auth_cookies(client, ana["cookies"])
+        borrar = await client.delete(f"{PARTIDAS}/{vieja}")
+
+        for r in (preparar, borrar):
+            assert (r.status_code, r.json()["error_code"]) == (409, "QUICK_MATCH_NOT_FROM_WIZARD")
+        assert (await client.get(f"{PARTIDAS}/{vieja}")).status_code == 200
+
+    async def test_create_same_web_id_at_once_one_match(self, client: AsyncClient):
+        """
+        X11. Given el id que genera la web
+        When: dos peticiones de Ana la crean a la vez con él
+        Then: una sola partida: una 201 y otra 200, las dos con ese id
+        """
+        import asyncio
+
+        from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import _propio
+
+        ana = await _persona(client, "Ana")
+        otra = await _partida_de_antes(client, ana)
+        campo = (await _detalle(client, ana, otra))["golf_course_id"]
+        web = str(uuid.uuid4())
+        cuerpo = {
+            "quick_match_id": web,
+            "golf_course_id": campo,
+            "scoring_format": "STABLEFORD",
+            "from_wizard": True,
+        }
+
+        una, dos = await asyncio.gather(
+            _propio(ana, "POST", PARTIDAS, json=cuerpo), _propio(ana, "POST", PARTIDAS, json=cuerpo)
+        )
+
+        assert sorted([una.status_code, dos.status_code]) == [200, 201], (una.text, dos.text)
+        assert una.json()["id"] == dos.json()["id"] == web
+
+    async def test_delete_after_slot_claimed_forgets_creator_notice(self, client: AsyncClient):
+        """
+        X12. Given la partida del asistente con un sitio que Juan ya ocupó (Ana tiene su aviso)
+        When: Ana cancela el asistente
+        Then: el aviso «Juan ha aceptado tu invitación» de esa partida ya no está
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+
+        async def _avisos():
+            fila = await sql_en_la_bd_de_test(
+                "select count(*) from activity_events where user_id = :u "
+                "and type = 'INVITE_LINK_SLOT_CLAIMED' and payload->>'quick_match_id' = :m",
+                u=ana["user"]["id"],
+                m=partida,
+            )
+            return fila.scalar()
+
+        antes = await _avisos()
+        set_auth_cookies(client, ana["cookies"])
+        borrada = await client.delete(f"{PARTIDAS}/{partida}")
+
+        assert antes == 1
+        assert borrada.status_code == 204, borrada.text
+        assert await _avisos() == 0

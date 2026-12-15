@@ -1567,6 +1567,9 @@ async def test_cancel_wizard_while_someone_joins_waits_then_deletes(client, monk
     from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
         SQLAlchemyInviteLinkUnitOfWork,
     )
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        DeletePendingQuickMatchRequestDTO,
+    )
     from src.modules.quick_match.application.ports.quick_match_activity_interface import (
         SIN_ACTIVIDAD,
     )
@@ -1588,7 +1591,11 @@ async def test_cancel_wizard_while_someone_joins_waits_then_deletes(client, monk
                 SIN_ACTIVIDAD,
                 SIN_AVISOS,
             )
-            return await caso.execute(partida, ana["user"]["id"])
+            return await caso.execute(
+                DeletePendingQuickMatchRequestDTO(
+                    quick_match_id=partida, requester_id=ana["user"]["id"]
+                )
+            )
 
     async with _tareas() as tareas:
         entra = asyncio.create_task(_entrar(bea, enlace.token))

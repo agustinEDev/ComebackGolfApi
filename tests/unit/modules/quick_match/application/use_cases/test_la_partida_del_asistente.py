@@ -6,10 +6,15 @@ del 15 dic 2026).
 |------|----------------------------------------------------|----------------------------------------|
 | G1   | Crearla con el id de la web; reintentarlo          | La misma: `created` y luego no; otro   |
 |      |                                                    | creador con ese id, QuickMatchIdTaken  |
-| G2   | La del asistente (marcada al crearla o al preparar | No sale en «Mis partidas» de nadie     |
-|      | un sitio), sin empezar; y ya empezada              | hasta empezar; empezada, sí            |
+| G2   | La del asistente (marcada al crearla), sin empezar;| No sale en «Mis partidas» de nadie     |
+|      | y ya empezada                                      | hasta empezar; empezada, sí            |
 | G3   | Confirmar un sitio con equipo en una sin equipos   | InvalidTeamAssignmentViolation         |
 | G4   | Preparar un sitio con el id de una cuenta          | DuplicateParticipantViolation          |
+| G5   | Preparar un sitio en una pendiente antigua (no del | NotFromWizardError (409), sin tocarla  |
+|      | asistente)                                         |                                        |
+| G6   | Un reintento tardío de preparar un sitio ya quitado| La partida, sin tocarla: no revive     |
+|      | (formulario cerrado) o ya ocupado                  |                                        |
+| G7   | Dos crean a la vez con el mismo id de la web       | La segunda, la misma (`created` false) |
 """
 
 from uuid import uuid4
@@ -43,7 +48,7 @@ pytestmark = pytest.mark.asyncio
 
 
 def _crea(qm_uow, golf_course_uow, user_uow, quien, campo, **mas):
-    return CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow).execute_idempotente(
+    return CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow).execute(
         CreateQuickMatchRequestDTO(
             creator_id=quien.id.value,
             golf_course_id=campo.id.value,
@@ -75,37 +80,22 @@ async def test_create_with_web_id_retry_same_match(qm_uow, golf_course_uow, user
         assert len(await qm_uow.quick_matches.list_open()) == 1
 
 
-@pytest.mark.parametrize("como", ["al_crearla", "al_preparar"])
-async def test_list_mine_wizard_pending_hidden_until_started(
-    qm_uow, golf_course_uow, user_uow, como
-):
+async def test_list_mine_wizard_pending_hidden_until_started(qm_uow, golf_course_uow, user_uow):
     """
-    G2. Given una partida de Ana sin empezar del asistente (marcada al crearla, o al preparar
-        su primer sitio) y otra sin empezar de otra vía
+    G2. Given una partida de Ana sin empezar del asistente (marcada al crearla) y otra sin
+        empezar de otra vía
     When: Ana mira «Mis partidas», antes y después de empezar la del asistente
     Then: antes solo sale la otra; empezada, las dos
     """
-    ana = await create_user(user_uow, f"g2{como}@test.com")
+    ana = await create_user(user_uow, "g2@test.com")
     campo = await create_golf_course(golf_course_uow, ana.id)
-    asistente = await _crea(
-        qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=como == "al_crearla"
-    )
-    if como == "al_preparar":
-        await PrepareSlotUseCase(qm_uow, user_uow).execute(
-            PrepareSlotRequestDTO(
-                quick_match_id=asistente.quick_match.id,
-                requester_id=ana.id.value,
-                participant_id=uuid4(),
-            )
-        )
+    asistente = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
     otra = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo)
     listar = ListMyQuickMatchesUseCase(qm_uow, user_uow)
 
     antes = await listar.execute(str(ana.id.value))
     async with qm_uow:
         guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(asistente.quick_match.id))
-        for p in [p for p in guardada.participants if p.prepared]:
-            guardada.confirm_slot(p.participant_id, "Juan", None, TeeColor.WHITE, None)
         guardada.start([guardada.creator_participant_id])
         await qm_uow.quick_matches.update(guardada)
     despues = await listar.execute(str(ana.id.value))
@@ -145,7 +135,7 @@ async def test_prepare_slot_with_account_id_raises(qm_uow, golf_course_uow, user
     ana = await create_user(user_uow, "g4a@test.com")
     bea = await create_user(user_uow, "g4b@test.com")
     campo = await create_golf_course(golf_course_uow, ana.id)
-    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
 
     with pytest.raises(DuplicateParticipantViolation):
         await PrepareSlotUseCase(qm_uow, user_uow).execute(
@@ -155,3 +145,85 @@ async def test_prepare_slot_with_account_id_raises(qm_uow, golf_course_uow, user
                 participant_id=bea.id.value,
             )
         )
+
+
+def _prepara(qm_uow, user_uow, partida_id, quien, sitio):
+    return PrepareSlotUseCase(qm_uow, user_uow).execute(
+        PrepareSlotRequestDTO(
+            quick_match_id=partida_id, requester_id=quien.id.value, participant_id=sitio
+        )
+    )
+
+
+async def test_prepare_slot_in_old_pending_raises(qm_uow, golf_course_uow, user_uow):
+    """
+    G5. Given una partida sin empezar de antes (no del asistente)
+    When: Ana prepara un sitio de WhatsApp en ella
+    Then: NotFromWizardError (409), y la partida sigue igual (sin marca ni sitio)
+    """
+    from src.modules.quick_match.application.exceptions import NotFromWizardError
+
+    ana = await create_user(user_uow, "g5@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    vieja = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo)
+
+    with pytest.raises(NotFromWizardError):
+        await _prepara(qm_uow, user_uow, vieja.quick_match.id, ana, uuid4())
+
+    async with qm_uow:
+        guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(vieja.quick_match.id))
+    assert not guardada.from_wizard
+    assert len(guardada.participants) == 1
+
+
+@pytest.mark.parametrize("como", ["quitado", "ocupado"])
+async def test_prepare_slot_late_retry_does_not_revive(qm_uow, golf_course_uow, user_uow, como):
+    """
+    G6. Given un sitio preparado que ya se quitó (se cerró el formulario) o que ya ocupó Juan
+    When: llega tarde un reintento de prepararlo con el mismo id
+    Then: devuelve la partida sin tocarla: el sitio no revive
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana = await create_user(user_uow, f"g6{como}@test.com")
+    juan = await create_user(user_uow, f"g6j{como}@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
+    sitio = uuid4()
+    await _prepara(qm_uow, user_uow, creada.quick_match.id, ana, sitio)
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+        if como == "quitado":
+            partida.remove_participant(ParticipantId(sitio), by_creator=True)
+        else:
+            partida.confirm_slot(ParticipantId(sitio), "Juan", None, TeeColor.WHITE, None)
+            partida.claim_slot(ParticipantId(sitio), juan.id, uuid4(), ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(partida)
+        antes = [p.participant_id for p in partida.participants]
+
+    respuesta = await _prepara(qm_uow, user_uow, creada.quick_match.id, ana, sitio)
+
+    assert [p.participant_id for p in respuesta.participants] == [i.value for i in antes]
+    assert all(not p.prepared for p in respuesta.participants)
+
+
+async def test_create_same_web_id_at_once_returns_same(qm_uow, golf_course_uow, user_uow):
+    """
+    G7. Given el id que genera la web
+    When: dos peticiones de Ana lo crean a la vez y la otra la guarda antes (guardar choca)
+    Then: la segunda devuelve la misma (`created` false), sin error
+    """
+    ana = await create_user(user_uow, "g7@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    web = uuid4()
+    original = qm_uow.quick_matches.add
+
+    async def la_otra_gano(partida):
+        await original(partida)
+        raise RuntimeError("duplicate key value violates unique constraint")
+
+    qm_uow.quick_matches.add = la_otra_gano
+
+    resultado = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, quick_match_id=web)
+
+    assert (resultado.created, resultado.quick_match.id) == (False, web)

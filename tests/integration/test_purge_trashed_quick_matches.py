@@ -29,6 +29,9 @@ from src.modules.quick_match.infrastructure.persistence.sqlalchemy.quick_match_u
 from src.modules.social.application.use_cases.forget_quick_match_activity_use_case import (
     ForgetQuickMatchActivityUseCase,
 )
+from src.modules.social.application.use_cases.forget_slot_claims_use_case import (
+    ForgetSlotClaimsUseCase,
+)
 from src.modules.social.application.use_cases.withdraw_player_quick_match_activity_use_case import (
     WithdrawPlayerQuickMatchActivityUseCase,
 )
@@ -73,6 +76,7 @@ def _caso(db_session) -> PurgeTrashedQuickMatchesUseCase:
         _SinCesion(),  # type: ignore[arg-type]
         # Retirar lo de quien deja un hueco (ADR-066): no se usa al purgar
         WithdrawPlayerQuickMatchActivityUseCase(SQLAlchemySocialUnitOfWork(db_session), SIN_AVISOS),
+        ForgetSlotClaimsUseCase(SQLAlchemySocialUnitOfWork(db_session)),
     )
     return PurgeTrashedQuickMatchesUseCase(
         SQLAlchemyQuickMatchUnitOfWork(db_session), SQLAlchemyUnitOfWork(db_session), actividad

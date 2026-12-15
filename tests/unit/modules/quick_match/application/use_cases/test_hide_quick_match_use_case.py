@@ -78,6 +78,9 @@ class _Actividad(QuickMatchActivityInterface):
         self.olvidadas.append((quick_match_id, list(player_ids)))
         return ForgottenActivity(events=3, new_course_holders=self._con_campo_nuevo)
 
+    async def forget_slot_claims(self, quick_match_id, player_ids) -> int:
+        return 0
+
     async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
         return False
 

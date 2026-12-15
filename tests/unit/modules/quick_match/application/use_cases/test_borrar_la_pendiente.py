@@ -9,10 +9,12 @@
 |      |                                                    | anulados; su Actividad, olvidada (de   |
 |      |                                                    | Ana y Juan); el número de los dos. A   |
 |      |                                                    | Juan, sin aviso: no hay uno de         |
-|      |                                                    | «partida cancelada»                    |
+|      |                                                    | «partida cancelada». Y el aviso a Ana  |
+|      |                                                    | de que Juan ocupó su hueco, borrado    |
 | D4   | Entre leerla y bloquearla se prepara otro sitio    | Su enlace se bloquea también, y se     |
 |      |                                                    | anula                                  |
-| D2   | Otro / ya empezada / no existe                     | 403 / 409 / 404, sin tocar nada        |
+| D2   | Otro / ya empezada / no existe / otra pendiente    | 403 / 409 / 404 / 409 NOT_FROM_WIZARD, |
+|      | (no del asistente)                                 | sin tocar nada                         |
 | D3   | La empiezan entre leerla y bloquearla              | 409 y sigue, sin anular enlaces        |
 """
 
@@ -21,6 +23,9 @@ from uuid import uuid4
 import pytest
 
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+from src.modules.quick_match.application.dto.quick_match_dto import (
+    DeletePendingQuickMatchRequestDTO,
+)
 from src.modules.quick_match.application.exceptions import (
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
@@ -59,9 +64,14 @@ class _Enlaces:
 class _Actividad:
     def __init__(self):
         self.olvidadas: list = []
+        self.avisos_olvidados: list = []
 
     async def forget(self, quick_match_id, player_ids):
         self.olvidadas.append((quick_match_id, set(player_ids)))
+
+    async def forget_slot_claims(self, quick_match_id, player_ids):
+        self.avisos_olvidados.append((quick_match_id, set(player_ids)))
+        return len(player_ids)
 
     async def hand_over_new_course(self, golf_course_id, player_ids):
         return None
@@ -86,6 +96,7 @@ async def _escena(qm_uow, golf_course_uow, user_uow, correo):
         creator_id=ana.id,
         golf_course_id=campo.id,
         scoring_format=ScoringFormat.STABLEFORD,
+        from_wizard=True,
     )
     libre = QuickMatchParticipant.for_guest(
         "Luis", None, tee_color=TeeColor.WHITE, tee_gender=Gender.MALE, reserved_for_link=True
@@ -105,7 +116,9 @@ async def _escena(qm_uow, golf_course_uow, user_uow, correo):
 def _borra(qm_uow, partida, quien, enlaces=None, buzon=None, actividad=None):
     return DeletePendingQuickMatchUseCase(
         qm_uow, enlaces or _Enlaces(), actividad or _Actividad(), buzon or _Buzon()
-    ).execute(str(partida.id.value), str(quien.value))
+    ).execute(
+        DeletePendingQuickMatchRequestDTO(quick_match_id=partida.id.value, requester_id=quien.value)
+    )
 
 
 async def _sigue(qm_uow, partida):
@@ -137,15 +150,17 @@ async def test_delete_pending_by_creator_deleted_and_links_revoked(
     ]
     assert {a.user_id for a in buzon.avisos} == {ana.id, juan}
     assert actividad.olvidadas == [(str(partida.id.value), {ana.id, juan})]
+    # Y el aviso a Ana de que Juan ocupó su hueco: abriría una partida que ya no existe
+    assert actividad.avisos_olvidados == [(str(partida.id.value), {juan})]
 
 
-@pytest.mark.parametrize("caso", ["otro", "empezada", "no_existe"])
+@pytest.mark.parametrize("caso", ["otro", "empezada", "no_existe", "no_asistente"])
 async def test_delete_pending_not_allowed_raises(qm_uow, golf_course_uow, user_uow, caso):
     """
     D2. Given la partida de Ana
-    When: la borra otro, ya empezada, o una que no existe
+    When: la borra otro, ya empezada, una que no existe, u otra pendiente (no del asistente)
     Then: NotQuickMatchCreatorError / InvalidQuickMatchStatusViolation /
-          QuickMatchNotFoundError, sin tocar nada
+          QuickMatchNotFoundError / NotFromWizardError, sin tocar nada
     """
     ana, partida, *_ = await _escena(qm_uow, golf_course_uow, user_uow, f"d2{caso}@test.com")
     quien, error = ana.id, InvalidQuickMatchStatusViolation
@@ -155,6 +170,13 @@ async def test_delete_pending_not_allowed_raises(qm_uow, golf_course_uow, user_u
         partida.start([partida.creator_participant_id])
         async with qm_uow:
             await qm_uow.quick_matches.update(partida)
+    elif caso == "no_asistente":
+        from src.modules.quick_match.application.exceptions import NotFromWizardError
+
+        partida._from_wizard = False
+        async with qm_uow:
+            await qm_uow.quick_matches.update(partida)
+        error = NotFromWizardError
     enlaces = _Enlaces()
     objetivo = partida
     if caso == "no_existe":

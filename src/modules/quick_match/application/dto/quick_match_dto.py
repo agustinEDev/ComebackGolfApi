@@ -128,6 +128,20 @@ class PrepareSlotRequestDTO(BaseModel):
     team: str | None = Field(None, pattern="^(A|B)$")
 
 
+class DeletePendingQuickMatchRequestDTO(BaseModel):
+    """El creador cancela el asistente: su partida sin empezar se borra (ADR-067)."""
+
+    quick_match_id: UUID
+    requester_id: UUID
+
+
+class DeletePendingQuickMatchResponseDTO(BaseModel):
+    """La partida borrada."""
+
+    quick_match_id: UUID
+    deleted: bool = True
+
+
 class ConfirmSlotRequestDTO(BaseModel):
     """Lo que el creador pone al sitio al «Añadir y enviar» (ADR-067): nombre y barra, siempre."""
 
@@ -271,6 +285,13 @@ class CreateAndStartQuickMatchRequestDTO(CreateQuickMatchRequestDTO):
 
 class CreateAndStartQuickMatchResponseDTO(BaseModel):
     """La partida, y si se acaba de crear o ya existía (reintento con el mismo id)."""
+
+    quick_match: "QuickMatchResponseDTO"
+    created: bool
+
+
+class CreateQuickMatchResponseDTO(BaseModel):
+    """La partida creada, y si se acaba de crear o ya existía (el id de la web, ADR-067)."""
 
     quick_match: "QuickMatchResponseDTO"
     created: bool
@@ -629,6 +650,7 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
 
 
 CreateAndStartQuickMatchResponseDTO.model_rebuild()
+CreateQuickMatchResponseDTO.model_rebuild()
 
 
 class ClaimReservedSlotRequestDTO(BaseModel):

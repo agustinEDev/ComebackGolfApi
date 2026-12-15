@@ -2,7 +2,12 @@
 
 import logging
 
+from src.modules.quick_match.application.dto.quick_match_dto import (
+    DeletePendingQuickMatchRequestDTO,
+    DeletePendingQuickMatchResponseDTO,
+)
 from src.modules.quick_match.application.exceptions import (
+    NotFromWizardError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
 )
@@ -32,7 +37,7 @@ class DeletePendingQuickMatchUseCase:
     """
     El creador cancela el asistente: la partida sin empezar se borra entera, con sus sitios
     y sus jugadores, y sus enlaces personales quedan anulados (quien abra uno lo ve anulado).
-    Una ya empezada no se borra así.
+    Solo la del asistente (`from_wizard`): una ya empezada, u otra pendiente, no se borra así.
     """
 
     def __init__(
@@ -49,22 +54,28 @@ class DeletePendingQuickMatchUseCase:
         # El número de quien ya estaba dentro, en la misma transacción (ADR-063)
         self._buzon = buzon
 
-    async def execute(self, quick_match_id: str, requester_id: str) -> None:
+    async def execute(
+        self, request: DeletePendingQuickMatchRequestDTO
+    ) -> DeletePendingQuickMatchResponseDTO:
         """
         Raises:
             QuickMatchNotFoundError: Si no existe
             NotQuickMatchCreatorError: Si no es su creador
             InvalidQuickMatchStatusViolation: Si ya empezó
+            NotFromWizardError: Si es otra pendiente (se cancela con `/cancel`)
         """
+        quick_match_id = request.quick_match_id
         async with self._uow:
             # Quién puede, antes de bloquear nada (el creador de una partida no cambia)
             leida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
             if leida is None:
                 raise QuickMatchNotFoundError(f"Quick match not found: {quick_match_id}")
-            if leida.creator_id != UserId(requester_id):
+            if leida.creator_id != UserId(request.requester_id):
                 raise NotQuickMatchCreatorError("Only the creator can delete the quick match.")
             if not leida.status.is_pending():
                 raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
+            if not leida.from_wizard:
+                raise NotFromWizardError("Only the wizard's pending match is deleted.")
             borrada = await borra_la_pendiente(
                 self._uow, self._enlaces, self._buzon, self._actividad, leida
             )
@@ -72,3 +83,4 @@ class DeletePendingQuickMatchUseCase:
                 # La empezó entre medias (otra pestaña): no se toca
                 raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
         logger.info("Pending quick match %s deleted by its creator", quick_match_id)
+        return DeletePendingQuickMatchResponseDTO(quick_match_id=quick_match_id)

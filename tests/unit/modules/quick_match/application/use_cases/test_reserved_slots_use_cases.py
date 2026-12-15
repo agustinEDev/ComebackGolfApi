@@ -138,6 +138,9 @@ class _Actividad(QuickMatchActivityInterface):
     async def hand_over_new_course(self, golf_course_id, player_ids):
         self.cedidas.append((golf_course_id, tuple(player_ids)))
 
+    async def forget_slot_claims(self, quick_match_id, player_ids) -> int:
+        return 0
+
     async def withdraw_player(self, quick_match_id, player):
         self.retiradas.append((quick_match_id, player))
         return self._campo_nuevo

@@ -54,6 +54,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     ConfirmSlotRequestDTO,
     CreateAndStartQuickMatchRequestDTO,
     CreateQuickMatchRequestDTO,
+    DeletePendingQuickMatchRequestDTO,
     HideQuickMatchRequestDTO,
     HideQuickMatchResponseDTO,
     HoleScoreResponseDTO,
@@ -350,7 +351,7 @@ async def create_quick_match(
             quick_match_id=body.quick_match_id,
             from_wizard=body.from_wizard,
         )
-        resultado = await use_case.execute_idempotente(request_dto)
+        resultado = await use_case.execute(request_dto)
         # Un reintento con el mismo id devuelve la que ya había: 200, no 201
         if not resultado.created:
             response.status_code = status.HTTP_200_OK
@@ -786,9 +787,10 @@ async def reopen_quick_match(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a pending quick match",
     description=(
-        "Creador (ADR-067): «Cancelar» el asistente borra la partida SIN EMPEZAR entera, con "
+        "Creador (ADR-067): «Cancelar» el asistente borra su partida SIN EMPEZAR entera, con "
         "sus sitios y jugadores; sus enlaces personales quedan anulados (REVOKED). 409 si ya "
-        "empezó; 403 si no es su creador; 404 si no existe."
+        "empezó, o QUICK_MATCH_NOT_FROM_WIZARD si es otra pendiente (se cancela con /cancel); "
+        "403 si no es su creador; 404 si no existe."
     ),
 )
 async def delete_pending_quick_match(
@@ -796,7 +798,11 @@ async def delete_pending_quick_match(
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: DeletePendingQuickMatchUseCase = Depends(get_delete_pending_quick_match_use_case),
 ):
-    await use_case.execute(str(quick_match_id), str(current_user.id))
+    await use_case.execute(
+        DeletePendingQuickMatchRequestDTO(
+            quick_match_id=quick_match_id, requester_id=current_user.id
+        )
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

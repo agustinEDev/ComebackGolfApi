@@ -623,8 +623,6 @@ class QuickMatch:
         añade como cualquier participante (sin empezar, con su plaza y su equipo).
         """
         self.add_participant(QuickMatchParticipant.prepared_slot(participant_id, team))
-        # Una sin empezar con sitios de WhatsApp es la del asistente
-        self._from_wizard = True
 
     def confirm_slot(
         self,

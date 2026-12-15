@@ -12,6 +12,8 @@ WhatsApp (ADR-067, 15 dic 2026): `POST /quick-matches/start` con su mismo id.
 | E4   | Pendiente de otro creador con ese id               | QuickMatchIdTakenError                 |
 | E5   | Otro nombre en la petición                         | Se ignora: manda el de la guardada     |
 | E6   | Un amigo de la petición ya entró por su enlace     | No se vuelve a añadir (sin 409); empieza|
+| E8   | Una pendiente de antes (no del asistente) con ese  | La que hay, sin tocarla (`created`     |
+|      | id                                                 | false), como antes                     |
 | E7   | Otro campo, formato, porcentaje, modo o barra del  | 409 PENDING_SETTINGS_CHANGED, y sigue  |
 |      | creador                                            | sin empezar                            |
 """
@@ -42,7 +44,7 @@ from tests.unit.modules.quick_match.application.use_cases.test_create_and_start_
 pytestmark = pytest.mark.asyncio
 
 
-async def _pendiente(qm_uow, creator, course, confirmar=True):
+async def _pendiente(qm_uow, creator, course, confirmar=True, del_asistente=True):
     partida = QuickMatch.create(
         id=QuickMatchId.generate(),
         creator_id=creator.id,
@@ -50,6 +52,7 @@ async def _pendiente(qm_uow, creator, course, confirmar=True):
         match_format=MatchFormat.FOURBALL,
         creator_tee_color=TeeColor.WHITE,
         creator_tee_gender=Gender.MALE,
+        from_wizard=del_asistente,
     )
     partida.assign_team(partida.creator_participant_id, "A")
     sitio = ParticipantId(uuid4())
@@ -241,3 +244,22 @@ async def test_start_pending_other_settings_raises(
 
     async with qm_uow:
         assert (await qm_uow.quick_matches.find_by_id(partida.id)).status.is_pending()
+
+
+async def test_start_old_pending_returns_it_untouched(
+    qm_uow, golf_course_uow, social_uow, user_uow
+):
+    """
+    E8. Given una partida pendiente de antes (no del asistente) con ese id
+    When: «Confirmar e iniciar» con su id
+    Then: la que hay, sin tocarla (`created` false): como antes de ADR-067
+    """
+    creator, friends, course = await _jugadores(user_uow, social_uow, golf_course_uow, amigos=2)
+    partida, _ = await _pendiente(qm_uow, creator, course, del_asistente=False)
+
+    resultado = await _caso(qm_uow, golf_course_uow, social_uow, user_uow).execute(
+        _empezar(partida, creator, course, friends)
+    )
+
+    assert resultado.created is False
+    assert resultado.quick_match.status == "PENDING"

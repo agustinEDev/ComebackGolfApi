@@ -17,6 +17,7 @@ from src.modules.quick_match.application.exceptions import (
     NotAScorerError,
     NotAuthorizedToRemoveError,
     NotFriendsError,
+    NotFromWizardError,
     NotQuickMatchCreatorError,
     NotQuickMatchParticipantError,
     PendingSettingsChangedError,
@@ -73,6 +74,7 @@ CODIGOS: dict[type[Exception], int] = {
     QuickMatchIdTakenError: status.HTTP_409_CONFLICT,
     # Iniciar la del asistente con otros ajustes (ADR-067): con su código en la raíz
     PendingSettingsChangedError: status.HTTP_409_CONFLICT,
+    NotFromWizardError: status.HTTP_409_CONFLICT,
     # Reabrir (API #146): con su código en la raíz, ver CON_SU_CODIGO
     QuickMatchNotCompletedViolation: status.HTTP_409_CONFLICT,
     ReopenWindowClosedViolation: status.HTTP_409_CONFLICT,
@@ -114,6 +116,7 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         HoleAlreadyScoredViolation,
         # El sitio de WhatsApp del asistente (ADR-067)
         PendingSettingsChangedError,
+        NotFromWizardError,
         SlotNotAvailableViolation,
         UnconfirmedSlotViolation,
     }

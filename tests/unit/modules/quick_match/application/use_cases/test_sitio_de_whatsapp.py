@@ -56,12 +56,15 @@ pytestmark = pytest.mark.asyncio
 async def _partida(qm_uow, golf_course_uow, user_uow, correo):
     ana = await create_user(user_uow, correo)
     campo = await create_golf_course(golf_course_uow, ana.id)
-    partida = await CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow).execute(
+    creada = await CreateQuickMatchUseCase(qm_uow, golf_course_uow, user_uow).execute(
         CreateQuickMatchRequestDTO(
-            creator_id=ana.id.value, golf_course_id=campo.id.value, scoring_format="STABLEFORD"
+            creator_id=ana.id.value,
+            golf_course_id=campo.id.value,
+            scoring_format="STABLEFORD",
+            from_wizard=True,
         )
     )
-    return ana, partida
+    return ana, creada.quick_match
 
 
 def _prepara(qm_uow, user_uow, partida, quien, sitio):

@@ -5,10 +5,12 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     QuickMatchResponseDTO,
 )
 from src.modules.quick_match.application.exceptions import (
+    NotFromWizardError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     DuplicateParticipantViolation,
 )
@@ -42,6 +44,7 @@ class PrepareSlotUseCase:
         Raises:
             QuickMatchNotFoundError: Si la partida no existe
             NotQuickMatchCreatorError: Si no es su creador
+            NotFromWizardError: Si no es la que guardó el asistente
             InvalidQuickMatchStatusViolation: Si ya empezó
             QuickMatchFullViolation: Sin plaza (o su equipo, lleno)
             DuplicateParticipantViolation: Si ese id ya es otro participante, o una cuenta
@@ -60,12 +63,22 @@ class PrepareSlotUseCase:
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
             if quick_match.creator_id != requester_id:
                 raise NotQuickMatchCreatorError("Only the quick match creator can add slots.")
+            if not quick_match.from_wizard:
+                # Solo en la del asistente: es la que se borra sola y no sale en «Mis partidas»
+                raise NotFromWizardError("Only the wizard's pending match takes WhatsApp slots.")
             ya = quick_match.find_participant(sitio)
-            # Un reintento: el mismo sitio, preparado (o ya confirmado), no se toca
-            if ya is None or not ya.is_open_slot:
+            # Un reintento: el mismo sitio, preparado (o ya confirmado), no se toca; tampoco
+            # uno tardío de un sitio quitado (se cerró el formulario) o ya ocupado: no revive
+            reintento = (ya is not None and ya.is_open_slot) or _ya_fue(quick_match, sitio)
+            if not reintento:
                 quick_match.prepare_slot(sitio, request.team)
                 await self._uow.quick_matches.update(quick_match)
 
         return await QuickMatchDTOMapper.to_response_dto(
             quick_match, self._user_uow, requester_id=requester_id
         )
+
+
+def _ya_fue(partida: QuickMatch, sitio: ParticipantId) -> bool:
+    """Si ese sitio ya existió y se fue: lo quitó el creador, o lo ocupó alguien."""
+    return partida.was_removed_by_creator(sitio) or partida.claimer_of_slot(sitio) is not None
