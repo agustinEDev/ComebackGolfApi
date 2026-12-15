@@ -87,6 +87,9 @@ from src.modules.social.application.ports.social_email_service_interface import 
 from src.modules.social.application.use_cases.forget_quick_match_activity_use_case import (
     ForgetQuickMatchActivityUseCase,
 )
+from src.modules.social.application.use_cases.forget_slot_claims_use_case import (
+    ForgetSlotClaimsUseCase,
+)
 from src.modules.social.application.use_cases.hand_over_new_course_use_case import (
     HandOverNewCourseUseCase,
 )
@@ -812,19 +815,16 @@ def get_quick_match_activity(
     buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> QuickMatchActivityInterface:
     """
-    Proveedor del adaptador con el que una partida rapida borrada sale de Actividad.
-
-    Vive aqui, en lo comun, porque lo usan dos contextos: la papelera de la
-    partida rapida y el borrado de una cuenta.
-
-    Olvidar va con `get_social_uow`, la sesion de la PETICION, y no con la propia
-    de Actividad: tiene que ir en la misma transaccion que borra la partida. La
-    cesion del «campo nuevo» si va con la de Actividad, despues del borrado.
+    Proveedor del adaptador con el que una partida rapida borrada sale de Actividad. Aqui,
+    en lo comun: lo usan la papelera, el borrado de una cuenta y el de una sin empezar.
+    Olvidar va con la sesion de la PETICION (en la transaccion que borra la partida); la
+    cesion del «campo nuevo», con la de Actividad, despues del borrado.
     """
     return QuickMatchActivityAdapter(
         ForgetQuickMatchActivityUseCase(social_uow),
         HandOverNewCourseUseCase(uows.history, round_achievements, tournament_achievements),
         WithdrawPlayerQuickMatchActivityUseCase(social_uow, buzon),
+        ForgetSlotClaimsUseCase(social_uow),
     )
 
 

@@ -207,3 +207,60 @@ async def test_a_match_that_fails_to_close_does_not_stop_the_others(db_session, 
     assert resumen is not None
     assert (await _estado(fabrica, rota))[0] == QuickMatchStatus.IN_PROGRESS.value
     assert (await _estado(fabrica, buena))[0] == QuickMatchStatus.COMPLETED.value
+
+
+async def test_a_pass_deletes_an_old_pending_one_and_revokes_its_links(db_session):
+    """
+    Given: una partida del asistente sin empezar de hace tres días (la dejó a medias), con
+           un sitio de WhatsApp y su enlace personal vivo
+    When: pasa el cierre
+    Then: se borra (ADR-067) y su enlace queda anulado
+    """
+    from src.modules.invite_link.domain.entities.invite_link import InviteLink
+    from src.modules.invite_link.domain.value_objects.invite_target_kind import (
+        InviteTargetKind,
+    )
+    from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_repository import (
+        SQLAlchemyInviteLinkRepository,
+    )
+
+    fabrica = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+    async with fabrica() as sesion:
+        creador = await _usuario(sesion)
+        campo = await _campo(sesion, creador)
+        partida = QuickMatch.create(
+            id=QuickMatchId.generate(),
+            creator_id=creador.id,
+            golf_course_id=campo.id,
+            match_format=MatchFormat.SINGLES,
+            from_wizard=True,
+        )
+        hueco = QuickMatchParticipant.for_guest(
+            "Juan", None, tee_color=TeeColor.WHITE, tee_gender=Gender.MALE, reserved_for_link=True
+        )
+        partida.add_participant(hueco)
+        partida._created_at = HACE_TRES_DIAS
+        await SQLAlchemyQuickMatchRepository(sesion).add(partida)
+        enlace = await SQLAlchemyInviteLinkRepository(sesion).add_unless_one_is_live(
+            InviteLink.create(
+                InviteTargetKind.QUICK_MATCH,
+                partida.id.value,
+                creador.id,
+                HACE_TRES_DIAS,
+                personal_for=hueco.participant_id.value,
+            )
+        )
+        await sesion.commit()
+
+    resumen = await CierreDePartidasRapidas(fabrica, reloj=lambda: RELOJ).vuelta()
+
+    async with fabrica() as sesion:
+        queda = await sesion.scalar(
+            text("SELECT count(*) FROM quick_matches WHERE id = :id"), {"id": partida.id.value}
+        )
+        anulado = await sesion.scalar(
+            text("SELECT revoked_at FROM invite_links WHERE id = :id"), {"id": enlace.id.value}
+        )
+    assert resumen is not None and resumen.deleted >= 1
+    assert queda == 0
+    assert anulado is not None

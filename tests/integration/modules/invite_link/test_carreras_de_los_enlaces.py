@@ -19,8 +19,8 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 | K6   | Al crear, el vivo que choca se anula antes de leerlo       | Se reintenta: uno nuevo   |
 | K7   | Dos avisos de la misma entrada se publican a la vez        | Una sola alerta: el       |
 |      |                                                            | segundo ve el primero     |
-| K8   | Dos entran a la vez con el mismo enlace personal (sin      | Lo ocupa uno; el otro     |
-|      | barra y cambiándola)                                       | espera al enlace y ve que |
+| K8   | Dos entran a la vez con el mismo enlace personal           | Lo ocupa uno; el otro     |
+|      |                                                            | espera al enlace y ve que |
 |      |                                                            | ya se usó: ALREADY_USED   |
 | K12  | El creador saca otro o lo anula mientras alguien entra     | Espera a la entrada: entra|
 |      |                                                            | ; sacar otro, 404 (el     |
@@ -54,6 +54,12 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 | K22  | Juan entra con su enlace personal mientras Ana retira la   | Sin interbloqueo: entrar  |
 |      | invitación (ya bloqueado el torneo)                        | espera y ve el enlace     |
 |      |                                                            | anulado: REVOKED          |
+| K23  | «Confirmar e iniciar» la del asistente con Bea como    | Sin interbloqueo: iniciar |
+|      | amiga mientras Bea entra con el enlace de su sitio     | espera a la partida, y Bea|
+|      |                                                        | (ya dentro) no se repite  |
+| K24  | «Cancelar» el asistente mientras alguien entra con el  | Borrar espera al enlace;  |
+|      | enlace de un sitio                                     | entra y después se borra  |
+|      |                                                        | todo, el enlace anulado   |
 | K9   | Apagar la aprobación en el enlace y en el anulado a la vez | Entran las que caben, de  |
 |      | con más solicitudes que plazas                             | una en una; nunca de más  |
 | K10  | Aprobar en bloque falla a medias                           | Nada cambia: el           |
@@ -187,15 +193,10 @@ async def _rotar(persona, link_id):
         )
 
 
-async def _entrar(persona, token, barra=(None, None)):
+async def _entrar(persona, token):
     async with _sesion() as sesion:
         return await _casos(sesion).entrar.execute(
-            JoinByInviteLinkRequestDTO(
-                token=token,
-                user_id=persona["user"]["id"],
-                tee_color=barra[0],
-                tee_gender=barra[1],
-            )
+            JoinByInviteLinkRequestDTO(token=token, user_id=persona["user"]["id"])
         )
 
 
@@ -655,12 +656,10 @@ async def test_two_concurrent_notices_of_same_entry_ring_once(client, monkeypatc
     assert eventos.scalar() == 1
 
 
-@pytest.mark.parametrize("barra", [(None, None), ("YELLOW", "MALE")])
-async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch, barra):
+async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monkeypatch):
     """
     Given: la partida de Ana con el hueco de Juan y su enlace personal
-    When: Bea entra con él y, con ella ya dentro de la partida bloqueada, Carla también (sin
-          barra, o las dos cambiándola)
+    When: Bea entra con él y, con ella ya dentro de la partida bloqueada, Carla también
     Then: lo ocupa Bea; Carla espera a la fila del enlace y lo ve usado: ALREADY_USED (K8)
     """
     from src.modules.quick_match.application.use_cases import (
@@ -694,10 +693,10 @@ async def test_two_claiming_the_same_slot_at_once_only_one_gets_it(client, monke
     monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_a_la_vez)
 
     async with _tareas() as tareas:
-        primera = asyncio.create_task(_entrar(bea, enlace.token, barra))
+        primera = asyncio.create_task(_entrar(bea, enlace.token))
         tareas.append(primera)
         await _al_punto(bea_dentro, primera)
-        resultados = await _junto(primera, _entrar(carla, enlace.token, barra), excepciones=True)
+        resultados = await _junto(primera, _entrar(carla, enlace.token), excepciones=True)
 
     assert resultados[0].already_in is False
     assert isinstance(resultados[1], InviteLinkNotAvailableError), resultados[1]
@@ -1465,3 +1464,155 @@ async def test_join_while_cancelling_the_invitation_waits_and_is_revoked(client,
         "select status from invitations where id = :i", i=invitacion
     )
     assert estado.scalar() == "CANCELLED"
+
+
+async def _del_asistente_con_sitio(client, ana) -> tuple[str, str, str]:
+    """Una partida del asistente sin empezar (Stableford) con un sitio de WhatsApp."""
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches",
+            json={"golf_course_id": campo, "scoring_format": "STABLEFORD", "from_wizard": True},
+        )
+    ).json()["id"]
+    return partida, campo, await _hueco(client, ana, partida, "Bea")
+
+
+def _pausa_al_ocupar(monkeypatch, dentro: asyncio.Event, otro: list, patron: str, espero: list):
+    """Quien entra con el enlace, ya con la partida bloqueada, espera a que el otro espere."""
+    from src.modules.quick_match.application.use_cases import (
+        claim_reserved_slot_use_case as caso,
+    )
+
+    original = caso.bloquea_la_cuenta_activa
+
+    async def bloquea_esperando(usuarios, user_id, **kwargs):
+        dentro.set()
+        espero.append(await _hasta_que_espere(patron, lambda: bool(otro) and otro[0].done()))
+        return await original(usuarios, user_id, **kwargs)
+
+    monkeypatch.setattr(caso, "bloquea_la_cuenta_activa", bloquea_esperando)
+
+
+async def test_start_wizard_match_while_friend_joins_no_deadlock(client, monkeypatch):
+    """
+    K23. Given la partida del asistente de Ana con un sitio, y Bea, amiga de Ana
+    When: Bea entra con el enlace del sitio y, con la partida ya bloqueada por ella, Ana la
+          inicia con Bea como amiga
+    Then: sin interbloqueo: iniciar espera a la partida; Bea ya está dentro y no se repite;
+          en juego con Ana y Bea
+    """
+    from src.config.dependencies.partida_rapida import get_create_and_start_quick_match_use_case
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        CreateAndStartQuickMatchRequestDTO,
+    )
+    from tests.integration.api.v1.test_quick_match_endpoints import _make_friends
+
+    ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+    await _make_friends(client, ana, bea)
+    partida, campo, sitio = await _del_asistente_con_sitio(client, ana)
+    enlace = await _mio(ana, QM, partida, sitio)
+    dentro, iniciar, espero = asyncio.Event(), [], []
+    _pausa_al_ocupar(monkeypatch, dentro, iniciar, "SELECT quick_matches.%", espero)
+
+    async def _inicia():
+        async with _sesion() as sesion:
+            caso = get_create_and_start_quick_match_use_case(
+                get_quick_match_uow(sesion),
+                get_golf_course_uow(sesion),
+                get_social_uow(sesion),
+                get_uow(sesion),
+                SIN_AVISOS,
+            )
+            return await caso.execute(
+                CreateAndStartQuickMatchRequestDTO(
+                    quick_match_id=partida,
+                    creator_id=ana["user"]["id"],
+                    golf_course_id=campo,
+                    scoring_format="STABLEFORD",
+                    participants=[{"kind": "FRIEND", "friend_user_id": bea["user"]["id"]}],
+                    scorer_user_ids=[ana["user"]["id"]],
+                )
+            )
+
+    async with _tareas() as tareas:
+        entra = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(entra)
+        await _al_punto(dentro, entra)
+        iniciar.append(asyncio.create_task(_inicia()))
+        tareas.append(iniciar[0])
+        entrada, iniciada = await _junto(entra, iniciar[0])
+
+    assert espero == [True]
+    assert entrada.already_in is False
+    assert iniciada.quick_match.status == "IN_PROGRESS"
+    cuentas = [p.user_id for p in iniciada.quick_match.participants if p.user_id is not None]
+    assert sorted(str(c) for c in cuentas) == sorted([ana["user"]["id"], bea["user"]["id"]])
+
+
+async def test_cancel_wizard_while_someone_joins_waits_then_deletes(client, monkeypatch):
+    """
+    K24. Given la partida del asistente de Ana con un sitio y su enlace
+    When: Bea entra con él y, con su fila bloqueada, Ana cancela el asistente (DELETE)
+    Then: borrar espera a la fila del enlace; Bea entra y después se borra todo, con el
+          enlace anulado; sin interbloqueo
+    """
+    from src.modules.invite_link.infrastructure.adapters.enlaces_de_los_huecos_adapter import (
+        EnlacesDeLosHuecosAdapter,
+    )
+    from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
+        SQLAlchemyInviteLinkUnitOfWork,
+    )
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        DeletePendingQuickMatchRequestDTO,
+    )
+    from src.modules.quick_match.application.ports.quick_match_activity_interface import (
+        SIN_ACTIVIDAD,
+    )
+    from src.modules.quick_match.application.use_cases.delete_pending_quick_match_use_case import (
+        DeletePendingQuickMatchUseCase,
+    )
+
+    ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+    partida, _, sitio = await _del_asistente_con_sitio(client, ana)
+    enlace = await _mio(ana, QM, partida, sitio)
+    dentro, borrar, espero = asyncio.Event(), [], []
+    _pausa_al_ocupar(monkeypatch, dentro, borrar, "SELECT invite_links.%", espero)
+
+    async def _borra():
+        async with _sesion() as sesion:
+            caso = DeletePendingQuickMatchUseCase(
+                get_quick_match_uow(sesion),
+                EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(sesion)),
+                SIN_ACTIVIDAD,
+                SIN_AVISOS,
+            )
+            return await caso.execute(
+                DeletePendingQuickMatchRequestDTO(
+                    quick_match_id=partida, requester_id=ana["user"]["id"]
+                )
+            )
+
+    async with _tareas() as tareas:
+        entra = asyncio.create_task(_entrar(bea, enlace.token))
+        tareas.append(entra)
+        await _al_punto(dentro, entra)
+        borrar.append(asyncio.create_task(_borra()))
+        tareas.append(borrar[0])
+        entrada, _ = await _junto(entra, borrar[0])
+
+    assert espero == [True]
+    assert entrada.already_in is False
+    queda = await sql_en_la_bd_de_test(
+        "select count(*) from quick_matches where id = :m", m=partida
+    )
+    assert queda.scalar() == 0
+    vivos = await sql_en_la_bd_de_test(
+        "select count(*) from invite_links where parent_target_id = :m and revoked_at is null",
+        m=partida,
+    )
+    assert vivos.scalar() == 0

@@ -88,7 +88,6 @@ pytestmark = pytest.mark.asyncio
 
 ENLACE = uuid4()
 # Sin campos que mirar: estos casos no cambian la barra del hueco
-SIN_CAMPOS = SimpleNamespace(golf_courses=None)
 AHORA = ahora_utc_sin_zona()
 
 
@@ -138,6 +137,9 @@ class _Actividad(QuickMatchActivityInterface):
 
     async def hand_over_new_course(self, golf_course_id, player_ids):
         self.cedidas.append((golf_course_id, tuple(player_ids)))
+
+    async def forget_slot_claims(self, quick_match_id, player_ids) -> int:
+        return 0
 
     async def withdraw_player(self, quick_match_id, player):
         self.retiradas.append((quick_match_id, player))
@@ -221,7 +223,6 @@ def _ocupar(qm_uow, buzon=None, bloqueos=None, ahora=AHORA, lecturas=None, cuent
         qm_uow,
         SimpleNamespace(users=cuentas or _Cuentas()),
         bloqueos=bloqueos or _Bloqueos(),
-        campos=SIN_CAMPOS,
         buzon=buzon or _Buzon(),
         reloj=reloj,
     )
@@ -589,9 +590,9 @@ async def test_card_lists_open_slots_and_is_open_while_claimable(qm_uow, golf_co
     )
 
     # Los huecos libres, con su barra y sin su nombre (ADR-067)
-    assert [
-        (h.participant_id, h.tee_color, h.tee_gender, h.tee_editable) for h in ficha.reserved_slots
-    ] == [(hueco.participant_id.value, "WHITE", "MALE", False)]
+    assert [(h.participant_id, h.tee_color, h.tee_gender) for h in ficha.reserved_slots] == [
+        (hueco.participant_id.value, "WHITE", "MALE")
+    ]
 
 
 async def test_card_after_window_is_closed_without_slots(qm_uow, golf_course_uow, user_uow):
@@ -627,9 +628,7 @@ async def test_claim_with_inactive_own_account_is_refused(qm_uow, golf_course_uo
 
     creador = await create_user(user_uow, "c10@test.com")
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
-    caso = ClaimReservedSlotUseCase(
-        qm_uow, SimpleNamespace(users=_Inactivas()), _Bloqueos(), campos=SIN_CAMPOS
-    )
+    caso = ClaimReservedSlotUseCase(qm_uow, SimpleNamespace(users=_Inactivas()), _Bloqueos())
 
     with pytest.raises(AccountNoLongerActiveError):
         await caso.execute(_pide(partida, UserId(uuid4()), hueco))
@@ -665,8 +664,8 @@ async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_u
     luis = next(p for p in respuesta.participants if p.first_name == "Luis")
     assert (luis.name, luis.last_name) == ("Luis", None)
     assert [
-        h.tee_editable for h in ficha.reserved_slots if h.participant_id == luis.participant_id
-    ] == [True]
+        h.tee_color for h in ficha.reserved_slots if h.participant_id == luis.participant_id
+    ] == ["YELLOW"]
     with pytest.raises(ValidationError):
         AddGuestParticipantRequestDTO(
             quick_match_id=partida.id.value, requester_id=creador.id.value, first_name="Ana"

@@ -575,12 +575,8 @@ class TestRevisionDeLaRama:
         vista = (await client.get(f"{ENLACES}/{token}")).json()
 
         assert (vista["state"], vista["free_places"]) == ("OPEN", None)
-        # En juego, con la barra del hueco y sin poder cambiarla (decisión del dueño)
-        assert (vista["tee_color"], vista["tee_gender"], vista["tee_editable"]) == (
-            "WHITE",
-            "MALE",
-            False,
-        )
+        # En juego, con la barra del hueco: fija (ADR-067)
+        assert (vista["tee_color"], vista["tee_gender"]) == ("WHITE", "MALE")
 
     async def test_singles_result_follows_who_holds_the_slot(self, client: AsyncClient):
         """

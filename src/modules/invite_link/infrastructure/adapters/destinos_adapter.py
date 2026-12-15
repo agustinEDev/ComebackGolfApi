@@ -5,8 +5,6 @@ Cada módulo aplica sus reglas con sus casos de uso; aquí solo se traducen sus 
 y sus errores a los del puerto, y se pone el nombre del campo.
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from uuid import UUID
 
 from src.modules.competition.application.dto.invitation_dto import (
@@ -44,8 +42,6 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 )
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.invite_link.application.ports.destinos_port import (
-    BarraFijaError,
-    BarraNoValidaError,
     DestinoDesaparecidoError,
     DestinoNoDisponibleError,
     EntradaEnElDestino,
@@ -57,7 +53,6 @@ from src.modules.invite_link.application.ports.destinos_port import (
 )
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
 from src.modules.quick_match.application.dto.quick_match_dto import (
-    CheckSlotTeeRequestDTO,
     ClaimReservedSlotRequestDTO,
     GetQuickMatchInviteCardRequestDTO,
     PublishClaimedSlotRequestDTO,
@@ -65,13 +60,8 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
 from src.modules.quick_match.application.exceptions import (
     EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
     HuecoReservadoNoDisponibleError,
-    InvalidTeeSelectionError,
     PerfilIncompletoParaOcuparError,
     QuickMatchNotFoundError,
-    TeeLockedError,
-)
-from src.modules.quick_match.application.use_cases.check_slot_tee_use_case import (
-    CheckSlotTeeUseCase,
 )
 from src.modules.quick_match.application.use_cases.claim_reserved_slot_use_case import (
     ClaimReservedSlotUseCase,
@@ -87,17 +77,6 @@ from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntra
 from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 
-@contextmanager
-def _errores_de_la_barra() -> Iterator[None]:
-    """Los errores de la barra de la partida, a los del puerto: en un solo sitio (ADR-067)."""
-    try:
-        yield
-    except InvalidTeeSelectionError as e:
-        raise BarraNoValidaError() from e
-    except TeeLockedError as e:
-        raise BarraFijaError() from e
-
-
 class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
     """Los casos de uso de cada módulo, y los campos para su nombre."""
 
@@ -110,7 +89,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         ocupar_hueco: ClaimReservedSlotUseCase,
         publicar_lo_ocupado: PublishClaimedSlotUseCase,
         aprobar_las_del_enlace: ApproveLinkRequestsUseCase,
-        comprobar_barra: CheckSlotTeeUseCase,
         ocupar_invitacion: ClaimPersonalInvitationUseCase,
     ):
         self._ficha_del_torneo = ficha_del_torneo
@@ -122,8 +100,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         self._publicar_lo_ocupado = publicar_lo_ocupado
         # Al apagar «aprobar cada entrada», las solicitudes del enlace entran solas
         self._aprobar_las_del_enlace = aprobar_las_del_enlace
-        # La barra elegida, antes de bloquear el enlace (ADR-067)
-        self._comprobar_barra = comprobar_barra
         # Entrar en un torneo con su invitación personal (ADR-067)
         self._ocupar_invitacion = ocupar_invitacion
 
@@ -195,7 +171,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                     participant_id=h.participant_id,
                     tee_color=h.tee_color,
                     tee_gender=h.tee_gender,
-                    tee_editable=h.tee_editable,
+                    ready=not h.prepared,
                 )
                 for h in partida.reserved_slots
             ),
@@ -241,23 +217,18 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         user_id: UserId,
         link_id: UUID,
         participant_id: UUID,
-        tee_color: str | None = None,
-        tee_gender: str | None = None,
     ) -> EntradaEnElDestino:
         if kind is InviteTargetKind.COMPETITION:
             return await self._entra_con_la_invitacion(target_id, user_id, link_id, participant_id)
         try:
-            with _errores_de_la_barra():
-                hueco = await self._ocupar_hueco.execute(
-                    ClaimReservedSlotRequestDTO(
-                        quick_match_id=target_id,
-                        user_id=user_id.value,
-                        invite_link_id=link_id,
-                        participant_id=participant_id,
-                        tee_color=tee_color,
-                        tee_gender=tee_gender,
-                    )
+            hueco = await self._ocupar_hueco.execute(
+                ClaimReservedSlotRequestDTO(
+                    quick_match_id=target_id,
+                    user_id=user_id.value,
+                    invite_link_id=link_id,
+                    participant_id=participant_id,
                 )
+            )
         except PartidaNoDisponibleError as e:
             raise DestinoNoDisponibleError(e.motivo) from e
         except HuecoReservadoNoDisponibleError as e:
@@ -297,27 +268,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         except HandicapRequiredError as e:
             raise PerfilIncompletoParaEntrarError("HANDICAP_REQUIRED") from e
         return EntradaEnElDestino(already_in=entrada.already_in, slot_name=entrada.invitee_name)
-
-    async def comprueba_la_barra(
-        self,
-        kind: InviteTargetKind,
-        target_id: UUID,
-        participant_id: UUID,
-        tee_color: str,
-        tee_gender: str | None,
-    ) -> None:
-        if kind is not InviteTargetKind.QUICK_MATCH:
-            # Un torneo no tiene huecos: ocupar dirá CLOSED
-            return
-        with _errores_de_la_barra():
-            await self._comprobar_barra.execute(
-                CheckSlotTeeRequestDTO(
-                    quick_match_id=target_id,
-                    participant_id=participant_id,
-                    tee_color=tee_color,
-                    tee_gender=tee_gender,
-                )
-            )
 
     async def aprueba_las_solicitudes(
         self,

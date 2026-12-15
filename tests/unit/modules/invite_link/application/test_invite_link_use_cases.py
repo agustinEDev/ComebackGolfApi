@@ -56,8 +56,6 @@ from src.modules.invite_link.application.exceptions import (
 )
 from src.modules.invite_link.application.ports.bloqueos_port import IBloqueosDeLosEnlaces
 from src.modules.invite_link.application.ports.destinos_port import (
-    BarraFijaError,
-    BarraNoValidaError,
     DestinoNoDisponibleError,
     EntradaEnElDestino,
     FichaDelDestino,
@@ -123,10 +121,6 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.no_disponible: EstadoDeLaEntrada | None = None
         self.hueco_no_disponible: str | None = None
         self.reclamados: list[tuple] = []
-        self.barras: list[tuple] = []
-        self.comprobadas: list[tuple] = []
-        self.barra_no_valida = False
-        self.barra_fija = False
         self.tras_leer = None
         # Lo que pasa al ocupar, antes de nada (para mirar el enlace en ese momento)
         self.al_reclamar = None
@@ -194,17 +188,7 @@ class _Destinos(IDestinosDeLosEnlaces):
         self.dentro.add(user_id)
         return EntradaEnElDestino(already_in=ya)
 
-    async def comprueba_la_barra(self, kind, target_id, participant_id, tee_color, tee_gender):
-        self.comprobadas.append((participant_id, tee_color, tee_gender))
-        if self.barra_no_valida:
-            raise BarraNoValidaError()
-        if self.barra_fija:
-            raise BarraFijaError()
-
-    async def reclamar(
-        self, kind, target_id, user_id, link_id, participant_id, tee_color=None, tee_gender=None
-    ):
-        self.barras.append((tee_color, tee_gender))
+    async def reclamar(self, kind, target_id, user_id, link_id, participant_id):
         if self.al_reclamar is not None:
             await self.al_reclamar()
         if self.hueco_no_disponible is not None:
@@ -315,14 +299,10 @@ class _Escena:
             )
         )
 
-    async def entrar(self, token, quien, barra=(None, None)):
+    async def entrar(self, token, quien):
         return await JoinByInviteLinkUseCase(
             self.uow, self.destinos, self.firma, self.bloqueos, self.aviso, self.usuarios
-        ).execute(
-            JoinByInviteLinkRequestDTO(
-                token=token, user_id=quien.value, tee_color=barra[0], tee_gender=barra[1]
-            )
-        )
+        ).execute(JoinByInviteLinkRequestDTO(token=token, user_id=quien.value))
 
     async def otro(self, link_id, quien=None):
         return await RotateInviteLinkUseCase(
@@ -757,7 +737,6 @@ async def test_preview_of_revoked_link_says_only_kind_and_state(escena):
         "personal": False,
         "tee_color": None,
         "tee_gender": None,
-        "tee_editable": False,
     }
     assert vista.state == "REVOKED"
 

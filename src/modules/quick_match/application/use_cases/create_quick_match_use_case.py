@@ -7,11 +7,15 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.application.dto.quick_match_dto import (
     CreateQuickMatchRequestDTO,
-    QuickMatchResponseDTO,
+    CreateQuickMatchResponseDTO,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.application.services.la_que_ya_hay import la_que_ya_hay
 from src.modules.quick_match.application.services.roster_checks import check_course_and_tees
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.repositories.quick_match_repository_interface import (
+    DuplicateQuickMatchIdError,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -40,7 +44,20 @@ class CreateQuickMatchUseCase:
         self._golf_course_uow = golf_course_uow
         self._user_uow = user_uow
 
-    async def execute(self, request: CreateQuickMatchRequestDTO) -> QuickMatchResponseDTO:
+    async def execute(self, request: CreateQuickMatchRequestDTO) -> CreateQuickMatchResponseDTO:
+        """
+        La partida creada, sin empezar. Con el id de la web (ADR-067), un reintento devuelve
+        la misma sin crear otra (`created` false), también si dos se cruzan; con el de la de
+        otro creador, 409.
+
+        Raises:
+            QuickMatchIdTakenError: Si ese id es de una partida de otro
+        """
+        creator_id = UserId(request.creator_id)
+        if request.quick_match_id is not None:
+            ya = await self._la_que_hay(QuickMatchId(request.quick_match_id), creator_id)
+            if ya is not None:
+                return ya
         golf_course_id = GolfCourseId(request.golf_course_id)
         creator_tee_color = (
             TeeColor(request.creator_tee_color) if request.creator_tee_color else None
@@ -54,7 +71,11 @@ class CreateQuickMatchUseCase:
         )
 
         quick_match = QuickMatch.create(
-            id=QuickMatchId.generate(),
+            id=(
+                QuickMatchId(request.quick_match_id)
+                if request.quick_match_id is not None
+                else QuickMatchId.generate()
+            ),
             creator_id=UserId(request.creator_id),
             golf_course_id=golf_course_id,
             match_format=MatchFormat(request.match_format) if request.match_format else None,
@@ -66,13 +87,39 @@ class CreateQuickMatchUseCase:
             play_mode=PlayMode(request.play_mode),
             creator_tee_color=creator_tee_color,
             creator_tee_gender=creator_tee_gender,
+            from_wizard=request.from_wizard,
         )
 
-        async with self._uow:
-            # Su cuenta, activa y bloqueada hasta guardar (ADR-059)
-            await bloquea_la_cuenta_activa(self._user_uow.users, quick_match.creator_id)
-            await self._uow.quick_matches.add(quick_match)
+        try:
+            async with self._uow:
+                # Su cuenta, activa y bloqueada hasta guardar (ADR-059)
+                await bloquea_la_cuenta_activa(self._user_uow.users, quick_match.creator_id)
+                await self._uow.quick_matches.add(quick_match)
+        except DuplicateQuickMatchIdError:
+            # Dos reintentos que se cruzan con el mismo id: la otra la guardó antes. Si es
+            # suya, la misma; de otro, 409
+            ya = await self._la_que_hay(quick_match.id, creator_id)
+            if ya is None:
+                raise
+            return ya
 
-        return await QuickMatchDTOMapper.to_response_dto(
-            quick_match, self._user_uow, requester_id=UserId(request.creator_id)
+        return CreateQuickMatchResponseDTO(
+            quick_match=await QuickMatchDTOMapper.to_response_dto(
+                quick_match, self._user_uow, requester_id=creator_id
+            ),
+            created=True,
+        )
+
+    async def _la_que_hay(
+        self, quick_match_id: QuickMatchId, creator_id: UserId
+    ) -> CreateQuickMatchResponseDTO | None:
+        """La partida con ese id si ya existe (`created` false); de otro creador, 409."""
+        ya = await la_que_ya_hay(self._uow, quick_match_id, creator_id)
+        if ya is None:
+            return None
+        return CreateQuickMatchResponseDTO(
+            quick_match=await QuickMatchDTOMapper.to_response_dto(
+                ya, self._user_uow, requester_id=creator_id
+            ),
+            created=False,
         )

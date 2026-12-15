@@ -47,14 +47,38 @@ anterior sigue creando enlaces durante el despliegue.
   mismo hueco, solo con el hueco libre (si no, 404). Quitar el hueco anula su enlace.
 - Con sesión, quien ya juega en la partida ve el enlace personal de otro hueco como
   `ALREADY_PLAYING`.
-- Al entrar con un enlace personal se puede cambiar la barra, solo con la partida sin empezar
-  (la vista previa lo dice en `tee_editable`): `POST /invite-links/{token}/join` admite un
-  cuerpo opcional `{tee_color, tee_gender}`; otra con la partida empezada, 409 `TEE_LOCKED`;
-  una que el campo no tiene, 422 `INVALID_TEE` (sin gastar el enlace); una barra con el enlace
-  de grupo de un torneo, 422 `TEE_ONLY_WITH_PERSONAL_LINK`. Su hándicap de juego y sus golpes
-  salen de la barra nueva; si el creador le libera, el hueco vuelve con la barra que le puso.
+- La barra de un hueco es FIJA, la que le puso el creador (decisión del dueño, 15 dic 2026):
+  `POST /invite-links/{token}/join` no lleva cuerpo y nunca la cambia; si el creador le libera,
+  el hueco vuelve con ella.
 - La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y
   `tee_gender` del hueco; sin plazas libres y sin el nombre del hueco.
+- Invitar por WhatsApp desde el asistente de la partida rápida, en un toque (migración
+  `e5b7d9f1a3c6`, columna `quick_matches.from_wizard`):
+  - `POST /quick-matches` admite `quick_match_id` (el de la web: reintentar devuelve la misma,
+    200, también si dos se cruzan; el de una de otro, 409) y `from_wizard` (solo ahí se marca). La partida del asistente sin empezar no sale
+    en «Mis partidas» hasta empezar; abandonada, se BORRA sola a las 24 h de crearse con sus
+    enlaces anulados (las demás pendientes siguen cancelándose a los 7 días).
+  - `POST /quick-matches/{id}/participants/slot {participant_id, team?}` (creador, sin
+    empezar): un sitio preparado, sin nombre ni barra (`prepared: true` en el participante),
+    con el id que genera la web (201; reintentar, 200 sin crear otro, ni revive uno ya quitado u
+    ocupado; el de otro participante o de una cuenta, 409). Prepararlo y confirmarlo, solo en la
+    del asistente; en otra, 409 `QUICK_MATCH_NOT_FROM_WIZARD`. Su enlace se pide como el de
+    cualquier hueco (`POST /invite-links` con `personal_for`); hasta confirmarlo, su vista
+    previa y entrar dicen `CLOSED`.
+  - `PATCH /quick-matches/{id}/participants/{participant_id}/slot {first_name, last_name?,
+    tee_color, tee_gender?, team?}`: le pone nombre y barra (obligatoria, del campo; 422 si
+    no); 409 `SLOT_NOT_AVAILABLE` si no es un hueco libre. Desde entonces su enlace vale.
+  - Empezar con un sitio sin confirmar: 409 `SLOT_NOT_CONFIRMED`.
+  - `POST /quick-matches/start` con el id de una partida guardada sin empezar (del asistente)
+    la completa con los jugadores de la petición (un amigo que ya entró con su enlace no se
+    repite; uno con un bloqueo con quien ya entró, 409 `PLAYERS_BLOCKED`, también al añadir un
+    amigo a una partida sin empezar) y la empieza; con otro campo, formato, porcentaje, modo o barra del creador, 409
+    `PENDING_SETTINGS_CHANGED`. Otra pendiente con ese id se devuelve sin tocar, como antes.
+  - `DELETE /quick-matches/{id}` (creador, solo la del asistente sin empezar; 204; otra
+    pendiente, 409 `QUICK_MATCH_NOT_FROM_WIZARD`): «Cancelar» el asistente la borra con sus
+    sitios y sus jugadores, olvida lo que dejó en Actividad (también todos los avisos al
+    creador de quien entró por WhatsApp, siga o no; uno que llegue tarde ya no se publica) y
+    sus enlaces quedan anulados (`REVOKED`). A quien ya había entrado no se le avisa.
 
 ### Changed
 

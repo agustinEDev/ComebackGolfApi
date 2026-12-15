@@ -102,15 +102,6 @@ class EntradaPorEnlaceNoDisponibleError(Exception):
         super().__init__(f"Cannot join through the invite link: {motivo}")
 
 
-class TeeLockedError(Exception):
-    """
-    Quien ocupa el hueco solo cambia la barra mientras la partida no ha empezado (decisión
-    del dueño, 14 dic 2026): empezada o terminada, juega con la del hueco (ADR-067).
-    """
-
-    error_code = "TEE_LOCKED"
-
-
 class PerfilIncompletoParaOcuparError(Exception):
     """
     Para ocupar un hueco de una partida sin empezar le falta algo de su perfil (ADR-066):
@@ -132,3 +123,31 @@ class HuecoReservadoNoDisponibleError(Exception):
     def __init__(self, motivo: MotivoDelHueco):
         self.motivo = motivo
         super().__init__(f"Cannot claim the reserved slot: {motivo}")
+
+
+class PendingSettingsChangedError(Exception):
+    """
+    «Confirmar e iniciar» la partida que el asistente guardó sin empezar (ADR-067) con otro
+    campo, formato, porcentaje, modo o barra del creador: 409. La web no deja cambiarlos con
+    un invitado por WhatsApp; si hiciera falta, «Cancelar» y empezar de nuevo.
+    """
+
+    error_code = "PENDING_SETTINGS_CHANGED"
+
+
+class NotFromWizardError(Exception):
+    """
+    Preparar un sitio de WhatsApp, o borrar la partida, solo en la que el asistente guardó sin
+    empezar (`from_wizard`, ADR-067): otra pendiente se cancela con `/cancel`. 409.
+    """
+
+    error_code = "QUICK_MATCH_NOT_FROM_WIZARD"
+
+
+class PlayersBlockedError(Exception):
+    """
+    Entre un amigo que se añade y alguien que ya juega en la partida hay un bloqueo (en
+    cualquier sentido): no se añade. 409 con un texto genérico, sin decir quién ni con quién.
+    """
+
+    error_code = "PLAYERS_BLOCKED"

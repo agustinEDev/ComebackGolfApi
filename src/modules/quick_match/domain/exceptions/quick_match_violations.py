@@ -127,8 +127,11 @@ class SlotClaimWindowClosedViolation(BusinessRuleViolation):
 class SlotNotAvailableViolation(BusinessRuleViolation):
     """
     Ese hueco reservado no está libre: ya lo ocupó otro, o no es un hueco (ADR-066). Quien
-    ocupa lo mira antes (y responde SLOT_TAKEN por el enlace): aquí es la invariante.
+    ocupa lo mira antes (y responde SLOT_TAKEN por el enlace): aquí es la invariante. Al
+    confirmar un sitio de WhatsApp (ADR-067), 409 con su código.
     """
+
+    error_code = "SLOT_NOT_AVAILABLE"
 
 
 class HoleAlreadyScoredViolation(BusinessRuleViolation):
@@ -147,3 +150,12 @@ class SlotNotClaimedViolation(BusinessRuleViolation):
     """Ese participante no ocupó un hueco reservado: no hay nada que liberar (ADR-066)."""
 
     error_code = "SLOT_NOT_CLAIMED"
+
+
+class UnconfirmedSlotViolation(BusinessRuleViolation):
+    """
+    Un sitio de WhatsApp preparado sigue sin nombre ni barra: no se empieza con él (ADR-067).
+    La web lo borra al cerrar el formulario sin enviar.
+    """
+
+    error_code = "SLOT_NOT_CONFIRMED"

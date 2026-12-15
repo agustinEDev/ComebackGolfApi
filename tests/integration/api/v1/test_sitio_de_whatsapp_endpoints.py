@@ -1,0 +1,461 @@
+"""
+Invitar por WhatsApp desde el asistente de la partida rápida, de punta a punta sobre
+PostgreSQL (ADR-067, 15 dic 2026).
+
+| Caso | Situación                                              | Resultado                              |
+|------|--------------------------------------------------------|----------------------------------------|
+| X1   | Ana guarda la partida sin empezar, prepara un sitio    | 201 `prepared` (el reintento, 200); el |
+|      | (y lo reintenta) y                                     | enlace sale; vista                     |
+|      | pide su enlace; Juan lo abre y entra antes de          | previa CLOSED y entrar 409 CLOSED;     |
+|      | confirmarlo; Ana lo confirma; Juan entra               | confirmado, OPEN con la blanca y entra |
+| X2   | Ana cierra el formulario: quita el sitio               | Su enlace, REVOKED                     |
+| X3   | Ana cancela el asistente (DELETE de la partida)        | 204; la partida, 404; su enlace,       |
+|      |                                                        | REVOKED; empezada, 409                 |
+| X4   | «Confirmar e iniciar» con el id de la guardada         | 201 en juego, con el sitio; con uno sin|
+|      |                                                        | confirmar, 409 SLOT_NOT_CONFIRMED      |
+| X5   | Confirmar con una barra que el campo no tiene / sin    | 422 / 422 / 409 SLOT_NOT_AVAILABLE     |
+|      | barra / algo que no es un sitio                        |                                        |
+| X6   | DELETE de la partida por otro / de una que no existe   | 403 / 404                              |
+| X7   | Preparar con el id de alguien que ya está / en parejas | 409 / 422                              |
+|      | sin equipo                                             |                                        |
+| X8   | Crear la del asistente con el id de la web, y          | 201 y luego 200 la misma; no sale en   |
+|      | reintentarlo                                           | «Mis partidas» hasta empezar           |
+| X9   | «Confirmar e iniciar» con otros ajustes                | 409 PENDING_SETTINGS_CHANGED           |
+| X10  | Una pendiente de antes (no del asistente): preparar un | 409 QUICK_MATCH_NOT_FROM_WIZARD los dos|
+|      | sitio / borrarla                                       |                                        |
+| X11  | Dos crean a la vez con el mismo id de la web           | Una partida: 201 y 200 con el mismo id |
+| X12  | Cancelar el asistente cuando Juan ya ocupó su sitio (y | El aviso a Ana de que entró, borrado   |
+|      | se fue)                                                | aunque ya no esté                      |
+| X13  | El reintento no ve la que ya hay y choca al guardarla  | 200 con la misma (el choque de la      |
+|      | (la clave primaria)                                    | clave se traduce), no un 500           |
+"""
+
+import uuid
+
+import pytest
+from httpx import AsyncClient
+
+from tests.conftest import set_auth_cookies, sql_en_la_bd_de_test
+from tests.integration.api.v1.test_enlaces_personales_endpoints import (
+    ENLACES,
+    PARTIDAS,
+    _detalle,
+    _enlace,
+    _entra,
+    _partida as _partida_de_antes,
+    _persona,
+)
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
+
+
+async def _partida(client, ana, **mas) -> str:
+    """Una partida del asistente sin empezar (Stableford), en un campo nuevo."""
+    de_antes = await _partida_de_antes(client, ana)
+    campo = (await _detalle(client, ana, de_antes))["golf_course_id"]
+    set_auth_cookies(client, ana["cookies"])
+    r = await client.post(
+        PARTIDAS,
+        json={"golf_course_id": campo, "scoring_format": "STABLEFORD", "from_wizard": True, **mas},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _prepara(client, ana, partida, sitio=None):
+    set_auth_cookies(client, ana["cookies"])
+    sitio = sitio or str(uuid.uuid4())
+    r = await client.post(f"{PARTIDAS}/{partida}/participants/slot", json={"participant_id": sitio})
+    return sitio, r
+
+
+async def _confirma(client, ana, partida, sitio, **mas):
+    set_auth_cookies(client, ana["cookies"])
+    datos = {"first_name": "Juan", "last_name": "Pérez", "tee_color": "WHITE"}
+    datos["tee_gender"] = "MALE"
+    datos.update(mas)
+    datos = {k: v for k, v in datos.items() if v is not None}
+    return await client.patch(f"{PARTIDAS}/{partida}/participants/{sitio}/slot", json=datos)
+
+
+async def _vista(client, token):
+    client.cookies.clear()
+    return (await client.get(f"{ENLACES}/{token}")).json()
+
+
+class TestElSitioDeWhatsApp:
+    async def test_prepare_link_then_confirm_join_opens(self, client: AsyncClient):
+        """
+        X1. Given la partida sin empezar de Ana
+        When: prepara un sitio, pide su enlace; Juan lo abre y entra; Ana lo confirma; Juan
+              entra
+        Then: 201 `prepared`; el enlace sale antes de confirmar; CLOSED y 409 CLOSED sin
+              confirmar; confirmado, OPEN con la blanca, y Juan entra en su sitio
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        # El sitio no lleva hándicap: en un Stableford, el de su perfil (si no, 400)
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+
+        sitio, preparado = await _prepara(client, ana, partida)
+        _, otra_vez = await _prepara(client, ana, partida, sitio)
+        enlace = await _enlace(client, ana, partida, sitio)
+        token = enlace.json()["token"]
+        antes = await _vista(client, token)
+        temprano = await _entra(client, juan, token)
+        confirmado = await _confirma(client, ana, partida, sitio)
+        despues = await _vista(client, token)
+        entra = await _entra(client, juan, token)
+
+        assert preparado.status_code == 201, preparado.text
+        # El reintento: la misma partida, sin preparar otro
+        assert otra_vez.status_code == 200, otra_vez.text
+        suyo = next(p for p in preparado.json()["participants"] if p["participant_id"] == sitio)
+        assert (suyo["prepared"], suyo["first_name"], suyo["tee_color"]) == (True, None, None)
+        assert enlace.status_code == 200, enlace.text
+        assert antes["state"] == "CLOSED"
+        assert (temprano.status_code, temprano.json()["reason"]) == (409, "CLOSED")
+        assert confirmado.status_code == 200, confirmado.text
+        assert (despues["state"], despues["tee_color"]) == ("OPEN", "WHITE")
+        assert entra.status_code == 200, entra.text
+        jugador = next(
+            p
+            for p in (await _detalle(client, ana, partida))["participants"]
+            if p["user_id"] == juan["user"]["id"]
+        )
+        assert (jugador["tee_color"], jugador["slot_name"]) == ("WHITE", "Juan Pérez")
+
+    async def test_remove_prepared_slot_revokes_link(self, client: AsyncClient):
+        """
+        X2. Given un sitio preparado con su enlace
+        When: Ana cierra el formulario sin enviar (quita el sitio)
+        Then: su enlace queda anulado
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+
+        set_auth_cookies(client, ana["cookies"])
+        quitado = await client.delete(f"{PARTIDAS}/{partida}/participants/{sitio}")
+
+        assert quitado.status_code == 200, quitado.text
+        assert (await _vista(client, token))["state"] == "REVOKED"
+
+    async def test_delete_pending_match_revokes_its_links(self, client: AsyncClient):
+        """
+        X3. Given la partida sin empezar de Ana con un sitio confirmado y su enlace enviado
+        When: Ana cancela el asistente (DELETE de la partida), y lo intenta con una empezada
+        Then: 204; la partida ya no existe; el enlace, REVOKED; la empezada, 409
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        empezada = await _partida(client, ana)
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{PARTIDAS}/{empezada}/start", json={"scorer_ids": [ana["user"]["id"]]})
+
+        set_auth_cookies(client, ana["cookies"])
+        borrada = await client.delete(f"{PARTIDAS}/{partida}")
+        leida = await client.get(f"{PARTIDAS}/{partida}")
+        no_se_borra = await client.delete(f"{PARTIDAS}/{empezada}")
+
+        assert borrada.status_code == 204, borrada.text
+        assert leida.status_code == 404
+        assert (await _vista(client, token))["state"] == "REVOKED"
+        assert no_se_borra.status_code == 409, no_se_borra.text
+
+    async def test_start_saved_pending_with_its_slot(self, client: AsyncClient):
+        """
+        X4. Given la partida sin empezar del asistente, con un sitio (y otra con uno sin
+            confirmar)
+        When: «Confirmar e iniciar» con su id
+        Then: 201 en juego con el sitio; la del sitio sin confirmar, 409 SLOT_NOT_CONFIRMED
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        otra = await _partida(client, ana)
+        await _prepara(client, ana, otra)
+        campos = {p: (await _detalle(client, ana, p))["golf_course_id"] for p in (partida, otra)}
+
+        def _inicio(quick_match_id):
+            return {
+                "quick_match_id": quick_match_id,
+                "golf_course_id": campos[quick_match_id],
+                "scoring_format": "STABLEFORD",
+                "participants": [],
+                "scorer_user_ids": [ana["user"]["id"]],
+            }
+
+        set_auth_cookies(client, ana["cookies"])
+        iniciada = await client.post(f"{PARTIDAS}/start", json=_inicio(partida))
+        sin_confirmar = await client.post(f"{PARTIDAS}/start", json=_inicio(otra))
+
+        assert iniciada.status_code == 201, iniciada.text
+        assert iniciada.json()["status"] == "IN_PROGRESS"
+        assert sitio in {p["participant_id"] for p in iniciada.json()["participants"]}
+        assert (sin_confirmar.status_code, sin_confirmar.json()["error_code"]) == (
+            409,
+            "SLOT_NOT_CONFIRMED",
+        )
+
+    @pytest.mark.parametrize("caso", ["barra_ajena", "sin_barra", "no_es_sitio"])
+    async def test_confirm_invalid_slot_refused(self, client: AsyncClient, caso):
+        """
+        X5. Given un sitio preparado
+        When: se confirma con una barra que el campo no tiene, sin barra, o algo que no es un
+              sitio (el propio creador)
+        Then: 422 / 422 / 409 SLOT_NOT_AVAILABLE
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        objetivo, mas, esperado = {
+            "barra_ajena": (sitio, {"tee_color": "RED", "tee_gender": "FEMALE"}, 422),
+            "sin_barra": (sitio, {"tee_color": None, "tee_gender": None}, 422),
+            "no_es_sitio": (ana["user"]["id"], {}, 409),
+        }[caso]
+
+        r = await _confirma(client, ana, partida, objetivo, **mas)
+
+        assert r.status_code == esperado, r.text
+        if caso == "no_es_sitio":
+            assert r.json()["error_code"] == "SLOT_NOT_AVAILABLE"
+
+    @pytest.mark.parametrize("caso", ["otro", "no_existe"])
+    async def test_delete_pending_not_allowed_403_404(self, client: AsyncClient, caso):
+        """
+        X6. Given la partida sin empezar de Ana
+        When: la borra Bea, o Ana borra una que no existe
+        Then: 403 / 404, y la de Ana sigue
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        partida = await _partida(client, ana)
+        quien, objetivo, esperado = {
+            "otro": (bea, partida, 403),
+            "no_existe": (ana, str(uuid.uuid4()), 404),
+        }[caso]
+
+        set_auth_cookies(client, quien["cookies"])
+        r = await client.delete(f"{PARTIDAS}/{objetivo}")
+
+        assert r.status_code == esperado, r.text
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.get(f"{PARTIDAS}/{partida}")).status_code == 200
+
+    async def test_prepare_slot_taken_id_or_pairs_without_team_refused(self, client: AsyncClient):
+        """
+        X7. Given la partida de Ana, y otra por parejas
+        When: prepara un sitio con el id de alguien que ya está (ella misma), y otro en la de
+              parejas sin equipo
+        Then: 409 / 422
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        detalle = await _detalle(client, ana, partida)
+        set_auth_cookies(client, ana["cookies"])
+        parejas = await client.post(
+            PARTIDAS,
+            json={
+                "golf_course_id": detalle["golf_course_id"],
+                "match_format": "FOURBALL",
+                "from_wizard": True,
+            },
+        )
+
+        _, ya_esta = await _prepara(client, ana, partida, ana["user"]["id"])
+        _, sin_equipo = await _prepara(client, ana, parejas.json()["id"])
+
+        assert ya_esta.status_code == 409, ya_esta.text
+        assert sin_equipo.status_code == 422, sin_equipo.text
+
+    async def test_create_wizard_match_web_id_idempotent_and_hidden(self, client: AsyncClient):
+        """
+        X8. Given el id que genera la web
+        When: Ana crea la partida del asistente con él, lo reintenta, mira «Mis partidas» y la
+              empieza
+        Then: 201 y luego 200 con la misma; no sale en «Mis partidas» hasta empezar
+        """
+        ana = await _persona(client, "Ana")
+        otra = await _partida_de_antes(client, ana)
+        campo = (await _detalle(client, ana, otra))["golf_course_id"]
+        web = str(uuid.uuid4())
+        cuerpo = {
+            "quick_match_id": web,
+            "golf_course_id": campo,
+            "scoring_format": "STABLEFORD",
+            "from_wizard": True,
+        }
+
+        set_auth_cookies(client, ana["cookies"])
+        primera = await client.post(PARTIDAS, json=cuerpo)
+        otra_vez = await client.post(PARTIDAS, json=cuerpo)
+        antes = (await client.get(f"{PARTIDAS}/me")).json()
+        sitio, _ = await _prepara(client, ana, web)
+        await _confirma(client, ana, web, sitio)
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{PARTIDAS}/{web}/start", json={"scorer_ids": [ana["user"]["id"]]})
+        despues = (await client.get(f"{PARTIDAS}/me")).json()
+
+        assert (primera.status_code, primera.json()["id"]) == (201, web)
+        assert (otra_vez.status_code, otra_vez.json()["id"]) == (200, web)
+        assert web not in {q["id"] for q in antes["quick_matches"]}
+        assert otra in {q["id"] for q in antes["quick_matches"]}
+        assert web in {q["id"] for q in despues["quick_matches"]}
+
+    async def test_start_saved_pending_other_settings_409(self, client: AsyncClient):
+        """
+        X9. Given la partida del asistente (Stableford) con un sitio confirmado
+        When: «Confirmar e iniciar» la trae como Medal
+        Then: 409 PENDING_SETTINGS_CHANGED
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        campo = (await _detalle(client, ana, partida))["golf_course_id"]
+
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/start",
+            json={
+                "quick_match_id": partida,
+                "golf_course_id": campo,
+                "scoring_format": "MEDAL",
+                "participants": [],
+                "scorer_user_ids": [ana["user"]["id"]],
+            },
+        )
+
+        assert (r.status_code, r.json()["error_code"]) == (409, "PENDING_SETTINGS_CHANGED")
+
+    async def test_old_pending_prepare_or_delete_409(self, client: AsyncClient):
+        """
+        X10. Given una partida sin empezar de antes (no del asistente)
+        When: Ana prepara un sitio en ella, y la intenta borrar
+        Then: 409 QUICK_MATCH_NOT_FROM_WIZARD las dos veces; sigue ahí (se cancela con /cancel)
+        """
+        ana = await _persona(client, "Ana")
+        vieja = await _partida_de_antes(client, ana)
+
+        _, preparar = await _prepara(client, ana, vieja)
+        set_auth_cookies(client, ana["cookies"])
+        borrar = await client.delete(f"{PARTIDAS}/{vieja}")
+
+        for r in (preparar, borrar):
+            assert (r.status_code, r.json()["error_code"]) == (409, "QUICK_MATCH_NOT_FROM_WIZARD")
+        assert (await client.get(f"{PARTIDAS}/{vieja}")).status_code == 200
+
+    async def test_create_same_web_id_at_once_one_match(self, client: AsyncClient):
+        """
+        X11. Given el id que genera la web
+        When: dos peticiones de Ana la crean a la vez con él
+        Then: una sola partida: una 201 y otra 200, las dos con ese id
+        """
+        import asyncio
+
+        from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import _propio
+
+        ana = await _persona(client, "Ana")
+        otra = await _partida_de_antes(client, ana)
+        campo = (await _detalle(client, ana, otra))["golf_course_id"]
+        web = str(uuid.uuid4())
+        cuerpo = {
+            "quick_match_id": web,
+            "golf_course_id": campo,
+            "scoring_format": "STABLEFORD",
+            "from_wizard": True,
+        }
+
+        una, dos = await asyncio.gather(
+            _propio(ana, "POST", PARTIDAS, json=cuerpo), _propio(ana, "POST", PARTIDAS, json=cuerpo)
+        )
+
+        assert sorted([una.status_code, dos.status_code]) == [200, 201], (una.text, dos.text)
+        assert una.json()["id"] == dos.json()["id"] == web
+
+    @pytest.mark.parametrize("se_fue", [False, True])
+    async def test_delete_after_slot_claimed_forgets_creator_notice(
+        self, client: AsyncClient, se_fue
+    ):
+        """
+        X12. Given la partida del asistente con un sitio que Juan ya ocupó (Ana tiene su aviso),
+             y Juan sigue o ya se fue
+        When: Ana cancela el asistente
+        Then: el aviso «Juan ha aceptado tu invitación» de esa partida ya no está
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+
+        async def _avisos():
+            fila = await sql_en_la_bd_de_test(
+                "select count(*) from activity_events where user_id = :u "
+                "and type = 'INVITE_LINK_SLOT_CLAIMED' and payload->>'quick_match_id' = :m",
+                u=ana["user"]["id"],
+                m=partida,
+            )
+            return fila.scalar()
+
+        antes = await _avisos()
+        if se_fue:
+            set_auth_cookies(client, juan["cookies"])
+            r = await client.delete(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}")
+            assert r.status_code == 200, r.text
+        set_auth_cookies(client, ana["cookies"])
+        borrada = await client.delete(f"{PARTIDAS}/{partida}")
+
+        assert antes == 1
+        assert borrada.status_code == 204, borrada.text
+        assert await _avisos() == 0
+
+    async def test_create_retry_collides_on_save_same_match(self, client: AsyncClient, monkeypatch):
+        """
+        X13. Given la partida del asistente ya creada con el id de la web
+        When: un reintento con ese id no la ve al mirar (se cruzaron) y choca al guardarla
+        Then: 200 con la misma: el choque de la clave primaria se traduce, no es un 500
+        """
+        from src.modules.quick_match.application.use_cases import (
+            create_quick_match_use_case as caso,
+        )
+
+        ana = await _persona(client, "Ana")
+        otra = await _partida_de_antes(client, ana)
+        campo = (await _detalle(client, ana, otra))["golf_course_id"]
+        web = str(uuid.uuid4())
+        cuerpo = {
+            "quick_match_id": web,
+            "golf_course_id": campo,
+            "scoring_format": "STABLEFORD",
+            "from_wizard": True,
+        }
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(PARTIDAS, json=cuerpo)).status_code == 201
+        original = caso.la_que_ya_hay
+        vistas: list = []
+
+        async def no_la_ve_la_primera_vez(uow, quick_match_id, creator_id):
+            vistas.append(1)
+            if len(vistas) == 1:
+                return None
+            return await original(uow, quick_match_id, creator_id)
+
+        monkeypatch.setattr(caso, "la_que_ya_hay", no_la_ve_la_primera_vez)
+
+        set_auth_cookies(client, ana["cookies"])
+        otra_vez = await client.post(PARTIDAS, json=cuerpo)
+
+        assert (otra_vez.status_code, otra_vez.json()["id"]) == (200, web)
+        assert len(vistas) == 2

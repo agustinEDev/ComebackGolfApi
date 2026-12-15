@@ -56,6 +56,9 @@ class _Actividad(QuickMatchActivityInterface):
         self.olvidadas.append(quick_match_id)
         return ForgottenActivity(events=1)
 
+    async def forget_slot_claims(self, quick_match_id, player_ids) -> int:
+        return 0
+
     async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
         return False
 

@@ -63,6 +63,11 @@ NOMBRES_DE_ANTES = (
     "get_add_friend_to_quick_match_use_case",
     "get_add_golf_course_to_competition_use_case",
     "get_add_guest_to_quick_match_use_case",
+    # El sitio de WhatsApp del asistente: prepararlo y confirmarlo (ADR-067, 15 dic 2026)
+    "get_prepare_slot_use_case",
+    "get_confirm_slot_use_case",
+    # «Cancelar» el asistente: borrar la partida sin empezar (ADR-067, 15 dic 2026)
+    "get_delete_pending_quick_match_use_case",
     "get_admin_delete_user_use_case",
     "get_admin_list_users_use_case",
     "get_admin_set_user_active_use_case",

@@ -135,28 +135,20 @@ class InviteLinkPreviewDTO(BaseModel):
     )
     tee_color: str | None = Field(
         None,
-        description="En uno personal que deja entrar, la barra del hueco, para pintarla "
-        "elegida (quien entra puede cambiarla); null en un hueco de antes sin barra.",
+        description="En uno personal que deja entrar, la barra del hueco, la que le puso el "
+        "creador: juega con ella (fija); null en un hueco de antes sin barra.",
     )
     tee_gender: str | None = Field(None, description="El género de esa barra, MALE o FEMALE.")
-    tee_editable: bool = Field(
-        False,
-        description="En uno personal que deja entrar, si quien entra puede cambiar la barra: "
-        "solo con la partida sin empezar; empezada, juega con la del hueco (otra: 409 "
-        "TEE_LOCKED).",
-    )
 
 
 class JoinByInviteLinkRequestDTO(BaseModel):
     """
     Alguien con sesión entra con el token del enlace; con uno personal, en su hueco y con la
-    barra que elija (`tee_color`, `tee_gender`), o la del hueco si no dice (ADR-067).
+    barra del hueco (ADR-067).
     """
 
     token: str
     user_id: UUID
-    tee_color: str | None = None
-    tee_gender: str | None = None
 
 
 class JoinByInviteLinkResponseDTO(BaseModel):

@@ -6,8 +6,10 @@ El cierre de las partidas rápidas que nadie termina (Agustín, 23 oct 2026).
 | B1   | En juego con golpes, pasado su plazo         | COMPLETED y se publica en Actividad      |
 |      | En juego, antes de su plazo                  | Sigue en juego                           |
 | B6   | En juego sin ningún golpe                    | CANCELLED, sin publicar                  |
-| B4   | PENDING de más de 7 días                     | CANCELLED                                |
-| B4   | PENDING de menos de 7 días                   | Sigue PENDING                            |
+| B4   | PENDING del asistente de 24 h o más          | Se BORRA, con los enlaces de sus huecos  |
+|      |                                              | anulados (ADR-067)                       |
+| B4   | PENDING del asistente de menos de 24 h       | Sigue PENDING                            |
+| B4b  | PENDING de otra vía, de 24 h / de 7 días     | Sigue PENDING / CANCELLED (no se borra)  |
 | B12  | Cerrada más de 2 días después de su plazo    | COMPLETED sin publicar                   |
 | B8   | Campo borrado o sin zona                     | Plazo en UTC                             |
 |      | Ya terminada (o cerrada a mano entretanto)   | No se toca                               |
@@ -114,6 +116,17 @@ async def _cierra(qm_uow, golf_course_uow, ahora, publicador=None, buzon=None):
     return resumen, publicador
 
 
+class _Enlaces:
+    def __init__(self):
+        self.anulados: list = []
+
+    async def bloquea_el_del_hueco(self, quick_match_id, participant_id):
+        return None
+
+    async def anula_el_del_hueco(self, quick_match_id, participant_id):
+        self.anulados.append(participant_id)
+
+
 class _Buzon:
     def __init__(self):
         self.tandas: list[list] = []
@@ -209,21 +222,87 @@ class TestInProgress:
 
 
 class TestPending:
-    async def test_b4_after_seven_days_it_is_cancelled(self, qm_uow, golf_course_uow):
+    async def test_close_pending_after_24_hours_deleted_with_its_links(
+        self, qm_uow, golf_course_uow
+    ):
+        """
+        B4. Given una partida sin empezar de hace 24 h, con un hueco de WhatsApp
+        When: pasa el cierre
+        Then: se borra (no se cancela), con el enlace de su hueco anulado; nada se publica
+        """
+        from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+        from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+            QuickMatchParticipant,
+        )
+
         qm = await _partida(qm_uow, status=T.PENDING, golpes=0)
+        hueco = QuickMatchParticipant.for_guest(
+            "Juan", None, tee_color=TeeColor.WHITE, reserved_for_link=True
+        )
+        async with qm_uow:
+            guardada = await qm_uow.quick_matches.find_by_id(qm.id)
+            # El rival, en su sitio: un hueco de WhatsApp
+            rival = next(
+                p
+                for p in guardada.participants
+                if p.participant_id != guardada.creator_participant_id
+            )
+            guardada.remove_participant(rival.participant_id, by_creator=True)
+            guardada.add_participant(hueco)
+            guardada._from_wizard = True
+            await qm_uow.quick_matches.update(guardada)
+        enlaces = _Enlaces()
+        publicador = _Publicador()
 
-        resumen, publicador = await _cierra(qm_uow, golf_course_uow, EMPEZO + timedelta(days=7))
+        resumen = await CloseExpiredQuickMatchesUseCase(
+            qm_uow,
+            golf_course_uow,
+            publicador,
+            reloj=lambda: EMPEZO + timedelta(hours=24),
+            buzon=_Buzon(),
+            enlaces=enlaces,
+        ).execute()
 
-        assert await _estado(qm_uow, qm) == T.CANCELLED
+        async with qm_uow:
+            assert await qm_uow.quick_matches.find_by_id(qm.id) is None
+        assert enlaces.anulados == [hueco.participant_id.value]
         assert publicador.publicadas == []
-        assert resumen.cancelled == 1
+        assert (resumen.deleted, resumen.cancelled) == (1, 0)
 
-    async def test_b4_before_seven_days_it_waits(self, qm_uow, golf_course_uow):
+    async def test_close_pending_before_24_hours_waits(self, qm_uow, golf_course_uow):
+        """
+        B4. Given una partida del asistente sin empezar de hace casi 24 h
+        When: pasa el cierre
+        Then: sigue sin empezar
+        """
         qm = await _partida(qm_uow, status=T.PENDING, golpes=0)
+        async with qm_uow:
+            (await qm_uow.quick_matches.find_by_id(qm.id))._from_wizard = True
 
-        await _cierra(qm_uow, golf_course_uow, EMPEZO + timedelta(days=7, seconds=-1))
+        resumen, _ = await _cierra(
+            qm_uow, golf_course_uow, EMPEZO + timedelta(hours=24, seconds=-1)
+        )
 
         assert await _estado(qm_uow, qm) == T.PENDING
+        assert resumen.deleted == 0
+
+    @pytest.mark.parametrize(
+        ("pasado", "esperado"), [(timedelta(hours=24), T.PENDING), (timedelta(days=7), T.CANCELLED)]
+    )
+    async def test_close_pending_not_from_wizard_keeps_seven_day_rule(
+        self, qm_uow, golf_course_uow, pasado, esperado
+    ):
+        """
+        B4b. Given una partida sin empezar creada por otra vía (no el asistente)
+        When: pasa el cierre a las 24 h, y a los 7 días
+        Then: a las 24 h sigue; a los 7 días se cancela, sin borrarse
+        """
+        qm = await _partida(qm_uow, status=T.PENDING, golpes=0)
+
+        resumen, _ = await _cierra(qm_uow, golf_course_uow, EMPEZO + pasado)
+
+        assert await _estado(qm_uow, qm) == esperado
+        assert resumen.deleted == 0
 
 
 class TestTheFinishedOnes:

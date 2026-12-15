@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     QuickMatchParticipant,
 )
@@ -219,9 +220,9 @@ def test_old_rows_without_claimed_at_nor_released_claim_still_read():
 
 def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
     """
-    Given un hueco con barra blanca que ocupa Juan con la roja (ADR-067)
+    Given un hueco con barra blanca que ocupa Juan (ADR-067: la barra es fija)
     When se guarda y se lee, y luego se libera
-    Then el hueco recuerda la blanca, Juan juega con la roja y al liberarle vuelve la blanca
+    Then Juan juega con la blanca, el hueco la recuerda y al liberarle vuelve la blanca
     """
     from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
     from src.shared.domain.value_objects.gender import Gender
@@ -229,16 +230,33 @@ def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
     hueco = QuickMatchParticipant.for_guest(
         "Juan", None, tee_color=TeeColor.WHITE, tee_gender=Gender.MALE, reserved_for_link=True
     )
-    ocupado = hueco.claimed_by(
-        UserId(uuid4()), uuid4(), keep_handicap=False, tee=(TeeColor.RED, Gender.FEMALE)
-    )
+    ocupado = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=False)
 
     leido = _ida_y_vuelta(ocupado)
 
-    assert (leido.tee_color, leido.tee_gender) == (TeeColor.RED, Gender.FEMALE)
+    assert (leido.tee_color, leido.tee_gender) == (TeeColor.WHITE, Gender.MALE)
     assert (leido.claimed_slot.tee_color, leido.claimed_slot.tee_gender) == (
         TeeColor.WHITE,
         Gender.MALE,
     )
     vuelve = leido.released()
     assert (vuelve.tee_color, vuelve.tee_gender) == (TeeColor.WHITE, Gender.MALE)
+
+
+def test_prepared_slot_survives_the_save():
+    """
+    Given un sitio de WhatsApp preparado, sin nombre ni barra (ADR-067), y uno guardado antes
+    (sin la clave)
+    When se guarda y se lee
+    Then sigue preparado; el de antes, no
+    """
+    sitio = QuickMatchParticipant.prepared_slot(ParticipantId(uuid4()), team="A")
+
+    leido = _ida_y_vuelta(sitio)
+    viejo = TIPO.process_bind_param([sitio], None)
+    del viejo[0]["prepared"]
+    viejo[0]["first_name"] = "Juan"
+
+    assert leido.prepared and leido.reserved_for_link and leido.team == "A"
+    assert leido.first_name is None
+    assert TIPO.process_result_value(viejo, None)[0].prepared is False

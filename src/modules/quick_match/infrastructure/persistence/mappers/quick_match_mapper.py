@@ -12,6 +12,7 @@ from typing import Any
 
 import sqlalchemy.types
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -227,6 +228,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
         "handicap_frozen": bool,                # ausente en partidas de antes = sin fijar
         "joined_via_link_id": "uuid" | null,    # entró por el enlace (ADR-066); ausente = no
         "reserved_for_link": bool,              # hueco reservado para el enlace (ADR-066)
+        "prepared": bool,                       # sitio de WhatsApp sin confirmar (ADR-067)
         "claimed_slot": {"slot_id", "first_name", "last_name", "handicap", "claimed_at",
                          "released_before", "max_hole", "covered_by", "tee_color",
                          "tee_gender"} | null
@@ -258,6 +260,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "handicap_frozen": p.handicap_frozen,
                 "joined_via_link_id": (str(p.joined_via_link_id) if p.joined_via_link_id else None),
                 "reserved_for_link": p.reserved_for_link,
+                "prepared": p.prepared,
                 "claimed_slot": _hueco_a_json(p.claimed_slot),
                 "released_claim": _liberado_a_json(p.released_claim),
             }
@@ -287,6 +290,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                         uuid.UUID(p["joined_via_link_id"]) if p.get("joined_via_link_id") else None
                     ),
                     reserved_for_link=bool(p.get("reserved_for_link", False)),
+                    prepared=bool(p.get("prepared", False)),
                     claimed_slot=_hueco_de_json(p.get("claimed_slot")),
                     released_claim=_liberado_de_json(p.get("released_claim")),
                 )
@@ -362,6 +366,9 @@ quick_matches_table = Table(
     Column("reopened_at", DateTime, nullable=True),
     # Cuántas veces se reabrió: como mucho 3 (API #146)
     Column("reopen_count", Integer, nullable=False, server_default="0", default=0),
+    # La guardó el asistente sin empezar para invitar por WhatsApp (ADR-067; migración
+    # e5b7d9f1a3c6): fuera de «Mis partidas» hasta empezar; abandonada, se borra a las 24 h
+    Column("from_wizard", Boolean, nullable=False, server_default="false", default=False),
     CheckConstraint(
         "(match_format IS NULL) <> (scoring_format IS NULL)",
         name="ck_quick_matches_exactly_one_format",
@@ -428,6 +435,7 @@ def start_quick_match_mappers() -> None:
                 "_finished_at": quick_matches_table.c.finished_at,
                 "_reopened_at": quick_matches_table.c.reopened_at,
                 "_reopen_count": quick_matches_table.c.reopen_count,
+                "_from_wizard": quick_matches_table.c.from_wizard,
             },
         )
 

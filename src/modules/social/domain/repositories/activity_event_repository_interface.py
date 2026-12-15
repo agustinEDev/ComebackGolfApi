@@ -199,6 +199,14 @@ class ActivityEventRepositoryInterface(ABC):
         """
 
     @abstractmethod
+    async def forget_slot_claims_of_quick_match(self, quick_match_id: str) -> int:
+        """
+        Borra, de quien sea, los avisos «Juan ha aceptado tu invitación por WhatsApp» de esa
+        partida (`INVITE_LINK_SLOT_CLAIMED` con su `quick_match_id`), de quien entrara aunque
+        ya no esté: se borra sin empezar (ADR-067). Sin apunte. Devuelve cuántos borró.
+        """
+
+    @abstractmethod
     async def forget_source(self, source_id: str, types: Collection[ActivityEventType]) -> int:
         """
         Borra, de TODOS los jugadores, lo publicado desde ese origen de esos
