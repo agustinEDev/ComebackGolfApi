@@ -173,6 +173,9 @@ class _Destinos(IDestinosDeLosEnlaces):
             cambio()
         if ficha is None or viewer is None:
             return ficha
+        # La ficha de un torneo solo dice si quien mira ya juega en él (su inscripción)
+        if kind is InviteTargetKind.COMPETITION and viewer in self.dentro:
+            ficha = replace(ficha, players=ficha.players | {viewer})
         return replace(ficha, viewer_invited=viewer in self.invitados)
 
     async def entrar(self, kind, target_id, user_id, link_id, requires_approval=False):

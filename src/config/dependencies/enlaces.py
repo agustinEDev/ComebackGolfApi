@@ -30,6 +30,9 @@ from src.modules.competition.application.services.plazo_de_inscripcion import (
 from src.modules.competition.application.use_cases.approve_link_requests_use_case import (
     ApproveLinkRequestsUseCase,
 )
+from src.modules.competition.application.use_cases.cancel_invitation_use_case import (
+    CancelInvitationUseCase,
+)
 from src.modules.competition.application.use_cases.claim_personal_invitation_use_case import (
     ClaimPersonalInvitationUseCase,
 )
@@ -95,6 +98,9 @@ from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adap
 )
 from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
     DestinosDeLosEnlacesAdapter,
+)
+from src.modules.invite_link.infrastructure.adapters.enlaces_de_las_invitaciones_adapter import (
+    EnlacesDeLasInvitacionesAdapter,
 )
 from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
     SQLAlchemyInviteLinkUnitOfWork,
@@ -216,6 +222,8 @@ def get_destinos_de_los_enlaces(
                 competition_uow, user_uow, actividad=actividad, plazo=plazo, buzon=buzon
             ),
             buzon,
+            user_uow.users,
+            plazo,
         ),
     )
 
@@ -316,4 +324,24 @@ def get_send_personal_invitation_use_case(
     """
     return SendPersonalInvitationUseCase(
         uow, user_uow, actividad=actividad, plazo=_plazo_de_los_enlaces(golf_course_uow, uow)
+    )
+
+
+def get_cancel_invitation_use_case(
+    uow: CompetitionUnitOfWorkInterface = Depends(get_competition_uow),
+    actividad: CompetitionActivityPublisherInterface = Depends(get_competition_activity_publisher),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+    session: AsyncSession = Depends(get_db_session),
+) -> CancelInvitationUseCase:
+    """
+    Proveedor del caso de uso CancelInvitationUseCase (BE #359): retirar una personal anula
+    su enlace en la misma sesión (ADR-067).
+    """
+    return CancelInvitationUseCase(
+        uow,
+        actividad=actividad,
+        usuarios=user_uow.users,
+        buzon=buzon,
+        enlaces=EnlacesDeLasInvitacionesAdapter(SQLAlchemyInviteLinkUnitOfWork(session)),
     )

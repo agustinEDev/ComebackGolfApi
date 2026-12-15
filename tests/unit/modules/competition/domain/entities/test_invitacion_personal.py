@@ -35,8 +35,12 @@ def _personal(nombre: str = "Juan Pérez") -> Invitation:
     )
 
 
-def test_a_personal_invitation_has_only_a_name():
-    """I1"""
+def test_create_personal_only_name_pending_without_email():
+    """
+    I1. Given solo el nombre «Juan Pérez»
+    When: se crea la invitación
+    Then: personal, pendiente y sin correo ni cuenta
+    """
     invitacion = _personal()
 
     assert invitacion.is_personal
@@ -47,8 +51,12 @@ def test_a_personal_invitation_has_only_a_name():
 
 
 @pytest.mark.parametrize("nombre", [None, "", "   "])
-def test_without_email_nor_name_is_refused(nombre):
-    """I2"""
+def test_create_without_email_nor_name_raises(nombre):
+    """
+    I2. Given ni correo ni nombre (o solo espacios)
+    When: se crea la invitación
+    Then: ValueError
+    """
     with pytest.raises(ValueError):
         Invitation.create(
             id=InvitationId.generate(),
@@ -59,15 +67,23 @@ def test_without_email_nor_name_is_refused(nombre):
         )
 
 
-def test_the_name_is_cleaned_and_bounded():
-    """I3"""
+def test_create_dirty_or_long_name_cleaned_or_raises():
+    """
+    I3. Given un nombre con etiquetas y espacios, o larguísimo
+    When: se crea la invitación
+    Then: se limpia; el larguísimo, ValueError
+    """
     assert _personal("  <b>Juan</b>   Pérez ").invitee_name == "Juan Pérez"
     with pytest.raises(ValueError):
         _personal("J" * 101)
 
 
-def test_an_email_invitation_is_not_personal():
-    """I4"""
+def test_create_with_email_not_personal():
+    """
+    I4. Given una invitación de siempre, con correo
+    When: se crea
+    Then: no es personal y no tiene nombre
+    """
     invitacion = Invitation.create(
         id=InvitationId.generate(),
         competition_id=CompetitionId(uuid4()),
@@ -80,8 +96,12 @@ def test_an_email_invitation_is_not_personal():
     assert invitacion.invitee_name is None
 
 
-def test_it_binds_to_whoever_enters_and_then_to_nobody_else():
-    """I5"""
+def test_bind_to_whoever_enters_then_another_raises():
+    """
+    I5. Given una invitación personal libre
+    When: se ata a Juan y luego a Bea
+    Then: es de Juan; atarla a Bea, ValueError
+    """
     invitacion = _personal()
     juan, otro = UserId(uuid4()), UserId(uuid4())
 
@@ -93,8 +113,12 @@ def test_it_binds_to_whoever_enters_and_then_to_nobody_else():
         invitacion.bind_to(otro)
 
 
-def test_an_email_invitation_is_not_bound_this_way():
-    """I6"""
+def test_bind_email_invitation_raises():
+    """
+    I6. Given una invitación con correo
+    When: se intenta atar a alguien
+    Then: ValueError
+    """
     invitacion = Invitation.create(
         id=InvitationId.generate(),
         competition_id=CompetitionId(uuid4()),
@@ -106,13 +130,21 @@ def test_an_email_invitation_is_not_bound_this_way():
         invitacion.bind_to(UserId(uuid4()))
 
 
-def test_without_email_it_is_for_no_email():
-    """I7"""
+def test_is_for_email_without_email_false():
+    """
+    I7. Given una invitación personal, sin correo
+    When: se mira si es para un correo
+    Then: False
+    """
     assert _personal().is_for_email("juan@example.com") is False
 
 
-def test_unbinding_frees_it_but_not_an_accepted_one_nor_someone_elses():
-    """I8"""
+def test_unbind_open_frees_accepted_or_other_kept():
+    """
+    I8. Given una personal atada a Juan, una aceptada y una de otro
+    When: se suelta de Juan
+    Then: la atada queda libre; la aceptada y la de otro, igual
+    """
     juan, otro = UserId(uuid4()), UserId(uuid4())
     libre = _personal()
     libre.bind_to(juan)

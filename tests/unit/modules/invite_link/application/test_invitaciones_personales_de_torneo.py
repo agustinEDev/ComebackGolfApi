@@ -15,6 +15,8 @@ hueco, pero el sitio es su invitación.
 | T6   | Si aceptarla falla (perfil)                        | El enlace sigue sin gastar               |
 | T7   | Atada a otra cuenta, aún sin aceptar               | Con sesión de otro, USED (nada más); de  |
 |      |                                                    | quien la tiene o sin sesión, OPEN        |
+| T8   | Juan vuelve a abrir su propio enlace, ya dentro    | Vista previa OPEN y entrar, `already_in` |
+|      | (y si ya no está inscrito)                         | (USED y ALREADY_USED)                    |
 """
 
 from dataclasses import replace
@@ -57,8 +59,12 @@ async def _guardado(escena, enlace):
     return await escena.uow.invite_links.find_by_id(InviteLinkId(enlace.id))
 
 
-async def test_the_organiser_gets_the_link_of_a_pending_personal_invitation(escena):
-    """T1"""
+async def test_get_link_pending_personal_invitation_personal_link(escena):
+    """
+    T1. Given una invitación personal pendiente
+    When: el organizador pide su enlace (y el de una que no hay)
+    Then: uno personal; el de la que no hay, 404
+    """
     torneo, enlace, invitacion = await _personal(escena)
 
     assert (enlace.personal_for, enlace.target_id) == (invitacion, torneo)
@@ -66,8 +72,12 @@ async def test_the_organiser_gets_the_link_of_a_pending_personal_invitation(esce
         await escena.mio(torneo, kind=COMP, hueco=uuid4())
 
 
-async def test_entering_claims_the_invitation_and_spends_the_link_after(escena):
-    """T2"""
+async def test_join_personal_claims_then_spends_link(escena):
+    """
+    T2. Given el enlace personal de una invitación
+    When: Juan entra
+    Then: se ocupa su invitación, el enlace se gasta DESPUÉS de aceptarla y el aviso lleva el nombre
+    """
     torneo, enlace, invitacion = await _personal(escena)
     juan = UserId.generate()
     al_ocupar = []
@@ -86,8 +96,12 @@ async def test_entering_claims_the_invitation_and_spends_the_link_after(escena):
     assert escena.aviso.huecos == ["Juan Pérez"]
 
 
-async def test_an_invitation_taken_by_someone_else_is_already_used(escena):
-    """T3"""
+async def test_join_taken_by_other_already_used(escena):
+    """
+    T3. Given una invitación atada ya a otro
+    When: alguien entra con su enlace
+    Then: ALREADY_USED, sin gastar el enlace
+    """
     _, enlace, _ = await _personal(escena)
     escena.destinos.hueco_no_disponible = MotivoDelHueco.SLOT_TAKEN
 
@@ -98,8 +112,12 @@ async def test_an_invitation_taken_by_someone_else_is_already_used(escena):
     assert (await _guardado(escena, enlace)).used_at is None
 
 
-async def test_a_tee_with_a_tournament_personal_link_is_refused(escena):
-    """T4"""
+async def test_join_with_tee_raises(escena):
+    """
+    T4. Given el enlace personal de una invitación de torneo
+    When: se entra con una barra
+    Then: BarraSoloConElPersonalError
+    """
     _, enlace, _ = await _personal(escena)
 
     with pytest.raises(BarraSoloConElPersonalError):
@@ -108,8 +126,12 @@ async def test_a_tee_with_a_tournament_personal_link_is_refused(escena):
     assert escena.destinos.reclamados == []
 
 
-async def test_the_preview_of_a_tournament_personal_link(escena):
-    """T5"""
+async def test_preview_tournament_personal_open_or_full(escena):
+    """
+    T5. Given el enlace personal de una invitación de torneo
+    When: se ve la vista previa, abierto y lleno
+    Then: OPEN, personal y sin barra; lleno, FULL
+    """
     torneo, enlace, _ = await _personal(escena)
 
     abierta = await escena.ver(enlace.token)
@@ -123,8 +145,12 @@ async def test_the_preview_of_a_tournament_personal_link(escena):
     assert llena.state == "FULL"
 
 
-async def test_a_failed_acceptance_leaves_the_link_unspent(escena):
-    """T6"""
+async def test_join_profile_fails_link_unspent(escena):
+    """
+    T6. Given aceptarla falla por el perfil
+    When: se entra con el enlace
+    Then: el enlace sigue sin gastar
+    """
     _, enlace, _ = await _personal(escena)
 
     async def le_falta_el_genero():
@@ -138,8 +164,12 @@ async def test_a_failed_acceptance_leaves_the_link_unspent(escena):
     assert (await _guardado(escena, enlace)).used_at is None
 
 
-async def test_bound_to_someone_else_reads_used_to_others(escena):
-    """T7"""
+async def test_preview_bound_to_other_used(escena):
+    """
+    T7. Given una invitación atada a Juan, aún sin aceptar
+    When: la ven Bea, Juan y alguien sin sesión
+    Then: a Bea, USED (nada más); a Juan y sin sesión, OPEN
+    """
     juan, bea = UserId.generate(), UserId.generate()
     invitacion = uuid4()
     torneo = escena.destinos.alta(huecos=[HuecoReservado(invitacion, taken_by=juan)])
@@ -151,3 +181,27 @@ async def test_bound_to_someone_else_reads_used_to_others(escena):
 
     assert (de_bea.state, de_bea.inviter_name, de_bea.target_name) == ("USED", None, None)
     assert (de_juan.state, sin_sesion.state) == ("OPEN", "OPEN")
+
+
+async def test_reopen_own_link_still_enrolled_already_in(escena):
+    """
+    T8. Given Juan, que entró con su enlace personal de torneo y sigue inscrito
+    When: vuelve a abrirlo y a entrar
+    Then: la vista previa, OPEN («ya estás dentro»), y entrar, `already_in`; si ya no
+          está inscrito, USED y ALREADY_USED
+    """
+    _, enlace, _ = await _personal(escena)
+    juan = UserId.generate()
+    await escena.entrar(enlace.token, juan)
+
+    vista = await escena.ver(enlace.token, juan)
+    otra_vez = await escena.entrar(enlace.token, juan)
+    escena.destinos.dentro.discard(juan)
+    fuera = await escena.ver(enlace.token, juan)
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, juan)
+
+    assert vista.state == "OPEN"
+    assert otra_vez.already_in is True
+    assert fuera.state == "USED"
+    assert error.value.reason is MotivoNoDisponible.ALREADY_USED

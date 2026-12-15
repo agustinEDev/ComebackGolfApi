@@ -24,9 +24,13 @@ anterior sigue creando enlaces durante el despliegue.
   invitar de siempre). Su enlace, el personal: `POST /invite-links` con `target_kind:
   COMPETITION` y `personal_for` = el id de la invitación. Al entrar con él se ata a quien
   entra y se acepta con las reglas de siempre; atada a otro, `ALREADY_USED` (y la vista
-  previa, con sesión de otro, `USED`); si falta algo del perfil, queda suya y pendiente; si
-  no puede entrar por otra cosa (ya inscrito, plazo, draft, equipos, sin plaza), vuelve a
-  quedar libre. Solo la crea el creador del torneo. Su inscripción recuerda el enlace. Al organizador, «Juan ha aceptado tu invitación por
+  previa, con sesión de otro, `USED`). Antes de atarla se mira lo que impide entrar: caducada,
+  torneo cerrado o en juego, plazo, ya inscrito, quitado por el organizador después de
+  invitarle, y el perfil (400 `GENDER_REQUIRED`/`HANDICAP_REQUIRED`): sin atarla, sigue libre.
+  Si aceptarla falla después (draft, equipos, sin plaza), vuelve a quedar libre. Quien la usó
+  y sigue inscrito vuelve a abrirla: vista previa `OPEN` y entrar, `already_in`; si se fue,
+  `CLOSED`. Retirarla anula su enlace (`REVOKED`). Solo la crea el creador del torneo. Su
+  inscripción recuerda el enlace. Al organizador, «Juan ha aceptado tu invitación por
   WhatsApp a Copa». Migración `d4a6c8e0b2f4`: `invitations.invitee_email` admite nulo y
   `invitations.invitee_name` nueva (una de las dos, siempre).
 - Enlace personal de cada hueco de una partida rápida: `POST /invite-links` con

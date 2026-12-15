@@ -64,6 +64,9 @@ class CompetitionInviteCardDTO(BaseModel):
         description="Si quien mira (con sesión) ya está invitado: entraría directo aunque el "
         "enlace pida aprobar cada entrada.",
     )
+    viewer_enrolled: bool = Field(
+        False, description="Si quien mira (con sesión) ya está inscrito (aprobado)."
+    )
     personal_invitations: list["PersonalInvitationSlotDTO"] = Field(
         default_factory=list,
         description="Las invitaciones personales pendientes (por WhatsApp, ADR-067): cada una "

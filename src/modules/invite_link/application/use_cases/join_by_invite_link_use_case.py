@@ -267,8 +267,11 @@ class JoinByInviteLinkUseCase:
         enlace bloqueada: una doble pulsación lo acaba de gastar), si lo gastó él se relee
         la partida sin confirmar nada: la ficha de antes aún no le tenía dentro.
         """
-        if releer and link.used_by == user_id:
-            ficha = await self._destinos.ficha(link.target_kind, link.target_id) or ficha
+        # Lo gastó él: ¿sigue dentro? En un torneo, la ficha lo dice solo mirándole a él
+        # (su inscripción); con `releer`, una doble pulsación lo acaba de gastar
+        torneo = link.target_kind is InviteTargetKind.COMPETITION
+        if link.used_by == user_id and (releer or torneo):
+            ficha = await self._destinos.ficha(link.target_kind, link.target_id, user_id) or ficha
         if link.used_by != user_id or user_id not in ficha.players:
             raise InviteLinkNotAvailableError(MotivoNoDisponible.ALREADY_USED)
         return JoinByInviteLinkResponseDTO(

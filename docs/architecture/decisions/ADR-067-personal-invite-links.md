@@ -78,12 +78,12 @@ format; a personal one has no free places and never names the slot. Revoked: onl
 **Tournaments.** Besides their group link, a **personal invitation**: `POST /competitions/{id}/
 invitations/personal {invitee_name}` (its creator only, as its link; deadline, places, hourly
 limits; no email nor quota; `invitee_email` null, `invitee_name`, migration `d4a6c8e0b2f4`). Its
-link has the invitation as `personal_for` (while pending). Joining binds it to whoever enters
-(his badge counts it) and accepts it with the rules of every invitation, and the enrolment keeps
-the link; bound to someone else, `ALREADY_USED` (the preview says `USED` to others signed in).
-It is spent after accepting (accepting commits as it goes). If it cannot be accepted (enrolled,
-deadline, draft, teams, full) it is unbound; if only his profile fails it stays his, with the
-usual notices. No tee (422). The organiser sees the name, or the bound account.
+link has the invitation as `personal_for`. Unbound, it checks expiry, state, deadline, enrolled,
+removed after it and profile (400); then binds it to whoever enters and accepts it (it commits as
+it goes); failing, unbound: never left bound unaccepted. Spent after; the enrolment keeps it.
+Bound to another, `ALREADY_USED` (preview `USED` to others). Who used it and is still enrolled:
+`OPEN`, `already_in`; gone, `CLOSED`. Cancelling it revokes its link (target locked first); the
+card reads without committing. No tee (422). The organiser sees the name, or the bound account.
 
 **Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, usual
 budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» (or «a Copa»).

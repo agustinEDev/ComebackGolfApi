@@ -51,7 +51,12 @@ def _invitacion(conn, competicion, creador, correo=None, nombre=None) -> str:
     return invitacion
 
 
-def test_up_and_down_with_a_personal_invitation(base_desechable):  # noqa: F811
+def test_migrate_up_and_down_personal_refused_without_name_deleted_on_downgrade(base_desechable):  # noqa: F811
+    """
+    Given: la migración aplicada, con una invitación personal y otra por correo
+    When: se inserta una sin correo ni nombre, y se baja y se vuelve a subir
+    Then: la de sin nada, IntegrityError; al bajar, la personal se borra y la de correo queda
+    """
     _alembic(base_desechable, "upgrade", PERSONALES)
     engine = create_engine(base_desechable)
     with engine.begin() as conn:

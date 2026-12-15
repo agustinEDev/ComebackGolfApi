@@ -11,20 +11,23 @@ invitación personal, solo con el nombre, que viaja como enlace personal.
 | P3   | Juan entra con él                                    | Inscrito y la invitación aceptada; a   |
 |      |                                                      | Ana, su aviso; después, USED y Bea,    |
 |      |                                                      | ALREADY_USED                           |
-| P4   | Juan sin género                                      | 400 GENDER_REQUIRED, el enlace sin     |
-|      |                                                      | gastar; Bea, ALREADY_USED              |
-| P5   | Ana la anula                                         | Su enlace dice CLOSED                  |
+| P4   | Juan sin género                                      | 400 GENDER_REQUIRED sin atarla: el     |
+|      |                                                      | enlace sin gastar y libre; Bea entra   |
+| P5   | Ana la anula                                         | Su enlace queda anulado: REVOKED       |
 | P6   | Sin ser el organizador / sin nombre / nombre que se  | 403 / 422 / 422                        |
 |      | queda vacío al limpiarlo                             |                                        |
-| P7   | Las listas: pendiente, atada (sin género) y aceptada | El organizador ve el nombre y luego la |
-|      |                                                      | cuenta; Juan, en «Mis invitaciones»,   |
-|      |                                                      | la atada y la aceptada                 |
+| P7   | Las listas: pendiente, tras fallar el perfil y       | El organizador ve el nombre (también   |
+|      | aceptada                                             | tras el fallo: nadie la tiene) y luego |
+|      |                                                      | la cuenta; Juan no la ve pendiente     |
 | P8   | En espera al cerrar y reabierta                      | Cerrada, el enlace dice CLOSED;        |
 |      |                                                      | reabierta, vuelve a servir             |
 | P9   | Doble pulsación a la vez                             | Las dos 200; una entra, la otra        |
 |      |                                                      | `already_in`                           |
 | P10  | El enlace de una invitación por correo, o de una     | 404: solo las personales vigentes      |
 |      | personal caducada                                    |                                        |
+| P11  | Juan vuelve a abrir su enlace, ya dentro             | Vista previa OPEN; entrar, 200 y       |
+|      |                                                      | `already_in`                           |
+| P12  | Pedro, quitado por Ana después de invitar a «Juan»   | 409 CLOSED sin atarla; Juan entra      |
 """
 
 import uuid
@@ -84,8 +87,12 @@ async def _estado(invitacion_id):
 
 
 class TestInvitarPorWhatsApp:
-    async def test_the_organiser_invites_by_name_and_sees_it(self, client: AsyncClient):
-        """P1"""
+    async def test_invite_by_name_201_and_listed(self, client: AsyncClient):
+        """
+        P1. Given el torneo de Ana
+        When: Ana invita a «Juan Pérez» por WhatsApp
+        Then: 201, pendiente y sin correo; en su lista, con el nombre
+        """
         ana = await _persona(client, "Ana")
         torneo = await _torneo(client, ana)
 
@@ -100,8 +107,12 @@ class TestInvitarPorWhatsApp:
         assert "Juan Pérez" in [i["invitee_name"] for i in lista.json()["invitations"]]
         assert (await _estado(r.json()["id"])).invitee_email is None
 
-    async def test_its_preview_and_card_say_nothing_of_the_invitee(self, client: AsyncClient):
-        """P2"""
+    async def test_preview_personal_link_nothing_of_invitee(self, client: AsyncClient):
+        """
+        P2. Given el enlace de la invitación personal
+        When: se ve sin sesión
+        Then: personal, con el torneo, quién invita y la fecha; nada del invitado
+        """
         ana = await _persona(client, "Ana")
         torneo, invitacion, enlace = await _con_enlace(client, ana)
 
@@ -119,8 +130,12 @@ class TestInvitarPorWhatsApp:
 
 
 class TestEntrarConElla:
-    async def test_juan_enters_and_then_it_is_used(self, client: AsyncClient):
-        """P3"""
+    async def test_join_personal_enrolled_then_used(self, client: AsyncClient):
+        """
+        P3. Given el enlace de la invitación personal de «Juan Pérez»
+        When: Juan entra, y luego Bea
+        Then: Juan inscrito y la invitación aceptada, con aviso a Ana; después, USED y Bea, ALREADY_USED
+        """
         ana, juan, bea = [await _persona(client, n) for n in ("Ana", "Juan", "Bea")]
         torneo, invitacion, enlace = await _con_enlace(client, ana)
 
@@ -148,32 +163,38 @@ class TestEntrarConElla:
         assert vista["state"] == "USED"
         assert (de_bea.status_code, de_bea.json()["reason"]) == (409, "ALREADY_USED")
 
-    async def test_without_gender_the_link_stays_unspent_and_his(self, client: AsyncClient):
-        """P4"""
+    async def test_join_without_gender_400_and_free(self, client: AsyncClient):
+        """
+        P4. Given la invitación personal de «Juan Pérez» y Juan, sin género
+        When: Juan entra con su enlace, y luego Bea
+        Then: a Juan, 400 GENDER_REQUIRED sin atarla ni gastar el enlace; Bea lo ve
+              abierto y entra
+        """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         juan = await _persona(client, "Juan", gender=None)
         _, invitacion, enlace = await _con_enlace(client, ana)
 
         r = await _entra(client, juan, enlace["token"])
+        estado = await _estado(invitacion["id"])
+        usado = await sql_en_la_bd_de_test(
+            "select used_at from invite_links where id = :i", i=enlace["id"]
+        )
         set_auth_cookies(client, bea["cookies"])
         vista_de_bea = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
         de_bea = await _entra(client, bea, enlace["token"])
 
         assert (r.status_code, r.json()["error_code"]) == (400, "GENDER_REQUIRED")
-        # Atada a Juan: a Bea, con sesión, ya está usada
-        assert vista_de_bea["state"] == "USED"
-        usado = await sql_en_la_bd_de_test(
-            "select used_at from invite_links where id = :i", i=enlace["id"]
-        )
         assert usado.scalar() is None
-        estado = await _estado(invitacion["id"])
-        assert (estado.status, str(estado.invitee_user_id)) == ("PENDING", juan["user"]["id"])
-        assert (de_bea.status_code, de_bea.json().get("reason")) == (409, "ALREADY_USED"), (
-            de_bea.text
-        )
+        assert (estado.status, estado.invitee_user_id) == ("PENDING", None)
+        assert vista_de_bea["state"] == "OPEN"
+        assert de_bea.status_code == 200, de_bea.text
 
-    async def test_a_cancelled_one_is_closed(self, client: AsyncClient):
-        """P5"""
+    async def test_cancel_personal_invitation_link_revoked(self, client: AsyncClient):
+        """
+        P5. Given la invitación personal de «Juan Pérez», con su enlace
+        When: Ana la retira
+        Then: su enlace queda anulado: la vista previa y entrar dicen REVOKED
+        """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         _, invitacion, enlace = await _con_enlace(client, ana)
         set_auth_cookies(client, ana["cookies"])
@@ -184,11 +205,15 @@ class TestEntrarConElla:
         r = await _entra(client, juan, enlace["token"])
 
         assert anulada.status_code in (200, 204), anulada.text
-        assert vista["state"] == "CLOSED"
-        assert (r.status_code, r.json()["reason"]) == (409, "CLOSED")
+        assert vista["state"] == "REVOKED"
+        assert (r.status_code, r.json()["reason"]) == (409, "REVOKED")
 
-    async def test_someone_else_or_no_name_cannot_invite(self, client: AsyncClient):
-        """P6"""
+    async def test_invite_not_creator_or_no_name_refused(self, client: AsyncClient):
+        """
+        P6. Given el torneo de Ana
+        When: invita otro, o sin nombre, o con uno que se queda vacío al limpiarlo
+        Then: 403, 422 y 422
+        """
         ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
         torneo = await _torneo(client, ana)
 
@@ -203,8 +228,13 @@ class TestEntrarConElla:
 
 
 class TestLoQueVeCadaUno:
-    async def test_the_lists_show_pending_bound_and_accepted(self, client: AsyncClient):
-        """P7"""
+    async def test_list_invitations_after_profile_fails_and_accepted(self, client: AsyncClient):
+        """
+        P7. Given la invitación personal de «Juan Pérez» y Juan, sin género
+        When: Juan entra (400), pone su género y entra otra vez
+        Then: el organizador la ve con el nombre, sin cuenta, también tras el fallo, y luego
+              aceptada por Juan; Juan nunca la ve pendiente en «Mis invitaciones»
+        """
         ana = await _persona(client, "Ana")
         juan = await _persona(client, "Juan", gender=None)
         torneo, invitacion, enlace = await _con_enlace(client, ana)
@@ -217,12 +247,12 @@ class TestLoQueVeCadaUno:
         async def de_juan():
             set_auth_cookies(client, juan["cookies"])
             mias = await client.get("/api/v1/invitations/me")
-            return [i for i in mias.json()["invitations"] if i["id"] == invitacion["id"]]
+            return [i["status"] for i in mias.json()["invitations"] if i["id"] == invitacion["id"]]
 
         pendiente = await del_organizador()
         antes = await de_juan()
         assert (await _entra(client, juan, enlace["token"])).status_code == 400
-        atada = await del_organizador()
+        tras_el_fallo = await del_organizador()
         suya = await de_juan()
         set_auth_cookies(client, juan["cookies"])
         await client.patch("/api/v1/users/profile", json={"gender": "MALE"})
@@ -231,17 +261,23 @@ class TestLoQueVeCadaUno:
 
         assert (pendiente["invitee_name"], pendiente["invitee_user_id"]) == ("Juan Pérez", None)
         assert antes == []
-        assert atada["invitee_user_id"] == juan["user"]["id"]
-        assert atada["invitee_name"] and atada["invitee_email"] is None
-        assert [(i["status"], i["invitee_email"]) for i in suya] == [("PENDING", None)]
+        assert (tras_el_fallo["invitee_name"], tras_el_fallo["invitee_user_id"]) == (
+            "Juan Pérez",
+            None,
+        )
+        assert suya == []
         assert aceptada_ahora.status_code == 200, aceptada_ahora.text
         assert (aceptada["status"], aceptada["invitee_user_id"]) == (
             "ACCEPTED",
             juan["user"]["id"],
         )
 
-    async def test_on_hold_when_closing_and_back_when_reopening(self, client: AsyncClient):
-        """P8"""
+    async def test_close_and_reopen_personal_on_hold_then_back(self, client: AsyncClient):
+        """
+        P8. Given la invitación personal de «Juan Pérez», con su enlace
+        When: Ana cierra las inscripciones y luego las reabre
+        Then: en espera, el enlace dice CLOSED; reabierta, vuelve a servir y Juan entra
+        """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         torneo, invitacion, enlace = await _con_enlace(client, ana)
         set_auth_cookies(client, ana["cookies"])
@@ -262,8 +298,12 @@ class TestLoQueVeCadaUno:
         assert reabierta["state"] == "OPEN"
         assert entra.status_code == 200, entra.text
 
-    async def test_a_simultaneous_double_tap_enters_once(self, client: AsyncClient):
-        """P9"""
+    async def test_join_double_tap_enters_once(self, client: AsyncClient):
+        """
+        P9. Given el enlace personal de Juan
+        When: Juan entra dos veces a la vez
+        Then: las dos 200: una entra, la otra `already_in`
+        """
         import asyncio
 
         from tests.integration.api.v1.test_enlaces_de_invitacion_endpoints import _propio
@@ -278,8 +318,12 @@ class TestLoQueVeCadaUno:
         assert sorted([una.json()["already_in"], otra.json()["already_in"]]) == [False, True]
         assert (await _estado(invitacion["id"])).status == "ACCEPTED"
 
-    async def test_only_open_personal_invitations_have_a_link(self, client: AsyncClient):
-        """P10"""
+    async def test_get_link_email_or_expired_404(self, client: AsyncClient):
+        """
+        P10. Given una invitación por correo y una personal caducada
+        When: Ana pide su enlace
+        Then: 404: solo las personales vigentes tienen enlace
+        """
         ana = await _persona(client, "Ana")
         torneo = await _torneo(client, ana)
         set_auth_cookies(client, ana["cookies"])
@@ -310,3 +354,46 @@ class TestLoQueVeCadaUno:
 
         assert por_correo.status_code == 201, por_correo.text
         assert [r.status_code for r in respuestas] == [404, 404]
+
+    async def test_reopen_own_link_still_enrolled_already_in(self, client: AsyncClient):
+        """
+        P11. Given Juan, que entró con su enlace personal y sigue inscrito
+        When: vuelve a abrirlo con su sesión y a entrar
+        Then: la vista previa, OPEN («ya estás dentro»); entrar, 200 y `already_in`
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        _, _, enlace = await _con_enlace(client, ana)
+        assert (await _entra(client, juan, enlace["token"])).status_code == 200
+
+        set_auth_cookies(client, juan["cookies"])
+        vista = (await client.get(f"{ENLACES}/{enlace['token']}")).json()
+        otra_vez = await _entra(client, juan, enlace["token"])
+
+        assert vista["state"] == "OPEN"
+        assert otra_vez.status_code == 200, otra_vez.text
+        assert otra_vez.json()["already_in"] is True
+
+    async def test_join_removed_after_invitation_closed_and_free(self, client: AsyncClient):
+        """
+        P12. Given Pedro, inscrito y quitado por Ana después de invitar a «Juan Pérez»
+        When: Pedro entra con el enlace personal de Juan, y luego Juan
+        Then: a Pedro, 409 CLOSED sin atarla; Juan entra
+        """
+        ana, pedro, juan = [await _persona(client, n) for n in ("Ana", "Pedro", "Juan")]
+        torneo, invitacion, enlace = await _con_enlace(client, ana)
+        await sql_en_la_bd_de_test(
+            "insert into enrollments (id, competition_id, user_id, status, created_at, "
+            "updated_at, removed_by_organizer, removed_at) values (:e, :c, :u, 'WITHDRAWN', "
+            "timezone('utc', now()), timezone('utc', now()), true, timezone('utc', now()))",
+            e=str(uuid.uuid4()),
+            c=torneo["id"],
+            u=pedro["user"]["id"],
+        )
+
+        de_pedro = await _entra(client, pedro, enlace["token"])
+        estado = await _estado(invitacion["id"])
+        de_juan = await _entra(client, juan, enlace["token"])
+
+        assert (de_pedro.status_code, de_pedro.json()["reason"]) == (409, "CLOSED")
+        assert (estado.status, estado.invitee_user_id) == ("PENDING", None)
+        assert de_juan.status_code == 200, de_juan.text

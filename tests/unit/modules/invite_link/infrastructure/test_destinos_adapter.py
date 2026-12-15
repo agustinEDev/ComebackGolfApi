@@ -14,6 +14,7 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 |      |                                                    | otro, SLOT_TAKEN; FULL, CLOSED y el|
 |      |                                                    | perfil, tal cual                   |
 | A13  | Ficha de un torneo con personales                  | Cada una, un sitio                 |
+| A14  | Ficha de un torneo que mira alguien ya inscrito    | Él, en sus jugadores; si no, nadie |
 | A9   | Mirar la barra antes de entrar                     | Su caso de uso; la que no hay,     |
 |      |                                                    | BarraNoValidaError; empezada,      |
 |      |                                                    | BarraFijaError; torneo, nada       |
@@ -545,3 +546,57 @@ async def test_checking_the_tee_asks_the_claim_and_translates_its_error():
     assert (pedida.quick_match_id, pedida.participant_id) == (partida, hueco)
     assert (pedida.tee_color, pedida.tee_gender) == ("YELLOW", "MALE")
     assert torneo.pedidas == []
+
+
+async def test_card_of_tournament_with_personal_invitations_one_slot_each():
+    """
+    A13. Given un torneo con dos invitaciones personales, una atada a Juan
+    When: se pide su ficha
+    Then: cada una es un sitio, la atada con quién la tiene
+    """
+    from src.modules.competition.application.dto.invite_link_entry_dto import (
+        PersonalInvitationSlotDTO,
+    )
+
+    libre, atada, juan = uuid4(), uuid4(), uuid4()
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="OPEN",
+        is_private=True,
+        personal_invitations=[
+            PersonalInvitationSlotDTO(invitation_id=libre),
+            PersonalInvitationSlotDTO(invitation_id=atada, bound_user_id=juan),
+        ],
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.hueco(libre).taken_by is None
+    assert resultado.hueco(atada).taken_by == UserId(juan)
+
+
+@pytest.mark.parametrize("inscrito", [True, False])
+async def test_card_of_tournament_viewer_enrolled_is_a_player(inscrito):
+    """
+    A14. Given un torneo que mira Juan, inscrito o no
+    When: se pide su ficha
+    Then: inscrito, Juan está en sus jugadores (quien usó su enlace personal y sigue); si
+          no, no hay nadie
+    """
+    juan = UserId(uuid4())
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="OPEN",
+        is_private=True,
+        viewer_enrolled=inscrito,
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4(), juan)
+
+    assert resultado.players == (frozenset({juan}) if inscrito else frozenset())
