@@ -9,6 +9,8 @@ los personales de un mismo destino no se mezclan.
 |      |                                                      | personal, por su hueco               |
 | R2   | Solo uno personal                                    | Ninguno de grupo, vivo ni último     |
 | R3   | El personal de un hueco, buscado en otro destino     | Ninguno: el hueco y su destino       |
+| R4   | Uno de grupo de una partida creado por la versión    | Nunca sale como el vivo de grupo     |
+|      | anterior tras migrar (durante el despliegue)         | (ni en memoria)                      |
 """
 
 import uuid
@@ -81,3 +83,29 @@ async def test_a_personal_link_is_found_only_with_its_own_target(client):
 
         assert await repo.find_live_for_target(COMP, otro, hueco) is None
         assert (await repo.find_live_for_target(COMP, destino, hueco)).target_id == destino
+
+
+async def test_an_old_version_group_link_of_a_quick_match_is_never_live(client):
+    """R4"""
+    from src.modules.invite_link.infrastructure.persistence.in_memory.in_memory_invite_link_repository import (
+        InMemoryInviteLinkRepository,
+    )
+    from tests.conftest import sql_en_la_bd_de_test
+
+    ana, partida = await _creador(client), uuid.uuid4()
+    await sql_en_la_bd_de_test(
+        "insert into invite_links (id, target_kind, target_id, created_by, created_at) "
+        "values (:id, 'QUICK_MATCH', :m, :u, timezone('utc', now()))",
+        id=str(uuid.uuid4()),
+        m=str(partida),
+        u=str(ana.value),
+    )
+    memoria = InMemoryInviteLinkRepository()
+    await memoria.add_unless_one_is_live(
+        InviteLink.create(InviteTargetKind.QUICK_MATCH, partida, ana, ahora_utc_sin_zona())
+    )
+
+    async with _sesion() as sesion:
+        repo = SQLAlchemyInviteLinkRepository(sesion)
+        assert await repo.find_live_for_target(InviteTargetKind.QUICK_MATCH, partida) is None
+    assert await memoria.find_live_for_target(InviteTargetKind.QUICK_MATCH, partida) is None

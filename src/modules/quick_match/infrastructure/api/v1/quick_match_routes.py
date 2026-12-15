@@ -35,7 +35,7 @@ from src.config.dependencies import (
     get_submit_quick_match_proxy_hole_score_use_case,
 )
 from src.config.rate_limit import limiter
-from src.modules.golf_course.domain.value_objects.patron_de_barra import (
+from src.modules.golf_course.application.dtos.patron_de_barra import (
     TEE_COLOR_PATTERN,
     TEE_GENDER_PATTERN,
     require_tee_pair,

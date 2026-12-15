@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from src.modules.golf_course.domain.value_objects.patron_de_barra import (
+from src.modules.golf_course.application.dtos.patron_de_barra import (
     TEE_COLOR_PATTERN,
     TEE_GENDER_PATTERN,
     require_tee_pair,
@@ -17,7 +17,6 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
     MAX_HANDICAP,
     MIN_HANDICAP,
 )
-from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
 def require_guest_fields(
@@ -316,8 +315,8 @@ class QuickMatchParticipantDTO(BaseModel):
     reserved_for_link: bool = Field(
         default=False,
         description=(
-            "True si es un hueco reservado para el enlace (ADR-066) que nadie ha ocupado: "
-            "un invitado que se ocupa con `POST /invite-links/{token}/claim`."
+            "True si es un hueco reservado (ADR-066) que nadie ha ocupado: un invitado que "
+            "ocupa con su enlace personal (`POST /invite-links/{token}/join`, ADR-067)."
         ),
     )
     claimed: bool = Field(
@@ -592,7 +591,19 @@ class SharedQuickMatchDetailResponseDTO(BaseModel):
 CreateAndStartQuickMatchResponseDTO.model_rebuild()
 
 
-class ClaimReservedSlotRequestDTO(BaseModel):
+class BarraElegidaDTO(BaseModel):
+    """La barra que elige al entrar quien ocupa un hueco (ADR-067): las dos mitades o nada."""
+
+    tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
+    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+
+    @model_validator(mode="after")
+    def _tee_gender_requires_color(self) -> "BarraElegidaDTO":
+        require_tee_pair(self.tee_color, self.tee_gender)
+        return self
+
+
+class ClaimReservedSlotRequestDTO(BarraElegidaDTO):
     """
     Quién ocupa qué hueco reservado y con qué enlace, ya comprobado (ADR-066); con la barra
     que eligió al entrar, si cambia la del hueco (ADR-067).
@@ -602,27 +613,13 @@ class ClaimReservedSlotRequestDTO(BaseModel):
     user_id: UUID
     invite_link_id: UUID
     participant_id: UUID
-    tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
-    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
-
-    @model_validator(mode="after")
-    def _tee_gender_requires_color(self) -> "ClaimReservedSlotRequestDTO":
-        require_tee_pair(self.tee_color, self.tee_gender)
-        return self
 
 
-class CheckSlotTeeRequestDTO(BaseModel):
+class CheckSlotTeeRequestDTO(BarraElegidaDTO):
     """La barra que elige quien va a ocupar ese hueco, para mirarla antes (ADR-067)."""
 
     quick_match_id: UUID
     participant_id: UUID
-    tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
-    tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
-
-    @model_validator(mode="after")
-    def _tee_gender_requires_color(self) -> "CheckSlotTeeRequestDTO":
-        require_tee_pair(self.tee_color, self.tee_gender)
-        return self
 
 
 class ClaimReservedSlotResponseDTO(BaseModel):
@@ -677,8 +674,6 @@ class QuickMatchInviteCardDTO(BaseModel):
     )
     golf_course_id: UUID
     format: str = Field(..., description="SINGLES, FOURBALL, FOURSOMES o el del partido libre.")
-    free_places: int
-    state: EstadoDeLaEntrada = Field(..., description="OPEN, CLOSED o FULL.")
     player_ids: list[UUID] = Field(
         default_factory=list, description="Los jugadores con cuenta ya dentro (con el creador)."
     )

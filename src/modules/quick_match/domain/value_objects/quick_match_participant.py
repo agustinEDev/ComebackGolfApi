@@ -351,7 +351,6 @@ class QuickMatchParticipant:
         team: str | None = None,
         tee_color: TeeColor | None = None,
         tee_gender: Gender | None = None,
-        joined_via_link_id: UUID | None = None,
     ) -> "QuickMatchParticipant":
         """Crea un participante registrado (identificado por su UserId)."""
         return cls(
@@ -363,7 +362,6 @@ class QuickMatchParticipant:
             team=team,
             tee_color=tee_color,
             tee_gender=tee_gender,
-            joined_via_link_id=joined_via_link_id,
         )
 
     @classmethod

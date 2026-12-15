@@ -30,6 +30,14 @@ def _del_destino(target_id: UUID, personal_for: UUID | None) -> list:
     return [c.target_id == personal_for, c.parent_target_id == target_id]
 
 
+def _de_grupo_de_partida(target_kind: InviteTargetKind, personal_for: UUID | None) -> bool:
+    """
+    Una partida rápida no tiene enlace de grupo (ADR-067): uno que dejara la versión
+    anterior durante el despliegue nunca sale como vivo.
+    """
+    return target_kind is InviteTargetKind.QUICK_MATCH and personal_for is None
+
+
 def _columnas_del_destino(link: InviteLink) -> dict:
     """Dónde va el destino en la tabla: uno personal guarda su hueco en `target_id`."""
     if link.personal_for is None:
@@ -85,6 +93,8 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
     async def find_live_for_target(
         self, target_kind: InviteTargetKind, target_id: UUID, personal_for: UUID | None = None
     ) -> InviteLink | None:
+        if _de_grupo_de_partida(target_kind, personal_for):
+            return None
         c = invite_links_table.c
         resultado = await self._session.execute(
             select(InviteLink)

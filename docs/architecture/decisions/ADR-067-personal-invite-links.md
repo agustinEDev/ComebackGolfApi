@@ -25,7 +25,8 @@ entity never treats one as live. Friends are still added directly; a guest still
 
 **Same table, no index swap.** A personal link stores its slot in `target_id` and its match in
 the new `parent_target_id` (null for a group link); the entity still exposes `target_id` (the
-match) and `personal_for` (the slot). So the unique index of ADR-066 (one live link per
+match) and `personal_for` (the slot); a group link of a match (an older version may still
+write one while deploying) is never returned as live. So the unique index of ADR-066 (one live link per
 `target_id`) means one per target and one per slot, and **the old version keeps inserting with
 its `ON CONFLICT` during Render's deploy**: no index to drop later. Plus `used_at` / `used_by`
 (FK `ON DELETE SET NULL`, partial index). Token, signature, budget (100 new links a day), audit
@@ -53,7 +54,8 @@ releases him (ADR-066) and rotates the personal link (only for a free slot, else
 nothing spent): the old one is revoked, the new one is the same slot's; others are untouched.
 **Removing the slot revokes its link** in the same transaction (port `IEnlacesDeLosHuecos`). Lock
 order, everywhere: the target (advisory), then the link row, then the match row: removing the slot
-locks its link before the match, as joining does; no deadlock.
+(once the requester is checked) locks its link before the match, as joining does; no deadlock.
+Reads on the way (the match card, its course) never commit, so no lock is released early.
 
 **Choosing the tee on entering.** The preview of a personal link has `personal: true` and, while
 it lets in, the slot's `tee_color` / `tee_gender`, to show it selected. `POST .../join` takes an

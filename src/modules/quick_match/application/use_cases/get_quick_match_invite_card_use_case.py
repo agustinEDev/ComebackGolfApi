@@ -14,7 +14,6 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
-from src.shared.domain.value_objects.estado_de_la_entrada import estado_de_la_entrada
 
 
 class GetQuickMatchInviteCardUseCase:
@@ -43,8 +42,6 @@ class GetQuickMatchInviteCardUseCase:
         partida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
         if partida is None:
             raise QuickMatchNotFoundError(f"Quick match not found: {quick_match_id}")
-        libres = partida.free_places()
-        estado = estado_de_la_entrada(abierta=partida.status.is_pending(), libres=libres)
         huecos = (
             [
                 ReservedSlotDTO(
@@ -65,8 +62,6 @@ class GetQuickMatchInviteCardUseCase:
             played_at=partida.played_at,
             golf_course_id=partida.golf_course_id.value,
             format=formato.value if formato is not None else "",
-            free_places=libres,
-            state=estado,
             player_ids=[p.user_id.value for p in partida.registered_participants() if p.user_id],
             reserved_slots=huecos,
         )

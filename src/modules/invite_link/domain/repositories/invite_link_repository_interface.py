@@ -38,7 +38,8 @@ class InviteLinkRepositoryInterface(ABC):
     ) -> InviteLink | None:
         """
         El enlace de grupo vivo de ese destino, si lo hay (como mucho uno); con
-        `personal_for`, el personal vivo de ese hueco (ADR-067).
+        `personal_for`, el personal vivo de ese hueco (ADR-067). Una partida rápida no tiene
+        de grupo: sin `personal_for`, None (aunque lo dejara una versión anterior).
         """
 
     @abstractmethod

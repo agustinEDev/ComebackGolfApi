@@ -9,6 +9,7 @@ from src.modules.quick_match.infrastructure.persistence.mappers.quick_match_mapp
     QuickMatchParticipantsJsonType,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+from tests.unit.modules.quick_match.conftest import por_el_enlace
 
 TIPO = QuickMatchParticipantsJsonType()
 
@@ -67,7 +68,7 @@ def test_store_participant_joined_through_link_keeps_link_id():
     Then: conserva el id del enlace; uno sin enlace sigue sin él
     """
     enlace = uuid4()
-    por_enlace = QuickMatchParticipant.for_user(UserId(uuid4()), joined_via_link_id=enlace)
+    por_enlace = por_el_enlace(UserId(uuid4()), enlace)
     sin_enlace = QuickMatchParticipant.for_user(UserId(uuid4()))
 
     assert _ida_y_vuelta(por_enlace).joined_via_link_id == enlace

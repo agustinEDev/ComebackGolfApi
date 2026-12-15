@@ -21,8 +21,8 @@ liberar y lo que enseña el enlace.
 | L2   | Libera terminada con «campo nuevo»                   | Se retira lo suyo y se cede el campo   |
 | L3   | Otro jugador intenta liberar                         | NotQuickMatchCreatorError              |
 | L4   | Alguien de fuera                                     | QuickMatchNotFoundError                |
-| F1   | Ficha: huecos libres, OPEN en juego y llena          | Solo los libres, en plazo              |
-| F2   | Ficha de una terminada fuera de plazo                | CLOSED, sin huecos                     |
+| F1   | Ficha: huecos libres en juego                        | Solo los libres, en plazo, con barra   |
+| F2   | Ficha de una terminada fuera de plazo                | Sin huecos                             |
 """
 
 from datetime import timedelta
@@ -43,6 +43,9 @@ from src.modules.quick_match.application.exceptions import (
     HuecoReservadoNoDisponibleError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
+    SIN_ENLACES,
 )
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     ForgottenActivity,
@@ -84,6 +87,8 @@ from tests.unit.modules.quick_match.conftest import create_golf_course, create_u
 pytestmark = pytest.mark.asyncio
 
 ENLACE = uuid4()
+# Sin campos que mirar: estos casos no cambian la barra del hueco
+SIN_CAMPOS = SimpleNamespace(golf_courses=None)
 AHORA = ahora_utc_sin_zona()
 
 
@@ -216,6 +221,7 @@ def _ocupar(qm_uow, buzon=None, bloqueos=None, ahora=AHORA, lecturas=None, cuent
         qm_uow,
         SimpleNamespace(users=cuentas or _Cuentas()),
         bloqueos=bloqueos or _Bloqueos(),
+        campos=SIN_CAMPOS,
         buzon=buzon or _Buzon(),
         reloj=reloj,
     )
@@ -582,9 +588,7 @@ async def test_card_lists_open_slots_and_is_open_while_claimable(qm_uow, golf_co
         GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
     )
 
-    # `state` es solo «hay plaza libre» (en juego, no); los huecos van aparte, con su
-    # barra y sin su nombre (ADR-067)
-    assert ficha.state is EstadoDeLaEntrada.CLOSED
+    # Los huecos libres, con su barra y sin su nombre (ADR-067)
     assert [
         (h.participant_id, h.tee_color, h.tee_gender, h.tee_editable) for h in ficha.reserved_slots
     ] == [(hueco.participant_id.value, "WHITE", "MALE", False)]
@@ -606,7 +610,6 @@ async def test_card_after_window_is_closed_without_slots(qm_uow, golf_course_uow
         GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
     )
 
-    assert ficha.state is EstadoDeLaEntrada.CLOSED
     assert ficha.reserved_slots == []
 
 
@@ -624,7 +627,9 @@ async def test_claim_with_inactive_own_account_is_refused(qm_uow, golf_course_uo
 
     creador = await create_user(user_uow, "c10@test.com")
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
-    caso = ClaimReservedSlotUseCase(qm_uow, SimpleNamespace(users=_Inactivas()), _Bloqueos())
+    caso = ClaimReservedSlotUseCase(
+        qm_uow, SimpleNamespace(users=_Inactivas()), _Bloqueos(), campos=SIN_CAMPOS
+    )
 
     with pytest.raises(AccountNoLongerActiveError):
         await caso.execute(_pide(partida, UserId(uuid4()), hueco))
@@ -696,7 +701,7 @@ async def test_leaving_claimed_slot_through_remove_brings_it_back(
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
     await _ocupar(qm_uow).execute(_pide(partida, juan.id, hueco))
 
-    respuesta = await RemoveParticipantUseCase(qm_uow, user_uow).execute(
+    respuesta = await RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES).execute(
         RemoveParticipantRequestDTO(
             quick_match_id=partida.id.value,
             requester_id=juan.id.value,
@@ -1030,7 +1035,7 @@ async def test_release_and_removal_leave_an_audit_line_with_ids_only(
 
     await _liberar(qm_uow, user_uow).execute(_suelta(partida, creador.id, juan))
     await _ocupar(qm_uow).execute(_pide(partida, bea, hueco))
-    await RemoveParticipantUseCase(qm_uow, user_uow).execute(
+    await RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES).execute(
         RemoveParticipantRequestDTO(
             quick_match_id=partida.id.value,
             requester_id=creador.id.value,

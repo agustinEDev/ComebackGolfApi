@@ -1,11 +1,26 @@
 """DTO de los enlaces de invitación por WhatsApp (ADR-066, ADR-067)."""
 
 import datetime as dt
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from src.modules.invite_link.domain.value_objects.invite_target_kind import InviteTargetKind
+
+
+class EstadoDeLaVista(StrEnum):
+    """
+    El `state` de la vista previa: el de la entrada (OPEN, CLOSED, FULL), anulado, y de un
+    enlace personal, gastado o con quien mira ya jugando (ADR-066, ADR-067).
+    """
+
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+    FULL = "FULL"
+    REVOKED = "REVOKED"
+    USED = "USED"
+    ALREADY_PLAYING = "ALREADY_PLAYING"
 
 
 class GetMyInviteLinkRequestDTO(BaseModel):

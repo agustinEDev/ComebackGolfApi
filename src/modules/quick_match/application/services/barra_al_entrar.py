@@ -21,7 +21,7 @@ Barra = tuple[TeeColor, Gender | None]
 
 
 async def barra_elegida(
-    campos: GolfCourseUnitOfWorkInterface | None,
+    campos: GolfCourseUnitOfWorkInterface,
     partida: QuickMatch,
     hueco: QuickMatchParticipant,
     tee_color: str | None,
@@ -33,7 +33,7 @@ async def barra_elegida(
 
     Raises:
         TeeLockedError: Si es otra y la partida ya empezó (o terminó)
-        InvalidTeeSelectionError: Si el campo no la tiene (o no hay con qué mirarlo)
+        InvalidTeeSelectionError: Si el campo no la tiene (o ya no existe)
     """
     if tee_color is None:
         return None
@@ -42,9 +42,7 @@ async def barra_elegida(
         return None
     if not partida.status.is_pending():
         raise TeeLockedError("The tee can only change before the quick match starts.")
-    campo = (
-        await campos.golf_courses.find_by_id(partida.golf_course_id) if campos is not None else None
-    )
+    campo = await campos.golf_courses.find_by_id(partida.golf_course_id)
     if campo is None or not campo.has_tee(*pedida):
         raise InvalidTeeSelectionError(
             f"{pedida[0].value} is not a valid tee for this golf course."

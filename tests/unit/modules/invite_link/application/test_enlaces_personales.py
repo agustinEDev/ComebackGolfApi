@@ -35,6 +35,7 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 | PU13 | Una barra con el enlace de grupo de un torneo      | BarraSoloConElPersonalError, sin entrar  |
 | PU14 | Otra barra con la partida ya empezada              | BarraFijaError antes de bloquear; ni se  |
 |      |                                                    | ocupa ni se gasta                        |
+| PU15 | Otra barra con un enlace ya gastado                | ALREADY_USED, sin mirar la barra         |
 | PU7  | Creador desactivado, o bloqueo con un jugador      | CLOSED, sin ocupar nada                  |
 | PU8  | El creador con su enlace                           | OWN_LINK                                 |
 | PU9  | Terminada                                          | Aviso que suena y lo suyo se publica     |
@@ -426,6 +427,19 @@ async def test_another_tee_in_a_started_match_is_locked_before_anything(escena):
 
     assert escena.destinos.reclamados == []
     assert (await escena.uow.invite_links.find_by_id(enlace_id(enlace))).used_at is None
+
+
+async def test_a_used_link_says_so_before_looking_at_the_tee(escena):
+    """PU15"""
+    _, enlace, _ = await _personal(escena)
+    await escena.entrar(enlace.token, UserId.generate())
+    escena.destinos.barra_fija = True
+
+    with pytest.raises(InviteLinkNotAvailableError) as error:
+        await escena.entrar(enlace.token, UserId.generate(), ("YELLOW", "MALE"))
+
+    assert error.value.reason is MotivoNoDisponible.ALREADY_USED
+    assert escena.destinos.comprobadas == []
 
 
 async def test_the_link_is_already_spent_when_claiming(escena):

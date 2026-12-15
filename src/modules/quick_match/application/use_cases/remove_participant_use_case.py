@@ -12,7 +12,6 @@ from src.modules.quick_match.application.exceptions import (
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
 from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
-    SIN_ENLACES,
     IEnlacesDeLosHuecos,
 )
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
@@ -43,7 +42,7 @@ class RemoveParticipantUseCase:
         self,
         uow: QuickMatchUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
-        enlaces: IEnlacesDeLosHuecos = SIN_ENLACES,
+        enlaces: IEnlacesDeLosHuecos,
     ):
         self._uow = uow
         self._user_uow = user_uow
@@ -54,23 +53,25 @@ class RemoveParticipantUseCase:
         requester_participant_id = ParticipantId(requester_id.value)
         target_participant_id = ParticipantId(request.target_participant_id)
 
+        partida_id = QuickMatchId(request.quick_match_id)
+        is_self_leave = requester_participant_id == target_participant_id
         async with self._uow:
-            # El enlace del hueco (si lo es) antes que la partida, como al entrar con él
-            await self._enlaces.bloquea_el_del_hueco(
-                request.quick_match_id, target_participant_id.value
-            )
-            quick_match = await self._uow.quick_matches.find_by_id_for_update(
-                QuickMatchId(request.quick_match_id)
-            )
-            if not quick_match:
+            # Quién puede, antes de bloquear nada (el creador de una partida no cambia)
+            sin_bloquear = await self._uow.quick_matches.find_by_id(partida_id)
+            if not sin_bloquear:
                 raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
-
-            is_self_leave = requester_participant_id == target_participant_id
-            is_creator = quick_match.creator_id == requester_id
+            is_creator = sin_bloquear.creator_id == requester_id
             if not (is_self_leave or is_creator):
                 raise NotAuthorizedToRemoveError(
                     "Only the participant themselves or the creator can remove a participant."
                 )
+            # El enlace del hueco (si lo es) antes que la partida, como al entrar con él
+            await self._enlaces.bloquea_el_del_hueco(
+                request.quick_match_id, target_participant_id.value
+            )
+            quick_match = await self._uow.quick_matches.find_by_id_for_update(partida_id)
+            if not quick_match:
+                raise QuickMatchNotFoundError(f"Quick match not found: {request.quick_match_id}")
 
             quitado = quick_match.find_participant(target_participant_id)
             # Si le quita el creador, se recuerda: el enlace no le deja volver (ADR-066)

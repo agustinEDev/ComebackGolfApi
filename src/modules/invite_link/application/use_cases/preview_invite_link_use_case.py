@@ -1,12 +1,16 @@
 """Caso de Uso: lo que se ve de un enlace sin sesión (ADR-066)."""
 
+from dataclasses import dataclass
+
 from src.modules.invite_link.application.dto.invite_link_dto import (
+    EstadoDeLaVista,
     InviteLinkPreviewDTO,
     PreviewInviteLinkRequestDTO,
 )
 from src.modules.invite_link.application.exceptions import InviteLinkNotFoundError
 from src.modules.invite_link.application.ports.destinos_port import (
     FichaDelDestino,
+    HuecoReservado,
     IDestinosDeLosEnlaces,
 )
 from src.modules.invite_link.application.ports.invite_link_signer_port import IInviteLinkSigner
@@ -23,7 +27,6 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
 class PreviewInviteLinkUseCase:
@@ -59,43 +62,48 @@ class PreviewInviteLinkUseCase:
         token = self._firma.sign(link.id)
         if not link.is_live:
             # Anulado: ni quién invita ni nada del destino, solo que ya no vale (M1)
-            return InviteLinkPreviewDTO(target_kind=link.target_kind, state="REVOKED", token=token)
+            return InviteLinkPreviewDTO(
+                target_kind=link.target_kind, state=EstadoDeLaVista.REVOKED, token=token
+            )
         quien = UserId(request.viewer_id) if request.viewer_id is not None else None
         ficha = await self._destinos.ficha(link.target_kind, link.target_id, quien)
         if ficha is None:
             raise InviteLinkNotFoundError("Invite link not found")
         if link.is_used and not _sigue_dentro(link, ficha, quien):
             # Gastado, como anulado: nada de la partida ni de quien invita (ADR-067)
-            return InviteLinkPreviewDTO(target_kind=link.target_kind, state="USED", token=token)
+            return InviteLinkPreviewDTO(
+                target_kind=link.target_kind, state=EstadoDeLaVista.USED, token=token
+            )
         async with self._user_uow:
             cuenta = await self._user_uow.users.find_by_id(link.created_by)
         activo = invita_activo(cuenta)
-        estado = ficha.state.value if activo else EstadoDeLaEntrada.CLOSED.value
         zona = cuenta.time_zone.zona if cuenta is not None and cuenta.time_zone else None
-        comun: dict[str, object] = {
-            "target_kind": link.target_kind,
-            "inviter_name": cuenta.display_name if cuenta is not None and activo else None,
-            "target_name": ficha.name,
-            "date": dia_del_destino(ficha, zona),
-            "course_name": ficha.course_name,
-            "format": ficha.format,
-            "token": token,
-        }
         if link.is_personal:
-            return InviteLinkPreviewDTO.model_validate(
-                {**comun, **_lo_del_hueco(link, ficha, activo, quien)}
-            )
-        return InviteLinkPreviewDTO.model_validate(
-            {
-                **comun,
-                "free_places": ficha.free_places,
-                "state": estado,
-                # En un torneo que ya es público no se aplica (decisión del dueño), ni a
-                # quien mira con sesión y ya está invitado: entraría directo
-                "requires_approval": link.requires_approval
-                and ficha.approval_allowed
-                and not ficha.viewer_invited,
-            }
+            hueco = _lo_del_hueco(link, ficha, activo, quien)
+            estado, plazas, aprobar = hueco.estado, None, False
+        else:
+            hueco = None
+            estado = ficha.state.value if activo else EstadoDeLaVista.CLOSED
+            plazas = ficha.free_places
+            # En un torneo que ya es público no se aplica (decisión del dueño), ni a quien
+            # mira con sesión y ya está invitado: entraría directo
+            aprobar = link.requires_approval and ficha.approval_allowed and not ficha.viewer_invited
+        barra = hueco.barra if hueco is not None else None
+        return InviteLinkPreviewDTO(
+            target_kind=link.target_kind,
+            inviter_name=cuenta.display_name if cuenta is not None and activo else None,
+            target_name=ficha.name,
+            date=dia_del_destino(ficha, zona),
+            course_name=ficha.course_name,
+            format=ficha.format,
+            free_places=plazas,
+            state=estado,
+            token=token,
+            requires_approval=aprobar,
+            personal=link.is_personal,
+            tee_color=barra.tee_color if barra is not None else None,
+            tee_gender=barra.tee_gender if barra is not None else None,
+            tee_editable=barra is not None and barra.tee_editable,
         )
 
 
@@ -104,9 +112,17 @@ def _sigue_dentro(link: InviteLink, ficha: FichaDelDestino, quien: UserId | None
     return quien is not None and quien == link.used_by and quien in ficha.players
 
 
+@dataclass(frozen=True)
+class _LoDelHueco:
+    """El estado del enlace personal de un hueco y la barra que enseña (si la enseña)."""
+
+    estado: str
+    barra: HuecoReservado | None
+
+
 def _lo_del_hueco(
     link: InviteLink, ficha: FichaDelDestino, activo: bool, quien: UserId | None
-) -> dict[str, object]:
+) -> _LoDelHueco:
     """
     El estado y la barra del enlace personal de un hueco (ADR-067), como lo diría entrar:
     CLOSED si quien invita ya no está activo o el hueco ya no se puede ocupar; OPEN para
@@ -116,18 +132,12 @@ def _lo_del_hueco(
     """
     hueco = ficha.hueco(link.personal_for)
     if not activo or (hueco is None and not link.is_used):
-        estado = EstadoDeLaEntrada.CLOSED.value
+        estado = EstadoDeLaVista.CLOSED
     elif link.is_used:
-        estado = EstadoDeLaEntrada.OPEN.value
+        estado = EstadoDeLaVista.OPEN
     elif quien is not None and quien in ficha.players:
-        estado = "ALREADY_PLAYING"
+        estado = EstadoDeLaVista.ALREADY_PLAYING
     else:
-        estado = EstadoDeLaEntrada.OPEN.value
-    barra = hueco if estado == EstadoDeLaEntrada.OPEN.value and not link.is_used else None
-    return {
-        "state": estado,
-        "personal": True,
-        "tee_color": barra.tee_color if barra is not None else None,
-        "tee_gender": barra.tee_gender if barra is not None else None,
-        "tee_editable": barra is not None and barra.tee_editable,
-    }
+        estado = EstadoDeLaVista.OPEN
+    barra = hueco if estado == EstadoDeLaVista.OPEN and not link.is_used else None
+    return _LoDelHueco(estado, barra)

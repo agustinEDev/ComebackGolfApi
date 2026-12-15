@@ -9,7 +9,6 @@ creador le puso una; quien entra puede quedarse con ella o cambiarla.
 | T3   | Otra que el campo tiene                          | Juega con ella                          |
 | T4   | Una que el campo no tiene                        | InvalidTeeSelectionError; el hueco      |
 |      |                                                  | sigue libre                             |
-| T5   | Otra, sin campos con que mirarla                 | InvalidTeeSelectionError (no se fía)    |
 | T6   | En juego, otra (aunque el campo la tenga)        | TeeLockedError: sin empezar, solo; el   |
 |      |                                                  | hueco sigue libre. La misma, entra      |
 | T7   | Ya en su hueco, pide otra                        | `already_in`, sin cambiar nada          |
@@ -137,19 +136,6 @@ async def test_a_tee_the_course_does_not_have_is_refused(qm_uow, golf_course_uow
     assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
 
 
-async def test_another_tee_without_courses_to_check_is_refused(qm_uow, golf_course_uow, user_uow):
-    """T5"""
-    creador = await create_user(user_uow, "t5@test.com")
-    partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
-
-    with pytest.raises(InvalidTeeSelectionError):
-        await _ocupar(qm_uow, None).execute(
-            _pide(partida, UserId(uuid4()), hueco, ("YELLOW", "MALE"))
-        )
-
-    assert (await _leer(qm_uow, partida)).open_slots() == [hueco]
-
-
 async def test_in_play_another_tee_is_locked_but_the_same_one_enters(
     qm_uow, golf_course_uow, user_uow
 ):
@@ -251,8 +237,6 @@ async def test_checking_the_tee_before_claiming(qm_uow, golf_course_uow, user_uo
     await caso.execute(pide(("RED", "FEMALE"), partida_id=uuid4()))
     await caso.execute(pide(("RED", "FEMALE"), hueco_id=uuid4()))
     assert campos.miradas == 2
-    with pytest.raises(InvalidTeeSelectionError):
-        await CheckSlotTeeUseCase(qm_uow).execute(pide(("YELLOW", "MALE")))
     partida.start([partida.creator_participant_id])
     await _guarda(qm_uow, partida)
     with pytest.raises(TeeLockedError):

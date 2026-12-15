@@ -8,7 +8,6 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A3   | Entrar: lleno o cerrado en el módulo               | DestinoNoDisponibleError           |
 | A4   | Entrar sin género / sin hándicap                   | GENDER_REQUIRED / HANDICAP_REQUIRED|
 | A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
-| A6   | Entrar en una partida sin hueco (ya no hay grupo)  | CLOSED, sin tocar nada (ADR-067)   |
 | A7   | Ocupar con otra barra que el campo no tiene        | BarraNoValidaError (ADR-067)       |
 | A8   | Ficha de una partida con huecos                    | Cada hueco con su barra            |
 | A9   | Mirar la barra antes de entrar                     | Su caso de uso; la que no hay,     |
@@ -190,18 +189,6 @@ async def test_join_missing_target_raises_gone():
         )
 
 
-async def test_join_a_quick_match_without_slot_is_closed_without_touching_anything():
-    """A6: una partida rápida ya no tiene enlace de grupo; solo se ocupa su hueco."""
-    nada = _Caso(error=AssertionError("no se llama"))
-
-    with pytest.raises(DestinoNoDisponibleError) as e:
-        await _adaptador(entrar_torneo=nada, ocupar=nada).entrar(
-            QM, uuid4(), UserId.generate(), uuid4()
-        )
-
-    assert e.value.motivo is EstadoDeLaEntrada.CLOSED
-
-
 async def test_claim_with_a_tee_the_course_does_not_have_is_invalid_tee():
     """A7"""
     from src.modules.invite_link.application.ports.destinos_port import BarraNoValidaError
@@ -244,8 +231,6 @@ async def test_card_of_quick_match_gives_each_slot_its_tee():
         played_at=datetime(2026, 12, 20, 9, 0),
         golf_course_id=uuid4(),
         format="STABLEFORD",
-        free_places=2,
-        state=EstadoDeLaEntrada.OPEN,
         reserved_slots=[
             ReservedSlotDTO(
                 participant_id=hueco, tee_color="WHITE", tee_gender="MALE", tee_editable=True
@@ -258,6 +243,8 @@ async def test_card_of_quick_match_gives_each_slot_its_tee():
     assert resultado.reserved_slots == (HuecoReservado(hueco, "WHITE", "MALE", True),)
     assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE", True)
     assert resultado.hueco(uuid4()) is None
+    # Una partida no tiene plazas por enlace: solo sus huecos
+    assert (resultado.free_places, resultado.state) == (None, EstadoDeLaEntrada.CLOSED)
 
 
 async def test_card_of_quick_match_carries_its_players():
@@ -277,8 +264,6 @@ async def test_card_of_quick_match_carries_its_players():
         played_at=datetime(2026, 12, 20, 9, 0),
         golf_course_id=uuid4(),
         format="STABLEFORD",
-        free_places=2,
-        state=EstadoDeLaEntrada.OPEN,
         player_ids=[ana, bea],
     )
 

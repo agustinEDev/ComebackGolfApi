@@ -79,15 +79,15 @@ class ClaimReservedSlotUseCase:
         uow: QuickMatchUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         bloqueos: IBloqueosConLosJugadores,
+        *,
+        campos: GolfCourseUnitOfWorkInterface,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
         cobertura: ScoringCoverageService | None = None,
-        campos: GolfCourseUnitOfWorkInterface | None = None,
     ):
         """
         Args:
-            campos: Para mirar que el campo tiene la barra elegida al entrar; sin ellos,
-                no se acepta otra barra que la del hueco
+            campos: Para mirar que el campo tiene la barra elegida al entrar
         """
         self._uow = uow
         self._campos = campos

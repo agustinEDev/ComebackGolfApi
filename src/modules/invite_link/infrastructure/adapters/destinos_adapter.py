@@ -5,6 +5,8 @@ Cada módulo aplica sus reglas con sus casos de uso; aquí solo se traducen sus 
 y sus errores a los del puerto, y se pone el nombre del campo.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from src.modules.competition.application.dto.invite_link_entry_dto import (
@@ -76,6 +78,17 @@ from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
 
+@contextmanager
+def _errores_de_la_barra() -> Iterator[None]:
+    """Los errores de la barra de la partida, a los del puerto: en un solo sitio (ADR-067)."""
+    try:
+        yield
+    except InvalidTeeSelectionError as e:
+        raise BarraNoValidaError() from e
+    except TeeLockedError as e:
+        raise BarraFijaError() from e
+
+
 class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
     """Los casos de uso de cada módulo, y los campos para su nombre."""
 
@@ -105,10 +118,9 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
     async def _campo(self, golf_course_id: UUID | None) -> str | None:
         if golf_course_id is None:
             return None
-        async with self._golf_course_uow:
-            campo = await self._golf_course_uow.golf_courses.find_by_id(
-                GolfCourseId(golf_course_id)
-            )
+        # Sin `async with`: solo lee, y su commit soltaría los bloqueos de quien relee la
+        # ficha con el destino bloqueado (pedir y sacar otro un enlace personal, ADR-067)
+        campo = await self._golf_course_uow.golf_courses.find_by_id(GolfCourseId(golf_course_id))
         return campo.name if campo is not None else None
 
     async def ficha(
@@ -148,8 +160,9 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             played_at=partida.played_at,
             course_name=await self._campo(partida.golf_course_id),
             format=partida.format or None,
-            free_places=partida.free_places,
-            state=partida.state,
+            # Una partida no tiene plazas por enlace: solo huecos, cada uno con el suyo
+            free_places=None,
+            state=EstadoDeLaEntrada.CLOSED,
             players=frozenset(UserId(i) for i in partida.player_ids),
             reserved_slots=tuple(
                 HuecoReservado(
@@ -170,9 +183,8 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         link_id: UUID,
         requires_approval: bool = False,
     ) -> EntradaEnElDestino:
-        if kind is not InviteTargetKind.COMPETITION:
-            # Una partida rápida solo se ocupa por su hueco, con el enlace personal (ADR-067)
-            raise DestinoNoDisponibleError(EstadoDeLaEntrada.CLOSED)
+        # Solo un torneo: una partida rápida no tiene enlace de grupo (ADR-067), y entrar no
+        # llega con uno suyo (no está vivo)
         try:
             torneo = await self._entrar_en_el_torneo.execute(
                 JoinCompetitionByLinkRequestDTO(
@@ -210,20 +222,17 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
             # Un torneo no tiene huecos reservados
             raise DestinoNoDisponibleError(EstadoDeLaEntrada.CLOSED)
         try:
-            hueco = await self._ocupar_hueco.execute(
-                ClaimReservedSlotRequestDTO(
-                    quick_match_id=target_id,
-                    user_id=user_id.value,
-                    invite_link_id=link_id,
-                    participant_id=participant_id,
-                    tee_color=tee_color,
-                    tee_gender=tee_gender,
+            with _errores_de_la_barra():
+                hueco = await self._ocupar_hueco.execute(
+                    ClaimReservedSlotRequestDTO(
+                        quick_match_id=target_id,
+                        user_id=user_id.value,
+                        invite_link_id=link_id,
+                        participant_id=participant_id,
+                        tee_color=tee_color,
+                        tee_gender=tee_gender,
+                    )
                 )
-            )
-        except InvalidTeeSelectionError as e:
-            raise BarraNoValidaError() from e
-        except TeeLockedError as e:
-            raise BarraFijaError() from e
         except PartidaNoDisponibleError as e:
             raise DestinoNoDisponibleError(e.motivo) from e
         except HuecoReservadoNoDisponibleError as e:
@@ -247,7 +256,7 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
         if kind is not InviteTargetKind.QUICK_MATCH:
             # Un torneo no tiene huecos: ocupar dirá CLOSED
             return
-        try:
+        with _errores_de_la_barra():
             await self._comprobar_barra.execute(
                 CheckSlotTeeRequestDTO(
                     quick_match_id=target_id,
@@ -256,10 +265,6 @@ class DestinosDeLosEnlacesAdapter(IDestinosDeLosEnlaces):
                     tee_gender=tee_gender,
                 )
             )
-        except InvalidTeeSelectionError as e:
-            raise BarraNoValidaError() from e
-        except TeeLockedError as e:
-            raise BarraFijaError() from e
 
     async def aprueba_las_solicitudes(
         self,

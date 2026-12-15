@@ -603,31 +603,6 @@ class QuickMatch:
             ]
         self._updated_at = now
 
-    def add_participant_without_team(self, participant: QuickMatchParticipant) -> None:
-        """
-        Entra sin equipo en una partida por parejas: quien llega con el enlace de
-        invitación (ADR-066). El equipo se lo pone luego el creador (`assign_team`), y
-        hasta entonces no se empieza. Solo mientras está PENDING y con hueco.
-        """
-        if not self.uses_teams():
-            raise InvalidTeamAssignmentViolation("This quick match format does not use teams.")
-        if participant.team is not None:
-            raise InvalidTeamAssignmentViolation("A participant without team has no team.")
-        if not self._status.is_pending():
-            raise InvalidQuickMatchStatusViolation(
-                f"Cannot add participants to a quick match in status {self._status.value}."
-            )
-        if self.is_participant(participant.participant_id):
-            raise DuplicateParticipantViolation(
-                f"{participant.participant_id} is already a participant of this quick match."
-            )
-        if len(self._participants) >= self.capacity():
-            raise QuickMatchFullViolation(
-                f"Quick match already has the maximum of {self.capacity()} participants."
-            )
-        self._participants = [*self._participants, participant]
-        self._updated_at = ahora_utc_sin_zona()
-
     def assign_team(self, participant_id: ParticipantId, team: str) -> None:
         """
         El creador pone (o cambia) el equipo de un participante en una partida por

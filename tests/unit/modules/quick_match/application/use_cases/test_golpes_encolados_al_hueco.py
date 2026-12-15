@@ -654,6 +654,7 @@ async def test_c9_who_scored_the_slot_is_the_one_saved_at_the_claim(
         qm_uow,
         SimpleNamespace(users=_Cuentas()),
         bloqueos=_Bloqueos(),
+        campos=SimpleNamespace(golf_courses=None),
         buzon=_Buzon(),
         reloj=lambda: ocupado,
     ).execute(

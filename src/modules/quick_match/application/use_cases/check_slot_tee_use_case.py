@@ -22,7 +22,7 @@ class CheckSlotTeeUseCase:
     def __init__(
         self,
         uow: QuickMatchUnitOfWorkInterface,
-        campos: GolfCourseUnitOfWorkInterface | None = None,
+        campos: GolfCourseUnitOfWorkInterface,
     ):
         self._uow = uow
         self._campos = campos
@@ -31,7 +31,7 @@ class CheckSlotTeeUseCase:
         """
         Raises:
             TeeLockedError: Si es otra que la del hueco y la partida ya empezó
-            InvalidTeeSelectionError: Si el campo no la tiene (o no hay con qué mirarlo)
+            InvalidTeeSelectionError: Si el campo no la tiene
         """
         if request.tee_color is None:
             return

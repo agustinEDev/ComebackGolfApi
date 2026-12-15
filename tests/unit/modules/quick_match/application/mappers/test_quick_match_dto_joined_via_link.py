@@ -20,6 +20,7 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.scoring_format import ScoringFormat
+from tests.unit.modules.quick_match.conftest import por_el_enlace, sin_equipo
 
 pytestmark = pytest.mark.asyncio
 
@@ -33,7 +34,7 @@ def _partida():
         scoring_format=ScoringFormat.STABLEFORD,
     )
     por_enlace = UserId(uuid4())
-    partida.add_participant(QuickMatchParticipant.for_user(por_enlace, joined_via_link_id=uuid4()))
+    partida.add_participant(por_el_enlace(por_enlace, uuid4()))
     return partida, creador, por_enlace
 
 
@@ -83,7 +84,7 @@ async def test_participant_without_team_shows_team_pending(user_uow):
         match_format=MatchFormat.FOURBALL,
     )
     juan = UserId(uuid4())
-    partida.add_participant_without_team(QuickMatchParticipant.for_user(juan))
+    sin_equipo(partida, QuickMatchParticipant.for_user(juan))
 
     dto = await QuickMatchDTOMapper.to_response_dto(partida, user_uow, requester_id=creador)
 

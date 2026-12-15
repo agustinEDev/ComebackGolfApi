@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.modules.golf_course.domain.value_objects.patron_de_barra import (
+from src.modules.golf_course.application.dtos.patron_de_barra import (
     TEE_COLOR_PATTERN,
 )
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor

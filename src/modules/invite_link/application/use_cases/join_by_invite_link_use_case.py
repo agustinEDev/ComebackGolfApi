@@ -129,6 +129,9 @@ class JoinByInviteLinkUseCase:
         if not invita_activo(cuenta) or await self._bloqueos.hay_bloqueo(user_id, con_quien):
             raise InviteLinkNotAvailableError(MotivoNoDisponible.CLOSED)
         hueco = link.personal_for
+        # Gastado: lo dice antes que nada de la barra (se vuelve a mirar con su fila bloqueada)
+        if link.is_used:
+            return self._ya_usado(link, ficha, user_id)
         await self._mira_la_barra(link, request)
 
         async with self._uow:

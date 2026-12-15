@@ -45,12 +45,13 @@ from src.modules.competition.application.services.genero_obligatorio import (
 from src.modules.competition.application.services.handicap_obligatorio import (
     SIN_HANDICAP_PARA_APUNTARSE,
 )
-from src.modules.golf_course.domain.value_objects.patron_de_barra import (
+from src.modules.golf_course.application.dtos.patron_de_barra import (
     TEE_COLOR_PATTERN,
     TEE_GENDER_PATTERN,
     require_tee_pair,
 )
 from src.modules.invite_link.application.dto.invite_link_dto import (
+    EstadoDeLaVista,
     GetMyInviteLinkRequestDTO,
     InviteLinkActionRequestDTO,
     InviteLinkApprovalResponseDTO,
@@ -437,7 +438,7 @@ async def invite_link_card(
         vista = None
     # Uno anulado o ya gastado da la genérica (M1, ADR-067), como uno que no existe: no
     # dice nada de él
-    if vista is None or vista.state in ("REVOKED", "USED"):
+    if vista is None or vista.state in (EstadoDeLaVista.REVOKED, EstadoDeLaVista.USED):
         vista, url = None, f"{base}/"
     else:
         # La dirección con el token canónico, el que devuelve la vista previa

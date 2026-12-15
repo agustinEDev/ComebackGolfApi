@@ -43,6 +43,9 @@ class InMemoryInviteLinkRepository(InviteLinkRepositoryInterface):
     async def find_live_for_target(
         self, target_kind: InviteTargetKind, target_id: UUID, personal_for: UUID | None = None
     ) -> InviteLink | None:
+        if target_kind is InviteTargetKind.QUICK_MATCH and personal_for is None:
+            # Una partida rápida no tiene enlace de grupo (ADR-067), como en la base
+            return None
         return next(
             (
                 link

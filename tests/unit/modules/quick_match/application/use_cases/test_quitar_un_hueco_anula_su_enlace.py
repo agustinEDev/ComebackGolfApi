@@ -9,6 +9,8 @@ Quitar el hueco de un invitado por WhatsApp anula su enlace personal (ADR-067).
 |      | invitado normal, o se va un jugador                |                                      |
 | Q3   | Cualquier quitar                                   | Bloquea antes el enlace de ese       |
 |      |                                                    | participante (el orden de entrar)    |
+| Q4   | Quien no es el creador ni el propio jugador        | NotAuthorizedToRemoveError sin       |
+|      |                                                    | bloquear nada                        |
 """
 
 from uuid import uuid4
@@ -105,3 +107,20 @@ async def test_removing_anyone_else_revokes_nothing(qm_uow, golf_course_uow, use
 
     assert enlaces.anulados == []
     assert [accion for accion, _ in enlaces.orden] == ["bloquea", "bloquea"]
+
+
+async def test_someone_else_is_refused_before_locking_anything(qm_uow, golf_course_uow, user_uow):
+    """Q4"""
+    from src.modules.quick_match.application.exceptions import NotAuthorizedToRemoveError
+
+    creador = await create_user(user_uow, "q4@test.com")
+    otro = await create_user(user_uow, "q4o@test.com")
+    partida, hueco, _ = await _partida(qm_uow, golf_course_uow, creador.id)
+    enlaces = _Enlaces()
+
+    with pytest.raises(NotAuthorizedToRemoveError):
+        await RemoveParticipantUseCase(qm_uow, user_uow, enlaces).execute(
+            _quita(partida, otro.id, hueco.participant_id.value)
+        )
+
+    assert enlaces.orden == []

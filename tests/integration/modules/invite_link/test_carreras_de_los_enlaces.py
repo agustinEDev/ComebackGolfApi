@@ -30,6 +30,9 @@ a que PostgreSQL tenga a la otra transacción esperando el bloqueo de verdad.
 | K15  | El creador pide el enlace de un hueco mientras lo quita    | Pedirlo espera al destino |
 |      | en otra petición                                           | y relee: 404, sin dejar   |
 |      |                                                            | uno vivo                  |
+| K16  | El creador pide el enlace de un hueco y, con el destino ya | Quitar espera a que se    |
+|      | bloqueado (releído el hueco), lo quita en otra petición    | cree y lo anula: no queda |
+|      |                                                            | uno vivo                  |
 | K14  | El creador quita el hueco mientras alguien entra con su    | Sin interbloqueo ni 500:  |
 |      | enlace (y al revés)                                        | quitar espera a la entrada|
 |      |                                                            | y ya no hay hueco; entrar |
@@ -1090,6 +1093,61 @@ async def test_asking_the_link_while_removing_the_slot_waits_and_rereads(client,
 
     assert espero == [True]
     assert isinstance(pedido, InviteLinkNotFoundError), pedido
+    vivos = await sql_en_la_bd_de_test(
+        "select count(*) from invite_links where parent_target_id = :m and revoked_at is null",
+        m=partida,
+    )
+    assert vivos.scalar() == 0
+
+
+async def test_removing_the_slot_while_its_link_is_being_created_revokes_it(client, monkeypatch):
+    """
+    Given: el hueco de Juan, sin enlace todavía
+    When: Ana pide su enlace y, ya releído el hueco con el destino bloqueado (antes de
+          crearlo), lo quita en otra petición
+    Then: quitar espera al destino (leer el campo no suelta el bloqueo), y anula el enlace
+          recién creado: no queda ninguno vivo de un hueco quitado (K16)
+    """
+    from src.modules.invite_link.application.use_cases import get_my_invite_link_use_case as caso
+
+    ana = await _persona(client, "Ana")
+    admin = await create_admin_user(
+        client, f"kar_adm_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Carrera"
+    )
+    campo = await _create_approved_golf_course(client, admin, ana)
+    set_auth_cookies(client, ana["cookies"])
+    partida = (
+        await client.post(
+            "/api/v1/quick-matches", json={"golf_course_id": campo, "scoring_format": "STABLEFORD"}
+        )
+    ).json()["id"]
+    hueco = await _hueco(client, ana, partida, "Juan")
+    releido = asyncio.Event()
+    quitar: list[asyncio.Task] = []
+    espero: list[bool] = []
+    original = caso.comprueba_el_presupuesto
+
+    async def presupuesto_mientras_lo_quitan(repo, user_id, ahora):
+        releido.set()
+        espero.append(
+            await _hasta_que_espere(
+                "SELECT pg_advisory_xact_lock%", lambda: bool(quitar) and quitar[0].done()
+            )
+        )
+        return await original(repo, user_id, ahora)
+
+    monkeypatch.setattr(caso, "comprueba_el_presupuesto", presupuesto_mientras_lo_quitan)
+
+    async with _tareas() as tareas:
+        primera = asyncio.create_task(_mio(ana, QM, partida, hueco))
+        tareas.append(primera)
+        await _al_punto(releido, primera)
+        quitar.append(asyncio.create_task(_quitar(ana, partida, hueco)))
+        tareas.append(quitar[0])
+        enlace, _ = await _junto(primera, quitar[0])
+
+    assert espero == [True]
+    assert str(enlace.personal_for) == hueco
     vivos = await sql_en_la_bd_de_test(
         "select count(*) from invite_links where parent_target_id = :m and revoked_at is null",
         m=partida,
