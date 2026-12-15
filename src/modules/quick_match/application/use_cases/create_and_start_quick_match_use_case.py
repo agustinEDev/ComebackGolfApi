@@ -161,13 +161,15 @@ class CreateAndStartQuickMatchUseCase:
                 await self._uow.quick_matches.add(quick_match)
                 await self._buzon.encola(numeros_de_la_partida(quick_match))
         except DuplicateQuickMatchIdError:
-            # Dos reintentos que se cruzan: los dos vieron que no existía y la
-            # otra petición la guardó antes. No es un fallo: es la misma
-            # partida (de otro creador, 409)
-            existing = await self._already_created(quick_match_id, creator_id)
-            if existing is None:
+            # Dos peticiones que se cruzan: las dos vieron que no existía y la otra la
+            # guardó antes. No es un fallo: es la misma partida (de otro creador, 409). Si
+            # la otra la guardó sin empezar desde el asistente, el mismo camino de iniciarla
+            ya = await la_que_ya_hay(self._uow, quick_match_id, creator_id)
+            if ya is None:
                 raise
-            return existing
+            if ya.status.is_pending() and ya.from_wizard:
+                return await self._empieza_la_pendiente(ya, request)
+            return await self._la_que_hay(ya, creator_id)
 
         return CreateAndStartQuickMatchResponseDTO(
             quick_match=await QuickMatchDTOMapper.to_response_dto(

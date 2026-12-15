@@ -14,6 +14,8 @@ WhatsApp (ADR-067, 15 dic 2026): `POST /quick-matches/start` con su mismo id.
 | E6   | Un amigo de la petición ya entró por su enlace     | No se vuelve a añadir (sin 409); empieza|
 | E8   | Una pendiente de antes (no del asistente) con ese  | La que hay, sin tocarla (`created`     |
 |      | id                                                 | false), como antes                     |
+| E9   | Una petición nueva choca al guardar con la que     | Sigue el camino de iniciarla: en juego |
+|      | guardó el asistente a la vez                       | (`created`)                            |
 | E7   | Otro campo, formato, porcentaje, modo o barra del  | 409 PENDING_SETTINGS_CHANGED, y sigue  |
 |      | creador                                            | sin empezar                            |
 """
@@ -263,3 +265,59 @@ async def test_start_old_pending_returns_it_untouched(
 
     assert resultado.created is False
     assert resultado.quick_match.status == "PENDING"
+
+
+async def test_start_collides_with_wizard_saved_meanwhile_starts_it(
+    qm_uow, golf_course_uow, social_uow, user_uow
+):
+    """
+    E9. Given el id de la web, que nadie ha guardado aún al mirar
+    When: «Confirmar e iniciar» y, a la vez, el asistente guarda con ese id su partida sin
+          empezar (guardar choca)
+    Then: sigue el camino de iniciar la guardada: en juego, `created`
+    """
+    from src.shared.domain.value_objects.scoring_format import ScoringFormat
+
+    creator, friends, course = await _jugadores(user_uow, social_uow, golf_course_uow, amigos=1)
+    guardada = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=creator.id,
+        golf_course_id=course.id,
+        scoring_format=ScoringFormat.STABLEFORD,
+        creator_tee_color=TeeColor.WHITE,
+        creator_tee_gender=Gender.MALE,
+        from_wizard=True,
+    )
+    async with qm_uow:
+        await qm_uow.quick_matches.add(guardada)
+    caso = _caso(qm_uow, golf_course_uow, social_uow, user_uow)
+    from src.modules.quick_match.application.use_cases import (
+        create_and_start_quick_match_use_case as modulo,
+    )
+
+    original = modulo.la_que_ya_hay
+    vistas: list = []
+
+    async def no_la_ve_la_primera_vez(uow, quick_match_id, creator_id):
+        vistas.append(1)
+        return None if len(vistas) == 1 else await original(uow, quick_match_id, creator_id)
+
+    modulo.la_que_ya_hay = no_la_ve_la_primera_vez
+    try:
+        resultado = await caso.execute(
+            _peticion(
+                creator,
+                course,
+                friends=[_amigo(friends[0])],
+                quick_match_id=guardada.id.value,
+                match_format=None,
+                scoring_format="STABLEFORD",
+            )
+        )
+    finally:
+        modulo.la_que_ya_hay = original
+
+    assert len(vistas) == 2
+    assert resultado.created is True
+    assert resultado.quick_match.status == "IN_PROGRESS"
+    assert resultado.quick_match.id == guardada.id.value

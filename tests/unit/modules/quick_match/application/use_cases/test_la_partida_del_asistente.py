@@ -386,9 +386,11 @@ async def test_start_saved_with_friend_blocked_with_joined_refused(
         partida.claim_slot(sitio, juan.id, uuid4(), ahora_utc_sin_zona())
         await qm_uow.quick_matches.update(partida)
 
+    bloqueos = _Bloqueos({bea.id})
+
     with pytest.raises(PlayersBlockedError):
         await CreateAndStartQuickMatchUseCase(
-            qm_uow, golf_course_uow, social_uow, user_uow, bloqueos=_Bloqueos({bea.id})
+            qm_uow, golf_course_uow, social_uow, user_uow, bloqueos=bloqueos
         ).execute(
             CreateAndStartQuickMatchRequestDTO(
                 quick_match_id=creada.quick_match.id,
@@ -404,3 +406,4 @@ async def test_start_saved_with_friend_blocked_with_joined_refused(
         guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
     assert guardada.status.is_pending()
     assert not guardada.is_participant(ParticipantId(bea.id.value))
+    assert bloqueos.preguntas == [(bea.id, {ana.id, juan.id})]

@@ -31,6 +31,8 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 |      | juega                                              |                                          |
 | PU12 | Al ocupar                                          | El enlace ya va gastado: el commit de    |
 |      |                                                    | ocupar se lleva las dos cosas            |
+| PU17 | Borran la partida entre entrar y avisar            | Sin aviso al creador (abriría una      |
+|      |                                                    | partida que ya no existe)              |
 | PU16 | Doble pulsación: al bloquear, ya lo gastó él       | Se relee la partida: dentro, `already_in`|
 |      |                                                    | ; si ya no está, ALREADY_USED            |
 | PU7  | Creador desactivado, o bloqueo con un jugador      | CLOSED, sin ocupar nada                  |
@@ -533,3 +535,23 @@ async def test_prepared_slot_has_link_closed_until_confirmed(escena):
     assert enlace.personal_for == sitio
     assert (antes.state, antes.tee_color) == ("CLOSED", None)
     assert (despues.state, despues.tee_color) == ("OPEN", "WHITE")
+
+
+async def test_join_match_deleted_before_notice_no_notice(escena):
+    """
+    PU17. Given el enlace personal de un hueco
+    When: Juan entra y, antes del aviso, se borra la partida (el asistente se canceló)
+    Then: entra, pero no se avisa al creador: el aviso abriría una partida que ya no existe
+    """
+    partida, enlace, _ = await _personal(escena)
+    juan = UserId.generate()
+
+    async def la_borran():
+        escena.destinos.fichas.pop(partida)
+
+    escena.destinos.al_reclamar = la_borran
+
+    respuesta = await escena.entrar(enlace.token, juan)
+
+    assert respuesta.already_in is False
+    assert escena.aviso.huecos == []

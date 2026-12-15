@@ -11,8 +11,9 @@
 |      |                                                    | Juan, sin aviso: no hay uno de         |
 |      |                                                    | «partida cancelada». Y el aviso a Ana  |
 |      |                                                    | de que Juan ocupó su hueco, borrado    |
-| D4   | Entre leerla y bloquearla se prepara otro sitio    | Su enlace se bloquea también, y se     |
-|      |                                                    | anula                                  |
+| D4   | Entre leerla y bloquearla se prepara otro sitio    | Se deshace y se vuelve a empezar: su   |
+|      |                                                    | enlace se bloquea ANTES que la partida |
+|      |                                                    | y se anula                             |
 | D2   | Otro / ya empezada / no existe / otra pendiente    | 403 / 409 / 404 / 409 NOT_FROM_WIZARD, |
 |      | (no del asistente)                                 | sin tocar nada                         |
 | D3   | La empiezan entre leerla y bloquearla              | 409 y sigue, sin anular enlaces        |
@@ -69,9 +70,9 @@ class _Actividad:
     async def forget(self, quick_match_id, player_ids):
         self.olvidadas.append((quick_match_id, set(player_ids)))
 
-    async def forget_slot_claims(self, quick_match_id, player_ids):
-        self.avisos_olvidados.append((quick_match_id, set(player_ids)))
-        return len(player_ids)
+    async def forget_slot_claims(self, quick_match_id):
+        self.avisos_olvidados.append(quick_match_id)
+        return 1
 
     async def hand_over_new_course(self, golf_course_id, player_ids):
         return None
@@ -150,8 +151,8 @@ async def test_delete_pending_by_creator_deleted_and_links_revoked(
     ]
     assert {a.user_id for a in buzon.avisos} == {ana.id, juan}
     assert actividad.olvidadas == [(str(partida.id.value), {ana.id, juan})]
-    # Y el aviso a Ana de que Juan ocupó su hueco: abriría una partida que ya no existe
-    assert actividad.avisos_olvidados == [(str(partida.id.value), {juan})]
+    # Y los avisos a Ana de quien ocupó un hueco (siga o no): abrirían una que no existe
+    assert actividad.avisos_olvidados == [str(partida.id.value)]
 
 
 @pytest.mark.parametrize("caso", ["otro", "empezada", "no_existe", "no_asistente"])
@@ -221,32 +222,35 @@ async def test_delete_pending_started_meanwhile_raises_and_keeps(qm_uow, golf_co
     assert all(paso == "bloquea" for paso, _ in enlaces.orden)
 
 
-async def test_delete_pending_slot_prepared_meanwhile_locked_and_revoked(
+async def test_delete_pending_slot_prepared_meanwhile_retries_locking_it_first(
     qm_uow, golf_course_uow, user_uow
 ):
     """
     D4. Given la partida sin empezar de Ana
     When: la borra y, entre leerla y bloquearla, se prepara otro sitio
-    Then: el enlace del sitio nuevo se bloquea también (después de la partida) y se anula
+    Then: no bloquea su enlace con la partida ya cogida: vuelve a empezar, lo bloquea antes
+          que la partida, y lo anula
     """
     from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 
     ana, partida, libre, _, _ = await _escena(qm_uow, golf_course_uow, user_uow, "d4@test.com")
     nuevo = ParticipantId(uuid4())
     original = qm_uow.quick_matches.find_by_id_for_update
+    enlaces = _Enlaces()
 
-    async def con_otro_sitio(quick_match_id):
+    async def con_otro_sitio_la_primera_vez(quick_match_id):
         actual = await original(quick_match_id)
-        actual.remove_participant(libre.participant_id, by_creator=True)
-        actual.prepare_slot(nuevo)
+        enlaces.orden.append(("partida", None))
+        if not actual.is_participant(nuevo):
+            actual.remove_participant(libre.participant_id, by_creator=True)
+            actual.prepare_slot(nuevo)
         return actual
 
-    qm_uow.quick_matches.find_by_id_for_update = con_otro_sitio
-    enlaces = _Enlaces()
+    qm_uow.quick_matches.find_by_id_for_update = con_otro_sitio_la_primera_vez
 
     await _borra(qm_uow, partida, ana.id, enlaces)
 
-    assert ("bloquea", nuevo.value) in enlaces.orden
-    assert enlaces.orden.index(("bloquea", nuevo.value)) < enlaces.orden.index(
-        ("anula", nuevo.value)
-    )
+    orden = enlaces.orden
+    segunda = [i for i, paso in enumerate(orden) if paso == ("partida", None)][1]
+    assert orden.index(("bloquea", nuevo.value)) < segunda
+    assert ("anula", nuevo.value) in orden[segunda:]

@@ -76,9 +76,9 @@ anterior sigue creando enlaces durante el despliegue.
     `PENDING_SETTINGS_CHANGED`. Otra pendiente con ese id se devuelve sin tocar, como antes.
   - `DELETE /quick-matches/{id}` (creador, solo la del asistente sin empezar; 204; otra
     pendiente, 409 `QUICK_MATCH_NOT_FROM_WIZARD`): «Cancelar» el asistente la borra con sus
-    sitios y sus jugadores, olvida lo que dejó en Actividad (también los avisos al creador de
-    quien entró por WhatsApp) y sus enlaces quedan anulados (`REVOKED`). A quien ya había
-    entrado no se le avisa.
+    sitios y sus jugadores, olvida lo que dejó en Actividad (también todos los avisos al
+    creador de quien entró por WhatsApp, siga o no; uno que llegue tarde ya no se publica) y
+    sus enlaces quedan anulados (`REVOKED`). A quien ya había entrado no se le avisa.
 
 ### Changed
 

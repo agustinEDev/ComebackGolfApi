@@ -262,6 +262,18 @@ class InMemoryActivityEventRepository(ActivityEventRepositoryInterface):
             )
         )
 
+    async def forget_slot_claims_of_quick_match(self, quick_match_id: str) -> int:
+        antes = len(self._events)
+        self._events = [
+            e
+            for e in self._events
+            if not (
+                e.type is ActivityEventType.INVITE_LINK_SLOT_CLAIMED
+                and e.payload.get("quick_match_id") == quick_match_id
+            )
+        ]
+        return antes - len(self._events)
+
     async def forget_source(self, source_id: str, types: Collection[ActivityEventType]) -> int:
         tipos = set(types)
 

@@ -20,6 +20,7 @@ from src.modules.quick_match.application.ports.quick_match_activity_interface im
 from src.modules.quick_match.application.services.borrado_de_la_pendiente import (
     borra_la_pendiente,
 )
+from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     InvalidQuickMatchStatusViolation,
 )
@@ -65,22 +66,30 @@ class DeletePendingQuickMatchUseCase:
             NotFromWizardError: Si es otra pendiente (se cancela con `/cancel`)
         """
         quick_match_id = request.quick_match_id
-        async with self._uow:
-            # Quién puede, antes de bloquear nada (el creador de una partida no cambia)
-            leida = await self._uow.quick_matches.find_by_id(QuickMatchId(quick_match_id))
+        quien = UserId(request.requester_id)
+
+        def se_borra(leida: QuickMatch | None) -> bool:
+            """Quién puede, antes de bloquear nada (el creador de una partida no cambia)."""
             if leida is None:
                 raise QuickMatchNotFoundError(f"Quick match not found: {quick_match_id}")
-            if leida.creator_id != UserId(request.requester_id):
+            if leida.creator_id != quien:
                 raise NotQuickMatchCreatorError("Only the creator can delete the quick match.")
             if not leida.status.is_pending():
                 raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
             if not leida.from_wizard:
                 raise NotFromWizardError("Only the wizard's pending match is deleted.")
-            borrada = await borra_la_pendiente(
-                self._uow, self._enlaces, self._buzon, self._actividad, leida
-            )
-            if borrada is None:
-                # La empezó entre medias (otra pestaña): no se toca
-                raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
+            return True
+
+        borrada = await borra_la_pendiente(
+            self._uow,
+            self._enlaces,
+            self._buzon,
+            self._actividad,
+            QuickMatchId(quick_match_id),
+            se_borra,
+        )
+        if borrada is None:
+            # La empezó entre medias (otra pestaña): no se toca
+            raise InvalidQuickMatchStatusViolation("Only a pending quick match is deleted.")
         logger.info("Pending quick match %s deleted by its creator", quick_match_id)
         return DeletePendingQuickMatchResponseDTO(quick_match_id=quick_match_id)

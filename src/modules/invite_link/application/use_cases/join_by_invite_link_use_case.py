@@ -197,16 +197,32 @@ class JoinByInviteLinkUseCase:
             except Exception:
                 logger.warning("Could not publish a claimed slot", exc_info=True)
         try:
-            await self._aviso.entro(
-                link,
-                ficha,
-                user_id,
-                hueco=entrada.slot_name,
-                pendiente=entrada.pending_approval,
-            )
+            await self._avisa_si_sigue(link, ficha, user_id, entrada)
         except Exception:
             # El aviso es accesorio: ya ha entrado (como Actividad en los torneos, G27)
             logger.warning("Could not notify an invite link join", exc_info=True)
+
+    async def _avisa_si_sigue(
+        self, link: InviteLink, ficha: FichaDelDestino, user_id: UserId, entrada: EntradaEnElDestino
+    ) -> None:
+        """
+        El aviso al creador. En una partida, con su destino bloqueado (el bloqueo que toma
+        borrarla sin empezar antes que nada) y solo si sigue existiendo: si se borró entre
+        entrar y avisar, un aviso tardío abriría una partida que ya no existe (ADR-067).
+        """
+        if link.target_kind is not InviteTargetKind.QUICK_MATCH:
+            await self._aviso.entro(
+                link, ficha, user_id, hueco=entrada.slot_name, pendiente=entrada.pending_approval
+            )
+            return
+        async with self._uow:
+            await self._uow.invite_links.lock_target(link.target_kind, link.target_id)
+            if await self._destinos.ficha(link.target_kind, link.target_id) is None:
+                logger.info("Quick match %s deleted before its join notice", link.target_id)
+                return
+            await self._aviso.entro(
+                link, ficha, user_id, hueco=entrada.slot_name, pendiente=entrada.pending_approval
+            )
 
     async def _entra_o_dice_por_que(self, link: InviteLink, user_id: UserId) -> EntradaEnElDestino:
         """Entra, o el motivo con su código: los errores del destino, a los del enlace."""

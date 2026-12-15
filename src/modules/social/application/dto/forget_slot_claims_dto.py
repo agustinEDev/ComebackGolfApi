@@ -6,10 +6,9 @@ from pydantic import BaseModel
 
 
 class ForgetSlotClaimsRequestDTO(BaseModel):
-    """La partida que se borra y los jugadores que entraron en ella con su enlace."""
+    """La partida que se borra sin empezar."""
 
     quick_match_id: UUID
-    player_ids: list[UUID]
 
 
 class ForgetSlotClaimsResponseDTO(BaseModel):

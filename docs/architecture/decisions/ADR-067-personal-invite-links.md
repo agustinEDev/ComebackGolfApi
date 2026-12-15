@@ -65,9 +65,9 @@ friend with a block with someone already in: 409 `PLAYERS_BLOCKED`, generic, as 
 friend) and starts it; other course, format, allowance, mode or creator tee: 409
 `PENDING_SETTINGS_CHANGED`; another pending match with that id is returned untouched. «Cancel»:
 `DELETE /quick-matches/{id}` (the wizard's only): links locked first and revoked, its Activity and
-the creator's «joined by WhatsApp» notices forgotten, then deleted (no notice to who joined: there
-is no «cancelled» one). Abandoned, the hourly closing deletes it so 24 h after creation; other
-pending matches keep 7 days.
+every «joined by WhatsApp» notice of it forgotten (a late one is not published), then deleted (no
+notice to who joined: there is no «cancelled» one). Abandoned, the hourly closing deletes it so 24
+h after creation; other pending matches keep 7 days.
 
 **Preview and card.** Common to group and personal links: inviter, target name, date, course,
 format; a personal one has no free places and never names the slot. Revoked: only kind and
@@ -93,7 +93,7 @@ window, the offline queue, release and its notices.
 - No impostor race in a group chat; a link per guest; re-entering needs a new one.
 - **Deploy and rollback:** the older API runs on the migrated tables (a personal link: 404; an
   invitation without email would give 500, but none exists before the web that creates them).
-  Rolling back, downgrade `e5b7d9f1a3c6` (it DELETES the wizard's pending matches, whose prepared
-  slots the old API cannot read: links revoked, notices forgotten), `d4a6c8e0b2f4` (it DELETES all
-  personal invitations, accepted too) and `c3e5a7b9d1f2` (it revokes live personal links); the web
-  goes back with it.
+  Rolling back, downgrade `e5b7d9f1a3c6` (it DELETES the wizard's pending matches and any with a
+  prepared slot, which the old API cannot read: links revoked, notices forgotten), `d4a6c8e0b2f4`
+  (it DELETES all personal invitations, accepted too) and `c3e5a7b9d1f2` (it revokes live personal
+  links); the web goes back with it.

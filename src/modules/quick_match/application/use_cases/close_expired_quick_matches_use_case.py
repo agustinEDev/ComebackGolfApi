@@ -146,13 +146,17 @@ class CloseExpiredQuickMatchesUseCase:
         fila bloqueada sigue sin empezar (el creador pudo iniciarla entre medias). 1 si la
         borró.
         """
-        async with self._uow:
-            leida = await self._uow.quick_matches.find_by_id(quick_match_id)
-            if leida is None or not _vencida(_Abierta.de(leida), None, ahora):
-                return 0
-            borrada = await borra_la_pendiente(
-                self._uow, self._enlaces, self._buzon, self._actividad, leida
+
+        def se_borra(leida: QuickMatch | None) -> bool:
+            return (
+                leida is not None
+                and leida.from_wizard
+                and _vencida(_Abierta.de(leida), None, ahora)
             )
+
+        borrada = await borra_la_pendiente(
+            self._uow, self._enlaces, self._buzon, self._actividad, quick_match_id, se_borra
+        )
         return 1 if borrada is not None else 0
 
     async def _cierra(

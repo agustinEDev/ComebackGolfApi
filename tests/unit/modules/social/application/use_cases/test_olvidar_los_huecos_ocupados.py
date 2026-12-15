@@ -4,8 +4,8 @@ alguien ocupó un hueco con su enlace (ADR-067, 15 dic 2026).
 
 | Caso | Situación                                          | Resultado                              |
 |------|----------------------------------------------------|----------------------------------------|
-| F1   | Juan y Bea ocuparon huecos de la partida; Juan,    | Se borran los dos de esa partida; el de|
-|      | además, uno de otra                                | la otra, intacto                       |
+| F1   | Juan y Bea ocuparon huecos de la partida (Bea ya   | Se borran los dos de esa partida, sigan|
+|      | no está); Juan, además, uno de otra                | o no; el de la otra, intacto           |
 """
 
 from uuid import uuid4
@@ -58,8 +58,9 @@ async def test_forget_slot_claims_only_of_that_match():
         await _caso(social, buzon).execute(_ocupo(partida, jugador))
 
     async with social:
+        # Sin decir quiénes: también el de quien ya no está en la partida (Bea)
         borrados = await ForgetSlotClaimsUseCase(social).execute(
-            ForgetSlotClaimsRequestDTO(quick_match_id=borrada, player_ids=[JUAN.value, BEA.value])
+            ForgetSlotClaimsRequestDTO(quick_match_id=borrada)
         )
 
     quedan = [

@@ -24,7 +24,8 @@ PostgreSQL (ADR-067, 15 dic 2026).
 | X10  | Una pendiente de antes (no del asistente): preparar un | 409 QUICK_MATCH_NOT_FROM_WIZARD los dos|
 |      | sitio / borrarla                                       |                                        |
 | X11  | Dos crean a la vez con el mismo id de la web           | Una partida: 201 y 200 con el mismo id |
-| X12  | Cancelar el asistente cuando Juan ya ocupó su sitio    | El aviso a Ana de que entró, borrado   |
+| X12  | Cancelar el asistente cuando Juan ya ocupó su sitio (y | El aviso a Ana de que entró, borrado   |
+|      | se fue)                                                | aunque ya no esté                      |
 | X13  | El reintento no ve la que ya hay y choca al guardarla  | 200 con la misma (el choque de la      |
 |      | (la clave primaria)                                    | clave se traduce), no un 500           |
 """
@@ -379,9 +380,13 @@ class TestElSitioDeWhatsApp:
         assert sorted([una.status_code, dos.status_code]) == [200, 201], (una.text, dos.text)
         assert una.json()["id"] == dos.json()["id"] == web
 
-    async def test_delete_after_slot_claimed_forgets_creator_notice(self, client: AsyncClient):
+    @pytest.mark.parametrize("se_fue", [False, True])
+    async def test_delete_after_slot_claimed_forgets_creator_notice(
+        self, client: AsyncClient, se_fue
+    ):
         """
-        X12. Given la partida del asistente con un sitio que Juan ya ocupó (Ana tiene su aviso)
+        X12. Given la partida del asistente con un sitio que Juan ya ocupó (Ana tiene su aviso),
+             y Juan sigue o ya se fue
         When: Ana cancela el asistente
         Then: el aviso «Juan ha aceptado tu invitación» de esa partida ya no está
         """
@@ -405,6 +410,10 @@ class TestElSitioDeWhatsApp:
             return fila.scalar()
 
         antes = await _avisos()
+        if se_fue:
+            set_auth_cookies(client, juan["cookies"])
+            r = await client.delete(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}")
+            assert r.status_code == 200, r.text
         set_auth_cookies(client, ana["cookies"])
         borrada = await client.delete(f"{PARTIDAS}/{partida}")
 

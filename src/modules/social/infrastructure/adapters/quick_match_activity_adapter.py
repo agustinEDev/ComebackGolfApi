@@ -58,11 +58,9 @@ class QuickMatchActivityAdapter(QuickMatchActivityInterface):
         borrados, con_campo_nuevo = await self._forget.execute(quick_match_id, player_ids)
         return ForgottenActivity(events=borrados, new_course_holders=tuple(con_campo_nuevo))
 
-    async def forget_slot_claims(self, quick_match_id: str, player_ids: Sequence[UserId]) -> int:
+    async def forget_slot_claims(self, quick_match_id: str) -> int:
         olvidados = await self._forget_slot_claims.execute(
-            ForgetSlotClaimsRequestDTO(
-                quick_match_id=UUID(quick_match_id), player_ids=[p.value for p in player_ids]
-            )
+            ForgetSlotClaimsRequestDTO(quick_match_id=UUID(quick_match_id))
         )
         return olvidados.forgotten
 
