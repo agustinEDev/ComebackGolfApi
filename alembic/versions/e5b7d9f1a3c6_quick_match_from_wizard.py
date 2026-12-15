@@ -1,0 +1,46 @@
+"""quick match from_wizard: the pending match the wizard saved to invite by WhatsApp
+
+ADR-067 (15 dic 2026): el asistente de la partida rapida guarda la partida sin empezar al
+abrir «Añadir por WhatsApp», con sitios preparados y sus enlaces. `from_wizard` la marca:
+no sale en «Mis partidas» hasta empezar y, abandonada, se borra a las 24 h con sus enlaces.
+Las pendientes de antes (y las creadas por otra via) no la llevan: siguen cancelandose a
+los 7 dias.
+
+Una columna no nula con valor por defecto constante (solo catalogo), sin indice: va en la
+transaccion y vale en modo offline (`--sql`). La version anterior, durante el despliegue,
+no la conoce y la deja a `false`.
+
+Volver atras: las pendientes del asistente se borran y se anulan los enlaces personales de
+sus huecos. Pueden llevar sitios preparados sin nombre, que la version anterior no sabe
+leer (un invitado sin nombre); se iban a borrar a las 24 h de todos modos.
+
+Revision ID: e5b7d9f1a3c6
+Revises: d4a6c8e0b2f4
+Create Date: 2026-12-15
+
+"""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "e5b7d9f1a3c6"
+down_revision = "d4a6c8e0b2f4"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.add_column(
+        "quick_matches",
+        sa.Column("from_wizard", sa.Boolean(), nullable=False, server_default="false"),
+    )
+
+
+def downgrade() -> None:
+    op.execute(
+        "UPDATE invite_links SET revoked_at = timezone('UTC', now()) "
+        "WHERE revoked_at IS NULL AND parent_target_id IN "
+        "(SELECT id FROM quick_matches WHERE from_wizard AND status = 'PENDING')"
+    )
+    op.execute("DELETE FROM quick_matches WHERE from_wizard AND status = 'PENDING'")
+    op.drop_column("quick_matches", "from_wizard")

@@ -63,3 +63,19 @@ class QuickMatchActivityInterface(ABC):
 
         Corre en la transacción de quien llama: no confirma nada y PROPAGA los fallos.
         """
+
+
+class _SinActividad(QuickMatchActivityInterface):
+    """Sin Actividad (los tests y quien no la necesita): no hay nada que olvidar."""
+
+    async def forget(self, quick_match_id: str, player_ids: Sequence[UserId]) -> ForgottenActivity:
+        return ForgottenActivity()
+
+    async def hand_over_new_course(self, golf_course_id: str, player_ids: Sequence[UserId]) -> None:
+        return None
+
+    async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
+        return False
+
+
+SIN_ACTIVIDAD: QuickMatchActivityInterface = _SinActividad()

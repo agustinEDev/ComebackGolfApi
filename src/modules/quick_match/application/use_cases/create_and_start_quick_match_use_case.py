@@ -14,6 +14,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
 from src.modules.quick_match.application.exceptions import (
     FriendUserNotFoundError,
     InvalidParticipantError,
+    PendingSettingsChangedError,
     QuickMatchIdTakenError,
     QuickMatchNotFoundError,
 )
@@ -58,7 +59,10 @@ class CreateAndStartQuickMatchUseCase:
     Crea la partida con todos sus jugadores, la inicia y fija los hándicaps.
 
     El asistente ya no crea nada hasta «Confirmar e iniciar» (FE #848): crearla
-    en el primer paso dejaba una partida «Pendiente» a quien salía a medias.
+    en el primer paso dejaba una partida «Pendiente» a quien salía a medias. Salvo para
+    invitar por WhatsApp (ADR-067): entonces la guarda sin empezar (`from_wizard`), fuera de
+    «Mis partidas» hasta empezar y borrada a las 24 h si se abandona; esta petición, con su
+    id, la completa y la empieza.
     Todo se monta sobre el agregado en memoria —los ids salen de Python, nada
     pide a la BD entre un paso y otro— y se guarda UNA vez al final: si algo
     falla, no queda nada.
@@ -95,14 +99,13 @@ class CreateAndStartQuickMatchUseCase:
         # nada —se validó al crearla— ni crear otra. Si es la que el asistente guardó sin
         # empezar (con los sitios de WhatsApp, ADR-067), se completa y se empieza
         async with self._uow:
-            pendiente = await self._uow.quick_matches.find_by_id(quick_match_id)
-        if pendiente is not None and pendiente.status.is_pending():
-            if pendiente.creator_id != creator_id:
+            ya = await self._uow.quick_matches.find_by_id(quick_match_id)
+        if ya is not None:
+            if ya.creator_id != creator_id:
                 raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
-            return await self._empieza_la_pendiente(pendiente, request)
-        existing = await self._already_created(quick_match_id, creator_id)
-        if existing is not None:
-            return existing
+            if ya.status.is_pending():
+                return await self._empieza_la_pendiente(ya, request)
+            return await self._la_que_hay(ya, creator_id)
 
         creator_tee = _tee(request.creator_tee_color, request.creator_tee_gender)
         await check_course_and_tees(
@@ -165,11 +168,26 @@ class CreateAndStartQuickMatchUseCase:
             created=True,
         )
 
-    def _monta(self, quick_match: QuickMatch, request: CreateAndStartQuickMatchRequestDTO) -> None:
-        """Los jugadores de la petición, en su orden, y los hándicaps cambiados."""
+    def _monta(
+        self,
+        quick_match: QuickMatch,
+        request: CreateAndStartQuickMatchRequestDTO,
+        guardada: bool = False,
+    ) -> None:
+        """
+        Los jugadores de la petición, en su orden, y los hándicaps cambiados. En la guardada
+        por el asistente (`guardada`), un amigo que ya está dentro (entró con su enlace,
+        ADR-067) no se vuelve a añadir; en una nueva, un repetido es un error.
+        """
         for player in request.participants:
             participant = self._participant(player)
-            quick_match.add_participant(participant)
+            ya_dentro = (
+                guardada
+                and isinstance(player, QuickStartFriendDTO)
+                and quick_match.is_participant(participant.participant_id)
+            )
+            if not ya_dentro:
+                quick_match.add_participant(participant)
             # El hándicap cambiado de un amigo, junto a él: el del invitado ya
             # va dentro de su participante
             if isinstance(player, QuickStartFriendDTO) and player.handicap is not None:
@@ -185,10 +203,16 @@ class CreateAndStartQuickMatchUseCase:
         """
         La que el asistente guardó sin empezar para los sitios de WhatsApp (ADR-067): se
         completa con los jugadores de la petición y se empieza. Lo del alta (campo, formato,
-        barra del creador) es el de la guardada: el de la petición no cuenta. Ya empezada
-        entre medias (un reintento que se cruza), la que hay.
+        porcentaje, modo y barra del creador) tiene que ser el de la guardada: si la petición
+        trae otro, 409 (la web no deja cambiarlo con un invitado por WhatsApp). Ya empezada
+        entre medias (un reintento que se cruza), la que hay. Bloquea la partida y después
+        las cuentas, como ocupar un hueco: sin esperas en cruz con quien entra a la vez.
+
+        Raises:
+            PendingSettingsChangedError: Si lo del alta no es el de la guardada
         """
         creator_id = UserId(request.creator_id)
+        _exige_lo_guardado(leida, request)
         await check_course_and_tees(
             self._golf_course_uow,
             leida.golf_course_id,
@@ -197,15 +221,17 @@ class CreateAndStartQuickMatchUseCase:
         friend_ids = _amigos(request)
         await check_friends(self._user_uow, self._social_uow, creator_id, friend_ids)
         async with self._uow:
-            await bloquea_la_cuenta_activa(self._user_uow.users, creator_id)
-            for friend_id in friend_ids:
-                await bloquea_la_cuenta_activa(
-                    self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
-                )
             quick_match = await self._uow.quick_matches.find_by_id_for_update(leida.id)
             empieza = quick_match is not None and quick_match.status.is_pending()
             if quick_match is not None and empieza:
-                self._monta(quick_match, request)
+                # Las cuentas, activas y bloqueadas hasta guardar (ADR-059), ya con la
+                # partida bloqueada: el orden de ocupar un hueco con el enlace
+                await bloquea_la_cuenta_activa(self._user_uow.users, creator_id)
+                for friend_id in friend_ids:
+                    await bloquea_la_cuenta_activa(
+                        self._user_uow.users, friend_id, si_no=FriendUserNotFoundError
+                    )
+                self._monta(quick_match, request, guardada=True)
                 # Los perfiles, antes de empezar (ver StartQuickMatchUseCase), y dentro
                 # de la transacción: también los que entraron con su enlace
                 perfiles = await profile_handicaps(
@@ -229,6 +255,17 @@ class CreateAndStartQuickMatchUseCase:
             created=True,
         )
 
+    async def _la_que_hay(
+        self, partida: QuickMatch, creator_id: UserId
+    ) -> CreateAndStartQuickMatchResponseDTO:
+        """La que ya había (un reintento): `created` false."""
+        return CreateAndStartQuickMatchResponseDTO(
+            quick_match=await QuickMatchDTOMapper.to_response_dto(
+                partida, self._user_uow, requester_id=creator_id
+            ),
+            created=False,
+        )
+
     async def _already_created(
         self, quick_match_id: QuickMatchId, creator_id: UserId
     ) -> CreateAndStartQuickMatchResponseDTO | None:
@@ -239,12 +276,7 @@ class CreateAndStartQuickMatchUseCase:
             return None
         if existing.creator_id != creator_id:
             raise QuickMatchIdTakenError(f"Quick match id already in use: {quick_match_id}")
-        return CreateAndStartQuickMatchResponseDTO(
-            quick_match=await QuickMatchDTOMapper.to_response_dto(
-                existing, self._user_uow, requester_id=creator_id
-            ),
-            created=False,
-        )
+        return await self._la_que_hay(existing, creator_id)
 
     @staticmethod
     def _participant(player: QuickStartFriendDTO | QuickStartGuestDTO) -> QuickMatchParticipant:
@@ -276,3 +308,36 @@ def _amigos(request: CreateAndStartQuickMatchRequestDTO) -> list[UserId]:
     return [
         UserId(p.friend_user_id) for p in request.participants if isinstance(p, QuickStartFriendDTO)
     ]
+
+
+def _exige_lo_guardado(guardada: QuickMatch, request: CreateAndStartQuickMatchRequestDTO) -> None:
+    """
+    Lo del alta de la petición, igual que el de la guardada por el asistente (ADR-067).
+
+    Raises:
+        PendingSettingsChangedError: Si el campo, el formato, el porcentaje, el modo o la
+            barra del creador no son los guardados
+    """
+    creador = guardada.find_participant(guardada.creator_participant_id)
+    pedido = (
+        request.golf_course_id,
+        request.match_format,
+        request.scoring_format,
+        request.allowance_percentage,
+        request.play_mode,
+        request.creator_tee_color,
+        request.creator_tee_gender,
+    )
+    guardado = (
+        guardada.golf_course_id.value,
+        guardada.match_format.value if guardada.match_format else None,
+        guardada.scoring_format.value if guardada.scoring_format else None,
+        guardada.allowance_percentage,
+        guardada.play_mode.value,
+        creador.tee_color.value if creador and creador.tee_color else None,
+        creador.tee_gender.value if creador and creador.tee_gender else None,
+    )
+    if pedido != guardado:
+        raise PendingSettingsChangedError(
+            "The saved pending quick match has other settings than this request."
+        )

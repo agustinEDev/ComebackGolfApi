@@ -93,8 +93,8 @@ class ClaimedSlot:
     # Quién anotaba el hueco al ocuparlo (el reparto de ese momento): solo lo suyo de la
     # cola entra a nombre de quien lo ocupó (ADR-066). Ausente en los de antes
     covered_by: ParticipantId | None = None
-    # La barra que le puso el creador al hueco: quien lo ocupa puede cambiarla, y vuelve
-    # si le libera (ADR-067). Ausente en los de antes
+    # La barra que le puso el creador al hueco (fija: quien lo ocupa juega con ella), y con
+    # la que vuelve si le libera (ADR-067). Ausente en los de antes
     tee_color: TeeColor | None = None
     tee_gender: Gender | None = None
 

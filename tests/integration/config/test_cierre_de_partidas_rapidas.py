@@ -211,8 +211,8 @@ async def test_a_match_that_fails_to_close_does_not_stop_the_others(db_session, 
 
 async def test_a_pass_deletes_an_old_pending_one_and_revokes_its_links(db_session):
     """
-    Given: una partida sin empezar de hace tres días (el asistente la dejó a medias), con un
-           sitio de WhatsApp y su enlace personal vivo
+    Given: una partida del asistente sin empezar de hace tres días (la dejó a medias), con
+           un sitio de WhatsApp y su enlace personal vivo
     When: pasa el cierre
     Then: se borra (ADR-067) y su enlace queda anulado
     """
@@ -233,6 +233,7 @@ async def test_a_pass_deletes_an_old_pending_one_and_revokes_its_links(db_sessio
             creator_id=creador.id,
             golf_course_id=campo.id,
             match_format=MatchFormat.SINGLES,
+            from_wizard=True,
         )
         hueco = QuickMatchParticipant.for_guest(
             "Juan", None, tee_color=TeeColor.WHITE, tee_gender=Gender.MALE, reserved_for_link=True

@@ -26,7 +26,10 @@ from src.config.dependencies import (
     get_activity_units_of_work,
     get_publish_quick_match_result_use_case,
     get_publish_round_achievements_use_case,
+    get_publish_tournament_achievements_use_case,
+    get_quick_match_activity,
     get_round_achievements_publisher,
+    get_social_uow,
 )
 from src.modules.golf_course.infrastructure.persistence.sqlalchemy.golf_course_unit_of_work import (
     SQLAlchemyGolfCourseUnitOfWork,
@@ -103,6 +106,15 @@ class CierreDePartidasRapidas:
                 get_publish_round_achievements_use_case(uows),
                 get_publish_quick_match_result_use_case(uows),
             )
+            # Olvidar lo de una sin empezar que se borra va en la sesión del cierre, en
+            # su transacción (como la papelera); ceder un logro, en la de Actividad
+            actividad = get_quick_match_activity(
+                get_social_uow(sesion),
+                uows,
+                get_publish_round_achievements_use_case(uows),
+                get_publish_tournament_achievements_use_case(uows),
+                buzon_sobre(sesion),
+            )
             return await CloseExpiredQuickMatchesUseCase(
                 SQLAlchemyQuickMatchUnitOfWork(sesion),
                 SQLAlchemyGolfCourseUnitOfWork(sesion),
@@ -112,4 +124,5 @@ class CierreDePartidasRapidas:
                 buzon=buzon_sobre(sesion),
                 # Y los enlaces de los huecos de una sin empezar que se borra (ADR-067)
                 enlaces=EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(sesion)),
+                actividad=actividad,
             ).execute()

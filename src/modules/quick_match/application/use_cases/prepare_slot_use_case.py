@@ -9,6 +9,9 @@ from src.modules.quick_match.application.exceptions import (
     QuickMatchNotFoundError,
 )
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
+from src.modules.quick_match.domain.exceptions.quick_match_violations import (
+    DuplicateParticipantViolation,
+)
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
@@ -41,10 +44,14 @@ class PrepareSlotUseCase:
             NotQuickMatchCreatorError: Si no es su creador
             InvalidQuickMatchStatusViolation: Si ya empezó
             QuickMatchFullViolation: Sin plaza (o su equipo, lleno)
-            DuplicateParticipantViolation: Si ese id ya es otro participante
+            DuplicateParticipantViolation: Si ese id ya es otro participante, o una cuenta
         """
         requester_id = UserId(request.requester_id)
         sitio = ParticipantId(request.participant_id)
+        # El id de un sitio no puede ser el de una cuenta: quien la tiene entraría con él (el
+        # participante de una cuenta es su id). Sin abrir la unidad de usuarios: solo lee
+        if await self._user_uow.users.find_by_id(UserId(request.participant_id)) is not None:
+            raise DuplicateParticipantViolation(f"{sitio} is already taken.")
         async with self._uow:
             quick_match = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)

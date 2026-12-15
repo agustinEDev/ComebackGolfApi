@@ -10,7 +10,10 @@ WhatsApp (ADR-067, 15 dic 2026): `POST /quick-matches/start` con su mismo id.
 | E3   | Con un sitio sin confirmar                         | UnconfirmedSlotViolation; sigue sin    |
 |      |                                                    | empezar                                |
 | E4   | Pendiente de otro creador con ese id               | QuickMatchIdTakenError                 |
-| E5   | Lo del alta de la petición                         | Manda el de la guardada                |
+| E5   | Otro nombre en la petición                         | Se ignora: manda el de la guardada     |
+| E6   | Un amigo de la petición ya entró por su enlace     | No se vuelve a añadir (sin 409); empieza|
+| E7   | Otro campo, formato, porcentaje, modo o barra del  | 409 PENDING_SETTINGS_CHANGED, y sigue  |
+|      | creador                                            | sin empezar                            |
 """
 
 from uuid import uuid4
@@ -63,14 +66,12 @@ def _caso(qm_uow, golf_course_uow, social_uow, user_uow):
 
 
 def _empezar(partida, creator, course, friends, **mas):
+    mas.setdefault("match_format", "FOURBALL")
     return _peticion(
         creator,
         course,
         friends=[_amigo(f, team=t) for f, t in zip(friends, ("A", "B"), strict=False)],
         quick_match_id=partida.id.value,
-        match_format="FOURBALL",
-        creator_tee_color=None,
-        creator_tee_gender=None,
         **mas,
     )
 
@@ -157,11 +158,11 @@ async def test_start_pending_of_another_creator_raises(
         )
 
 
-async def test_start_pending_keeps_saved_settings(qm_uow, golf_course_uow, social_uow, user_uow):
+async def test_start_pending_other_name_ignored(qm_uow, golf_course_uow, social_uow, user_uow):
     """
     E5. Given la partida del asistente (fourball, con la barra blanca del creador)
     When: se inicia con otro nombre en la petición
-    Then: manda lo de la guardada: sigue sin nombre y fourball
+    Then: se ignora: sigue sin nombre, y fourball
     """
     creator, friends, course = await _jugadores(user_uow, social_uow, golf_course_uow, amigos=2)
     partida, _ = await _pendiente(qm_uow, creator, course)
@@ -171,3 +172,72 @@ async def test_start_pending_keeps_saved_settings(qm_uow, golf_course_uow, socia
     )
 
     assert (resultado.quick_match.name, resultado.quick_match.match_format) == (None, "FOURBALL")
+
+
+async def test_start_pending_friend_already_in_skipped(
+    qm_uow, golf_course_uow, social_uow, user_uow
+):
+    """
+    E6. Given la partida del asistente en la que uno de los amigos ya entró por su enlace
+        (ocupó el sitio)
+    When: se inicia con ese amigo también en la petición
+    Then: no se vuelve a añadir (sin 409): empieza, con él una sola vez
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    creator, friends, course = await _jugadores(user_uow, social_uow, golf_course_uow, amigos=3)
+    partida, sitio = await _pendiente(qm_uow, creator, course)
+    async with qm_uow:
+        guardada = await qm_uow.quick_matches.find_by_id(partida.id)
+        guardada.claim_slot(sitio, friends[1].id, uuid4(), ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(guardada)
+
+    resultado = await _caso(qm_uow, golf_course_uow, social_uow, user_uow).execute(
+        _peticion(
+            creator,
+            course,
+            friends=[
+                _amigo(friends[0], team="A"),
+                _amigo(friends[1], team="B"),
+                _amigo(friends[2], team="B"),
+            ],
+            quick_match_id=partida.id.value,
+            match_format="FOURBALL",
+        )
+    )
+
+    ids = [p.participant_id for p in resultado.quick_match.participants]
+    assert resultado.quick_match.status == "IN_PROGRESS"
+    assert ids.count(friends[1].id.value) == 1
+
+
+@pytest.mark.parametrize(
+    "cambio",
+    [
+        {"golf_course_id": uuid4()},
+        {"match_format": "SINGLES"},
+        {"allowance_percentage": 80},
+        {"play_mode": "SCRATCH"},
+        {"creator_tee_color": "YELLOW"},
+    ],
+)
+async def test_start_pending_other_settings_raises(
+    qm_uow, golf_course_uow, social_uow, user_uow, cambio
+):
+    """
+    E7. Given la partida del asistente (fourball, en el campo de Ana, barra blanca)
+    When: se inicia con otro campo, formato, porcentaje, modo o barra del creador
+    Then: 409 PENDING_SETTINGS_CHANGED, y sigue sin empezar
+    """
+    from src.modules.quick_match.application.exceptions import PendingSettingsChangedError
+
+    creator, friends, course = await _jugadores(user_uow, social_uow, golf_course_uow, amigos=2)
+    partida, _ = await _pendiente(qm_uow, creator, course)
+
+    with pytest.raises(PendingSettingsChangedError):
+        await _caso(qm_uow, golf_course_uow, social_uow, user_uow).execute(
+            _empezar(partida, creator, course, friends, **cambio)
+        )
+
+    async with qm_uow:
+        assert (await qm_uow.quick_matches.find_by_id(partida.id)).status.is_pending()

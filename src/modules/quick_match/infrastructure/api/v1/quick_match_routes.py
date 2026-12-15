@@ -169,6 +169,16 @@ class CreateQuickMatchBody(BaseModel):
     play_mode: str = Field("HANDICAP", pattern="^(SCRATCH|HANDICAP)$")
     creator_tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     creator_tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    quick_match_id: UUID | None = Field(
+        None,
+        description="El id de la web (ADR-067): reintentar con el mismo devuelve la misma "
+        "partida (200); el de una partida de otro, 409.",
+    )
+    from_wizard: bool = Field(
+        False,
+        description="La guarda el asistente sin empezar para invitar por WhatsApp (ADR-067): "
+        "no sale en «Mis partidas» hasta empezar y, abandonada, se borra a las 24 h.",
+    )
 
     @field_validator("name", mode="before")
     @classmethod
@@ -321,6 +331,7 @@ class SubmitHoleScoreBody(BaseModel):
 @limiter.limit("20/hour")
 async def create_quick_match(
     request: Request,  # noqa: ARG001 - Required by SlowAPI for rate limiting
+    response: Response,
     body: CreateQuickMatchBody,
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: CreateQuickMatchUseCase = Depends(get_create_quick_match_use_case),
@@ -336,8 +347,14 @@ async def create_quick_match(
             play_mode=body.play_mode,
             creator_tee_color=body.creator_tee_color,
             creator_tee_gender=body.creator_tee_gender,
+            quick_match_id=body.quick_match_id,
+            from_wizard=body.from_wizard,
         )
-        return await use_case.execute(request_dto)
+        resultado = await use_case.execute_idempotente(request_dto)
+        # Un reintento con el mismo id devuelve la que ya había: 200, no 201
+        if not resultado.created:
+            response.status_code = status.HTTP_200_OK
+        return resultado.quick_match
 
     except GolfCourseNotApprovedError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e

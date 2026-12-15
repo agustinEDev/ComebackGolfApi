@@ -6,7 +6,12 @@
 |------|----------------------------------------------------|----------------------------------------|
 | D1   | El creador la borra, con un hueco libre y otro     | Borrada; antes de bloquearla, los      |
 |      | ocupado por Juan                                   | enlaces de los dos huecos; después,    |
-|      |                                                    | anulados; el número de Juan y Ana      |
+|      |                                                    | anulados; su Actividad, olvidada (de   |
+|      |                                                    | Ana y Juan); el número de los dos. A   |
+|      |                                                    | Juan, sin aviso: no hay uno de         |
+|      |                                                    | «partida cancelada»                    |
+| D4   | Entre leerla y bloquearla se prepara otro sitio    | Su enlace se bloquea también, y se     |
+|      |                                                    | anula                                  |
 | D2   | Otro / ya empezada / no existe                     | 403 / 409 / 404, sin tocar nada        |
 | D3   | La empiezan entre leerla y bloquearla              | 409 y sigue, sin anular enlaces        |
 """
@@ -51,6 +56,20 @@ class _Enlaces:
         self.orden.append(("anula", participant_id))
 
 
+class _Actividad:
+    def __init__(self):
+        self.olvidadas: list = []
+
+    async def forget(self, quick_match_id, player_ids):
+        self.olvidadas.append((quick_match_id, set(player_ids)))
+
+    async def hand_over_new_course(self, golf_course_id, player_ids):
+        return None
+
+    async def withdraw_player(self, quick_match_id, player):
+        return False
+
+
 class _Buzon:
     def __init__(self):
         self.avisos: list = []
@@ -83,10 +102,10 @@ async def _escena(qm_uow, golf_course_uow, user_uow, correo):
     return ana, partida, libre, ocupado, juan
 
 
-def _borra(qm_uow, partida, quien, enlaces=None, buzon=None):
-    return DeletePendingQuickMatchUseCase(qm_uow, enlaces or _Enlaces(), buzon or _Buzon()).execute(
-        str(partida.id.value), str(quien.value)
-    )
+def _borra(qm_uow, partida, quien, enlaces=None, buzon=None, actividad=None):
+    return DeletePendingQuickMatchUseCase(
+        qm_uow, enlaces or _Enlaces(), actividad or _Actividad(), buzon or _Buzon()
+    ).execute(str(partida.id.value), str(quien.value))
 
 
 async def _sigue(qm_uow, partida):
@@ -101,14 +120,14 @@ async def test_delete_pending_by_creator_deleted_and_links_revoked(
     D1. Given la partida sin empezar de Ana, con un hueco libre y otro ocupado por Juan
     When: Ana la borra
     Then: ya no está; antes de bloquearla se bloquean los enlaces de los dos huecos, y después
-          se anulan; se encola el número de Ana y de Juan
+          se anulan; se olvida su Actividad (de Ana y de Juan); se encola el número de los dos
     """
     ana, partida, libre, ocupado, juan = await _escena(
         qm_uow, golf_course_uow, user_uow, "d1@test.com"
     )
-    enlaces, buzon = _Enlaces(), _Buzon()
+    enlaces, buzon, actividad = _Enlaces(), _Buzon(), _Actividad()
 
-    await _borra(qm_uow, partida, ana.id, enlaces, buzon)
+    await _borra(qm_uow, partida, ana.id, enlaces, buzon, actividad)
 
     huecos = [libre.participant_id.value, ocupado.participant_id.value]
     assert await _sigue(qm_uow, partida) is None
@@ -117,6 +136,7 @@ async def test_delete_pending_by_creator_deleted_and_links_revoked(
         *(("anula", h) for h in huecos),
     ]
     assert {a.user_id for a in buzon.avisos} == {ana.id, juan}
+    assert actividad.olvidadas == [(str(partida.id.value), {ana.id, juan})]
 
 
 @pytest.mark.parametrize("caso", ["otro", "empezada", "no_existe"])
@@ -177,3 +197,34 @@ async def test_delete_pending_started_meanwhile_raises_and_keeps(qm_uow, golf_co
 
     assert await _sigue(qm_uow, partida) is not None
     assert all(paso == "bloquea" for paso, _ in enlaces.orden)
+
+
+async def test_delete_pending_slot_prepared_meanwhile_locked_and_revoked(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    D4. Given la partida sin empezar de Ana
+    When: la borra y, entre leerla y bloquearla, se prepara otro sitio
+    Then: el enlace del sitio nuevo se bloquea también (después de la partida) y se anula
+    """
+    from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
+
+    ana, partida, libre, _, _ = await _escena(qm_uow, golf_course_uow, user_uow, "d4@test.com")
+    nuevo = ParticipantId(uuid4())
+    original = qm_uow.quick_matches.find_by_id_for_update
+
+    async def con_otro_sitio(quick_match_id):
+        actual = await original(quick_match_id)
+        actual.remove_participant(libre.participant_id, by_creator=True)
+        actual.prepare_slot(nuevo)
+        return actual
+
+    qm_uow.quick_matches.find_by_id_for_update = con_otro_sitio
+    enlaces = _Enlaces()
+
+    await _borra(qm_uow, partida, ana.id, enlaces)
+
+    assert ("bloquea", nuevo.value) in enlaces.orden
+    assert enlaces.orden.index(("bloquea", nuevo.value)) < enlaces.orden.index(
+        ("anula", nuevo.value)
+    )

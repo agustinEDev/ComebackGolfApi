@@ -7,9 +7,9 @@ Lo lanza un proceso periódico, no una petición. Cada partida pasado su plazo
 - En juego con algún golpe (una raya también) -> COMPLETED con lo anotado,
   como si la finalizara el creador: se publican sus logros y su resultado,
   salvo que se cierre más de 2 días tarde (una reabierta, siempre: ya fue pública).
-- En juego sin ningún golpe -> CANCELLED: no hay nada que contar.
-- Sin empezar, a las 24 h -> se BORRA con sus sitios, y sus enlaces quedan anulados: la
-  dejó a medias el asistente (ADR-067, 15 dic 2026).
+- En juego sin ningún golpe, o sin empezar -> CANCELLED: no hay nada que contar.
+- Sin empezar y guardada por el asistente (`from_wizard`), a las 24 h -> se BORRA con sus
+  sitios, y sus enlaces quedan anulados (ADR-067, 15 dic 2026).
 - Reabierta (API #146) -> COMPLETED siempre, tenga o no golpes nuevos: ya terminó una
   vez (decisión 4 del dueño). Su plazo cuenta desde la reapertura.
 
@@ -33,6 +33,10 @@ from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCour
 from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
     SIN_ENLACES,
     IEnlacesDeLosHuecos,
+)
+from src.modules.quick_match.application.ports.quick_match_activity_interface import (
+    SIN_ACTIVIDAD,
+    QuickMatchActivityInterface,
 )
 from src.modules.quick_match.application.ports.round_achievements_publisher_interface import (
     RoundAchievementsPublisherInterface,
@@ -78,8 +82,11 @@ class CloseExpiredQuickMatchesUseCase:
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         enlaces: IEnlacesDeLosHuecos = SIN_ENLACES,
+        actividad: QuickMatchActivityInterface = SIN_ACTIVIDAD,
     ):
         self._uow = uow
+        # Y lo que dejó en Actividad, como el borrado de la papelera
+        self._actividad = actividad
         # Al borrar una sin empezar, se anulan los enlaces de sus huecos (ADR-067)
         self._enlaces = enlaces
         # Sobre la sesión de `uow`: el número, en la transacción del cierre (ADR-063)
@@ -105,7 +112,7 @@ class CloseExpiredQuickMatchesUseCase:
             try:
                 if not _vencida(abierta, zona, ahora):
                     continue
-                if abierta.status == QuickMatchStatus.PENDING:
+                if abierta.status == QuickMatchStatus.PENDING and abierta.from_wizard:
                     deleted += await self._borra(abierta.id, ahora)
                     continue
                 cerrada = await self._cierra(abierta.id, zona, ahora)
@@ -143,7 +150,9 @@ class CloseExpiredQuickMatchesUseCase:
             leida = await self._uow.quick_matches.find_by_id(quick_match_id)
             if leida is None or not _vencida(_Abierta.de(leida), None, ahora):
                 return 0
-            borrada = await borra_la_pendiente(self._uow, self._enlaces, self._buzon, leida)
+            borrada = await borra_la_pendiente(
+                self._uow, self._enlaces, self._buzon, self._actividad, leida
+            )
         return 1 if borrada is not None else 0
 
     async def _cierra(
@@ -201,6 +210,7 @@ class _Abierta:
     started_at: datetime | None
     golf_course_id: GolfCourseId
     reopened_at: datetime | None
+    from_wizard: bool = False
 
     @classmethod
     def de(cls, partida: QuickMatch) -> "_Abierta":
@@ -211,6 +221,7 @@ class _Abierta:
             partida.started_at,
             partida.golf_course_id,
             partida.reopened_at,
+            partida.from_wizard,
         )
 
 
@@ -221,6 +232,7 @@ def _plazo(abierta: _Abierta, zona: str | None) -> datetime | None:
         started_at=abierta.started_at,
         timezone=zona,
         reopened_at=abierta.reopened_at,
+        from_wizard=abierta.from_wizard,
     )
 
 

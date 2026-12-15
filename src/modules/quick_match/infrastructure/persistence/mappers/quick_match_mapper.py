@@ -12,6 +12,7 @@ from typing import Any
 
 import sqlalchemy.types
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -365,6 +366,9 @@ quick_matches_table = Table(
     Column("reopened_at", DateTime, nullable=True),
     # Cuántas veces se reabrió: como mucho 3 (API #146)
     Column("reopen_count", Integer, nullable=False, server_default="0", default=0),
+    # La guardó el asistente sin empezar para invitar por WhatsApp (ADR-067; migración
+    # e5b7d9f1a3c6): fuera de «Mis partidas» hasta empezar; abandonada, se borra a las 24 h
+    Column("from_wizard", Boolean, nullable=False, server_default="false", default=False),
     CheckConstraint(
         "(match_format IS NULL) <> (scoring_format IS NULL)",
         name="ck_quick_matches_exactly_one_format",
@@ -431,6 +435,7 @@ def start_quick_match_mappers() -> None:
                 "_finished_at": quick_matches_table.c.finished_at,
                 "_reopened_at": quick_matches_table.c.reopened_at,
                 "_reopen_count": quick_matches_table.c.reopen_count,
+                "_from_wizard": quick_matches_table.c.from_wizard,
             },
         )
 

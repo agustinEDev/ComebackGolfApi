@@ -55,6 +55,10 @@ class CreateQuickMatchRequestDTO(BaseModel):
     )
     creator_tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     creator_tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    # El id de la web (ADR-067): un reintento con el mismo devuelve la misma partida
+    quick_match_id: UUID | None = None
+    # La guarda el asistente sin empezar para invitar por WhatsApp (ADR-067)
+    from_wizard: bool = False
 
     @field_validator("name", mode="before")
     @classmethod

@@ -1,6 +1,6 @@
 """QuickMatch Repository - SQLAlchemy Implementation."""
 
-from sqlalchemy import ColumnElement, and_, cast, func, or_, select
+from sqlalchemy import ColumnElement, and_, cast, func, not_, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -128,7 +128,17 @@ class SQLAlchemyQuickMatchRepository(QuickMatchRepositoryInterface):
         golf_course_id: GolfCourseId | None,
     ) -> list[ColumnElement[bool]]:
         """Las mismas para listar y contar: la pagina y su total no se separan."""
-        conditions = [self._participant_filter(user_id), self._not_hidden_filter(user_id)]
+        conditions = [
+            self._participant_filter(user_id),
+            self._not_hidden_filter(user_id),
+            # La que guardó el asistente sin empezar no sale hasta empezar (ADR-067, FE #848)
+            not_(
+                and_(
+                    QuickMatch._status == QuickMatchStatus.PENDING,
+                    QuickMatch._from_wizard.is_(True),
+                )
+            ),
+        ]
         if status is not None:
             conditions.append(QuickMatch._status == status)
         if golf_course_id is not None:

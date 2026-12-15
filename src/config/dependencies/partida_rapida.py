@@ -325,15 +325,15 @@ def get_cancel_quick_match_use_case(
 def get_delete_pending_quick_match_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     session: AsyncSession = Depends(get_db_session),
+    activity: QuickMatchActivityInterface = Depends(get_quick_match_activity),
     buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> DeletePendingQuickMatchUseCase:
     """
     Proveedor del caso de uso DeletePendingQuickMatchUseCase: «Cancelar» el asistente borra
     la partida sin empezar y anula los enlaces de sus huecos en la misma sesión (ADR-067).
     """
-    return DeletePendingQuickMatchUseCase(
-        uow, EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(session)), buzon
-    )
+    enlaces = EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(session))
+    return DeletePendingQuickMatchUseCase(uow, enlaces, activity, buzon)
 
 
 def get_submit_quick_match_hole_score_use_case(

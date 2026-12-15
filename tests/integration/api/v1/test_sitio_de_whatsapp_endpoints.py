@@ -14,6 +14,12 @@ PostgreSQL (ADR-067, 15 dic 2026).
 |      |                                                        | confirmar, 409 SLOT_NOT_CONFIRMED      |
 | X5   | Confirmar con una barra que el campo no tiene / sin    | 422 / 422 / 409 SLOT_NOT_AVAILABLE     |
 |      | barra / algo que no es un sitio                        |                                        |
+| X6   | DELETE de la partida por otro / de una que no existe   | 403 / 404                              |
+| X7   | Preparar con el id de alguien que ya está / en parejas | 409 / 422                              |
+|      | sin equipo                                             |                                        |
+| X8   | Crear la del asistente con el id de la web, y          | 201 y luego 200 la misma; no sale en   |
+|      | reintentarlo                                           | «Mis partidas» hasta empezar           |
+| X9   | «Confirmar e iniciar» con otros ajustes                | 409 PENDING_SETTINGS_CHANGED           |
 """
 
 import uuid
@@ -152,12 +158,12 @@ class TestElSitioDeWhatsApp:
         await _confirma(client, ana, partida, sitio)
         otra = await _partida(client, ana)
         await _prepara(client, ana, otra)
-        campo = (await _detalle(client, ana, partida))["golf_course_id"]
+        campos = {p: (await _detalle(client, ana, p))["golf_course_id"] for p in (partida, otra)}
 
         def _inicio(quick_match_id):
             return {
                 "quick_match_id": quick_match_id,
-                "golf_course_id": campo,
+                "golf_course_id": campos[quick_match_id],
                 "scoring_format": "STABLEFORD",
                 "participants": [],
                 "scorer_user_ids": [ana["user"]["id"]],
@@ -197,3 +203,105 @@ class TestElSitioDeWhatsApp:
         assert r.status_code == esperado, r.text
         if caso == "no_es_sitio":
             assert r.json()["error_code"] == "SLOT_NOT_AVAILABLE"
+
+    @pytest.mark.parametrize("caso", ["otro", "no_existe"])
+    async def test_delete_pending_not_allowed_403_404(self, client: AsyncClient, caso):
+        """
+        X6. Given la partida sin empezar de Ana
+        When: la borra Bea, o Ana borra una que no existe
+        Then: 403 / 404, y la de Ana sigue
+        """
+        ana, bea = await _persona(client, "Ana"), await _persona(client, "Bea")
+        partida = await _partida(client, ana)
+        quien, objetivo, esperado = {
+            "otro": (bea, partida, 403),
+            "no_existe": (ana, str(uuid.uuid4()), 404),
+        }[caso]
+
+        set_auth_cookies(client, quien["cookies"])
+        r = await client.delete(f"{PARTIDAS}/{objetivo}")
+
+        assert r.status_code == esperado, r.text
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.get(f"{PARTIDAS}/{partida}")).status_code == 200
+
+    async def test_prepare_slot_taken_id_or_pairs_without_team_refused(self, client: AsyncClient):
+        """
+        X7. Given la partida de Ana, y otra por parejas
+        When: prepara un sitio con el id de alguien que ya está (ella misma), y otro en la de
+              parejas sin equipo
+        Then: 409 / 422
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        detalle = await _detalle(client, ana, partida)
+        set_auth_cookies(client, ana["cookies"])
+        parejas = await client.post(
+            PARTIDAS, json={"golf_course_id": detalle["golf_course_id"], "match_format": "FOURBALL"}
+        )
+
+        _, ya_esta = await _prepara(client, ana, partida, ana["user"]["id"])
+        _, sin_equipo = await _prepara(client, ana, parejas.json()["id"])
+
+        assert ya_esta.status_code == 409, ya_esta.text
+        assert sin_equipo.status_code == 422, sin_equipo.text
+
+    async def test_create_wizard_match_web_id_idempotent_and_hidden(self, client: AsyncClient):
+        """
+        X8. Given el id que genera la web
+        When: Ana crea la partida del asistente con él, lo reintenta, mira «Mis partidas» y la
+              empieza
+        Then: 201 y luego 200 con la misma; no sale en «Mis partidas» hasta empezar
+        """
+        ana = await _persona(client, "Ana")
+        otra = await _partida(client, ana)
+        campo = (await _detalle(client, ana, otra))["golf_course_id"]
+        web = str(uuid.uuid4())
+        cuerpo = {
+            "quick_match_id": web,
+            "golf_course_id": campo,
+            "scoring_format": "STABLEFORD",
+            "from_wizard": True,
+        }
+
+        set_auth_cookies(client, ana["cookies"])
+        primera = await client.post(PARTIDAS, json=cuerpo)
+        otra_vez = await client.post(PARTIDAS, json=cuerpo)
+        antes = (await client.get(f"{PARTIDAS}/me")).json()
+        sitio, _ = await _prepara(client, ana, web)
+        await _confirma(client, ana, web, sitio)
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{PARTIDAS}/{web}/start", json={"scorer_ids": [ana["user"]["id"]]})
+        despues = (await client.get(f"{PARTIDAS}/me")).json()
+
+        assert (primera.status_code, primera.json()["id"]) == (201, web)
+        assert (otra_vez.status_code, otra_vez.json()["id"]) == (200, web)
+        assert web not in {q["id"] for q in antes["quick_matches"]}
+        assert otra in {q["id"] for q in antes["quick_matches"]}
+        assert web in {q["id"] for q in despues["quick_matches"]}
+
+    async def test_start_saved_pending_other_settings_409(self, client: AsyncClient):
+        """
+        X9. Given la partida del asistente (Stableford) con un sitio confirmado
+        When: «Confirmar e iniciar» la trae como Medal
+        Then: 409 PENDING_SETTINGS_CHANGED
+        """
+        ana = await _persona(client, "Ana")
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        campo = (await _detalle(client, ana, partida))["golf_course_id"]
+
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/start",
+            json={
+                "quick_match_id": partida,
+                "golf_course_id": campo,
+                "scoring_format": "MEDAL",
+                "participants": [],
+                "scorer_user_ids": [ana["user"]["id"]],
+            },
+        )
+
+        assert (r.status_code, r.json()["error_code"]) == (409, "PENDING_SETTINGS_CHANGED")

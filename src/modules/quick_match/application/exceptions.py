@@ -123,3 +123,13 @@ class HuecoReservadoNoDisponibleError(Exception):
     def __init__(self, motivo: MotivoDelHueco):
         self.motivo = motivo
         super().__init__(f"Cannot claim the reserved slot: {motivo}")
+
+
+class PendingSettingsChangedError(Exception):
+    """
+    «Confirmar e iniciar» la partida que el asistente guardó sin empezar (ADR-067) con otro
+    campo, formato, porcentaje, modo o barra del creador: 409. La web no deja cambiarlos con
+    un invitado por WhatsApp; si hiciera falta, «Cancelar» y empezar de nuevo.
+    """
+
+    error_code = "PENDING_SETTINGS_CHANGED"

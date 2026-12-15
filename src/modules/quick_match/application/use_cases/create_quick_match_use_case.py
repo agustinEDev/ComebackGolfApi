@@ -6,9 +6,11 @@ from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interf
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.application.dto.quick_match_dto import (
+    CreateAndStartQuickMatchResponseDTO,
     CreateQuickMatchRequestDTO,
     QuickMatchResponseDTO,
 )
+from src.modules.quick_match.application.exceptions import QuickMatchIdTakenError
 from src.modules.quick_match.application.mappers.quick_match_mapper import QuickMatchDTOMapper
 from src.modules.quick_match.application.services.roster_checks import check_course_and_tees
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
@@ -41,6 +43,34 @@ class CreateQuickMatchUseCase:
         self._user_uow = user_uow
 
     async def execute(self, request: CreateQuickMatchRequestDTO) -> QuickMatchResponseDTO:
+        """La partida creada (o la que ya había con ese id)."""
+        return (await self.execute_idempotente(request)).quick_match
+
+    async def execute_idempotente(
+        self, request: CreateQuickMatchRequestDTO
+    ) -> CreateAndStartQuickMatchResponseDTO:
+        """
+        Con el id de la web (ADR-067), un reintento devuelve la misma sin crear otra
+        (`created` false); con el de la de otro creador, 409.
+
+        Raises:
+            QuickMatchIdTakenError: Si ese id es de una partida de otro
+        """
+        creator_id = UserId(request.creator_id)
+        if request.quick_match_id is not None:
+            async with self._uow:
+                ya = await self._uow.quick_matches.find_by_id(QuickMatchId(request.quick_match_id))
+            if ya is not None:
+                if ya.creator_id != creator_id:
+                    raise QuickMatchIdTakenError(
+                        f"Quick match id already in use: {request.quick_match_id}"
+                    )
+                return CreateAndStartQuickMatchResponseDTO(
+                    quick_match=await QuickMatchDTOMapper.to_response_dto(
+                        ya, self._user_uow, requester_id=creator_id
+                    ),
+                    created=False,
+                )
         golf_course_id = GolfCourseId(request.golf_course_id)
         creator_tee_color = (
             TeeColor(request.creator_tee_color) if request.creator_tee_color else None
@@ -54,7 +84,11 @@ class CreateQuickMatchUseCase:
         )
 
         quick_match = QuickMatch.create(
-            id=QuickMatchId.generate(),
+            id=(
+                QuickMatchId(request.quick_match_id)
+                if request.quick_match_id is not None
+                else QuickMatchId.generate()
+            ),
             creator_id=UserId(request.creator_id),
             golf_course_id=golf_course_id,
             match_format=MatchFormat(request.match_format) if request.match_format else None,
@@ -66,6 +100,7 @@ class CreateQuickMatchUseCase:
             play_mode=PlayMode(request.play_mode),
             creator_tee_color=creator_tee_color,
             creator_tee_gender=creator_tee_gender,
+            from_wizard=request.from_wizard,
         )
 
         async with self._uow:
@@ -73,6 +108,9 @@ class CreateQuickMatchUseCase:
             await bloquea_la_cuenta_activa(self._user_uow.users, quick_match.creator_id)
             await self._uow.quick_matches.add(quick_match)
 
-        return await QuickMatchDTOMapper.to_response_dto(
-            quick_match, self._user_uow, requester_id=UserId(request.creator_id)
+        return CreateAndStartQuickMatchResponseDTO(
+            quick_match=await QuickMatchDTOMapper.to_response_dto(
+                quick_match, self._user_uow, requester_id=creator_id
+            ),
+            created=True,
         )

@@ -99,6 +99,7 @@ class QuickMatch:
         finished_at: datetime | None = None,
         reopened_at: datetime | None = None,
         reopen_count: int = 0,
+        from_wizard: bool = False,
     ):
         self._validate_format(match_format, scoring_format)
         self._validate_allowance(allowance_percentage)
@@ -131,6 +132,9 @@ class QuickMatch:
         self._finished_at = finished_at
         self._reopened_at = reopened_at
         self._reopen_count = reopen_count
+        # La guardó el asistente sin empezar para invitar por WhatsApp (ADR-067): no sale en
+        # «Mis partidas» hasta empezar y, abandonada, se borra a las 24 h
+        self._from_wizard = from_wizard
 
     @staticmethod
     def _validate_format(
@@ -186,6 +190,7 @@ class QuickMatch:
         play_mode: PlayMode = PlayMode.HANDICAP,
         creator_tee_color: TeeColor | None = None,
         creator_tee_gender: Gender | None = None,
+        from_wizard: bool = False,
     ) -> "QuickMatch":
         """
         Factory method: crea una partida rapida con el creador como primer participante.
@@ -222,6 +227,7 @@ class QuickMatch:
             name=name,
             created_at=now,
             updated_at=now,
+            from_wizard=from_wizard,
         )
 
         return quick_match
@@ -247,6 +253,7 @@ class QuickMatch:
         finished_at: datetime | None = None,
         reopened_at: datetime | None = None,
         reopen_count: int = 0,
+        from_wizard: bool = False,
     ) -> "QuickMatch":
         """Reconstruye una partida rapida desde la base de datos."""
         return cls(
@@ -268,6 +275,7 @@ class QuickMatch:
             finished_at=finished_at,
             reopened_at=reopened_at,
             reopen_count=reopen_count,
+            from_wizard=from_wizard,
         )
 
     # ===========================================
@@ -407,6 +415,11 @@ class QuickMatch:
     def reopened_at(self) -> datetime | None:
         """Cuándo se reabrió la última vez; None si nunca se reabrió."""
         return self._reopened_at
+
+    @property
+    def from_wizard(self) -> bool:
+        """Si la guardó el asistente sin empezar, para invitar por WhatsApp (ADR-067)."""
+        return self._from_wizard
 
     @property
     def reopen_count(self) -> int:
@@ -610,6 +623,8 @@ class QuickMatch:
         añade como cualquier participante (sin empezar, con su plaza y su equipo).
         """
         self.add_participant(QuickMatchParticipant.prepared_slot(participant_id, team))
+        # Una sin empezar con sitios de WhatsApp es la del asistente
+        self._from_wizard = True
 
     def confirm_slot(
         self,
@@ -637,6 +652,8 @@ class QuickMatch:
         hueco = self.find_participant(participant_id)
         if hueco is None or not hueco.is_open_slot:
             raise SlotNotAvailableViolation("This reserved slot is not available.")
+        if team is not None and not self.uses_teams():
+            raise InvalidTeamAssignmentViolation("This quick match format does not use teams.")
         equipo = team if team is not None else hueco.team
         if self.uses_teams() and self._match_format is not None and equipo != hueco.team:
             if equipo not in ("A", "B"):

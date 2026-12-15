@@ -58,6 +58,8 @@ class InMemoryQuickMatchRepository(QuickMatchRepositoryInterface):
         return (
             qm.is_participant(participant_id)
             and not qm.is_hidden_for(participant_id)
+            # La que guardó el asistente sin empezar no sale hasta empezar (ADR-067)
+            and not (qm.status.is_pending() and qm.from_wizard)
             and (status is None or qm.status == status)
             and (golf_course_id is None or qm.golf_course_id == golf_course_id)
         )
