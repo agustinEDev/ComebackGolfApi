@@ -168,3 +168,58 @@ def test_b1_snapshot_too_big_raises_on_save():
 
     with pytest.raises(ValueError):
         en_json(_instantanea(tabla))
+
+
+async def test_b21_repository_rejects_a_snapshot_that_does_not_fit_before_saving():
+    """
+    Given: un compartido con una instantánea de más de 8 KB
+    When: se da de alta en el repositorio
+    Then: InstantaneaInvalidaError al momento (el caso de uso lo traduce a un 422)
+    """
+    from datetime import datetime as dt
+    from uuid import uuid4
+
+    from src.modules.share.domain.entities.share import Share
+    from src.modules.share.domain.value_objects.instantanea import InstantaneaInvalidaError
+    from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+    from src.modules.share.infrastructure.persistence.in_memory import InMemoryShareRepository
+    from src.modules.user.domain.value_objects.language import Language
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    tabla = TablaDeStrokePlay(
+        TipoDeTabla.MEDAL,
+        1,
+        ModoDeLaTabla.TOP,
+        (FilaDeLaTabla(1, False, "N" * 9000, 1, 1, 1, False),),
+    )
+    share = Share.crear(
+        huella="a" * 64,
+        kind=ShareKind.STANDINGS,
+        scope=ShareScope.OVERALL,
+        target_id=uuid4(),
+        shared_by=UserId.generate(),
+        theme=Theme.LIGHT,
+        idioma=Language.ES,
+        zona="Europe/Madrid",
+        instantanea=_instantanea(tabla),
+        player_ids=(),
+        ahora=dt(2026, 12, 16),
+    )
+
+    with pytest.raises(InstantaneaInvalidaError):
+        await InMemoryShareRepository().add(share)
+
+
+def test_c3_unreadable_snapshot_reads_as_empty():
+    """
+    Given: una fila con una instantánea de una versión que este código no conoce
+    When: se lee con el tipo de la columna
+    Then: None (lo compartido sale como borrado: página genérica), nunca un 500
+    """
+    from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import (
+        InstantaneaType,
+    )
+
+    datos = en_json(_instantanea(CONTENIDOS[0])) | {"version": 99}
+
+    assert InstantaneaType().process_result_value(datos, None) is None

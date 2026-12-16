@@ -15,6 +15,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
     FilaDeLaTabla,
     Instantanea,
+    InstantaneaInvalidaError,
     MarcadorRyder,
     ModoDeLaTabla,
     PartidoRyder,
@@ -31,7 +32,7 @@ _MARCADOR, _PARTIDO, _TABLA = "RYDER_SCORE", "RYDER_MATCH", "STROKE_TABLE"
 def en_json(instantanea: Instantanea) -> dict[str, Any]:
     """
     Raises:
-        ValueError: Si pasa del tamaño máximo
+        InstantaneaInvalidaError: Si pasa del tamaño máximo
     """
     datos = {
         "version": VERSION_DE_LA_INSTANTANEA,
@@ -44,17 +45,17 @@ def en_json(instantanea: Instantanea) -> dict[str, Any]:
         "contenido": _contenido_en_json(instantanea.contenido),
     }
     if len(json.dumps(datos, ensure_ascii=False).encode()) > TAMANO_MAXIMO:
-        raise ValueError("The snapshot is too big.")
+        raise InstantaneaInvalidaError("The snapshot is too big.")
     return datos
 
 
 def de_json(datos: dict[str, Any]) -> Instantanea:
     """
     Raises:
-        ValueError: Si su versión no es una que se sepa leer
+        InstantaneaInvalidaError: Si su versión no es una que se sepa leer
     """
     if datos.get("version") != VERSION_DE_LA_INSTANTANEA:
-        raise ValueError("Unknown snapshot version.")
+        raise InstantaneaInvalidaError("Unknown snapshot version.")
     return Instantanea(
         titulo=datos["titulo"],
         subtitulo=datos["subtitulo"],
@@ -131,4 +132,4 @@ def _contenido_de_json(datos: dict[str, Any]) -> Contenido:
             modo=ModoDeLaTabla(datos["modo"]),
             filas=tuple(FilaDeLaTabla(**f) for f in datos["filas"]),
         )
-    raise ValueError("Unknown snapshot content.")
+    raise InstantaneaInvalidaError("Unknown snapshot content.")

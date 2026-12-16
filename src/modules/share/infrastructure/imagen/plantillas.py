@@ -7,6 +7,7 @@ Todo lo que viene de fuera (nombres, títulos) va escapado, y lo que no cabe se 
 «…», midiendo con las mismas fuentes que pinta resvg (Pillow).
 """
 
+import re
 from dataclasses import dataclass
 from functools import cache
 from html import escape
@@ -15,6 +16,7 @@ from pathlib import Path
 from PIL import ImageFont
 
 from src.modules.share.application.textos_del_compartido import (
+    al_par,
     chip,
     etiqueta,
     formato,
@@ -40,6 +42,8 @@ ANCHO, ALTO = 1200, 630
 DIRECTORIO_DE_FUENTES = Path(__file__).parent / "fuentes"
 _PESOS = {700: "Montserrat-Bold.ttf", 800: "Montserrat-ExtraBold.ttf", 900: "Montserrat-Black.ttf"}
 LIMA = "#DDF478"
+# Lo que XML 1.0 no admite (los de control, salvo tabulador y saltos): fuera, o el SVG no vale
+_FUERA_DE_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 # «11th» a «20th» van con «th» aunque acaben en 1, 2 o 3
 _ONCE_A_VEINTE = (10, 20)
 # Un resultado de más letras («3 UP») va algo más pequeño que «2&1»
@@ -101,7 +105,8 @@ def _t(
     ancla: str = "start",
     espaciado: float = 0,
 ) -> str:
-    """Un texto, escapado. `y` es su línea base."""
+    """Un texto, sin lo que XML no admite y escapado. `y` es su línea base."""
+    contenido = _FUERA_DE_XML.sub("", contenido)
     extra = f' letter-spacing="{espaciado:g}"' if espaciado else ""
     return (
         f'<text x="{x:g}" y="{y:g}" font-size="{tamano}" font-weight="{peso}" fill="{color}" '
@@ -180,10 +185,11 @@ def _ordinal(puesto: int, idioma: Language) -> str:
     return f"{puesto}.º"
 
 
-def _valor(fila: FilaDeLaTabla, tipo: TipoDeTabla) -> str:
+def _valor(fila: FilaDeLaTabla, tipo: TipoDeTabla, idioma: Language) -> str:
+    """Stableford, los puntos; Medal, el neto respecto al par, por lo que se ordena."""
     if tipo is TipoDeTabla.STABLEFORD:
         return "—" if fila.valor is None else str(fila.valor)
-    return "—" if fila.golpes_netos is None else str(fila.golpes_netos)
+    return al_par(fila.valor, idioma)
 
 
 def _destacado(c: _Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
@@ -192,13 +198,13 @@ def _destacado(c: _Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
     stableford = tabla.tipo is TipoDeTabla.STABLEFORD
     if tabla.modo is ModoDeLaTabla.WINDOW and suya is not None and suya.puesto is not None:
         if stableford:
-            detalle = f"{_valor(suya, tabla.tipo)} {texto(idioma, 'puntos_stableford')}"
+            detalle = f"{_valor(suya, tabla.tipo, idioma)} {texto(idioma, 'puntos_stableford')}"
         else:
             detalle = texto(
                 idioma,
                 "golpes_neto",
                 bruto=suya.golpes_brutos or "—",
-                neto=_valor(suya, tabla.tipo),
+                neto=_valor(suya, tabla.tipo, idioma),
             )
         de = texto(idioma, "de", n=tabla.jugadores)
         return "".join(
@@ -220,7 +226,7 @@ def _destacado(c: _Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
         [
             _t(64, 252, texto(idioma, "gana").upper(), 15, 800, c.suave, espaciado=1.5),
             _t(64, 318, recorta(primero.nombre, 900, 56, 500), 56, 900, c.texto, espaciado=-1.1),
-            _t(56, 470, _valor(primero, tabla.tipo), 160, 900, c.texto, espaciado=-8),
+            _t(56, 470, _valor(primero, tabla.tipo, idioma), 160, 900, c.texto, espaciado=-8),
             _t(64, 508, unidad.upper(), 20, 800, c.texto, espaciado=1.6),
         ]
     )
@@ -268,22 +274,31 @@ def _tabla(c: _Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
                 color if fila.resaltada else c.suave,
             )
         )
-        filas.append(
-            _t(
-                _X_DEL_NOMBRE,
-                base,
-                recorta(fila.nombre, 800, 24, ancho_del_nombre),
-                24,
-                800 if fila.resaltada else 700,
-                color,
-            )
+        # En juego, los hoyos que lleva, pequeño tras el nombre (que se corta para dejarle sitio)
+        tras = texto(idioma, "tras", n=fila.tras) if fila.tras else ""
+        ancho_del_tras = ancho(tras, 700, 14) + 10 if tras else 0
+        peso = 800 if fila.resaltada else 700
+        nombre = recorta(
+            _FUERA_DE_XML.sub("", fila.nombre), peso, 24, ancho_del_nombre - ancho_del_tras
         )
+        filas.append(_t(_X_DEL_NOMBRE, base, nombre, 24, peso, color))
+        if tras:
+            filas.append(
+                _t(
+                    _X_DEL_NOMBRE + ancho(nombre, peso, 24) + 10,
+                    base - 2,
+                    tras,
+                    14,
+                    700,
+                    color if fila.resaltada else c.suave,
+                )
+            )
         if stableford:
             filas.append(
                 _t(
                     1120,
                     base,
-                    f"{_valor(fila, tabla.tipo)} {texto(idioma, 'pts')}",
+                    f"{_valor(fila, tabla.tipo, idioma)} {texto(idioma, 'pts')}",
                     26,
                     900,
                     color,
@@ -293,7 +308,7 @@ def _tabla(c: _Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
         else:
             bruto = "—" if fila.golpes_brutos is None else str(fila.golpes_brutos)
             filas.append(_t(1020, base, bruto, 22, 700, color, "end"))
-            filas.append(_t(1120, base, _valor(fila, tabla.tipo), 26, 900, color, "end"))
+            filas.append(_t(1120, base, _valor(fila, tabla.tipo, idioma), 26, 900, color, "end"))
     return "".join(cabecera + filas)
 
 

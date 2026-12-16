@@ -115,6 +115,10 @@ def test_e3_card_escapes_every_text():
         ("comebackgolf.com.evil.example", "https://comebackgolf.com.evil.example/", None),
         # Acabar como el dominio no basta: tiene que ser él o un subdominio suyo
         ("evilcomebackgolf.com", "https://evilcomebackgolf.com/", None),
+        # Con algo que no es un nombre de host dentro (barra, arroba): ni se compara
+        ("evil.com\\@api.comebackgolf.com", "https://evil.com/", None),
+        ("evil.com@api.comebackgolf.com", "https://evil.com/", None),
+        ("api.comebackgolf.com:443:1", "https://api.comebackgolf.com/", None),
         (None, "https://api.comebackgolf.com/", None),
     ],
 )
@@ -124,5 +128,5 @@ def test_e1_e3_absolute_image_only_for_a_trusted_host(host, base, esperada):
     When: se construye la URL absoluta de la imagen
     Then: solo si el Host es de uno de ellos (o local); si no, ninguna
     """
-    permitidos = [".comebackgolf.com", ".rydercupfriends.com"]
+    permitidos = [".comebackgolf.com", ".otro-dominio.com"]
     assert imagen_absoluta(base, host, "/x", permitidos) == esperada

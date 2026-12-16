@@ -10,18 +10,20 @@ La imagen es de esta API, así que su URL absoluta sale de la petición, pero so
 falsificada no puede hacer que la tarjeta apunte a otro sitio. Si no, la imagen de marca.
 """
 
+import re
 from html import escape
-from urllib.parse import urlsplit
 
 from src.modules.share.application.dto.share_dto import (
     EstadoDelCompartido,
     PublicShareResponseDTO,
 )
+from src.shared.infrastructure.http.dominio_de_las_cookies import es_de_un_dominio_permitido
 
 RUTA_DE_LA_IMAGEN_DE_MARCA = "/images/compartir/comebackgolf-1200x630.png"
 TITULO_GENERICO = "Comeback Golf"
 DESCRIPCION_GENERICA = "Torneos y partidas de golf con tus amigos."
 _LOCALES = frozenset({"localhost", "127.0.0.1"})
+_HOST = re.compile(r"[a-z0-9.-]+(:\d+)?")
 
 
 def imagen_absoluta(
@@ -36,16 +38,11 @@ def imagen_absoluta(
         ruta: La ruta de la imagen
         permitidos: Los dominios de la web (los de las cookies)
     """
-    if not host:
+    nombre = (host or "").strip().lower()
+    # Solo un nombre de host y, si acaso, su puerto: con una barra o una arroba, nada
+    if not _HOST.fullmatch(nombre):
         return None
-    nombre = (urlsplit(f"//{host}").hostname or "").rstrip(".").lower()
-    de_la_web = any(
-        nombre == d.strip().lstrip(".").lower()
-        or nombre.endswith(f".{d.strip().lstrip('.').lower()}")
-        for d in permitidos
-        if d.strip().lstrip(".")
-    )
-    if not (de_la_web or nombre in _LOCALES):
+    if not (es_de_un_dominio_permitido(nombre, permitidos) or nombre.split(":")[0] in _LOCALES):
         return None
     return f"{base_url.rstrip('/')}{ruta}"
 

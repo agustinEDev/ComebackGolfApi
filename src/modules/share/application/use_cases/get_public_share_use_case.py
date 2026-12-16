@@ -7,9 +7,9 @@ from src.modules.share.application.dto.share_dto import (
 )
 from src.modules.share.application.ports.lectura_port import IDestinosDeLosCompartidos
 from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
+from src.modules.share.application.services.compartido_vivo import compartido_de
+from src.modules.share.application.services.rutas_del_compartido import ruta_de_la_imagen
 from src.modules.share.application.textos_del_compartido import chip, etiqueta, titular
-from src.modules.share.application.use_cases.compartido_vivo import compartido_de
-from src.modules.share.application.use_cases.rutas_del_compartido import ruta_de_la_imagen
 from src.modules.share.domain.repositories.share_unit_of_work_interface import (
     ShareUnitOfWorkInterface,
 )
@@ -53,7 +53,7 @@ class GetPublicShareUseCase:
             chip=chip(instantanea, share.idioma, share.zona),
             title=instantanea.titulo,
             subtitle=instantanea.subtitulo,
-            sharer_first_name=instantanea.quien_comparte,
+            sharer_name=instantanea.quien_comparte,
             headline=titular(instantanea, share.scope, share.idioma),
             image_path=ruta_de_la_imagen(request.referencia, share.theme),
             open_path=f"/competitions/{competicion}" if request.viewer_id is not None else None,

@@ -39,7 +39,10 @@ class TipoDeTabla(StrEnum):
 
 @dataclass(frozen=True)
 class FilaDeLaTabla:
-    """Una fila: sin puesto, `puesto` None; `valor`, los puntos o el neto respecto al par."""
+    """
+    Una fila: sin puesto, `puesto` None; `valor`, los puntos o el neto respecto al par (por
+    lo que se ordena el Medal).
+    """
 
     puesto: int | None
     empatado: bool
@@ -48,6 +51,8 @@ class FilaDeLaTabla:
     golpes_brutos: int | None
     golpes_netos: int | None
     resaltada: bool
+    # Los hoyos jugados mientras va en juego (sin acabar la vuelta); si no, None
+    tras: int | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,10 @@ class PartidoRyder:
 
 
 Contenido = TablaDeStrokePlay | MarcadorRyder | PartidoRyder
+
+
+class InstantaneaInvalidaError(ValueError):
+    """Una instantánea que no se puede guardar (no cabe) o leer (versión desconocida)."""
 
 
 @dataclass(frozen=True)

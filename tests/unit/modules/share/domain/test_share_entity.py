@@ -149,3 +149,96 @@ def test_a24_theme_values_are_the_ones_of_the_image_url():
     Then: sus valores son los de la URL de la imagen (`light.png`, `dark.png`)
     """
     assert [t.value for t in Theme] == ["light", "dark"]
+
+
+def _con_tabla(cuentas: tuple) -> Share:
+    """Un compartido de una franja con tres filas; `cuentas`, alineadas con ellas."""
+    from src.modules.share.domain.value_objects.instantanea import (
+        FilaDeLaTabla,
+        ModoDeLaTabla,
+        TablaDeStrokePlay,
+        TipoDeTabla,
+    )
+
+    filas = tuple(
+        FilaDeLaTabla(i + 1, False, nombre, 40 - i, None, None, i == 1, None)
+        for i, nombre in enumerate(("Ana G.", "Luis P.", "Eva R."))
+    )
+    instantanea = _instantanea()
+    from dataclasses import replace
+
+    return Share.crear(
+        huella=HUELLA,
+        kind=ShareKind.STANDINGS,
+        scope=ShareScope.ROUND,
+        target_id=uuid4(),
+        shared_by=UserId.generate(),
+        theme=Theme.LIGHT,
+        idioma=Language.ES,
+        zona="Europe/Madrid",
+        instantanea=replace(
+            instantanea,
+            contenido=TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 3, ModoDeLaTabla.WINDOW, filas),
+        ),
+        player_ids=cuentas,
+        ahora=AHORA,
+    )
+
+
+def test_g2_anonymize_table_replaces_only_that_players_name():
+    """
+    Given: una franja con tres filas y sus cuentas alineadas
+    When: la del medio borra su cuenta
+    Then: su fila pasa a «Jugador» y su cuenta sale de `player_ids`; las demás, igual
+    """
+    ana, luis, eva = UserId.generate(), UserId.generate(), UserId.generate()
+    compartido = _con_tabla((ana, luis, eva))
+
+    compartido.anonimiza(luis, "Jugador")
+
+    filas = compartido.instantanea.contenido.filas
+    assert [f.nombre for f in filas] == ["Ana G.", "Jugador", "Eva R."]
+    assert filas[1].resaltada and filas[1].valor == 39
+    assert compartido.player_ids == (ana, None, eva)
+
+
+def test_g2_anonymize_ryder_match_replaces_its_side():
+    """
+    Given: un fourball compartido (A: Ana y Luis; B: Eva y Pau)
+    When: Eva borra su cuenta
+    Then: en el lado B sale «Jugador» en su sitio; el resto, igual
+    """
+    from dataclasses import replace
+
+    from src.modules.share.domain.value_objects.instantanea import PartidoRyder
+
+    ana, luis, eva, pau = (UserId.generate() for _ in range(4))
+    partido = PartidoRyder("FOURBALL", "N", "S", ("Ana", "Luis"), ("Eva", "Pau"), "2&1", "A", None)
+    compartido = _compartido()
+    compartido.instantanea = replace(compartido.instantanea, contenido=partido)
+    compartido.player_ids = (ana, luis, eva, pau)
+
+    compartido.anonimiza(eva, "Jugador")
+
+    contenido = compartido.instantanea.contenido
+    assert contenido.jugadores_a == ("Ana", "Luis")
+    assert contenido.jugadores_b == ("Jugador", "Pau")
+    assert compartido.player_ids == (ana, luis, None, pau)
+
+
+def test_g2_anonymize_someone_who_is_not_there_changes_nothing():
+    """
+    Given: una franja donde no sale esa cuenta (o un compartido ya vacío)
+    When: se anonimiza
+    Then: nada cambia
+    """
+    cuentas = (UserId.generate(), UserId.generate(), UserId.generate())
+    compartido = _con_tabla(cuentas)
+    antes = compartido.instantanea
+
+    compartido.anonimiza(UserId.generate(), "Jugador")
+
+    assert compartido.instantanea == antes and compartido.player_ids == cuentas
+    compartido.marcar_sin_destino(AHORA)
+    compartido.anonimiza(cuentas[0], "Jugador")
+    assert compartido.instantanea is None

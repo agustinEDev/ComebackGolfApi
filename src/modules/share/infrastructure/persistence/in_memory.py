@@ -9,6 +9,7 @@ from src.modules.share.domain.repositories.share_repository_interface import (
 from src.modules.share.domain.repositories.share_unit_of_work_interface import (
     ShareUnitOfWorkInterface,
 )
+from src.modules.share.infrastructure.persistence.instantanea_en_json import en_json
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
@@ -19,6 +20,8 @@ class InMemoryShareRepository(ShareRepositoryInterface):
         self._por_huella: dict[str, Share] = {}
 
     async def add(self, share: Share) -> None:
+        if share.instantanea is not None:
+            en_json(share.instantanea)
         self._por_huella[share.huella] = share
 
     async def update(self, share: Share) -> None:

@@ -11,6 +11,7 @@ from src.modules.share.application.exceptions import (
     MotivoNoDisponible,
     ShareLimitReachedError,
     ShareNotAvailableError,
+    ShareTooBigError,
 )
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
@@ -18,11 +19,11 @@ from src.modules.share.application.ports.lectura_port import (
     TablaLeida,
 )
 from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
-from src.modules.share.application.textos_del_compartido import para_enviar
-from src.modules.share.application.use_cases.rutas_del_compartido import (
+from src.modules.share.application.services.rutas_del_compartido import (
     ruta_de_la_imagen,
     url_de_la_pagina,
 )
+from src.modules.share.application.textos_del_compartido import para_enviar
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.repositories.share_unit_of_work_interface import (
     ShareUnitOfWorkInterface,
@@ -30,8 +31,10 @@ from src.modules.share.domain.repositories.share_unit_of_work_interface import (
 from src.modules.share.domain.services.ventana_de_cinco import ventana_de_cinco
 from src.modules.share.domain.value_objects.instantanea import (
     Contenido,
+    EstadoDelJuego,
     FilaDeLaTabla,
     Instantanea,
+    InstantaneaInvalidaError,
     TablaDeStrokePlay,
 )
 from src.modules.share.domain.value_objects.share_kind import Theme
@@ -48,8 +51,10 @@ from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 COMPARTIDOS_AL_DIA = 200
 _VENTANA = timedelta(hours=24)
 ZONA_POR_DEFECTO = "Europe/Madrid"
-# El nombre de quien comparte que sale en la ficha y en la imagen
-_LARGO_DEL_NOMBRE = 60
+# Los textos se cortan aquí: así la instantánea nunca pasa de su tope
+LARGO_DEL_NOMBRE = 60
+LARGO_DEL_TITULO = 100
+_HOYOS = 18
 
 
 class CreateShareUseCase:
@@ -85,7 +90,7 @@ class CreateShareUseCase:
         quien = UserId(request.user_id)
         # Antes de abrir la transacción propia: la lectura confirma la suya
         leida = await self._lector.lee(request.scope, request.target_id, quien, request.is_admin)
-        if leida.estado is None:
+        if leida.estado is None or _nadie_con_puesto(leida):
             raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
         ahora = ahora_utc_sin_zona()
         idioma = (
@@ -95,20 +100,18 @@ class CreateShareUseCase:
         )
         contenido, jugadores = _contenido(leida, quien.value)
         instantanea = Instantanea(
-            titulo=leida.titulo,
-            subtitulo=leida.subtitulo,
+            titulo=leida.titulo[:LARGO_DEL_TITULO],
+            subtitulo=leida.subtitulo[:LARGO_DEL_NOMBRE] if leida.subtitulo else None,
             dia=leida.dia,
             estado=leida.estado,
             momento=ahora,
-            quien_comparte=request.sharer_name.strip()[:_LARGO_DEL_NOMBRE],
+            quien_comparte=request.sharer_name.strip()[:LARGO_DEL_NOMBRE],
             contenido=contenido,
         )
         referencia = self._referencias.nueva()
-        huella = self._referencias.huella(referencia)
-        if huella is None:
-            raise ValueError("The new reference has no fingerprint.")
         share = Share.crear(
-            huella=huella,
+            # Una referencia nueva siempre tiene huella; si no, la entidad no la acepta
+            huella=self._referencias.huella(referencia) or "",
             kind=request.kind,
             scope=request.scope,
             target_id=request.target_id,
@@ -117,7 +120,7 @@ class CreateShareUseCase:
             idioma=idioma,
             zona=_zona(request.time_zone) or _zona(request.account_time_zone) or ZONA_POR_DEFECTO,
             instantanea=instantanea,
-            player_ids=tuple(UserId(j) for j in jugadores),
+            player_ids=tuple(UserId(j) if j is not None else None for j in jugadores),
             ahora=ahora,
         )
         async with self._uow:
@@ -125,7 +128,10 @@ class CreateShareUseCase:
             creados = await self._uow.shares.count_created_by_since(quien, ahora - _VENTANA)
             if creados >= COMPARTIDOS_AL_DIA:
                 raise ShareLimitReachedError("Share limit reached")
-            await self._uow.shares.add(share)
+            try:
+                await self._uow.shares.add(share)
+            except InstantaneaInvalidaError as error:
+                raise ShareTooBigError("The snapshot does not fit") from error
         url = url_de_la_pagina(self._sitio, referencia)
         return CreateShareResponseDTO(
             url=url,
@@ -144,10 +150,25 @@ def _zona(nombre: str | None) -> str | None:
         return None
 
 
-def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple[UUID, ...]]:
-    """Lo que se guarda y las cuentas que salen en ello."""
+def _nadie_con_puesto(leida: ClasificacionLeida) -> bool:
+    """Una tabla donde aún no tiene puesto nadie: no hay nada que enseñar (A9, A13)."""
+    return isinstance(leida.contenido, TablaLeida) and all(
+        f.puesto is None for f in leida.contenido.filas
+    )
+
+
+def _tras(tras: int | None, estado: EstadoDelJuego) -> int | None:
+    """Los hoyos jugados, solo en juego y con la vuelta sin acabar."""
+    if estado is EstadoDelJuego.LIVE and tras is not None and 0 < tras < _HOYOS:
+        return tras
+    return None
+
+
+def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple[UUID | None, ...]]:
+    """Lo que se guarda y las cuentas que salen en ello, en su orden (None sin cuenta)."""
     if not isinstance(leida.contenido, TablaLeida):
         return leida.contenido, leida.player_ids
+    estado = leida.estado or EstadoDelJuego.FINAL
     filas = leida.contenido.filas
     # Solo con puesto: sin él (sin empezar, NR, NP), el podio
     suya = next(
@@ -163,14 +184,15 @@ def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple
             FilaDeLaTabla(
                 puesto=f.puesto,
                 empatado=f.empatado,
-                nombre=f.nombre,
+                nombre=f.nombre[:LARGO_DEL_NOMBRE],
                 valor=f.valor,
                 golpes_brutos=f.golpes_brutos,
                 golpes_netos=f.golpes_netos,
                 # Solo en la ventana: sin él (el podio), `suya` es None
                 resaltada=inicio + i == suya,
+                tras=_tras(f.tras, estado),
             )
             for i, f in enumerate(elegidas)
         ),
     )
-    return tabla, tuple(f.user_id for f in elegidas if f.user_id is not None)
+    return tabla, tuple(f.user_id for f in elegidas)

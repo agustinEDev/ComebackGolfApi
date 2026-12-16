@@ -16,6 +16,12 @@ Leer lo compartido con los casos de uso de competition (ADR-068, bloques A y B).
 | A14  | Enfrentamiento que no se ve con la llave          | ShareTargetNotFoundError             |
 | C3   | Destino: torneo, franja o partido que existe      | Su torneo                            |
 | C3   | Destino que ya no existe                          | None                                 |
+| A8   | Torneo cancelado o en borrador                    | ShareTargetNotFoundError             |
+| A14  | Terminado sin resultado guardado (walkover...)    | ShareNotAvailableError NO_RESULT     |
+| A14  | En juego sin ningún hoyo                          | Estado None (sin empezar)            |
+| B18  | Las filas en juego                                | Con los hoyos que lleva cada una     |
+| G2   | Jugadores de un partido, uno sin cuenta           | `player_ids` alineados, con None     |
+| R1   | General de un stroke play                         | Sin preguntar a la de la Ryder       |
 """
 
 from datetime import date
@@ -45,7 +51,11 @@ from src.modules.competition.domain.value_objects.competition_status import Comp
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
 from src.modules.competition.domain.value_objects.tournament_type import TournamentType
-from src.modules.share.application.exceptions import ShareTargetNotFoundError
+from src.modules.share.application.exceptions import (
+    MotivoNoDisponible,
+    ShareNotAvailableError,
+    ShareTargetNotFoundError,
+)
 from src.modules.share.application.ports.lectura_port import TablaLeida
 from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
@@ -435,3 +445,114 @@ async def test_c3_target_that_is_gone_gives_none(scope):
     Then: None
     """
     assert await DestinosDeCompetitionAdapter(_uow()).competicion_de(scope, uuid4()) is None
+
+
+@pytest.mark.parametrize("estado", [CompetitionStatus.CANCELLED, CompetitionStatus.DRAFT])
+@pytest.mark.parametrize("scope", [ShareScope.OVERALL, ShareScope.ROUND])
+async def test_a8_cancelled_or_draft_competition_is_not_found(estado, scope):
+    """
+    Given: un torneo cancelado o en borrador (aunque sea público)
+    When: se lee su general o una franja
+    Then: ShareTargetNotFoundError, como si no existiera (no «sin empezar»)
+    """
+    ronda = SimpleNamespace(
+        competition_id=SimpleNamespace(value=TORNEO),
+        round_date=date(2026, 12, 14),
+        status=RoundStatus.SCHEDULED,
+    )
+    lector = _lector(
+        _uow(_competicion(TournamentType.STABLEFORD, estado), ronda=ronda),
+        general=_Caso(_tabla(filas=[_fila(1, "A", 40)])),
+        franja=_Caso(_tabla(filas=[_fila(1, "A", 40)])),
+    )
+
+    with pytest.raises(ShareTargetNotFoundError):
+        await lector.lee(scope, TORNEO if scope is ShareScope.OVERALL else FRANJA, YO, False)
+
+
+async def test_r1_overall_of_a_stroke_play_does_not_ask_the_ryder_one():
+    """
+    Given: un Stableford
+    When: se lee su general
+    Then: solo la general de stroke play; la de la Ryder ni se llama
+    """
+    leaderboard = _Caso(_leaderboard())
+    lector = _lector(
+        _uow(_competicion(TournamentType.STABLEFORD)),
+        leaderboard=leaderboard,
+        general=_Caso(_tabla(filas=[_fila(1, "A", 40)])),
+    )
+
+    await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)
+
+    assert leaderboard.llamadas == []
+
+
+@pytest.mark.parametrize("estado", ["COMPLETED", "WALKOVER", "CONCEDED"])
+async def test_a14_finished_match_without_result_cannot_be_shared(estado):
+    """
+    Given: un partido terminado sin resultado que enseñar
+    When: se lee
+    Then: ShareNotAvailableError NO_RESULT: nunca un «AS» inventado
+    """
+    partido = _partido(estado, result=None)
+    lector = _lector(
+        _uow_del_partido(MatchStatus(estado)), leaderboard=_Caso(_leaderboard([partido]))
+    )
+
+    with pytest.raises(ShareNotAvailableError) as error:
+        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+
+    assert error.value.reason is MotivoNoDisponible.NO_RESULT
+
+
+async def test_a14_live_match_without_any_hole_has_no_state():
+    """
+    Given: un partido empezado sin ningún hoyo anotado
+    When: se lee
+    Then: estado None (sin empezar): no hay resultado que enseñar
+    """
+    partido = _partido("IN_PROGRESS")
+    lector = _lector(
+        _uow_del_partido(MatchStatus.IN_PROGRESS), leaderboard=_Caso(_leaderboard([partido]))
+    )
+
+    assert (await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)).estado is None
+
+
+async def test_b18_rows_carry_their_holes_played():
+    """
+    Given: una franja donde uno lleva 12 hoyos
+    When: se lee
+    Then: su fila lo lleva
+    """
+    fila = _fila(1, "A", 40).model_copy(update={"thru": 12})
+    ronda = SimpleNamespace(
+        competition_id=SimpleNamespace(value=TORNEO),
+        round_date=date(2026, 12, 14),
+        status=RoundStatus.SCHEDULED,
+    )
+    lector = _lector(
+        _uow(_competicion(TournamentType.STABLEFORD), ronda=ronda),
+        franja=_Caso(_tabla(filas=[fila])),
+    )
+
+    leida = await lector.lee(ShareScope.ROUND, FRANJA, YO, False)
+
+    assert leida.contenido.filas[0].tras == 12
+
+
+async def test_g2_match_player_ids_are_aligned_with_a_none_for_no_account():
+    """
+    Given: un partido terminado con un jugador sin id (como lo ve un visitante)
+    When: se lee
+    Then: `player_ids` en su orden (A y luego B), con None en su sitio
+    """
+    partido = _partido(result=DecidedResultDTO(winner="A", score="2&1"))
+    partido.team_b_players[0].user_id = None
+    lector = _lector(_uow_del_partido(), leaderboard=_Caso(_leaderboard([partido])))
+
+    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+
+    assert len(leida.player_ids) == 4
+    assert leida.player_ids[2] is None and leida.player_ids[3] is not None

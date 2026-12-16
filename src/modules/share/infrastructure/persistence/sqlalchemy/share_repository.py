@@ -9,6 +9,7 @@ from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.repositories.share_repository_interface import (
     ShareRepositoryInterface,
 )
+from src.modules.share.infrastructure.persistence.instantanea_en_json import en_json
 from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import shares_table
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -20,6 +21,12 @@ class SQLAlchemyShareRepository(ShareRepositoryInterface):
         self._session = session
 
     async def add(self, share: Share) -> None:
+        """
+        Raises:
+            InstantaneaInvalidaError: Si la instantánea no cabe (se mira antes de guardar)
+        """
+        if share.instantanea is not None:
+            en_json(share.instantanea)
         self._session.add(share)
 
     async def update(self, share: Share) -> None:

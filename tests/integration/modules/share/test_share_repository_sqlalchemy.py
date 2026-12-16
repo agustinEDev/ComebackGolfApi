@@ -168,3 +168,43 @@ async def test_b23_player_ids_are_searchable(db_session):
     )
 
     assert [f.id for f in filas] == [compartido.id.value]
+
+
+async def test_g1_g2_deleting_an_account_removes_its_shares_and_its_name_from_others(db_session):
+    """
+    Given: Ana compartió uno; Bea compartió uno donde sale Ana (en segunda fila) y Luis
+    When: se borran los datos de Ana (el borrado de su cuenta)
+    Then: el de Ana ya no está; en el de Bea, Ana pasa a «Jugador» y sale de `player_ids`;
+        Luis, igual
+    """
+    from dataclasses import replace
+
+    from src.modules.share.infrastructure.persistence.borrado import (
+        SQLAlchemyCompartidosDeLaCuenta,
+    )
+
+    ana, bea, luis = await _cuenta(db_session), await _cuenta(db_session), await _cuenta(db_session)
+    repo = SQLAlchemyShareRepository(db_session)
+    suyo = _compartido(ana)
+    de_bea = _compartido(bea)
+    tabla = de_bea.instantanea.contenido
+    filas = (
+        replace(tabla.filas[0], nombre="Luis P."),
+        replace(tabla.filas[0], nombre="Ana G.", puesto=15),
+    )
+    de_bea.instantanea = replace(de_bea.instantanea, contenido=replace(tabla, filas=filas))
+    de_bea.idioma = Language.ES
+    de_bea.player_ids = (luis.id, ana.id)
+    await repo.add(suyo)
+    await repo.add(de_bea)
+    await db_session.commit()
+
+    cuentas = await SQLAlchemyCompartidosDeLaCuenta(db_session).borra_los_de(ana.id)
+    await db_session.commit()
+    db_session.expunge_all()
+
+    assert cuentas == {"shares": 1, "shares_anonymized": 1}
+    assert await repo.find_by_huella(suyo.huella) is None
+    leido = await repo.find_by_huella(de_bea.huella)
+    assert [f.nombre for f in leido.instantanea.contenido.filas] == ["Luis P.", "Jugador"]
+    assert leido.player_ids == (luis.id, None)

@@ -42,6 +42,7 @@ from src.modules.share.infrastructure.imagen.plantillas import svg_de
 from src.modules.user.domain.value_objects.language import Language
 
 ZONA = "Europe/Madrid"
+MENOS = "\u2212"
 ES, EN = Language.ES, Language.EN
 
 
@@ -244,23 +245,75 @@ async def test_d11_third_render_waits_for_a_free_slot():
     assert maximo == 2
 
 
-async def test_d11_render_over_the_deadline_raises_busy():
+async def test_d11_waiting_longer_than_the_deadline_for_a_slot_raises_busy():
     """
-    Given: un pintado que tarda más que el tope
-    When: se pide
-    Then: PintorOcupadoError (la ruta contesta 503 sin caché)
+    Given: un pintor de un hueco ocupado por un pintado lento
+    When: llega otra y espera más que el tope
+    Then: PintorOcupadoError (la ruta contesta 503 sin caché); la primera acaba bien
     """
 
-    def eterno(_svg: str) -> bytes:
+    def lento(_svg: str) -> bytes:
         time.sleep(0.3)
         return b"png"
 
-    pintor = PintorSvg(pintar=eterno, concurrentes=1, tope_s=0.05)
+    pintor = PintorSvg(pintar=lento, concurrentes=1, tope_s=0.05)
+    instantanea = _instantanea(CONTENIDOS["ryder"])
+    primera = asyncio.create_task(
+        pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+    )
+    await asyncio.sleep(0.01)
 
     with pytest.raises(PintorOcupadoError):
-        await pintor.pinta(
-            _instantanea(CONTENIDOS["ryder"]), ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
-        )
+        await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+
+    assert await primera == b"png"
+
+
+async def test_d11_slot_is_freed_when_the_thread_ends_not_when_the_request_is_cancelled():
+    """
+    Given: un pintado lento en el único hueco cuya petición se cancela (el cliente se fue)
+    When: llega otra mientras el hilo sigue pintando
+    Then: no hay hueco (el hilo sigue usando la CPU); cuando acaba, sí
+    """
+    terminado = threading.Event()
+
+    def lento(_svg: str) -> bytes:
+        time.sleep(0.2)
+        terminado.set()
+        return b"png"
+
+    pintor = PintorSvg(pintar=lento, concurrentes=1, tope_s=0.02)
+    instantanea = _instantanea(CONTENIDOS["ryder"])
+    primera = asyncio.create_task(
+        pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+    )
+    await asyncio.sleep(0.01)
+    primera.cancel()
+
+    with pytest.raises(PintorOcupadoError):
+        await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+
+    await asyncio.to_thread(terminado.wait, 2)
+    await asyncio.sleep(0.05)
+    assert await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA) == b"png"
+
+
+async def test_d11_any_error_while_painting_is_busy_and_frees_the_slot():
+    """
+    Given: un pintado que falla
+    When: se pide dos veces
+    Then: las dos, PintorOcupadoError (nunca un 500), y el hueco no se pierde
+    """
+
+    def roto(_svg: str) -> bytes:
+        raise RuntimeError("resvg")
+
+    pintor = PintorSvg(pintar=roto, concurrentes=1, tope_s=0.5)
+    instantanea = _instantanea(CONTENIDOS["ryder"])
+
+    for _ in range(2):
+        with pytest.raises(PintorOcupadoError):
+            await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
 
 
 def test_h6_every_font_has_its_ofl_license_beside_it():
@@ -272,3 +325,59 @@ def test_h6_every_font_has_its_ofl_license_beside_it():
     assert all(f.suffix == ".ttf" for f in FUENTES)
     licencia = FUENTES[0].parent / "OFL.txt"
     assert "SIL Open Font License, Version 1.1" in licencia.read_text(encoding="utf-8")
+
+
+def test_d5_characters_outside_xml_are_removed():
+    """
+    Given: un nombre con un carácter de control (`\\x01`), que XML 1.0 no admite
+    When: se compone el SVG
+    Then: el carácter no está y el SVG sigue siendo XML válido
+    """
+    tabla = TablaDeStrokePlay(
+        TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas("Ana\x01 G.\x0b")
+    )
+
+    svg = svg_de(_instantanea(tabla), ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+
+    assert "\x01" not in svg and "\x0b" not in svg
+    ElementTree.fromstring(svg)
+    assert "Ana G." in svg
+
+
+def _medal(modo: ModoDeLaTabla, tras: int | None = None) -> TablaDeStrokePlay:
+    valores = (-3, 0, 2)
+    filas = tuple(
+        FilaDeLaTabla(i + 1, False, f"J{i}", v, 80 + i, None, i == 1, tras)
+        for i, v in enumerate(valores)
+    )
+    return TablaDeStrokePlay(TipoDeTabla.MEDAL, 3, modo, filas)
+
+
+def test_b4_medal_shows_net_to_par_and_gross_strokes():
+    """
+    Given: un Medal con netos -3, par y +2 respecto al par
+    When: se compone el SVG (ventana y podio)
+    Then: la columna Neto y la cifra grande, respecto al par («-3», «Par», «+2»); los
+        golpes brutos, tal cual (el menos, el tipográfico)
+    """
+    ventana = svg_de(
+        _instantanea(_medal(ModoDeLaTabla.WINDOW)), ShareScope.ROUND, Theme.LIGHT, ES, ZONA
+    )
+    podio = svg_de(_instantanea(_medal(ModoDeLaTabla.TOP)), ShareScope.ROUND, Theme.LIGHT, ES, ZONA)
+
+    for valor in (f">{MENOS}3<", ">Par<", ">+2<", ">80<", ">81<"):
+        assert valor in ventana
+    assert "81 golpes · neto Par" in ventana
+    assert f">{MENOS}3<" in podio and "80 GOLPES" in podio
+
+
+def test_b18_live_rows_say_how_many_holes_they_have_played():
+    """
+    Given: filas en juego que llevan 12 hoyos
+    When: se compone el SVG en castellano y en inglés
+    Then: «Tras el 12» / «Thru 12» en las filas
+    """
+    tabla = _medal(ModoDeLaTabla.WINDOW, tras=12)
+
+    assert "Tras el 12" in svg_de(_instantanea(tabla), ShareScope.ROUND, Theme.LIGHT, ES, ZONA)
+    assert "Thru 12" in svg_de(_instantanea(tabla), ShareScope.ROUND, Theme.LIGHT, EN, ZONA)

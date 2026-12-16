@@ -60,7 +60,7 @@ class PublicShareResponseDTO(BaseModel):
     chip: str | None = Field(None, description="«En juego · 13:40» o «Final».")
     title: str | None = Field(None, description="El torneo.")
     subtitle: str | None = None
-    sharer_first_name: str | None = None
+    sharer_name: str | None = Field(None, description="Como se le ve en la app (su alias).")
     headline: str | None = Field(None, description="«Agustín te ha compartido…».")
     image_path: str | None = Field(None, description="Ruta de la imagen en esta API.")
     open_path: str | None = Field(
@@ -69,7 +69,14 @@ class PublicShareResponseDTO(BaseModel):
 
 
 class ShareImageRequestDTO(BaseModel):
-    """La referencia y el tema de la imagen pedida."""
+    """La referencia y el tema; sin `pintar` (un HEAD), solo lo que ya esté pintado."""
 
     referencia: str
     theme: Theme
+    pintar: bool = True
+
+
+class ShareImageResponseDTO(BaseModel):
+    """El PNG; None si no se pidió pintar y no estaba ya pintado."""
+
+    datos: bytes | None

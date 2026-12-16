@@ -20,6 +20,8 @@ _ES, _EN = Language.ES, Language.EN
 # Medio punto de la Ryder (un partido empatado)
 _MEDIO = 0.5
 _MEDIODIA = 12
+# El signo menos tipográfico, el de las cifras del golf
+_MENOS = "\u2212"
 
 TEXTOS: dict[Language, dict[str, str]] = {
     _ES: {
@@ -48,6 +50,8 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "gana": "Primero",
         "puntos_stableford": "puntos stableford",
         "golpes_neto": "{bruto} golpes · neto {neto}",
+        "par": "Par",
+        "jugador_borrado": "Jugador",
     },
     _EN: {
         "OVERALL": "Overall standings",
@@ -75,6 +79,8 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "gana": "Leader",
         "puntos_stableford": "stableford points",
         "golpes_neto": "{bruto} strokes · net {neto}",
+        "par": "E",
+        "jugador_borrado": "Player",
     },
 }
 
@@ -147,12 +153,12 @@ def pie(instantanea: Instantanea, idioma: Language) -> str:
         tipo = "Stableford" if contenido.tipo is TipoDeTabla.STABLEFORD else "Medal"
         return f"{tipo} · {texto(idioma, 'jugadores', n=contenido.jugadores)}"
     if isinstance(contenido, MarcadorRyder):
-        repartidos = _puntos(contenido.puntos_a + contenido.puntos_b)
+        repartidos = puntos(contenido.puntos_a + contenido.puntos_b)
         return f"Ryder Cup · {texto(idioma, 'repartidos', n=repartidos)}"
     return f"Ryder Cup · {formato(idioma, contenido.formato)}"
 
 
-def _puntos(valor: float) -> str:
+def puntos(valor: float) -> str:
     """«8½», «14», «½»: los medios puntos de la Ryder."""
     entero = int(valor)
     medio = valor - entero >= _MEDIO
@@ -161,6 +167,11 @@ def _puntos(valor: float) -> str:
     return str(entero)
 
 
-def puntos(valor: float) -> str:
-    """Los puntos de un equipo con sus medios: «8½»."""
-    return _puntos(valor)
+def al_par(valor: int | None, idioma: Language) -> str:
+    """El neto respecto al par, por lo que se ordena el Medal: «-3» (con el signo menos
+    tipográfico), «+2», «Par» («E» en inglés)."""
+    if valor is None:
+        return "—"
+    if valor == 0:
+        return TEXTOS[idioma]["par"]
+    return f"+{valor}" if valor > 0 else f"{_MENOS}{-valor}"

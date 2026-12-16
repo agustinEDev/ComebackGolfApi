@@ -4,12 +4,13 @@ Rutas de compartir por WhatsApp (ADR-068).
 - `POST /shares`: compartir una clasificación (sesión y CSRF; sin correo verificado). Se lee
   con las reglas del torneo, como quien comparte: lo que no ve, el mismo 404 que lo que no
   existe (`SHARE_TARGET_NOT_FOUND`). Sin empezar: 409 `SHARE_NOT_AVAILABLE` con `reason`.
-  200 al día por cuenta: 429 `SHARE_LIMIT_REACHED`.
+  20 por minuto y 200 al día por cuenta: 429 `SHARE_LIMIT_REACHED`.
 - `GET /shares/{ref}`: la ficha mínima de la página /c/, sin sesión (con ella, además la
   pantalla del destino). Una referencia mala o que no existe: 404 `SHARE_NOT_FOUND`.
 - `GET /shares/{ref}/card`: la tarjeta HTML de WhatsApp para los robots. Siempre 200.
 - `GET|HEAD /shares/{ref}/image/v{n}/{light|dark}.png`: la imagen, inmutable (un día en
-  Cloudflare, para que un borrado dure como mucho eso).
+  Cloudflare, para que un borrado dure como mucho eso). Con query string, 404: cada una
+  sería otra entrada en la caché de Cloudflare y haría pintar otra vez. HEAD no pinta.
 
 La referencia va en la ruta y deja ver lo compartido: no sale en los logs ni en Sentry
 (`rutas_con_token_tapado`).
@@ -44,6 +45,11 @@ from src.modules.share.application.exceptions import (
     ShareNotAvailableError,
     ShareNotFoundError,
     ShareTargetNotFoundError,
+    ShareTooBigError,
+)
+from src.modules.share.application.services.rutas_del_compartido import (
+    VERSION_DE_LA_IMAGEN,
+    url_de_la_pagina,
 )
 from src.modules.share.application.use_cases.create_share_use_case import CreateShareUseCase
 from src.modules.share.application.use_cases.get_public_share_use_case import (
@@ -51,10 +57,6 @@ from src.modules.share.application.use_cases.get_public_share_use_case import (
 )
 from src.modules.share.application.use_cases.get_share_image_use_case import (
     GetShareImageUseCase,
-)
-from src.modules.share.application.use_cases.rutas_del_compartido import (
-    VERSION_DE_LA_IMAGEN,
-    url_de_la_pagina,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
 from src.modules.share.infrastructure.api.v1.tarjeta_del_compartido import (
@@ -71,17 +73,18 @@ TEXTOS = {
     ShareTargetNotFoundError.error_code: "No hemos encontrado lo que quieres compartir.",
     ShareNotAvailableError.error_code: "Todavía no hay nada que compartir.",
     ShareLimitReachedError.error_code: "Has compartido mucho hoy. Vuelve a probar mañana.",
+    ShareTooBigError.error_code: "No hemos podido preparar lo que quieres compartir.",
     ShareNotFoundError.error_code: "Este enlace no existe.",
     PintorOcupadoError.error_code: "No hemos podido preparar la imagen. Prueba otra vez.",
 }
 
-# Una referencia mide 32. Su largo no va en la validación de la ruta (su 422 devolvería lo
-# enviado en `input`): una de más de 64 se mira a mano y es el 404 de una mala
+# Su forma la mira el caso de uso (32 caracteres base64url) antes de tocar la base: nada de
+# validación aquí, cuyo 422 devolvería lo enviado en `input`
 Referencia = Annotated[str, Path(min_length=1)]
-LARGO_MAXIMO = 64
 
-# Por usuario (o red) en toda la ruta, no por cada referencia (ver los enlaces, ADR-066)
-_CREAR, _LEER, _IMAGEN = "share-create", "share-read", "share-image"
+# Por usuario (o red) en toda la ruta, no por cada referencia (ver los enlaces, ADR-066). El
+# tope de 200 al día lo cuenta la base (COMPARTIDOS_AL_DIA): aquí, solo el del minuto
+_CREAR, _LEER, _TARJETA, _IMAGEN = "share-create", "share-read", "share-card", "share-image"
 
 # Inmutable en el navegador y en WhatsApp; un día en Cloudflare (ADR-068)
 CACHE_DE_LA_IMAGEN = "public, max-age=31536000, s-maxage=86400, immutable"
@@ -118,7 +121,7 @@ def _no_existe() -> Response:
         "de sus dos imágenes y el mensaje para el ordenador."
     ),
 )
-@limiter.shared_limit("20/minute;200/day", scope=_CREAR)
+@limiter.shared_limit("20/minute", scope=_CREAR)
 async def create_share(
     request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
     body: CreateShareBody,
@@ -130,7 +133,8 @@ async def create_share(
             CreateShareRequestDTO(
                 user_id=current_user.id,
                 is_admin=current_user.is_admin,
-                sharer_name=current_user.first_name,
+                # Como se le ve en la app: su alias si lo tiene, nunca su nombre legal
+                sharer_name=current_user.display_name,
                 kind=body.kind,
                 scope=body.scope,
                 target_id=body.target_id,
@@ -149,6 +153,8 @@ async def create_share(
         )
     except ShareLimitReachedError as e:
         return respuesta_con_codigo(status.HTTP_429_TOO_MANY_REQUESTS, TEXTOS, e.error_code)
+    except ShareTooBigError as e:
+        return respuesta_con_codigo(status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code)
 
 
 @router.get(
@@ -167,8 +173,6 @@ async def get_public_share(
     current_user: UserResponseDTO | None = Depends(get_current_user_optional),
     use_case: GetPublicShareUseCase = Depends(get_public_share_use_case),
 ):
-    if len(ref) > LARGO_MAXIMO:
-        return _no_existe()
     try:
         return await use_case.execute(
             PublicShareRequestDTO(
@@ -185,19 +189,17 @@ async def get_public_share(
     summary="Tarjeta de WhatsApp",
     description="HTML mínimo con Open Graph para los robots, sin script. Siempre 200.",
 )
-@limiter.limit(limite_de_lo_publico)
+@limiter.shared_limit(limite_de_lo_publico, scope=_TARJETA)
 async def share_card(
     request: Request,
     ref: Referencia,
     use_case: GetPublicShareUseCase = Depends(get_public_share_use_case),
     sitio: str = Depends(get_sitio_de_los_compartidos),
 ):
-    ficha = None
-    if len(ref) <= LARGO_MAXIMO:
-        try:
-            ficha = await use_case.execute(PublicShareRequestDTO(referencia=ref))
-        except ShareNotFoundError:
-            ficha = None
+    try:
+        ficha = await use_case.execute(PublicShareRequestDTO(referencia=ref))
+    except ShareNotFoundError:
+        ficha = None
     imagen = None
     if ficha is not None and ficha.image_path is not None:
         imagen = imagen_absoluta(
@@ -221,33 +223,38 @@ async def share_card(
     methods=["GET", "HEAD"],
     response_class=Response,
     summary="Imagen de un compartido",
-    description="PNG de 1200 x 630, inmutable. Tema `light` o `dark`.",
+    description="PNG de 1200 x 630, inmutable. Tema `light` o `dark`. Sin query string.",
 )
 @limiter.shared_limit(limite_de_lo_publico, scope=_IMAGEN)
 async def share_image(
-    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
+    request: Request,
     ref: Referencia,
     version: str,
     theme: str,
     use_case: GetShareImageUseCase = Depends(get_share_image_use_case),
 ):
     tema = next((t for t in Theme if t.value == theme), None)
-    if len(ref) > LARGO_MAXIMO or tema is None or version != str(VERSION_DE_LA_IMAGEN):
+    if request.url.query or tema is None or version != str(VERSION_DE_LA_IMAGEN):
         return Response(status_code=status.HTTP_404_NOT_FOUND, headers=_SIN_CACHE)
+    cabeza = request.method == "HEAD"
     try:
-        datos = await use_case.execute(ShareImageRequestDTO(referencia=ref, theme=tema))
+        respuesta = await use_case.execute(
+            ShareImageRequestDTO(referencia=ref, theme=tema, pintar=not cabeza)
+        )
     except ShareNotFoundError:
         return Response(status_code=status.HTTP_404_NOT_FOUND, headers=_SIN_CACHE)
     except PintorOcupadoError as e:
-        respuesta = respuesta_con_codigo(status.HTTP_503_SERVICE_UNAVAILABLE, TEXTOS, e.error_code)
-        respuesta.headers["Cache-Control"] = "no-store"
-        return respuesta
-    return Response(
-        content=datos,
-        media_type="image/png",
-        headers={
-            "Cache-Control": CACHE_DE_LA_IMAGEN,
-            "Cross-Origin-Resource-Policy": "cross-origin",
-            "X-Robots-Tag": "noindex",
-        },
-    )
+        ocupado = respuesta_con_codigo(status.HTTP_503_SERVICE_UNAVAILABLE, TEXTOS, e.error_code)
+        ocupado.headers["Cache-Control"] = "no-store"
+        return ocupado
+    cabeceras = {
+        "Cache-Control": CACHE_DE_LA_IMAGEN,
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "X-Robots-Tag": "noindex",
+    }
+    if cabeza:
+        # Sin pintar: lo que diría el GET, sin cuerpo (con su largo si ya estaba pintada)
+        if respuesta.datos is not None:
+            cabeceras["Content-Length"] = str(len(respuesta.datos))
+        return Response(status_code=status.HTTP_200_OK, media_type="image/png", headers=cabeceras)
+    return Response(content=respuesta.datos, media_type="image/png", headers=cabeceras)

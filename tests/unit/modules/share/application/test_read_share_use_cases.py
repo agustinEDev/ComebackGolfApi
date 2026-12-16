@@ -12,6 +12,9 @@ Leer un compartido sin sesión: la ficha pública y la imagen (ADR-068, bloques 
 | D1   | Imagen de uno válido, cada tema                   | Los bytes del pintor, con su tema   |
 | D9   | Imagen de uno sin destino o inexistente           | ShareNotFoundError                  |
 | D22  | Idioma en: los textos de la ficha                 | En inglés                           |
+| D31  | La misma imagen otra vez                          | De la caché del proceso, sin pintar |
+| D8   | HEAD (sin pintar) de una no pintada / pintada     | Nada, sin pintar / la de la caché   |
+| D9   | En la caché pero su destino ya no existe          | ShareNotFoundError                  |
 """
 
 import hashlib
@@ -32,6 +35,7 @@ from src.modules.share.application.ports.servicios_port import (
     IPintorDeImagenes,
     IReferenciasDeLosCompartidos,
 )
+from src.modules.share.application.services.cache_de_imagenes import CacheDeImagenes
 from src.modules.share.application.use_cases.get_public_share_use_case import (
     GetPublicShareUseCase,
 )
@@ -48,8 +52,6 @@ from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareSc
 from src.modules.share.infrastructure.persistence.in_memory import InMemoryShareUnitOfWork
 from src.modules.user.domain.value_objects.language import Language
 from src.modules.user.domain.value_objects.user_id import UserId
-
-pytestmark = pytest.mark.asyncio
 
 REFERENCIA = "R" * 32
 TORNEO = uuid4()
@@ -118,16 +120,18 @@ class _Escena:
         self.destinos = _Destinos(existe)
         self.referencias = _Referencias()
         self.pintor = _Pintor()
+        self.cache = CacheDeImagenes(tope=2)
 
     async def ficha(self, referencia=REFERENCIA, viewer=None):
         return await GetPublicShareUseCase(self.uow, self.destinos, self.referencias).execute(
             PublicShareRequestDTO(referencia=referencia, viewer_id=viewer)
         )
 
-    async def imagen(self, tema=Theme.LIGHT, referencia=REFERENCIA):
-        return await GetShareImageUseCase(
-            self.uow, self.destinos, self.referencias, self.pintor
-        ).execute(ShareImageRequestDTO(referencia=referencia, theme=tema))
+    async def imagen(self, tema=Theme.LIGHT, referencia=REFERENCIA, pintar=True):
+        respuesta = await GetShareImageUseCase(
+            self.uow, self.destinos, self.referencias, self.pintor, self.cache
+        ).execute(ShareImageRequestDTO(referencia=referencia, theme=tema, pintar=pintar))
+        return respuesta.datos
 
 
 async def test_c1_public_share_without_session_gives_texts_and_image_only():
@@ -149,7 +153,7 @@ async def test_c1_public_share_without_session_gives_texts_and_image_only():
     assert ficha.label == "Clasificación general"
     assert ficha.chip == "En juego · 13:40"
     assert ficha.title == "Copa de Invierno"
-    assert ficha.sharer_first_name == "Agustín"
+    assert ficha.sharer_name == "Agustín"
     assert "Agustín" in ficha.headline and "Copa de Invierno" in ficha.headline
     assert ficha.image_path == f"/api/v1/shares/{REFERENCIA}/image/v1/dark.png"
     assert ficha.open_path is None
@@ -281,3 +285,65 @@ async def test_d9_image_of_a_gone_or_unknown_share_raises_not_found(existe, refe
         await escena.imagen(referencia=referencia)
 
     assert escena.pintor.pintadas == []
+
+
+async def test_d31_same_image_again_comes_from_the_process_cache():
+    """
+    Given: una imagen ya pintada
+    When: se pide otra vez (antes de que Cloudflare la tenga)
+    Then: los mismos bytes, sin volver a pintar; el otro tema sí se pinta
+    """
+    escena = _Escena()
+    primera = await escena.imagen(Theme.LIGHT)
+
+    segunda = await escena.imagen(Theme.LIGHT)
+    await escena.imagen(Theme.DARK)
+
+    assert primera == segunda
+    assert [p[2] for p in escena.pintor.pintadas] == [Theme.LIGHT, Theme.DARK]
+
+
+async def test_d8_head_never_paints():
+    """
+    Given: una imagen sin pintar, y luego pintada
+    When: se pide sin pintar (un HEAD)
+    Then: primero nada y sin pintar; después, la de la caché
+    """
+    escena = _Escena()
+
+    assert await escena.imagen(pintar=False) is None
+    assert escena.pintor.pintadas == []
+    pintada = await escena.imagen()
+    assert await escena.imagen(pintar=False) == pintada
+
+
+async def test_d9_cached_image_of_a_gone_target_is_not_served():
+    """
+    Given: una imagen en la caché cuyo torneo se borra después
+    When: se pide
+    Then: ShareNotFoundError, aunque estuviera pintada
+    """
+    escena = _Escena()
+    await escena.imagen()
+    escena.destinos.existe = False
+
+    with pytest.raises(ShareNotFoundError):
+        await escena.imagen()
+
+
+def test_d31_cache_keeps_only_the_most_recent():
+    """
+    Given: una caché de dos
+    When: se guardan tres (y se lee la primera antes de la tercera)
+    Then: se va la que llevaba más sin pedirse
+    """
+    cache = CacheDeImagenes(tope=2)
+    cache.guarda(("a", "light", 1), b"a")
+    cache.guarda(("b", "light", 1), b"b")
+    cache.lee(("a", "light", 1))
+
+    cache.guarda(("c", "light", 1), b"c")
+
+    assert cache.lee(("b", "light", 1)) is None
+    assert cache.lee(("a", "light", 1)) == b"a"
+    assert cache.lee(("c", "light", 1)) == b"c"

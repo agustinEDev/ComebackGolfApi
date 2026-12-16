@@ -2,9 +2,13 @@
 
 ADR-068: compartir una clasificacion guarda una instantanea inmutable (JSONB, con su
 version dentro) y, del enlace, solo su huella SHA-256 (`fingerprint`, unica): quien lee la
-base no saca ningun enlace. `player_ids` guarda las cuentas que salen en la imagen (indice
-GIN) para anonimizarlas al borrar una cuenta. El destino no lleva clave ajena: torneo,
-franja o partido, tablas distintas.
+base no saca ningun enlace. `player_ids` guarda las cuentas que salen en la imagen, en el
+orden de sus nombres ('' sin cuenta), con su indice GIN. El destino no lleva clave ajena:
+torneo, franja o partido, tablas distintas.
+
+Borrar una cuenta la anonimiza y no borra su fila de `users`, asi que el ON DELETE CASCADE
+de `shared_by` no salta: lo hace el borrador de la cuenta (ADR-059), en su transaccion, que
+borra sus compartidos y pone «Jugador» en los de otros donde sale.
 
 Una tabla nueva y vacia con sus indices: va en la transaccion, sin CONCURRENTLY, y vale en
 modo offline (`--sql`). La version anterior no la conoce ni la lee durante el despliegue.

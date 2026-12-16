@@ -41,6 +41,7 @@ from src.modules.share.application.ports.servicios_port import (
     IPintorDeImagenes,
     IReferenciasDeLosCompartidos,
 )
+from src.modules.share.application.services.cache_de_imagenes import CacheDeImagenes
 from src.modules.share.application.use_cases.create_share_use_case import CreateShareUseCase
 from src.modules.share.application.use_cases.get_public_share_use_case import (
     GetPublicShareUseCase,
@@ -87,6 +88,12 @@ def get_referencias_de_los_compartidos() -> IReferenciasDeLosCompartidos:
 def get_pintor_de_imagenes() -> IPintorDeImagenes:
     """Uno por proceso: su semáforo vale para todas las peticiones."""
     return PintorSvg()
+
+
+@cache
+def get_cache_de_imagenes() -> CacheDeImagenes:
+    """Una por proceso: las últimas imágenes pintadas."""
+    return CacheDeImagenes()
 
 
 def get_lector_de_clasificaciones(
@@ -140,6 +147,7 @@ def get_share_image_use_case(
     destinos: IDestinosDeLosCompartidos = Depends(get_destinos_de_los_compartidos),
     referencias: IReferenciasDeLosCompartidos = Depends(get_referencias_de_los_compartidos),
     pintor: IPintorDeImagenes = Depends(get_pintor_de_imagenes),
+    cache_de_imagenes: CacheDeImagenes = Depends(get_cache_de_imagenes),
 ) -> GetShareImageUseCase:
     """La imagen."""
-    return GetShareImageUseCase(uow, destinos, referencias, pintor)
+    return GetShareImageUseCase(uow, destinos, referencias, pintor, cache_de_imagenes)

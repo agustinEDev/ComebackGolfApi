@@ -46,13 +46,8 @@ from src.config.dependencies.campos import (
 )
 from src.config.dependencies.compartir import (
     get_create_share_use_case,
-    get_destinos_de_los_compartidos,
-    get_lector_de_clasificaciones,
-    get_pintor_de_imagenes,
     get_public_share_use_case,
-    get_referencias_de_los_compartidos,
     get_share_image_use_case,
-    get_share_uow,
     get_sitio_de_los_compartidos,
 )
 from src.config.dependencies.competicion import (
@@ -476,7 +471,6 @@ __all__ = [
     "get_delete_profile_photo_use_case",
     "get_delete_push_token_use_case",
     "get_delete_round_use_case",
-    "get_destinos_de_los_compartidos",
     "get_destinos_de_los_enlaces",
     "get_discard_hole_report_use_case",
     "get_draft_use_case",
@@ -530,7 +524,6 @@ __all__ = [
     "get_jugadores_de_la_partida",
     "get_lanzador_de_actualizaciones",
     "get_lector_de_avisos_de_apple",
-    "get_lector_de_clasificaciones",
     "get_link_apple_account_use_case",
     "get_link_google_account_use_case",
     "get_list_approved_golf_courses_use_case",
@@ -565,7 +558,6 @@ __all__ = [
     "get_my_badge_use_case",
     "get_name_captains_use_case",
     "get_name_vice_captain_use_case",
-    "get_pintor_de_imagenes",
     "get_player_activity_use_case",
     "get_player_profile_use_case",
     "get_plazo_de_inscripcion",
@@ -590,7 +582,6 @@ __all__ = [
     "get_recent_hole_report_senders",
     "get_recent_hole_sample_senders",
     "get_reenvio_de_verificacion",
-    "get_referencias_de_los_compartidos",
     "get_refresh_access_token_use_case",
     "get_refresh_own_handicap_use_case",
     "get_register_device_use_case",
@@ -653,7 +644,6 @@ __all__ = [
     "get_set_quick_match_participant_handicap_use_case",
     "get_set_quick_match_participant_team_use_case",
     "get_share_image_use_case",
-    "get_share_uow",
     "get_shared_games",
     "get_sitio_de_los_compartidos",
     "get_sitio_de_los_enlaces",

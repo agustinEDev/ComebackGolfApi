@@ -25,7 +25,7 @@ from src.modules.competition.application.use_cases.clasificaciones_use_case impo
 from src.modules.competition.application.use_cases.get_leaderboard_use_case import (
     GetLeaderboardUseCase,
 )
-from src.modules.competition.domain.entities.competition import Competition, TournamentTypeError
+from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.round import Round
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
@@ -36,7 +36,11 @@ from src.modules.competition.domain.value_objects.match_id import MatchId
 from src.modules.competition.domain.value_objects.match_status import MatchStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.round_status import RoundStatus
-from src.modules.share.application.exceptions import ShareTargetNotFoundError
+from src.modules.share.application.exceptions import (
+    MotivoNoDisponible,
+    ShareNotAvailableError,
+    ShareTargetNotFoundError,
+)
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
     FilaLeida,
@@ -55,7 +59,8 @@ from src.modules.user.domain.value_objects.user_id import UserId
 
 # Lo que el dueño no deja ver o no existe: un solo error
 _NO_LA_VE = (NoPuedeVerloError, CompetitionNotFoundError, PartidasError)
-_YA_JUGADO = {CompetitionStatus.IN_PROGRESS, CompetitionStatus.COMPLETED}
+# Lo que no se comparte nunca, como si no existiera: ni el cancelado ni el borrador
+_NO_EXISTE = {CompetitionStatus.CANCELLED, CompetitionStatus.DRAFT}
 
 
 class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
@@ -86,14 +91,12 @@ class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
             raise ShareTargetNotFoundError("Share target not found") from error
 
     async def _general_de(self, torneo: UUID, quien: UserId, es_admin: bool) -> ClasificacionLeida:
-        """La Ryder, su marcador; un stroke play, su tabla. Primero la puerta del dueño."""
-        try:
-            marcador = await self._leaderboard.execute(str(torneo), quien=quien, es_admin=es_admin)
-        except TournamentTypeError:
-            tabla = await self._general.execute(torneo, quien=quien, es_admin=es_admin)
-            competicion = await self._competicion(torneo)
-            return _leida(competicion, _estado_del_torneo(competicion), _tabla(tabla))
+        """La Ryder, su marcador; un stroke play, su tabla. Con la puerta del dueño."""
         competicion = await self._competicion(torneo)
+        if not competicion.tournament_type.has_teams:
+            tabla = await self._general.execute(torneo, quien=quien, es_admin=es_admin)
+            return _leida(competicion, _estado_del_torneo(competicion), _tabla(tabla))
+        marcador = await self._leaderboard.execute(str(torneo), quien=quien, es_admin=es_admin)
         contenido = MarcadorRyder(
             marcador.team_a_name,
             marcador.team_b_name,
@@ -129,28 +132,22 @@ class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
             # Con la llave solo salen los partidos de sus amigos (27 oct 2026)
             raise NoPuedeVerloError()
         competicion = await self._competicion(torneo)
-        if partido.status is MatchStatus.SCHEDULED:
-            estado: EstadoDelJuego | None = None
-        elif partido.status is MatchStatus.IN_PROGRESS:
-            estado = EstadoDelJuego.LIVE
-        else:
-            estado = EstadoDelJuego.FINAL
+        estado = _estado_del_partido(partido.status, visto)
         return _leida(
             competicion,
             estado,
             _partido(marcador, visto),
             dia=ronda.round_date,
             player_ids=tuple(
-                UUID(p.user_id)
+                UUID(p.user_id) if p.user_id is not None else None
                 for p in (*visto.team_a_players, *visto.team_b_players)
-                if p.user_id is not None
             ),
         )
 
     async def _competicion(self, torneo: UUID) -> Competition:
         async with self._uow:
             competicion = await self._uow.competitions.find_by_id(CompetitionId(torneo))
-        if competicion is None:
+        if competicion is None or competicion.status in _NO_EXISTE:
             raise CompetitionNotFoundError("Competition not found")
         return competicion
 
@@ -184,11 +181,29 @@ class DestinosDeCompetitionAdapter(IDestinosDeLosCompartidos):
 
 
 def _estado_del_torneo(competicion: Competition) -> EstadoDelJuego | None:
+    """Terminado, FINAL; en juego, LIVE; en inscripciones o cerrado, sin empezar."""
     if competicion.status is CompetitionStatus.COMPLETED:
         return EstadoDelJuego.FINAL
-    if competicion.status in _YA_JUGADO:
+    if competicion.status is CompetitionStatus.IN_PROGRESS:
         return EstadoDelJuego.LIVE
     return None
+
+
+def _estado_del_partido(estado: MatchStatus, partido: LeaderboardMatchDTO) -> EstadoDelJuego | None:
+    """
+    Sin empezar, o empezado sin ningún hoyo: nada que enseñar. Terminado (también por
+    walkover o concedido) sin resultado: no se comparte, nunca un «AS» inventado.
+
+    Raises:
+        ShareNotAvailableError: NO_RESULT si está terminado sin resultado
+    """
+    if estado is MatchStatus.SCHEDULED:
+        return None
+    if estado is MatchStatus.IN_PROGRESS:
+        return EstadoDelJuego.LIVE if partido.standing else None
+    if partido.result is None:
+        raise ShareNotAvailableError(MotivoNoDisponible.NO_RESULT)
+    return EstadoDelJuego.FINAL
 
 
 def _leida(
@@ -196,7 +211,7 @@ def _leida(
     estado: EstadoDelJuego | None,
     contenido: TablaLeida | MarcadorRyder | PartidoRyder,
     dia=None,
-    player_ids: tuple[UUID, ...] = (),
+    player_ids: tuple[UUID | None, ...] = (),
 ) -> ClasificacionLeida:
     return ClasificacionLeida(
         titulo=competicion.name.value,
@@ -220,6 +235,7 @@ def _tabla(respuesta: StandingsResponseDTO) -> TablaLeida:
                 valor=f.value,
                 golpes_brutos=f.gross_strokes,
                 golpes_netos=f.net_strokes,
+                tras=f.thru,
             )
             for f in respuesta.rows
         ),

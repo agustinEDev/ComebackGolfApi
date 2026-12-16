@@ -4,9 +4,9 @@ from enum import StrEnum
 
 
 class ShareError(Exception):
-    """Base de los errores de compartir."""
+    """Base de los errores de compartir; cada uno lleva su `error_code`."""
 
-    error_code = "SHARE_ERROR"
+    error_code: str
 
 
 class ShareTargetNotFoundError(ShareError):
@@ -19,6 +19,8 @@ class MotivoNoDisponible(StrEnum):
     """Por qué aún no se puede compartir."""
 
     NOT_STARTED = "NOT_STARTED"
+    # Un partido terminado sin resultado que enseñar: nunca un «AS» inventado
+    NO_RESULT = "NO_RESULT"
 
 
 class ShareNotAvailableError(ShareError):
@@ -43,7 +45,13 @@ class ShareNotFoundError(ShareError):
     error_code = "SHARE_NOT_FOUND"
 
 
-class PintorOcupadoError(ShareError):
-    """No se pudo pintar la imagen a tiempo (hay demasiadas a la vez)."""
+class ShareTooBigError(ShareError):
+    """La instantánea no cabe (no pasa con los cortes de los nombres: es la última red)."""
 
-    error_code = "SHARE_IMAGE_BUSY"
+    error_code = "SHARE_TOO_BIG"
+
+
+class PintorOcupadoError(ShareError):
+    """No se pudo pintar la imagen: no hubo hueco a tiempo, o falló al pintar."""
+
+    error_code = "SHARE_IMAGE_UNAVAILABLE"

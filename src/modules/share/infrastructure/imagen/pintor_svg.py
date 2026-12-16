@@ -49,7 +49,11 @@ def pinta_con_resvg(svg: str) -> bytes:
 
 
 class PintorSvg(IPintorDeImagenes):
-    """Pinta con un semáforo y un tope de tiempo."""
+    """
+    Pinta en un hilo, como mucho `concurrentes` a la vez. El tope de tiempo es solo para
+    ESPERAR un hueco; el hueco se suelta cuando el hilo acaba de verdad, aunque quien lo
+    pidió ya se haya ido (cancelar la espera no para el hilo, que sigue usando la CPU).
+    """
 
     def __init__(
         self,
@@ -61,6 +65,12 @@ class PintorSvg(IPintorDeImagenes):
         self._huecos = asyncio.Semaphore(concurrentes)
         self._tope_s = tope_s
 
+    def _suelta(self, hilo: asyncio.Future) -> None:
+        """Al acabar el hilo: el hueco, y su error leído (si nadie lo esperaba ya)."""
+        self._huecos.release()
+        if not hilo.cancelled():
+            hilo.exception()
+
     async def pinta(
         self,
         instantanea: Instantanea,
@@ -71,8 +81,13 @@ class PintorSvg(IPintorDeImagenes):
     ) -> bytes:
         svg = svg_de(instantanea, scope, tema, idioma, zona)
         try:
-            async with asyncio.timeout(self._tope_s):
-                async with self._huecos:
-                    return await asyncio.to_thread(self._pintar, svg)
+            await asyncio.wait_for(self._huecos.acquire(), self._tope_s)
         except TimeoutError as error:
-            raise PintorOcupadoError("The image could not be painted in time") from error
+            raise PintorOcupadoError("No slot to paint the image in time") from error
+        hilo = asyncio.get_running_loop().run_in_executor(None, self._pintar, svg)
+        hilo.add_done_callback(self._suelta)
+        try:
+            # El escudo: si cancelan esta espera, el hilo sigue y suelta el hueco al acabar
+            return await asyncio.shield(hilo)
+        except Exception as error:
+            raise PintorOcupadoError("The image could not be painted") from error

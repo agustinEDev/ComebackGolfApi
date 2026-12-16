@@ -16,9 +16,14 @@ Crear un compartido (ADR-068, bloque A de CASOS.md, PR API-1: clasificaciones).
 | A36  | Cuenta que ya no está activa                           | AccountNoLongerActiveError         |
 | B1   | La instantánea                                         | Sin ids; quien comparte, momento   |
 | B9   | Él sin puesto (sin empezar, NR)                        | Podio de 5                         |
+| A13  | Tabla sin ninguna fila con puesto                      | ShareNotAvailableError NOT_STARTED |
+| B18  | En juego, tras el 12 / terminado                       | `tras` 12 en cada fila / ninguno   |
+| B21  | Título y nombres larguísimos                           | Cortados: nunca pasa del tope      |
+| G2   | Las cuentas de una tabla                               | Alineadas con sus filas (None)     |
 """
 
 import hashlib
+from dataclasses import replace
 from datetime import date, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -115,6 +120,7 @@ def _tabla(filas: int, yo: UUID | None = None, mi_puesto: int | None = None) -> 
                 valor=50 - i,
                 golpes_brutos=None,
                 golpes_netos=None,
+                tras=12,
             )
         )
     return TablaLeida(TipoDeTabla.STABLEFORD, tuple(leidas))
@@ -420,3 +426,108 @@ async def test_b1_snapshot_keeps_the_sharer_the_moment_and_no_ids():
     assert antes <= instantanea.momento <= ahora_utc_sin_zona()
     assert instantanea.estado is EstadoDelJuego.LIVE
     assert not hasattr(instantanea.contenido.filas[0], "user_id")
+
+
+async def test_a13_create_table_without_any_placed_row_is_not_started():
+    """
+    Given: una franja (o una general) donde nadie tiene puesto todavía
+    When: se comparte
+    Then: ShareNotAvailableError NOT_STARTED: no hay nada que enseñar
+    """
+    escena = _Escena(None)
+    tabla = _tabla(3)
+    sin_puesto = tuple(replace(f, puesto=None) for f in tabla.filas)
+    escena.lector.leida = _leida(TablaLeida(tabla.tipo, sin_puesto))
+
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear(scope=ShareScope.ROUND)
+
+    assert error.value.reason is MotivoNoDisponible.NOT_STARTED
+
+
+@pytest.mark.parametrize(
+    ("estado", "leidos", "tras"),
+    [
+        (EstadoDelJuego.LIVE, 12, 12),
+        (EstadoDelJuego.FINAL, 12, None),
+        # Con la vuelta acabada no se dice «tras el 18»
+        (EstadoDelJuego.LIVE, 18, None),
+        (EstadoDelJuego.LIVE, 0, None),
+    ],
+)
+async def test_b18_create_keeps_holes_played_only_while_live(estado, leidos, tras):
+    """
+    Given: una franja leída con 12 hoyos jugados por fila
+    When: se comparte en juego o ya terminada
+    Then: en juego cada fila guarda «tras 12»; terminada, nada
+    """
+    escena = _Escena(None)
+    tabla = _tabla(3, escena.yo.value, 2)
+    filas = tuple(replace(f, tras=leidos) for f in tabla.filas)
+    escena.lector.leida = _leida(TablaLeida(tabla.tipo, filas), estado=estado)
+
+    await escena.crear(scope=ShareScope.ROUND)
+
+    assert {f.tras for f in escena.guardados()[0].instantanea.contenido.filas} == {tras}
+
+
+async def test_b21_create_cuts_long_titles_and_names():
+    """
+    Given: un título de 300 caracteres y nombres de 200
+    When: se comparte
+    Then: se guardan cortados (100 el título, 60 cada nombre y quien comparte)
+    """
+    escena = _Escena(None)
+    tabla = _tabla(3, escena.yo.value, 2)
+    largos = tuple(replace(f, nombre="N" * 200) for f in tabla.filas)
+    escena.lector.leida = replace(
+        _leida(TablaLeida(tabla.tipo, largos)), titulo="T" * 300, subtitulo="S" * 300
+    )
+
+    await escena.crear(scope=ShareScope.ROUND, sharer_name="Q" * 100)
+
+    instantanea = escena.guardados()[0].instantanea
+    assert (len(instantanea.titulo), len(instantanea.subtitulo)) == (100, 60)
+    assert {len(f.nombre) for f in instantanea.contenido.filas} == {60}
+    assert len(instantanea.quien_comparte) == 60
+
+
+async def test_g2_create_keeps_player_ids_aligned_with_the_rows():
+    """
+    Given: una franja de tres donde una fila no tiene cuenta (un visitante no las ve)
+    When: se comparte
+    Then: `player_ids` va en el orden de las filas, con None donde no hay cuenta
+    """
+    escena = _Escena(None)
+    tabla = _tabla(3, escena.yo.value, 2)
+    filas = (replace(tabla.filas[0], user_id=None), *tabla.filas[1:])
+    escena.lector.leida = _leida(TablaLeida(tabla.tipo, filas))
+
+    await escena.crear(scope=ShareScope.ROUND)
+
+    guardado = escena.guardados()[0]
+    assert guardado.player_ids[0] is None
+    assert guardado.player_ids[1] == escena.yo
+    assert len(guardado.player_ids) == 3
+
+
+async def test_b21_create_when_the_snapshot_does_not_fit_raises_too_big():
+    """
+    Given: un repositorio que dice que la instantánea no cabe (la última red)
+    When: se comparte
+    Then: ShareTooBigError (un 422), nunca un 500, y nada guardado
+    """
+    from src.modules.share.application.exceptions import ShareTooBigError
+    from src.modules.share.domain.value_objects.instantanea import InstantaneaInvalidaError
+
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 1, 0)))
+
+    async def no_cabe(_share):
+        raise InstantaneaInvalidaError("too big")
+
+    escena.uow.shares.add = no_cabe
+
+    with pytest.raises(ShareTooBigError):
+        await escena.crear()
+
+    assert escena.guardados() == []

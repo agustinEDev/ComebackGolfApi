@@ -29,6 +29,8 @@ class FilaLeida:
     valor: int | None
     golpes_brutos: int | None
     golpes_netos: int | None
+    # Los hoyos que lleva (18, la vuelta entera)
+    tras: int | None = None
 
 
 @dataclass(frozen=True)
@@ -42,8 +44,9 @@ class TablaLeida:
 @dataclass(frozen=True)
 class ClasificacionLeida:
     """
-    Lo leído. `estado` None: aún no ha empezado. `player_ids`, las cuentas que salen en
-    un enfrentamiento (las de una tabla salen de sus filas).
+    Lo leído. `estado` None: aún no ha empezado. `player_ids`, las cuentas de los
+    jugadores de un enfrentamiento, en su orden (A y luego B; None sin cuenta); las de una
+    tabla salen de sus filas.
     """
 
     titulo: str
@@ -51,7 +54,7 @@ class ClasificacionLeida:
     dia: date | None
     estado: EstadoDelJuego | None
     contenido: TablaLeida | MarcadorRyder | PartidoRyder
-    player_ids: tuple[UUID, ...]
+    player_ids: tuple[UUID | None, ...]
 
 
 class ILectorDeClasificaciones(ABC):
@@ -63,7 +66,8 @@ class ILectorDeClasificaciones(ABC):
     ) -> ClasificacionLeida:
         """
         Raises:
-            ShareTargetNotFoundError: Si no existe o quien comparte no la ve
+            ShareTargetNotFoundError: Si no existe, no la ve, está cancelado o en borrador
+            ShareNotAvailableError: Si es un partido terminado sin resultado que enseñar
         """
 
 
