@@ -234,6 +234,8 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                          "tee_gender"} | null
         "released_claim": {"user_id", "released_at", "was_scorer", "claimed_at", "max_hole"}
                           | null
+        "freed_after_claim": bool,              # libre otra vez tras ocuparlo (ADR-067);
+                                                # ausente en los de antes = no
                                                 # el hueco que ocupó con su cuenta (ADR-066)
     }
     """
@@ -263,6 +265,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                 "prepared": p.prepared,
                 "claimed_slot": _hueco_a_json(p.claimed_slot),
                 "released_claim": _liberado_a_json(p.released_claim),
+                "freed_after_claim": p.freed_after_claim,
             }
             for p in value
         ]
@@ -293,6 +296,7 @@ class QuickMatchParticipantsJsonType(sqlalchemy.types.TypeDecorator[list]):
                     prepared=bool(p.get("prepared", False)),
                     claimed_slot=_hueco_de_json(p.get("claimed_slot")),
                     released_claim=_liberado_de_json(p.get("released_claim")),
+                    freed_after_claim=bool(p.get("freed_after_claim", False)),
                 )
             )
         return participants

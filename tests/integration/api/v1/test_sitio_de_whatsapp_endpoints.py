@@ -38,12 +38,17 @@ PostgreSQL (ADR-067, 15 dic 2026).
 | X16  | En juego, Ana libera a Juan y vuelve a leer la partida | El sitio libre, `released` solo para   |
 |      | (recarga); pide su enlace con el id del sitio, lo saca | Ana (Luis, false); enlace gastado,     |
 |      | de nuevo y Bea entra                                   | rotate 200, Bea entra; la marca se va  |
-| X17  | Sin empezar, Ana libera a Juan; mira «mis partidas» y  | `released` en la respuesta de liberar, |
-|      | la empieza                                             | en /me y en la de empezar              |
+| X17  | Sin empezar, Ana libera a Juan; la empieza y mira «mis | `released` en la respuesta de liberar, |
+|      | partidas» (la del asistente sin empezar no sale)       | en la de empezar y en /me              |
 | X18  | Terminada, con el sitio liberado: Ana la ve en el      | `released` en el detalle; en la        |
 |      | detalle y en /shared; Bea, amiga de Luis, en /shared   | compartida, false para las dos         |
 | X19  | Sitio liberado y la partida cancelada, o terminada     | `released` false para Ana: ya no se    |
 |      | hace más de 48 h                                       | puede ocupar                           |
+| X20  | Sin empezar, Ana quita a Juan del sitio, o Juan se va  | `released` true para Ana; con el id del|
+|      | solo; Ana relee, pide el enlace y saca otro; Bea entra | sitio, el enlace (gastado), rotate y   |
+|      |                                                        | Bea entra; la marca se va              |
+| X21  | En juego, Ana quita a Juan, o Juan se va solo          | 409: en juego solo se libera («Liberar»|
+|      |                                                        | , X16); la partida sigue igual         |
 """
 
 import uuid
@@ -633,9 +638,9 @@ class TestElSitioDeWhatsApp:
     ):
         """
         X17. Given la partida del asistente sin empezar, con el sitio que ocupó Juan
-        When: Ana le libera, mira «mis partidas» y la empieza con «Confirmar e iniciar»
-        Then: el sitio libre lleva `released` true en la respuesta de liberar, en /me y en la
-              de empezar (la marca se guarda: no depende de la pantalla)
+        When: Ana le libera, la empieza con «Confirmar e iniciar» y mira «mis partidas»
+        Then: el sitio libre lleva `released` true en la respuesta de liberar, en la de
+              empezar y en /me (la marca se guarda: no depende de la pantalla)
         """
         ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
         await sql_en_la_bd_de_test(
@@ -652,8 +657,6 @@ class TestElSitioDeWhatsApp:
         liberado = await client.post(
             f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release"
         )
-        mias = (await client.get(f"{PARTIDAS}/me")).json()["quick_matches"]
-        en_me = next(m for m in mias if m["id"] == partida)
         iniciada = await client.post(
             f"{PARTIDAS}/start",
             json={
@@ -664,6 +667,10 @@ class TestElSitioDeWhatsApp:
                 "scorer_user_ids": [ana["user"]["id"]],
             },
         )
+        # «Mis partidas» no trae la del asistente sin empezar (X8): empezada, sí
+        set_auth_cookies(client, ana["cookies"])
+        mias = (await client.get(f"{PARTIDAS}/me")).json()["quick_matches"]
+        en_me = next(m for m in mias if m["id"] == partida)
 
         def marcados(respuesta: dict) -> list:
             return [p["participant_id"] for p in respuesta["participants"] if p["released"]]
@@ -672,7 +679,7 @@ class TestElSitioDeWhatsApp:
         assert iniciada.status_code == 201, iniciada.text
         assert marcados(liberado.json()) == [sitio]
         assert marcados(en_me) == [sitio]
-        assert marcados(iniciada.json()["quick_match"]) == [sitio]
+        assert marcados(iniciada.json()) == [sitio]
 
     async def _liberado_en_juego(self, client: AsyncClient):
         """En juego, Juan en un sitio y Luis en otro; Ana libera a Juan. (ana, luis, partida, sitio)"""
@@ -750,3 +757,75 @@ class TestElSitioDeWhatsApp:
 
         assert r.status_code == 200, r.text
         assert not any(p["released"] for p in detalle["participants"])
+
+    @pytest.mark.parametrize("quien_sale", ["ana_le_quita", "se_va_el"])
+    async def test_remove_before_start_marks_slot_and_lets_another_in(
+        self, client: AsyncClient, quien_sale
+    ):
+        """
+        X20. Given la partida del asistente sin empezar, con el sitio que ocupó Juan
+        When: Ana le quita, o se va él; Ana vuelve a leer la partida, pide el enlace con el
+              id del sitio marcado, lo saca de nuevo y Bea entra
+        Then: el sitio, `released` para Ana; su enlace es el gastado, el nuevo deja entrar a
+              Bea y la marca se va (Agustín, 16 dic 2026)
+        """
+        ana, juan, bea = [await _persona(client, n) for n in ("Ana", "Juan", "Bea")]
+        for persona in (juan, bea):
+            await sql_en_la_bd_de_test(
+                "update users set handicap = 18.0 where id = :u", u=persona["user"]["id"]
+            )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+
+        set_auth_cookies(client, (ana if quien_sale == "ana_le_quita" else juan)["cookies"])
+        sale = await client.delete(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}")
+        recargada = await _detalle(client, ana, partida)
+        marcados = [p["participant_id"] for p in recargada["participants"] if p["released"]]
+        assert sale.status_code == 200, sale.text
+        assert marcados == [sitio]
+        enlace = await _enlace(client, ana, partida, marcados[0])
+        set_auth_cookies(client, ana["cookies"])
+        otro = await client.post(f"{ENLACES}/{enlace.json()['id']}/rotate")
+        entra = await _entra(client, bea, otro.json()["token"])
+        despues = await _detalle(client, ana, partida)
+
+        assert enlace.status_code == 200, enlace.text
+        assert enlace.json()["used_at"] is not None
+        assert otro.status_code == 200, otro.text
+        assert entra.status_code == 200, entra.text
+        assert not any(p["released"] for p in despues["participants"])
+
+    @pytest.mark.parametrize("quien_sale", ["ana_le_quita", "se_va_el"])
+    async def test_remove_in_play_is_rejected_and_nothing_marked(
+        self, client: AsyncClient, quien_sale
+    ):
+        """
+        X21. Given la partida del asistente en juego, con el sitio que ocupó Juan
+        When: Ana le quita, o se va él
+        Then: 409: en juego el hueco solo se libera («Liberar», X16); sin marca, Juan sigue
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
+        )
+        assert r.status_code == 200, r.text
+
+        set_auth_cookies(client, (ana if quien_sale == "ana_le_quita" else juan)["cookies"])
+        sale = await client.delete(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}")
+        detalle = await _detalle(client, ana, partida)
+
+        assert sale.status_code == 409, sale.text
+        assert not any(p["released"] for p in detalle["participants"])
+        assert juan["user"]["id"] in [p["user_id"] for p in detalle["participants"]]

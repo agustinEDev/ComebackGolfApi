@@ -26,8 +26,8 @@ del 15 dic 2026).
 | G13  | Ana libera a Juan del sitio (en juego)             | Ana ve el sitio libre con `released`;  |
 |      |                                                    | Juan y otro que mire, false            |
 | G14  | Bea ocupa el sitio liberado                        | Sin marca: `released` false            |
-| G15  | Un sitio que nadie ocupó, o del que Ana quitó a    | `released` false también para Ana      |
-|      | Juan antes de empezar                              |                                        |
+| G15  | Antes de empezar: un sitio que nadie ocupó; otro   | Para Ana, false el que nadie ocupó;    |
+|      | del que Ana quitó a Juan; otro del que Luis se fue | true los otros dos (otro enlace)       |
 | G16  | El sitio liberado, con la partida cancelada o      | `released` false también para Ana: ya  |
 |      | terminada hace más de 48 h                         | no se puede ocupar (dentro, true)      |
 """
@@ -567,24 +567,34 @@ async def test_map_reclaimed_slot_after_release_is_not_released(qm_uow, golf_cou
     assert partida.find_participant(ParticipantId(bea.id.value)).released_claim is None
 
 
-async def test_map_slot_never_released_is_not_released(qm_uow, golf_course_uow, user_uow):
+async def test_map_slot_freed_before_start_is_released_unless_never_claimed(
+    qm_uow, golf_course_uow, user_uow
+):
     """
-    G15. Given un sitio que nadie ocupó, y otro del que Ana quitó a Juan antes de empezar
+    G15. Given antes de empezar: un sitio que nadie ocupó, el de Juan (Ana le quita) y el de
+    Luis (se va él)
     When: Ana mira la partida
-    Then: `released` false en los dos: solo marca «Liberar» (la marca que lee el JSON
-          antiguo como ausente, ver `test_old_rows_without_claimed_at_nor_released_claim_still_read`)
+    Then: el que nadie ocupó, false; los otros dos, true: volvieron a quedar libres tras
+          ocuparlos, y Ana puede mandarles otro enlace (Agustín, 16 dic 2026)
     """
-    partida, sitio, ana, juan, _ = await _con_sitio_ocupado(
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    partida, sitio, ana, juan, luis = await _con_sitio_ocupado(
         qm_uow, golf_course_uow, user_uow, "g15"
     )
+    el_de_luis = ParticipantId(uuid4())
     libre = ParticipantId(uuid4())
-    partida.prepare_slot(libre)
-    partida.confirm_slot(libre, "Luis", None, TeeColor.WHITE, None)
+    for hueco, nombre in ((el_de_luis, "Luis"), (libre, "Rafa")):
+        partida.prepare_slot(hueco)
+        partida.confirm_slot(hueco, nombre, None, TeeColor.WHITE, None)
+    partida.claim_slot(el_de_luis, luis.id, uuid4(), ahora_utc_sin_zona())
     partida.remove_participant(ParticipantId(juan.id.value), by_creator=True)
+    partida.remove_participant(ParticipantId(luis.id.value))
 
     assert await _released(partida, user_uow, ana) == {
         ana.id.value: False,
-        sitio.value: False,
+        sitio.value: True,
+        el_de_luis.value: True,
         libre.value: False,
     }
 
