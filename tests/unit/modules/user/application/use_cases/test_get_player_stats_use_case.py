@@ -2253,6 +2253,8 @@ FOTO_DEL_RESUMEN = {
     "handicap_trend": None,
     "scoring_avg": -1.5,
     "rounds_played": 8,
+    # Campo nuevo (ADR-068): la mejor de las vueltas enteras de esta foto
+    "best_round": 72,
     "tournaments_total": 0,
     "tournaments_active": 0,
     "estimated_index": 1.8,
@@ -2308,3 +2310,42 @@ FOTO_DEL_DESGLOSE = {
         },
     ],
 }
+
+
+@pytest.mark.asyncio
+class TestMejorVuelta:
+    """La mejor vuelta para compartir las estadísticas (ADR-068, caso B20)."""
+
+    async def test_b20_best_round_is_the_lowest_gross_of_the_full_rounds(
+        self, user_uow, competition_uow, qm_uow, golf_course_uow
+    ):
+        """
+        Given: tres vueltas que cuentan: 18 hoyos a 5 (90), 18 a 4 (72) y nueve a 3 (27)
+        When: se piden sus estadísticas
+        Then: la mejor vuelta son los 72 golpes de la mejor de 18; la de nueve no cuenta
+        """
+        user = await create_user(user_uow, unique_email("mejor"), handicap=10)
+        course = await create_golf_course(golf_course_uow, user.id)
+        await _played_quick_match(qm_uow, course, user, strokes_per_hole=5)
+        await _played_quick_match(qm_uow, course, user, strokes_per_hole=4)
+        await _played_quick_match(qm_uow, course, user, strokes_per_hole=3, holes_played=9)
+
+        stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
+
+        assert stats.best_round == 72
+
+    async def test_b20_without_a_full_round_there_is_no_best_round(
+        self, user_uow, competition_uow, qm_uow, golf_course_uow
+    ):
+        """
+        Given: solo una vuelta de nueve hoyos
+        When: se piden sus estadísticas
+        Then: sin mejor vuelta (None)
+        """
+        user = await create_user(user_uow, unique_email("sin-mejor"), handicap=10)
+        course = await create_golf_course(golf_course_uow, user.id)
+        await _played_quick_match(qm_uow, course, user, holes_played=9)
+
+        stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
+
+        assert stats.best_round is None

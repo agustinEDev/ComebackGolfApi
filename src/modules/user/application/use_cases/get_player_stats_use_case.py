@@ -85,6 +85,10 @@ MAX_ROUNDS_AGGREGATED = 100
 COURSE_HANDICAP_ALLOWANCE = 100
 
 
+# Una vuelta entera, para la mejor vuelta
+_ROUND_HOLES = 2 * HALF_ROUND_HOLES
+
+
 @dataclass(frozen=True)
 class _ComputableRound:
     """
@@ -320,6 +324,7 @@ class GetPlayerStatsUseCase:
             handicap_trend=self._as_float(self._differentials.trend(differentials)),
             scoring_avg=self._average_to_par([item.to_par for item in computable_rounds]),
             rounds_played=len(computable_rounds),
+            best_round=self._best_round(computable_rounds),
             tournaments_total=tournaments_total,
             tournaments_active=tournaments_active,
             estimated_index=self._as_float(self._differentials.estimated_index(differentials)),
@@ -333,6 +338,15 @@ class GetPlayerStatsUseCase:
                 float(value) for value in self._differentials.scoring_record(differentials)
             ],
         )
+
+    @staticmethod
+    def _best_round(rounds: list[_ComputableRound]) -> int | None:
+        """
+        Los golpes brutos de la mejor vuelta de 18 hoyos (ADR-068): de las mismas que
+        cuentan para la media, solo las enteras, con la raya como doble bogey neto.
+        """
+        enteras = [sum(h.gross for h in r.holes) for r in rounds if len(r.holes) == _ROUND_HOLES]
+        return min(enteras, default=None)
 
     async def execute_round_differentials(self, user_id: UserId) -> list[RoundDifferentialDTO]:
         """
