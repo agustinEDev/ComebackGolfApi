@@ -10,6 +10,9 @@ from src.modules.quick_match.application.exceptions import (
     NotAuthorizedToRemoveError,
     QuickMatchNotFoundError,
 )
+from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
+    SIN_ENLACES,
+)
 from src.modules.quick_match.application.use_cases.remove_participant_use_case import (
     RemoveParticipantUseCase,
 )
@@ -43,7 +46,7 @@ class TestRemoveParticipantUseCase:
         creator = UserId(uuid4())
         qm, other = await _create_pending_match_with_participant(qm_uow, creator)
 
-        use_case = RemoveParticipantUseCase(qm_uow, user_uow)
+        use_case = RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES)
         response = await use_case.execute(
             RemoveParticipantRequestDTO(
                 quick_match_id=qm.id.value,
@@ -58,7 +61,7 @@ class TestRemoveParticipantUseCase:
         creator = UserId(uuid4())
         qm, other = await _create_pending_match_with_participant(qm_uow, creator)
 
-        use_case = RemoveParticipantUseCase(qm_uow, user_uow)
+        use_case = RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES)
         response = await use_case.execute(
             RemoveParticipantRequestDTO(
                 quick_match_id=qm.id.value,
@@ -73,7 +76,7 @@ class TestRemoveParticipantUseCase:
         creator = UserId(uuid4())
         qm, other = await _create_pending_match_with_participant(qm_uow, creator)
 
-        use_case = RemoveParticipantUseCase(qm_uow, user_uow)
+        use_case = RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES)
         with pytest.raises(NotAuthorizedToRemoveError):
             await use_case.execute(
                 RemoveParticipantRequestDTO(
@@ -84,7 +87,7 @@ class TestRemoveParticipantUseCase:
             )
 
     async def test_not_found_raises(self, qm_uow, user_uow):
-        use_case = RemoveParticipantUseCase(qm_uow, user_uow)
+        use_case = RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES)
         with pytest.raises(QuickMatchNotFoundError):
             await use_case.execute(
                 RemoveParticipantRequestDTO(

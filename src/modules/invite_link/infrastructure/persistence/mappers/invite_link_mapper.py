@@ -56,7 +56,18 @@ invite_links_table = Table(
     Column("revoked_at", DateTime, nullable=True),
     # El organizador aprueba cada entrada (solo torneos); apagado si no se dice
     Column("requires_approval", Boolean, nullable=False, server_default=text("false")),
-    # Uno vivo por destino: «sacar otro» anula el de antes en la misma transacción
+    # Uno personal (ADR-067): su hueco va en `target_id` y su partida aquí; nulo, de grupo
+    Column("parent_target_id", Uuid(as_uuid=True), nullable=True),
+    # Un personal se gasta con el primero que entra; su cuenta borrada no lo devuelve
+    Column("used_at", DateTime, nullable=True),
+    Column(
+        "used_by",
+        InviteLinkUserIdType,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    ),
+    # Uno vivo por destino (de grupo) o por hueco (personal, ADR-067): «sacar otro» anula
+    # el de antes en la misma transacción
     Index(
         "uq_invite_links_live_target",
         "target_kind",
@@ -65,6 +76,8 @@ invite_links_table = Table(
         postgresql_where=text("revoked_at IS NULL"),
     ),
     Index("ix_invite_links_created_by", "created_by"),
+    # Borrar una cuenta pone a nulo los que gastó (ADR-067)
+    Index("ix_invite_links_used_by", "used_by", postgresql_where=text("used_by IS NOT NULL")),
     # El último de un destino (`last_for_target`): del que se hereda la aprobación
     Index("ix_invite_links_target_created_at", "target_kind", "target_id", "created_at"),
 )
@@ -84,5 +97,8 @@ def start_invite_link_mappers() -> None:
                 "_created_at": invite_links_table.c.created_at,
                 "_revoked_at": invite_links_table.c.revoked_at,
                 "_requires_approval": invite_links_table.c.requires_approval,
+                "_parent_target_id": invite_links_table.c.parent_target_id,
+                "_used_at": invite_links_table.c.used_at,
+                "_used_by": invite_links_table.c.used_by,
             },
         )

@@ -6,6 +6,10 @@ El creador guardó el sitio de «Juan» (un invitado marcado); Juan lo ocupa y d
 él: conserva lo anotado (sus golpes pasan a su cuenta), juega con el índice del hueco si
 ya empezó y anota él. Se puede sin empezar, en juego y hasta 48 h después de terminar
 (`SLOT_CLAIM_WINDOW`, un plazo propio; ADR-066). Quien llama ya ha comprobado el enlace.
+
+Juega con la barra del hueco, o con otra del campo que elija al entrar, solo con la partida
+sin empezar (ADR-067): su hándicap de juego y sus golpes recibidos salen de ella al leerse
+(no se guarda nada calculado).
 """
 
 from collections.abc import Callable
@@ -58,7 +62,7 @@ class ClaimReservedSlotUseCase:
     - Ya ocupó ese hueco: no cambia nada (`already_in`). Ya juega en ella: ALREADY_PLAYING.
     - Le quitó el creador, fuera de plazo (cancelada, o terminada hace más de 48 h) o un
       bloqueo con cualquier jugador con cuenta: CLOSED, sin decir por qué.
-    - Ocupado por otro, o no es un hueco: SLOT_TAKEN.
+    - Ocupado por otro, no es un hueco, o un sitio de WhatsApp sin confirmar: SLOT_TAKEN.
 
     En juego, el número del icono de quien entra (una partida más en juego). Terminada,
     `finished`: lo suyo lo publica quien llama después de guardar (PublishClaimedSlotUseCase).
@@ -69,6 +73,7 @@ class ClaimReservedSlotUseCase:
         uow: QuickMatchUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
         bloqueos: IBloqueosConLosJugadores,
+        *,
         buzon: IBuzonDeAvisos = SIN_AVISOS,
         reloj: Callable[[], datetime] = ahora_utc_sin_zona,
         cobertura: ScoringCoverageService | None = None,
@@ -91,6 +96,8 @@ class ClaimReservedSlotUseCase:
         user_id = UserId(request.user_id)
         yo = ParticipantId(user_id.value)
         hueco_id = ParticipantId(request.participant_id)
+        # Un solo `async with`: quien llama puede tener bloqueado (y gastado) el enlace en
+        # la misma sesión, y se confirma todo junto al salir (ADR-067)
         async with self._uow:
             partida = await self._uow.quick_matches.find_by_id_for_update(
                 QuickMatchId(request.quick_match_id)
@@ -110,7 +117,8 @@ class ClaimReservedSlotUseCase:
             ahora = self._reloj()
             await self._puede_entrar(partida, user_id, ahora)
             hueco = partida.find_participant(hueco_id)
-            if hueco is None or not hueco.is_open_slot:
+            # Un sitio de WhatsApp aún sin nombre ni barra no se ocupa todavía (ADR-067)
+            if hueco is None or not hueco.is_open_slot or hueco.prepared:
                 raise HuecoReservadoNoDisponibleError(MotivoDelHueco.SLOT_TAKEN)
 
             await bloquea_la_cuenta_activa(self._user_uow.users, user_id)
@@ -156,12 +164,15 @@ class ClaimReservedSlotUseCase:
         return next((s for s, cubiertos in reparto.items() if hueco_id in cubiertos), None)
 
     async def _exige_el_perfil(
-        self, partida: QuickMatch, hueco: QuickMatchParticipant, user_id: UserId
+        self,
+        partida: QuickMatch,
+        hueco: QuickMatchParticipant,
+        user_id: UserId,
     ) -> None:
         """
         Sin empezar, lo que hace falta para jugar, como al entrar en un torneo: hándicap en
-        un Stableford o un Medal con hándicap (vale el del hueco), y género si el hueco no
-        tiene barras. Empezada, lo fijado manda (R6).
+        un Stableford o un Medal con hándicap (vale el del hueco), y género si la barra del
+        hueco (con la que juega) no lo dice. Empezada, lo fijado manda (R6).
         """
         # Existe: se acaba de bloquear activa
         cuenta = cast(User, await self._user_uow.users.find_by_id(user_id))

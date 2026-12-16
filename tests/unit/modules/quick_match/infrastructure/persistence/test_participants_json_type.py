@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
 from src.modules.quick_match.domain.value_objects.quick_match_participant import (
     QuickMatchParticipant,
 )
@@ -9,6 +10,7 @@ from src.modules.quick_match.infrastructure.persistence.mappers.quick_match_mapp
     QuickMatchParticipantsJsonType,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
+from tests.unit.modules.quick_match.conftest import por_el_enlace
 
 TIPO = QuickMatchParticipantsJsonType()
 
@@ -67,7 +69,7 @@ def test_store_participant_joined_through_link_keeps_link_id():
     Then: conserva el id del enlace; uno sin enlace sigue sin él
     """
     enlace = uuid4()
-    por_enlace = QuickMatchParticipant.for_user(UserId(uuid4()), joined_via_link_id=enlace)
+    por_enlace = por_el_enlace(UserId(uuid4()), enlace)
     sin_enlace = QuickMatchParticipant.for_user(UserId(uuid4()))
 
     assert _ida_y_vuelta(por_enlace).joined_via_link_id == enlace
@@ -213,3 +215,66 @@ def test_old_rows_without_claimed_at_nor_released_claim_still_read():
     assert ocupado.released_claim is None
     # Uno de antes de guardar si se anotaba: no se anotaba (su cola no entra)
     assert liberado.released_claim.was_scorer is False
+    assert ocupado.claimed_slot.tee_color is None and ocupado.claimed_slot.tee_gender is None
+    # Sin la marca propia (ADR-067): no; uno liberado de antes sigue contando por `released_claim`
+    assert ocupado.freed_after_claim is False and liberado.freed_after_claim is False
+    assert liberado.quedo_libre_tras_ocuparse
+
+
+def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
+    """
+    Given un hueco con barra blanca que ocupa Juan (ADR-067: la barra es fija)
+    When se guarda y se lee, y luego se libera
+    Then Juan juega con la blanca, el hueco la recuerda y al liberarle vuelve la blanca
+    """
+    from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+    from src.shared.domain.value_objects.gender import Gender
+
+    hueco = QuickMatchParticipant.for_guest(
+        "Juan", None, tee_color=TeeColor.WHITE, tee_gender=Gender.MALE, reserved_for_link=True
+    )
+    ocupado = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=False)
+
+    leido = _ida_y_vuelta(ocupado)
+
+    assert (leido.tee_color, leido.tee_gender) == (TeeColor.WHITE, Gender.MALE)
+    assert (leido.claimed_slot.tee_color, leido.claimed_slot.tee_gender) == (
+        TeeColor.WHITE,
+        Gender.MALE,
+    )
+    vuelve = leido.released()
+    assert (vuelve.tee_color, vuelve.tee_gender) == (TeeColor.WHITE, Gender.MALE)
+
+
+def test_prepared_slot_survives_the_save():
+    """
+    Given un sitio de WhatsApp preparado, sin nombre ni barra (ADR-067), y uno guardado antes
+    (sin la clave)
+    When se guarda y se lee
+    Then sigue preparado; el de antes, no
+    """
+    sitio = QuickMatchParticipant.prepared_slot(ParticipantId(uuid4()), team="A")
+
+    leido = _ida_y_vuelta(sitio)
+    viejo = TIPO.process_bind_param([sitio], None)
+    del viejo[0]["prepared"]
+    viejo[0]["first_name"] = "Juan"
+
+    assert leido.prepared and leido.reserved_for_link and leido.team == "A"
+    assert leido.first_name is None
+    assert TIPO.process_result_value(viejo, None)[0].prepared is False
+
+
+def test_freed_after_claim_round_trip():
+    """
+    Given un hueco que alguien ocupó y volvió a quedar libre (sin «Liberar»)
+    When se guarda y se lee por el JSONB (ADR-067)
+    Then conserva la marca de libre tras ocuparse
+    """
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
+    libre = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=False).released()
+
+    leido = _ida_y_vuelta(libre)
+
+    assert leido.freed_after_claim is True and leido.released_claim is None
+    assert _ida_y_vuelta(hueco).freed_after_claim is False

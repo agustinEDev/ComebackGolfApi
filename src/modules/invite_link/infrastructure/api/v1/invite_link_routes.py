@@ -1,19 +1,21 @@
 """
-Rutas de los enlaces de invitación por WhatsApp (ADR-066).
+Rutas de los enlaces de invitación por WhatsApp (ADR-066, ADR-067).
 
-- `POST /invite-links`: el creador obtiene (o crea) el enlace de su torneo o partida.
+- `POST /invite-links`: el creador obtiene (o crea) el enlace de grupo de su torneo, o el
+  personal de un hueco de su partida rápida (`personal_for`).
 - `POST /invite-links/{link_id}/rotate` y `/revoke`: sacar otro, anularlo.
 - `POST /invite-links/{link_id}/approval`: el organizador aprueba (o no) cada entrada.
 - `GET /invite-links/{token}`: la vista previa, sin sesión.
-- `POST /invite-links/{token}/join`: entrar, con sesión y CSRF; sin correo verificado.
-- `POST /invite-links/{token}/claim`: ocupar un hueco reservado de una partida, igual.
+- `POST /invite-links/{token}/join`: entrar, con sesión y CSRF; sin correo verificado. Con
+  uno personal, en su hueco y con su barra, la que le puso el creador (fija).
 - `GET /invite-links/{token}/card`: la tarjeta HTML de WhatsApp, sin sesión.
 
 Los errores llevan su `error_code` en la raíz y un texto fijo: 404 `INVITE_LINK_NOT_FOUND`
 (el mismo para un token malo, uno de un enlace que no existe y uno ajeno) y 409
-`INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK, y al ocupar un
-hueco SLOT_TAKEN o ALREADY_PLAYING). Crear y sacar
-otro comparten 100 enlaces nuevos al día por usuario: 429 `INVITE_LINK_LIMIT_REACHED`.
+`INVITE_LINK_NOT_AVAILABLE` con `reason` (CLOSED, FULL, REVOKED, OWN_LINK, y con uno
+personal ALREADY_USED o ALREADY_PLAYING). Una partida rápida no tiene enlace de grupo: 422
+`GROUP_LINK_NOT_FOR_QUICK_MATCH`. Crear y sacar otro comparten 100 enlaces nuevos al día por usuario: 429
+`INVITE_LINK_LIMIT_REACHED`.
 """
 
 from typing import Annotated
@@ -21,7 +23,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request, Response, status
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.config.dependencies import (
     get_current_user,
@@ -42,6 +44,7 @@ from src.modules.competition.application.services.handicap_obligatorio import (
     SIN_HANDICAP_PARA_APUNTARSE,
 )
 from src.modules.invite_link.application.dto.invite_link_dto import (
+    EstadoDeLaVista,
     GetMyInviteLinkRequestDTO,
     InviteLinkActionRequestDTO,
     InviteLinkApprovalResponseDTO,
@@ -53,6 +56,7 @@ from src.modules.invite_link.application.dto.invite_link_dto import (
     SetInviteLinkApprovalRequestDTO,
 )
 from src.modules.invite_link.application.exceptions import (
+    GroupLinkNotSupportedError,
     InviteLinkApprovalNotSupportedError,
     InviteLinkLimitReachedError,
     InviteLinkNotAvailableError,
@@ -96,6 +100,9 @@ TEXTOS = {
     InviteLinkLimitReachedError.error_code: (
         "Has creado muchos enlaces hoy. Usa el que tienes o vuelve a probar mañana."
     ),
+    GroupLinkNotSupportedError.error_code: (
+        "Una partida rápida no tiene enlace de grupo: invita a cada uno con su enlace."
+    ),
     # Los mismos textos que al apuntarse o aceptar una invitación
     "GENDER_REQUIRED": SIN_GENERO_PARA_APUNTARSE,
     "HANDICAP_REQUIRED": SIN_HANDICAP_PARA_APUNTARSE,
@@ -121,20 +128,21 @@ _SACAR_OTRO = "invite-link-rotate"
 _APROBACION = "invite-link-approval"
 _VISTA_PREVIA = "invite-link-preview"
 _ENTRAR = "invite-link-join"
-_OCUPAR = "invite-link-claim"
 
 
 class GetMyInviteLinkBody(BaseModel):
-    """El destino del enlace: un torneo o una partida rápida."""
+    """
+    El destino del enlace: un torneo (el de grupo) o una partida rápida, que solo tiene el
+    personal de cada hueco (`personal_for`, ADR-067).
+    """
 
     target_kind: InviteTargetKind
     target_id: UUID
-
-
-class ClaimReservedSlotBody(BaseModel):
-    """El hueco reservado que se ocupa (de la vista previa: `reserved_slots`)."""
-
-    participant_id: UUID
+    personal_for: UUID | None = Field(
+        None,
+        description="El hueco (participant_id) de la partida rápida para el que se pide su "
+        "enlace personal; sin él en una partida rápida, 422 GROUP_LINK_NOT_FOR_QUICK_MATCH.",
+    )
 
 
 def _no_existe():
@@ -147,11 +155,22 @@ def _sin_presupuesto():
     )
 
 
+def _sin_grupo():
+    return respuesta_con_codigo(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, GroupLinkNotSupportedError.error_code
+    )
+
+
 @router.post(
     "",
     response_model=InviteLinkResponseDTO,
     summary="Mi enlace de invitación",
-    description="El creador obtiene el enlace de su torneo o partida rápida; si no tiene, se crea.",
+    description=(
+        "El creador obtiene el enlace de grupo de su torneo, o con `personal_for` el personal "
+        "de un hueco libre de su partida rápida; si no tiene, se crea. El personal vivo se "
+        "devuelve aunque ya esté usado (`used_at`): para cambiarlo, sacar otro. Una partida "
+        "rápida sin `personal_for`: 422 GROUP_LINK_NOT_FOR_QUICK_MATCH."
+    ),
 )
 async def get_my_invite_link(
     body: GetMyInviteLinkBody,
@@ -161,20 +180,29 @@ async def get_my_invite_link(
     try:
         return await use_case.execute(
             GetMyInviteLinkRequestDTO(
-                user_id=current_user.id, target_kind=body.target_kind, target_id=body.target_id
+                user_id=current_user.id,
+                target_kind=body.target_kind,
+                target_id=body.target_id,
+                personal_for=body.personal_for,
             )
         )
     except InviteLinkNotFoundError:
         return _no_existe()
     except InviteLinkLimitReachedError:
         return _sin_presupuesto()
+    except GroupLinkNotSupportedError:
+        return _sin_grupo()
 
 
 @router.post(
     "/{link_id}/rotate",
     response_model=InviteLinkResponseDTO,
     summary="Sacar otro enlace",
-    description="El de antes deja de valer. Solo su creador.",
+    description=(
+        "El de antes deja de valer. Solo su creador. Del personal de un hueco, otro personal "
+        "del mismo hueco. De uno de grupo de una partida rápida (de antes), 422 "
+        "GROUP_LINK_NOT_FOR_QUICK_MATCH."
+    ),
 )
 # Cada vez crea una fila (las anuladas se quedan: las inscripciones y los participantes
 # dicen por qué enlace entró cada uno): un límite propio por usuario, y además el
@@ -194,6 +222,8 @@ async def rotate_invite_link(
         return _no_existe()
     except InviteLinkLimitReachedError:
         return _sin_presupuesto()
+    except GroupLinkNotSupportedError:
+        return _sin_grupo()
 
 
 @router.post(
@@ -296,7 +326,7 @@ async def preview_invite_link(
 
 
 async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLinkRequestDTO):
-    """Entrar o ocupar un hueco: los mismos errores con su código."""
+    """Entrar: los errores con su código."""
     if _demasiado_largo(request.token):
         return _no_existe()
     try:
@@ -316,8 +346,12 @@ async def _responde(use_case: JoinByInviteLinkUseCase, request: JoinByInviteLink
     response_model=JoinByInviteLinkResponseDTO,
     summary="Entrar con un enlace",
     description=(
-        "Con sesión y CSRF; sin correo verificado. Ya dentro: 200 con `already_in`. "
-        "409 INVITE_LINK_NOT_AVAILABLE con `reason`; 400 GENDER_REQUIRED o HANDICAP_REQUIRED."
+        "Con sesión y CSRF; sin correo verificado. Ya dentro: 200 con `already_in`. Con un "
+        "enlace personal, ocupa su hueco con lo anotado y lo gasta (un solo uso); juega con "
+        "la barra del hueco, la que le puso el creador (fija: sin cuerpo). 409 "
+        "INVITE_LINK_NOT_AVAILABLE con `reason` (ALREADY_USED si ya lo usó otro; CLOSED si su "
+        "hueco ya no está libre o aún no está preparado); 400 GENDER_REQUIRED o "
+        "HANDICAP_REQUIRED."
     ),
 )
 @limiter.shared_limit(limite_de_lo_publico, scope=_ENTRAR)
@@ -329,33 +363,6 @@ async def join_by_invite_link(
 ):
     return await _responde(
         use_case, JoinByInviteLinkRequestDTO(token=token, user_id=current_user.id)
-    )
-
-
-@router.post(
-    "/{token}/claim",
-    response_model=JoinByInviteLinkResponseDTO,
-    summary="Ocupar un hueco reservado con un enlace",
-    description=(
-        "Con sesión y CSRF; sin correo verificado. El invitado del hueco pasa a ser quien lo "
-        "ocupa, con lo anotado. Ya lo ocupaba: 200 con `already_in`. 409 "
-        "INVITE_LINK_NOT_AVAILABLE con `reason`: SLOT_TAKEN, ALREADY_PLAYING, CLOSED, "
-        "REVOKED u OWN_LINK."
-    ),
-)
-@limiter.shared_limit(limite_de_lo_publico, scope=_OCUPAR)
-async def claim_reserved_slot(
-    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
-    token: Token,
-    body: ClaimReservedSlotBody,
-    current_user: UserResponseDTO = Depends(get_current_user),
-    use_case: JoinByInviteLinkUseCase = Depends(get_join_by_invite_link_use_case),
-):
-    return await _responde(
-        use_case,
-        JoinByInviteLinkRequestDTO(
-            token=token, user_id=current_user.id, participant_id=body.participant_id
-        ),
     )
 
 
@@ -381,8 +388,9 @@ async def invite_link_card(
         )
     except InviteLinkNotFoundError:
         vista = None
-    # Uno anulado da la genérica (M1), como uno que no existe: no dice nada de él
-    if vista is None or vista.state == "REVOKED":
+    # Uno anulado o ya gastado da la genérica (M1, ADR-067), como uno que no existe: no
+    # dice nada de él
+    if vista is None or vista.state in (EstadoDeLaVista.REVOKED, EstadoDeLaVista.USED):
         vista, url = None, f"{base}/"
     else:
         # La dirección con el token canónico, el que devuelve la vista previa

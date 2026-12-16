@@ -107,11 +107,11 @@ class TestTokensDeMas:
         assert token not in r.text
         assert "og:title" in r.text
 
-    @pytest.mark.parametrize("ruta", ["", "/join", "/claim"])
+    @pytest.mark.parametrize("ruta", ["", "/join"])
     async def test_too_long_token_is_not_found_and_never_echoed(self, client, ruta):
         """
         T2. Given un token de 70 caracteres
-        When: la vista previa, entrar u ocupar (con sesión)
+        When: la vista previa o entrar (con sesión)
         Then: 404 INVITE_LINK_NOT_FOUND, como un token malo, y sin el token en la respuesta
         """
         bea = await _persona(client, "Bea")
@@ -119,8 +119,7 @@ class TestTokensDeMas:
         set_auth_cookies(client, bea["cookies"])
 
         if ruta:
-            cuerpo = {"participant_id": str(uuid.uuid4())} if ruta == "/claim" else None
-            r = await client.post(f"{ENLACES}/{token}{ruta}", json=cuerpo)
+            r = await client.post(f"{ENLACES}/{token}{ruta}")
         else:
             r = await client.get(f"{ENLACES}/{token}")
 
@@ -134,11 +133,11 @@ class _NoSeLlama:
         raise AssertionError("un token de más de 64 no llega a comprobar su firma")
 
 
-@pytest.mark.parametrize("ruta", ["", "/join", "/claim", "/card"])
+@pytest.mark.parametrize("ruta", ["", "/join", "/card"])
 async def test_too_long_token_never_reaches_the_signature(client, ruta):
     """
     T3. Given un token de 70 caracteres y los casos de uso que no se deben llamar
-    When: la vista previa, entrar, ocupar o la tarjeta
+    When: la vista previa, entrar o la tarjeta
     Then: 404 (la tarjeta, la genérica) sin mirar su firma: el largo se mira a mano antes
     """
     from main import app
@@ -153,9 +152,8 @@ async def test_too_long_token_never_reaches_the_signature(client, ruta):
     app.dependency_overrides[get_join_by_invite_link_use_case] = _NoSeLlama
     try:
         set_auth_cookies(client, bea["cookies"])
-        if ruta in ("/join", "/claim"):
-            cuerpo = {"participant_id": str(uuid.uuid4())} if ruta == "/claim" else None
-            r = await client.post(f"{ENLACES}/{token}{ruta}", json=cuerpo)
+        if ruta == "/join":
+            r = await client.post(f"{ENLACES}/{token}{ruta}")
         else:
             r = await client.get(f"{ENLACES}/{token}{ruta}")
     finally:

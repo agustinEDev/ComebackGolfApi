@@ -992,7 +992,9 @@ invitations_table = Table(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     ),
-    Column("invitee_email", String(254), nullable=False),
+    # Nulo en una invitación personal, que lleva su nombre (ADR-067)
+    Column("invitee_email", String(254), nullable=True),
+    Column("invitee_name", String(100), nullable=True),
     Column(
         "invitee_user_id",
         UserIdDecorator,
@@ -1008,6 +1010,12 @@ invitations_table = Table(
     # Tecleando un correo o eligiendo a un usuario: decide qué ve el organizador
     # (auditoría de la fase 6, B-01/B-03; migración d4f6a8c0e2b5)
     Column("sent_by_email", Boolean, nullable=False, server_default="false"),
+    # Una de las dos, siempre: el correo o el nombre de una personal (ADR-067; migración
+    # d4a6c8e0b2f4)
+    CheckConstraint(
+        "invitee_email IS NOT NULL OR invitee_name IS NOT NULL",
+        name="ck_invitations_email_or_name",
+    ),
 )
 
 
@@ -1639,6 +1647,7 @@ def start_competition_mappers():
                 "_created_at": invitations_table.c.created_at,
                 "_updated_at": invitations_table.c.updated_at,
                 "_sent_by_email": invitations_table.c.sent_by_email,
+                "_invitee_name": invitations_table.c.invitee_name,
             },
         )
 

@@ -502,8 +502,9 @@ class TestDosReintentosALaVez:
         guardar = qm_uow.quick_matches.add
 
         async def otra_se_adelanta(quick_match):
+            # La otra la guardó antes: al guardar esta, el id ya está (DuplicateQuickMatchIdError)
             await guardar(quick_match)
-            raise RuntimeError("duplicate key value violates unique constraint")
+            await guardar(quick_match)
 
         qm_uow.quick_matches.add = otra_se_adelanta
 

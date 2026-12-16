@@ -513,6 +513,16 @@ class SQLAlchemyActivityEventRepository(ActivityEventRepositoryInterface):
             stmt = stmt.where(_no_viene_de_un_torneo())
         return await self._borrar(stmt)
 
+    async def forget_slot_claims_of_quick_match(self, quick_match_id: str) -> int:
+        tabla = activity_events_table.c
+        resultado = await self._session.execute(
+            delete(activity_events_table).where(
+                tabla.type == ActivityEventType.INVITE_LINK_SLOT_CLAIMED,
+                tabla.payload["quick_match_id"].astext == quick_match_id,
+            )
+        )
+        return filas_afectadas(resultado)
+
     async def forget_source(self, source_id: str, types: Collection[ActivityEventType]) -> int:
         if not types:
             return 0

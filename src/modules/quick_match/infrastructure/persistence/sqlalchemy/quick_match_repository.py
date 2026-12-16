@@ -1,13 +1,15 @@
 """QuickMatch Repository - SQLAlchemy Implementation."""
 
-from sqlalchemy import ColumnElement, and_, cast, func, or_, select
+from sqlalchemy import ColumnElement, and_, cast, func, not_, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_repository_interface import (
+    DuplicateQuickMatchIdError,
     QuickMatchRepositoryInterface,
 )
 from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
@@ -26,6 +28,14 @@ class SQLAlchemyQuickMatchRepository(QuickMatchRepositoryInterface):
 
     async def add(self, quick_match: QuickMatch) -> None:
         self._session.add(quick_match)
+        # Escrita ya: si otra petición guardó antes una con el mismo id (el de la web), se
+        # sabe aquí y con su error, no en un commit o un autoflush posterior
+        try:
+            await self._session.flush([quick_match])
+        except IntegrityError as e:
+            if "quick_matches_pkey" in str(e.orig):
+                raise DuplicateQuickMatchIdError(str(quick_match.id.value)) from e
+            raise
 
     async def update(self, quick_match: QuickMatch) -> None:
         self._session.add(quick_match)
@@ -128,7 +138,17 @@ class SQLAlchemyQuickMatchRepository(QuickMatchRepositoryInterface):
         golf_course_id: GolfCourseId | None,
     ) -> list[ColumnElement[bool]]:
         """Las mismas para listar y contar: la pagina y su total no se separan."""
-        conditions = [self._participant_filter(user_id), self._not_hidden_filter(user_id)]
+        conditions = [
+            self._participant_filter(user_id),
+            self._not_hidden_filter(user_id),
+            # La que guardó el asistente sin empezar no sale hasta empezar (ADR-067, FE #848)
+            not_(
+                and_(
+                    QuickMatch._status == QuickMatchStatus.PENDING,
+                    QuickMatch._from_wizard.is_(True),
+                )
+            ),
+        ]
         if status is not None:
             conditions.append(QuickMatch._status == status)
         if golf_course_id is not None:

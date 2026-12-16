@@ -55,6 +55,11 @@ class QuickMatchDTOMapper:
                     if user:
                         users_by_id[user_id] = user
 
+        # Lo que solo ve el creador (quién entró por enlace, el id de su hueco, cancelar…)
+        es_creador = quick_match.creator_id == requester_id
+        ahora = now or ahora_utc_sin_zona()
+        # Los huecos que liberó y aún se pueden ocupar: solo para el creador (ADR-067)
+        liberados = quick_match.released_slot_ids(ahora) if es_creador else set()
         participants_dto = []
         for p in quick_match.participants:
             # `is_guest` es esto mismo; mirado aquí, el tipo sabe que hay `user_id`
@@ -86,24 +91,31 @@ class QuickMatchDTOMapper:
                     tee_color=p.tee_color.value if p.tee_color else None,
                     tee_gender=p.tee_gender.value if p.tee_gender else None,
                     # Quién llegó por el enlace, solo para el creador (ADR-066)
-                    joined_via_link=(
-                        quick_match.creator_id == requester_id and p.joined_via_link_id is not None
-                    ),
+                    joined_via_link=(es_creador and p.joined_via_link_id is not None),
                     # Pendiente de que el creador le ponga equipo (ADR-066)
                     team_pending=quick_match.uses_teams() and p.team is None,
                     # Los huecos reservados para el enlace, libres u ocupados (ADR-066)
                     reserved_for_link=p.is_open_slot,
+                    prepared=p.prepared,
                     claimed=p.claimed_slot is not None,
                     slot_name=p.claimed_slot.name if p.claimed_slot is not None else None,
+                    # El id de su hueco, solo al creador: para «Enviar otro enlace» (ADR-067)
+                    slot_id=(
+                        p.claimed_slot.slot_id.value
+                        if p.claimed_slot is not None and es_creador
+                        else None
+                    ),
+                    # El hueco libre que liberó el creador: para «Enviar otro enlace» al volver
+                    released=p.participant_id in liberados,
                 )
             )
 
         yo = ParticipantId(requester_id.value)
         plazo = quick_match.reopen_deadline
         puede_reabrir = (
-            quick_match.creator_id == requester_id
+            es_creador
             and not quick_match.is_hidden_for(yo)
-            and quick_match.can_be_reopened_at(now or ahora_utc_sin_zona())
+            and quick_match.can_be_reopened_at(ahora)
         )
         return QuickMatchResponseDTO(
             id=quick_match.id.value,
@@ -130,5 +142,5 @@ class QuickMatchDTOMapper:
             can_reopen=puede_reabrir,
             reopens_left=quick_match.reopens_left,
             reopened_at=en_utc(quick_match.reopened_at),
-            can_cancel=quick_match.creator_id == requester_id and quick_match.can_be_cancelled(),
+            can_cancel=es_creador and quick_match.can_be_cancelled(),
         )

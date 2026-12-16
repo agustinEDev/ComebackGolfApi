@@ -18,6 +18,7 @@ from src.modules.user.application.ports.buzon_de_avisos_port import IBuzonDeAvis
 from src.modules.user.domain.repositories.user_repository_interface import (
     UserRepositoryInterface,
 )
+from src.modules.user.domain.value_objects.user_id import UserId
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class InvitacionRetirada:
     caducada_ahora: bool
     # Si le contaba en el número y ya no (solo una pendiente contaba)
     contaba: bool
+    # Una personal que no se retira sino que se suelta de esa cuenta (ADR-067): su número
+    soltada_de: UserId | None = None
 
 
 async def retirar_la_invitacion(
@@ -57,8 +60,9 @@ async def encolar_sus_numeros(
 ) -> None:
     """En la misma transacción: el número de cada invitado al que le dejó de contar, una vez."""
     contaban = [r.invitacion for r in retiradas if r.contaba]
-    if contaban:
-        await buzon.encola(await numeros_de_los_invitados(contaban, usuarios))
+    soltadas = [r.soltada_de for r in retiradas if r.soltada_de is not None]
+    if contaban or soltadas:
+        await buzon.encola(await numeros_de_los_invitados(contaban, usuarios, soltadas))
 
 
 async def avisar_de_las_retiradas(

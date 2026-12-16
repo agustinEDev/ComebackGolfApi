@@ -24,6 +24,34 @@ class SendInvitationByEmailRequestDTO(BaseModel):
     personal_message: str | None = Field(None, max_length=500)
 
 
+class SendPersonalInvitationRequestDTO(BaseModel):
+    """
+    Invitar por WhatsApp (ADR-067): solo el nombre; viaja como enlace personal, sin correo.
+    """
+
+    competition_id: UUID
+    inviter_id: UUID
+    invitee_name: str = Field(..., min_length=1, max_length=100)
+    personal_message: str | None = Field(None, max_length=500)
+
+
+class ClaimPersonalInvitationRequestDTO(BaseModel):
+    """Quién entra con el enlace personal de una invitación, ya comprobado (ADR-067)."""
+
+    competition_id: UUID
+    invitation_id: UUID
+    user_id: UUID
+    # El enlace por el que entra: se recuerda en su inscripción
+    invite_link_id: UUID
+
+
+class ClaimPersonalInvitationResponseDTO(BaseModel):
+    """Si ya la había aceptado (entrar dos veces no cambia nada) y el nombre que llevaba."""
+
+    already_in: bool
+    invitee_name: str | None = None
+
+
 class RespondInvitationRequestDTO(BaseModel):
     """DTO para responder a una invitacion."""
 
@@ -61,7 +89,8 @@ class RespondInvitationResponseDTO(BaseModel):
     competition_name: str
     inviter_id: UUID
     inviter_name: str
-    invitee_email: str
+    # Nulo en una personal (ADR-067)
+    invitee_email: str | None = None
     invitee_user_id: UUID | None = None
     invitee_name: str | None = None
     status: str

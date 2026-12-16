@@ -189,6 +189,20 @@ class InvitationRepositoryInterface(ABC):
         pass
 
     @abstractmethod
+    async def find_open_personal_ids(
+        self, competition_id: CompetitionId, now: datetime
+    ) -> list[tuple[InvitationId, UserId | None]]:
+        """
+        Las invitaciones personales (sin correo) pendientes y vigentes en `now` de una
+        competición, con la cuenta a la que están atadas (o None): cada una, el sitio de un
+        enlace personal (ADR-067).
+        """
+
+    @abstractmethod
+    async def find_no_room_personal_ids(self, competition_id: CompetitionId) -> list[InvitationId]:
+        """Las invitaciones personales de una competición que se quedaron sin plaza (ADR-067)."""
+
+    @abstractmethod
     async def count_by_competition(
         self,
         competition_id: CompetitionId,

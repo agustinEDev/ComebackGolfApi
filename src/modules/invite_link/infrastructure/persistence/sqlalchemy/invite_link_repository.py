@@ -22,6 +22,29 @@ from src.modules.user.domain.value_objects.user_id import UserId
 _INTENTOS = 3
 
 
+def _del_destino(target_id: UUID, personal_for: UUID | None) -> list:
+    """El de grupo de un destino, o el personal de su hueco (el hueco en `target_id`)."""
+    c = invite_links_table.c
+    if personal_for is None:
+        return [c.target_id == target_id, c.parent_target_id.is_(None)]
+    return [c.target_id == personal_for, c.parent_target_id == target_id]
+
+
+def _de_grupo_de_partida(target_kind: InviteTargetKind, personal_for: UUID | None) -> bool:
+    """
+    Una partida rápida no tiene enlace de grupo (ADR-067): uno que dejara la versión
+    anterior durante el despliegue nunca sale como vivo.
+    """
+    return target_kind is InviteTargetKind.QUICK_MATCH and personal_for is None
+
+
+def _columnas_del_destino(link: InviteLink) -> dict:
+    """Dónde va el destino en la tabla: uno personal guarda su hueco en `target_id`."""
+    if link.personal_for is None:
+        return {"target_id": link.target_id, "parent_target_id": None}
+    return {"target_id": link.personal_for, "parent_target_id": link.target_id}
+
+
 class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
     """Sobre la sesión de la petición."""
 
@@ -57,22 +80,28 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
         c = invite_links_table.c
         resultado = await self._session.execute(
             select(InviteLink)
-            .where(c.target_kind == target_kind, c.target_id == target_id)
+            .where(
+                c.target_kind == target_kind,
+                c.target_id == target_id,
+                c.parent_target_id.is_(None),
+            )
             .order_by(c.created_at.desc(), c.id.desc())
             .limit(1)
         )
         return resultado.scalars().first()
 
     async def find_live_for_target(
-        self, target_kind: InviteTargetKind, target_id: UUID
+        self, target_kind: InviteTargetKind, target_id: UUID, personal_for: UUID | None = None
     ) -> InviteLink | None:
+        if _de_grupo_de_partida(target_kind, personal_for):
+            return None
         c = invite_links_table.c
         resultado = await self._session.execute(
             select(InviteLink)
             .where(
                 c.target_kind == target_kind,
-                c.target_id == target_id,
                 c.revoked_at.is_(None),
+                *_del_destino(target_id, personal_for),
             )
             # Releído: el de la sesión pudo anularse en otra transacción
             .execution_options(populate_existing=True)
@@ -102,13 +131,14 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
                 .values(
                     id=link.id,
                     target_kind=link.target_kind,
-                    target_id=link.target_id,
                     created_by=link.created_by,
                     created_at=link.created_at,
                     revoked_at=link.revoked_at,
                     requires_approval=link.requires_approval,
+                    **_columnas_del_destino(link),
                 )
                 .on_conflict_do_nothing(
+                    # El de siempre: uno vivo por destino o por hueco (ADR-067)
                     index_elements=["target_kind", "target_id"],
                     index_where=text("revoked_at IS NULL"),
                 )
@@ -118,7 +148,9 @@ class SQLAlchemyInviteLinkRepository(InviteLinkRepositoryInterface):
                 guardado = await self.find_by_id(link.id)
                 if guardado is not None:
                     return guardado
-            vivo = await self.find_live_for_target(link.target_kind, link.target_id)
+            vivo = await self.find_live_for_target(
+                link.target_kind, link.target_id, link.personal_for
+            )
             if vivo is not None:
                 return vivo
         raise RuntimeError("Invite link conflict without a live link")

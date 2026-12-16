@@ -18,10 +18,18 @@ from src.shared.domain.value_objects.motivo_del_hueco import MotivoDelHueco
 
 @dataclass(frozen=True)
 class HuecoReservado:
-    """Un hueco reservado sin ocupar de una partida: «¿Eres Juan?» (ADR-066)."""
+    """
+    Un hueco reservado sin ocupar de una partida, con la barra que le puso el creador: la
+    que ve preseleccionada quien abre su enlace personal (ADR-067).
+    """
 
     participant_id: UUID
-    name: str
+    tee_color: str | None = None
+    tee_gender: str | None = None
+    # Una invitación personal de torneo ya atada a una cuenta que aún no la aceptó
+    taken_by: UserId | None = None
+    # Si su enlace ya vale: un sitio de WhatsApp preparado (sin nombre ni barra), aún no
+    ready: bool = True
 
 
 @dataclass(frozen=True)
@@ -48,6 +56,14 @@ class FichaDelDestino:
     approval_allowed: bool = False
     # Si quien mira (con sesión) ya está invitado por el organizador: entraría directo
     viewer_invited: bool = False
+    # En un torneo, si se entra ahora con una invitación personal (sus reglas, ADR-067); y
+    # las personales que se quedaron sin plaza
+    personal_state: EstadoDeLaEntrada | None = None
+    full_slots: frozenset[UUID] = frozenset()
+
+    def hueco(self, participant_id: UUID | None) -> HuecoReservado | None:
+        """Ese hueco, si está libre y se puede ocupar; None si no."""
+        return next((h for h in self.reserved_slots if h.participant_id == participant_id), None)
 
 
 @dataclass(frozen=True)
@@ -132,11 +148,13 @@ class IDestinosDeLosEnlaces(ABC):
         participant_id: UUID,
     ) -> EntradaEnElDestino:
         """
-        Ocupa con su cuenta el hueco reservado `participant_id` de una partida (ADR-066).
+        Ocupa con su cuenta el hueco reservado `participant_id` de una partida (ADR-066), con
+        la barra del hueco, la que le puso el creador (fija, ADR-067). En un torneo, el sitio
+        es su invitación personal.
 
         Raises:
-            DestinoNoDisponibleError: CLOSED (un torneo no tiene huecos)
-            HuecoNoDisponibleError: SLOT_TAKEN o ALREADY_PLAYING
+            DestinoNoDisponibleError: CLOSED o FULL
+            HuecoNoDisponibleError: SLOT_TAKEN (ocupado, o aún sin preparar) o ALREADY_PLAYING
             DestinoDesaparecidoError: Si el destino ya no existe
         """
 

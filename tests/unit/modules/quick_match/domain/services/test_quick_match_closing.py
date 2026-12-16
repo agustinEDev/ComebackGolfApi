@@ -9,7 +9,8 @@ Cuándo se cierra sola una partida rápida que nadie termina (Agustín, 23 oct 2
 |      | Cambio de hora (sáb 24 oct)                     | lun 26 a las 00:00 de invierno     |
 | B3   | Sin `started_at` (de antes)                     | con su `created_at`                |
 | C2   | Reabierta (API #146)                            | desde `reopened_at`                |
-| B4   | PENDING                                         | a los 7 días de crearse            |
+| B4   | PENDING                                         | a los 7 días de crearse; la del    |
+|      |                                                 | asistente, a las 24 h (se borra)   |
 | B8   | Campo sin zona horaria                          | en UTC                             |
 |      | Terminada o cancelada                           | nunca                              |
 | B12  | Cerrada hasta 2 días tarde                      | se publica en Actividad            |
@@ -84,12 +85,26 @@ class TestReopened:
 
 
 class TestTheOthers:
-    def test_b4_a_pending_one_after_seven_days(self):
+    @pytest.mark.parametrize(
+        ("del_asistente", "dura"), [(False, timedelta(days=7)), (True, timedelta(hours=24))]
+    )
+    def test_closes_at_pending_by_origin(self, del_asistente, dura):
+        """
+        B4. Given una partida sin empezar creada el 16 a las 18:30, o la del asistente
+        When: se mira cuándo vence
+        Then: a los 7 días; la del asistente, a las 24 h (ADR-067)
+        """
         creada = datetime(2026, 10, 16, 18, 30)
 
-        assert _cierra(status=QuickMatchStatus.PENDING, created_at=creada) == creada + timedelta(
-            days=7
+        vence = closes_at(
+            status=QuickMatchStatus.PENDING,
+            created_at=creada,
+            started_at=None,
+            timezone=None,
+            from_wizard=del_asistente,
         )
+
+        assert vence == creada + dura
 
     @pytest.mark.parametrize("status", [QuickMatchStatus.COMPLETED, QuickMatchStatus.CANCELLED])
     def test_a_finished_one_never(self, status):

@@ -19,9 +19,24 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H12  | Liberar fuera de plazo                               | SlotClaimWindowClosedViolation         |
 | H13  | Ocuparla terminada                                   | No anota: el reparto de una cerrada no |
 |      |                                                      | cambia                                 |
-| H14  | Nombre corto del hueco (vista pública)               | «Juan P.», o «Juan» sin apellido       |
+| H14  | Ocuparlo sin empezar y empezar sin contarle entre    | Anota lo suyo, como si hubiera entrado |
+|      | los anotadores                                       | en juego; sin repetirle si ya lo era   |
+| H15  | Llena: el creador y 3 huecos ocupados antes de       | 4 anotadores, no más; y nunca más de   |
+|      | empezar                                              | MAX_SCORERS al sumar a los que ocuparon|
+| H16  | Ocupó y salió antes de empezar (liberado o se fue)   | No queda de anotador                   |
+| H17  | Por parejas (fourball, foursomes), un hueco ocupado  | Se anota solo a sí mismo; el creador   |
+|      | antes de empezar                                     | cubre al resto                         |
+| H18  | Liberar en juego y que otro lo vuelva a ocupar       | El hueco libre lleva la marca de       |
+|      |                                                      | liberado; al ocuparlo, se va           |
+| H19  | Huecos liberados por el creador: en juego, terminada | El liberado, mientras se puede ocupar  |
+|      | dentro / fuera de 48 h, cancelada; uno sin liberar   | (en juego, dentro); fuera o cancelada, |
+|      |                                                      | ninguno; sin liberar, nunca            |
+| H20  | Ocupado y vuelto a quedar libre sin «Liberar»: el    | Lleva la marca de libre tras ocuparse, |
+|      | creador le quita, o se va él (sin empezar)           | pero no la de «Liberar» (lo anotado    |
+|      |                                                      | sin cobertura no cambia)               |
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid4
 
@@ -29,7 +44,7 @@ import pytest
 
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
-from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.entities.quick_match import MAX_SCORERS, QuickMatch
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     DuplicateParticipantViolation,
     SlotClaimWindowClosedViolation,
@@ -502,18 +517,6 @@ def test_claim_completed_match_does_not_make_him_a_scorer():
     assert partida.scorer_ids == [partida.creator_participant_id]
 
 
-def test_short_name_shows_only_the_initial_of_the_surname():
-    """
-    Given: el hueco «Juan Pérez» y el hueco «Luis», sin apellido
-    When: se pide su nombre corto (el de la vista pública)
-    Then: «Juan P.» y «Luis» (H14)
-    """
-    juan = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
-    luis = QuickMatchParticipant.for_guest("Luis", None, reserved_for_link=True)
-
-    assert (juan.short_guest_name, luis.short_guest_name) == ("Juan P.", "Luis")
-
-
 def test_reopening_makes_who_claimed_a_finished_slot_a_scorer():
     """
     Given: Juan ocupó el hueco de una terminada (no anota)
@@ -587,3 +590,209 @@ def test_claim_deadline_while_a_claimed_slot_can_be_released():
 
     assert partida.open_slots() == []
     assert partida.slot_claim_deadline == fin + timedelta(hours=48)
+
+
+def test_start_after_claim_makes_claimer_scorer_once():
+    """
+    H14. Given la partida sin empezar en la que Juan ya ocupó el hueco con su enlace
+    When: el creador la empieza sin contar a Juan entre los anotadores (o contándole)
+    Then: Juan anota lo suyo, como si hubiera entrado con la partida en juego, una sola vez
+    """
+    for le_cuenta in (False, True):
+        partida, hueco = _partida()
+        juan = UserId(uuid4())
+        partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+        suyo = ParticipantId(juan.value)
+        anotadores = [partida.creator_participant_id, *([suyo] if le_cuenta else [])]
+
+        partida.start(anotadores)
+
+        assert partida.scorer_ids == [partida.creator_participant_id, suyo]
+        assert partida.is_scorer(suyo)
+
+
+def _ocupa(partida: QuickMatch, hueco: QuickMatchParticipant) -> ParticipantId:
+    quien = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, quien, uuid4(), ahora_utc_sin_zona())
+    return ParticipantId(quien.value)
+
+
+def _otro_hueco(
+    partida: QuickMatch, nombre: str, team: str | None = None, *, reservado: bool = True
+) -> QuickMatchParticipant:
+    hueco = QuickMatchParticipant.for_guest(
+        nombre,
+        "Pérez",
+        handicap=10.0,
+        tee_color=TeeColor.YELLOW,
+        tee_gender=Gender.MALE,
+        reserved_for_link=reservado,
+        team=team,
+    )
+    partida.add_participant(hueco)
+    return hueco
+
+
+def test_start_full_with_three_claimers_caps_scorers_at_max():
+    """
+    H15. Given la partida llena: el creador y 3 huecos que ocuparon con su enlace antes de
+    empezar
+    When: el creador la empieza contando solo consigo
+    Then: 4 anotadores (él y los 3), no más; sumar a los que ocuparon nunca pasa de
+          MAX_SCORERS
+    """
+    partida, hueco = _partida()
+    huecos = [hueco, _otro_hueco(partida, "Luis"), _otro_hueco(partida, "Rafa")]
+    ocuparon = [_ocupa(partida, h) for h in huecos]
+
+    partida.start([partida.creator_participant_id])
+
+    assert partida.scorer_ids == [partida.creator_participant_id, *ocuparon]
+    assert len(partida.scorer_ids) == MAX_SCORERS
+    de_mas = [ParticipantId(uuid4()) for _ in range(MAX_SCORERS)]
+    assert partida._suma_a_los_que_ocuparon(de_mas) == de_mas
+
+
+def test_start_after_claimer_left_or_released_is_not_scorer():
+    """
+    H16. Given Juan ocupó el hueco antes de empezar y luego salió (el creador le liberó, o
+    se fue él)
+    When: el creador la empieza contando solo consigo
+    Then: Juan no queda de anotador: solo el creador
+    """
+    for por_el_creador in (True, False):
+        partida, hueco = _partida()
+        juan = _ocupa(partida, hueco)
+        if por_el_creador:
+            partida.release_slot(juan, ahora_utc_sin_zona())
+        else:
+            partida.remove_participant(juan)
+
+        partida.start([partida.creator_participant_id])
+
+        assert partida.scorer_ids == [partida.creator_participant_id]
+
+
+@pytest.mark.parametrize("formato", ["FOURBALL", "FOURSOMES"])
+def test_start_pairs_with_early_claimer_scores_only_himself(formato):
+    """
+    H17. Given una por parejas (fourball, foursomes) con un hueco que Juan ocupó con su
+    enlace antes de empezar
+    When: el creador la empieza contando solo consigo
+    Then: Juan anota y se anota solo a sí mismo; el creador cubre al resto
+    """
+    from src.modules.quick_match.domain.services.scoring_coverage_service import (
+        ScoringCoverageService,
+    )
+    from src.shared.domain.value_objects.match_format import MatchFormat
+
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=UserId(uuid4()),
+        golf_course_id=GolfCourseId(uuid4()),
+        match_format=MatchFormat(formato),
+    )
+    creador = partida.creator_participant_id
+    partida.assign_team(creador, "A")
+    hueco = _otro_hueco(partida, "Juan", team="A")
+    for nombre in ("Luis", "Rafa"):
+        _otro_hueco(partida, nombre, team="B", reservado=False)
+    juan = _ocupa(partida, hueco)
+    if juan in partida.participants_without_team():
+        partida.assign_team(juan, "A")
+
+    partida.start([creador])
+
+    reparto = ScoringCoverageService().compute_assignments(
+        participants=partida.participants,
+        scorer_ids=partida.active_scorer_ids(),
+        creator_participant_id=creador,
+        match_format=partida.match_format,
+        self_scorers=partida.claimed_slot_ids(),
+    )
+    resto = {p.participant_id for p in partida.participants} - {juan}
+    assert partida.is_scorer(juan)
+    assert reparto[juan] == [juan]
+    assert set(reparto[creador]) == resto
+
+
+def test_release_then_reclaim_marks_and_clears_released_slot():
+    """
+    H18. Given la partida en juego con el hueco que ocupó Juan
+    When: el creador le libera, y después lo ocupa Bea
+    Then: el hueco libre lleva la marca de liberado (quién y cuándo); al ocuparlo, se va
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = _ocupa(partida, hueco)
+    ahora = ahora_utc_sin_zona()
+
+    partida.release_slot(juan, ahora)
+    libre = partida.find_participant(hueco.participant_id)
+    bea = _ocupa(partida, hueco)
+
+    assert libre is not None and libre.is_open_slot
+    assert libre.released_claim is not None
+    assert (libre.released_claim.user_id.value, libre.released_claim.released_at) == (
+        juan.value,
+        ahora,
+    )
+    assert partida.find_participant(bea).released_claim is None
+
+
+def test_released_slot_ids_within_claim_window_only():
+    """
+    H19. Given el hueco que el creador liberó de Juan (en juego), y otro hueco sin liberar
+    When: se mira en juego, terminada dentro y fuera de las 48 h, y cancelada
+    Then: el liberado, solo mientras se puede volver a ocupar (en juego y dentro de plazo);
+          fuera de plazo o cancelada, ninguno; el sin liberar, nunca
+    """
+
+    def con_liberado() -> tuple[QuickMatch, QuickMatchParticipant]:
+        partida, hueco = _partida()
+        _otro_hueco(partida, "Luis")
+        _empezada(partida)
+        partida.release_slot(_ocupa(partida, hueco), ahora_utc_sin_zona())
+        return partida, hueco
+
+    en_juego, hueco = con_liberado()
+    terminada, el_de_la_terminada = con_liberado()
+    fin = ahora_utc_sin_zona()
+    terminada.complete(fin)
+    cancelada, _ = con_liberado()
+    cancelada.cancel()
+    luis = next(p for p in en_juego.participants if p.first_name == "Luis")
+
+    assert en_juego.released_slot_ids(fin) == {hueco.participant_id}
+    assert terminada.released_slot_ids(fin + timedelta(hours=48)) == {
+        el_de_la_terminada.participant_id
+    }
+    assert terminada.released_slot_ids(fin + timedelta(hours=48, seconds=1)) == set()
+    assert cancelada.released_slot_ids(fin) == set()
+    assert luis.is_open_slot and not luis.quedo_libre_tras_ocuparse
+    # Solo un hueco libre: con la marca y sin ser hueco libre, no (a mano: el dominio la
+    # borra al ocuparlo)
+    libre = en_juego.find_participant(hueco.participant_id)
+    no_hueco = replace(libre, reserved_for_link=False)
+    assert libre.quedo_libre_tras_ocuparse and not no_hueco.quedo_libre_tras_ocuparse
+
+
+def test_remove_or_leave_claimed_slot_marks_freed_not_released_claim():
+    """
+    H20. Given la partida sin empezar con el hueco que ocupó Juan
+    When: el creador le quita (o se va él)
+    Then: el hueco libre lleva la marca de libre tras ocuparse (otro enlace), pero no la de
+          «Liberar» (`released_claim`): lo de anotar sin cobertura sigue igual
+    """
+    for por_el_creador in (True, False):
+        partida, hueco = _partida()
+        juan = _ocupa(partida, hueco)
+
+        partida.remove_participant(juan, by_creator=por_el_creador)
+
+        libre = partida.find_participant(hueco.participant_id)
+        assert libre is not None and libre.quedo_libre_tras_ocuparse
+        assert libre.freed_after_claim and libre.released_claim is None
+        assert partida.released_slot_ids(ahora_utc_sin_zona()) == {hueco.participant_id}
+        otra = _ocupa(partida, hueco)
+        assert partida.find_participant(otra).freed_after_claim is False

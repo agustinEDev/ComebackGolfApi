@@ -3,9 +3,11 @@ Proveedores de la partida rápida.
 """
 
 from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.dependencies.comun import (
     get_buzon_de_avisos,
+    get_db_session,
     get_golf_course_uow,
     get_match_play_scoring,
     get_publish_quick_match_result_use_case,
@@ -17,6 +19,15 @@ from src.config.dependencies.comun import (
 )
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
+)
+from src.modules.invite_link.infrastructure.adapters.bloqueos_en_la_partida_adapter import (
+    BloqueosEnLaPartidaAdapter,
+)
+from src.modules.invite_link.infrastructure.adapters.enlaces_de_los_huecos_adapter import (
+    EnlacesDeLosHuecosAdapter,
+)
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
+    SQLAlchemyInviteLinkUnitOfWork,
 )
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     QuickMatchActivityInterface,
@@ -39,11 +50,17 @@ from src.modules.quick_match.application.use_cases.cancel_quick_match_use_case i
 from src.modules.quick_match.application.use_cases.complete_quick_match_use_case import (
     CompleteQuickMatchUseCase,
 )
+from src.modules.quick_match.application.use_cases.confirm_slot_use_case import (
+    ConfirmSlotUseCase,
+)
 from src.modules.quick_match.application.use_cases.create_and_start_quick_match_use_case import (
     CreateAndStartQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.create_quick_match_use_case import (
     CreateQuickMatchUseCase,
+)
+from src.modules.quick_match.application.use_cases.delete_pending_quick_match_use_case import (
+    DeletePendingQuickMatchUseCase,
 )
 from src.modules.quick_match.application.use_cases.exclude_quick_match_from_stats_use_case import (
     ExcludeQuickMatchFromStatsUseCase,
@@ -62,6 +79,9 @@ from src.modules.quick_match.application.use_cases.include_quick_match_in_stats_
 )
 from src.modules.quick_match.application.use_cases.list_my_quick_matches_use_case import (
     ListMyQuickMatchesUseCase,
+)
+from src.modules.quick_match.application.use_cases.prepare_slot_use_case import (
+    PrepareSlotUseCase,
 )
 from src.modules.quick_match.application.use_cases.release_reserved_slot_use_case import (
     ReleaseReservedSlotUseCase,
@@ -135,7 +155,9 @@ def get_create_and_start_quick_match_use_case(
     buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> CreateAndStartQuickMatchUseCase:
     """Proveedor del caso de uso CreateAndStartQuickMatchUseCase (FE #848)."""
-    return CreateAndStartQuickMatchUseCase(uow, golf_course_uow, social_uow, user_uow, buzon)
+    return CreateAndStartQuickMatchUseCase(
+        uow, golf_course_uow, social_uow, user_uow, buzon, BloqueosEnLaPartidaAdapter(social_uow)
+    )
 
 
 def get_add_friend_to_quick_match_use_case(
@@ -145,7 +167,9 @@ def get_add_friend_to_quick_match_use_case(
     golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
 ) -> AddFriendToQuickMatchUseCase:
     """Proveedor del caso de uso AddFriendToQuickMatchUseCase."""
-    return AddFriendToQuickMatchUseCase(uow, social_uow, user_uow, golf_course_uow)
+    return AddFriendToQuickMatchUseCase(
+        uow, social_uow, user_uow, golf_course_uow, BloqueosEnLaPartidaAdapter(social_uow)
+    )
 
 
 def get_add_guest_to_quick_match_use_case(
@@ -157,12 +181,35 @@ def get_add_guest_to_quick_match_use_case(
     return AddGuestToQuickMatchUseCase(uow, user_uow, golf_course_uow)
 
 
+def get_prepare_slot_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+) -> PrepareSlotUseCase:
+    """Proveedor del caso de uso PrepareSlotUseCase (el sitio de WhatsApp, ADR-067)."""
+    return PrepareSlotUseCase(uow, user_uow)
+
+
+def get_confirm_slot_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    golf_course_uow: GolfCourseUnitOfWorkInterface = Depends(get_golf_course_uow),
+) -> ConfirmSlotUseCase:
+    """Proveedor del caso de uso ConfirmSlotUseCase (el sitio de WhatsApp, ADR-067)."""
+    return ConfirmSlotUseCase(uow, user_uow, golf_course_uow)
+
+
 def get_remove_quick_match_participant_use_case(
     uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    session: AsyncSession = Depends(get_db_session),
 ) -> RemoveParticipantUseCase:
-    """Proveedor del caso de uso RemoveParticipantUseCase."""
-    return RemoveParticipantUseCase(uow, user_uow)
+    """
+    Proveedor del caso de uso RemoveParticipantUseCase: quitar un hueco anula su enlace
+    personal en la misma sesión (ADR-067).
+    """
+    return RemoveParticipantUseCase(
+        uow, user_uow, EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(session))
+    )
 
 
 def get_hide_quick_match_use_case(
@@ -280,6 +327,20 @@ def get_cancel_quick_match_use_case(
 ) -> CancelQuickMatchUseCase:
     """Proveedor del caso de uso CancelQuickMatchUseCase."""
     return CancelQuickMatchUseCase(uow, user_uow, buzon)
+
+
+def get_delete_pending_quick_match_use_case(
+    uow: QuickMatchUnitOfWorkInterface = Depends(get_quick_match_uow),
+    session: AsyncSession = Depends(get_db_session),
+    activity: QuickMatchActivityInterface = Depends(get_quick_match_activity),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
+) -> DeletePendingQuickMatchUseCase:
+    """
+    Proveedor del caso de uso DeletePendingQuickMatchUseCase: «Cancelar» el asistente borra
+    la partida sin empezar y anula los enlaces de sus huecos en la misma sesión (ADR-067).
+    """
+    enlaces = EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(session))
+    return DeletePendingQuickMatchUseCase(uow, enlaces, activity, buzon)
 
 
 def get_submit_quick_match_hole_score_use_case(

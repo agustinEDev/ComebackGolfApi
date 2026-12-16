@@ -66,7 +66,7 @@ class AvisaDeLasInvitacionesCaducadas:
             # A quien iba (su cuenta) y a quien tiene hoy verificado su correo: a los dos
             # les contaba (por cuenta y por correo, F-07)
             con_cuenta = {i.user_id for i in invitados if i.user_id is not None}
-            correos = {i.email for i in invitados}
+            correos = {i.email for i in invitados if i.email is not None}
             jugadores = con_cuenta | await cuentas_verificadas(self._usuarios, correos)
             await self._buzon.encola(numeros_de(jugadores))
         return len(jugadores)

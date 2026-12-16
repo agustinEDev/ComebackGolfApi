@@ -12,12 +12,24 @@ from ..value_objects.quick_match_id import QuickMatchId
 from ..value_objects.quick_match_status import QuickMatchStatus
 
 
+class DuplicateQuickMatchIdError(Exception):
+    """
+    Ya hay una partida con ese id: dos peticiones con el mismo id de la web se cruzaron al
+    guardar (ADR-067). Quien llama relee la que hay.
+    """
+
+
 class QuickMatchRepositoryInterface(ABC):
     """Interfaz para el repositorio de partidas rapidas."""
 
     @abstractmethod
     async def add(self, quick_match: QuickMatch) -> None:
-        pass
+        """
+        Guarda una partida nueva, ya escrita en la transacción.
+
+        Raises:
+            DuplicateQuickMatchIdError: Si ya hay una con ese id
+        """
 
     @abstractmethod
     async def update(self, quick_match: QuickMatch) -> None:

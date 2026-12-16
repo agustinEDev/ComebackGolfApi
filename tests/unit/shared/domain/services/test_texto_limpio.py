@@ -91,16 +91,3 @@ def test_names_read_from_the_database_are_kept_as_stored(guardado):
     hueco = ClaimedSlot(slot_id=ParticipantId.generate(), first_name=guardado, last_name=None)
 
     assert (leido.first_name, hueco.name) == (guardado, guardado)
-
-
-@pytest.mark.parametrize(
-    ("apellido", "corto"),
-    [("<b>Pérez</b>", "Juan P."), ("<3 Pérez", "Juan P."), ("<3", "Juan"), ("pérez", "Juan p.")],
-)
-def test_short_name_initial_is_a_letter_or_nothing(apellido, corto):
-    """
-    Given un hueco con apellido raro
-    When: su nombre corto («Juan P.»)
-    Then: la inicial es su primera letra; si no tiene ninguna, sin inicial (nunca «<.»)
-    """
-    assert _invitado("Juan", apellido, hueco=True).short_guest_name == corto

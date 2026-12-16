@@ -5,6 +5,7 @@ from collections.abc import Callable
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_repository_interface import (
+    DuplicateQuickMatchIdError,
     QuickMatchRepositoryInterface,
 )
 from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
@@ -23,6 +24,8 @@ class InMemoryQuickMatchRepository(QuickMatchRepositoryInterface):
         self._al_borrar = al_borrar
 
     async def add(self, quick_match: QuickMatch) -> None:
+        if quick_match.id in self._quick_matches:
+            raise DuplicateQuickMatchIdError(str(quick_match.id.value))
         self._quick_matches[quick_match.id] = quick_match
 
     async def update(self, quick_match: QuickMatch) -> None:
@@ -58,6 +61,8 @@ class InMemoryQuickMatchRepository(QuickMatchRepositoryInterface):
         return (
             qm.is_participant(participant_id)
             and not qm.is_hidden_for(participant_id)
+            # La que guardó el asistente sin empezar no sale hasta empezar (ADR-067)
+            and not (qm.status.is_pending() and qm.from_wizard)
             and (status is None or qm.status == status)
             and (golf_course_id is None or qm.golf_course_id == golf_course_id)
         )

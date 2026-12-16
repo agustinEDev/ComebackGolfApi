@@ -302,6 +302,11 @@ class Enrollment:
             self._joined_via_link_id = via_link
         self._updated_at = ahora_utc_sin_zona()
 
+    def recuerda_el_enlace(self, link_id: UUID) -> None:
+        """Entró aceptando la invitación personal de ese enlace (ADR-067): lo recuerda."""
+        self._joined_via_link_id = link_id
+        self._updated_at = ahora_utc_sin_zona()
+
     def pedida_por_el_enlace(self, link_id: UUID) -> bool:
         """
         Una solicitud que se vuelve a pedir con un enlace (ADR-066): se queda con ese, el

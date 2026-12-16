@@ -93,6 +93,10 @@ class ClaimedSlot:
     # Quién anotaba el hueco al ocuparlo (el reparto de ese momento): solo lo suyo de la
     # cola entra a nombre de quien lo ocupó (ADR-066). Ausente en los de antes
     covered_by: ParticipantId | None = None
+    # La barra que le puso el creador al hueco (fija: quien lo ocupa juega con ella), y con
+    # la que vuelve si le libera (ADR-067). Ausente en los de antes
+    tee_color: TeeColor | None = None
+    tee_gender: Gender | None = None
 
     def tramo(self) -> TramoDelHueco:
         """Lo del anotador del hueco vale de la última liberación (excluida) a ocuparlo."""
@@ -144,6 +148,13 @@ class QuickMatchParticipant:
     claimed_slot: ClaimedSlot | None = None
     # El hueco liberado por el creador: quién lo ocupaba y cuándo (ADR-066)
     released_claim: ReleasedClaim | None = None
+    # Un sitio preparado al abrir el formulario de WhatsApp del asistente, aún sin nombre ni
+    # barra (ADR-067): su enlace no vale hasta confirmarlo, y no se empieza con él
+    prepared: bool = False
+    # El hueco volvió a quedar libre tras ocuparlo alguien con su enlace (liberado, quitado o
+    # porque se fue): el creador puede mandarle otro enlace (ADR-067). Marca propia, aparte de
+    # `released_claim`, que es la de lo anotado sin cobertura y solo la deja «Liberar»
+    freed_after_claim: bool = False
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
@@ -155,7 +166,7 @@ class QuickMatchParticipant:
                 raise ValueError("Un participante registrado no lleva first_name/last_name.")
             if self.handicap is not None:
                 raise ValueError("Un participante registrado no lleva handicap manual.")
-        else:
+        elif not self.prepared:
             if not self.first_name or not self.first_name.strip():
                 raise ValueError("Un participante invitado requiere first_name.")
             # Un hueco reservado basta con el nombre; un invitado normal, con los dos
@@ -163,6 +174,8 @@ class QuickMatchParticipant:
                 raise ValueError("Un participante invitado requiere last_name.")
             if self.custom_handicap is not None:
                 raise ValueError("Un invitado no lleva custom_handicap; usa handicap.")
+        elif self.custom_handicap is not None:
+            raise ValueError("Un invitado no lleva custom_handicap; usa handicap.")
 
         if self.handicap is not None and not (MIN_HANDICAP <= self.handicap <= MAX_HANDICAP):
             raise ValueError(f"handicap debe estar entre {MIN_HANDICAP} y {MAX_HANDICAP}.")
@@ -191,6 +204,8 @@ class QuickMatchParticipant:
             raise ValueError("Solo un invitado guarda un hueco para el enlace.")
         if self.claimed_slot is not None and self.user_id is None:
             raise ValueError("Solo un jugador con cuenta ocupa un hueco reservado.")
+        if self.prepared and (not self.reserved_for_link or self.user_id is not None):
+            raise ValueError("Solo un hueco reservado sin ocupar está preparado.")
 
     @property
     def is_guest(self) -> bool:
@@ -202,19 +217,19 @@ class QuickMatchParticipant:
         return _nombre(self.first_name, self.last_name)
 
     @property
-    def short_guest_name(self) -> str:
-        """
-        El nombre con la inicial del apellido («Juan P.»): el que ve quien abre el enlace,
-        sin sesión (decisión del dueño, 10 dic 2026).
-        """
-        # Su primera letra («<3 Pérez» → «P.»); sin ninguna, sin inicial (nunca «<.»)
-        letra = next((c for c in self.last_name or "" if c.isalpha()), None)
-        return _nombre(self.first_name, f"{letra}." if letra else None)
-
-    @property
     def is_open_slot(self) -> bool:
         """Un hueco reservado que nadie ha ocupado todavía (ADR-066)."""
         return self.is_guest and self.reserved_for_link
+
+    @property
+    def quedo_libre_tras_ocuparse(self) -> bool:
+        """
+        Un hueco libre que alguien ocupó con su enlace y volvió a quedar libre (el creador le
+        liberó o le quitó, o se fue él), y que nadie ha vuelto a ocupar (ADR-067): ocuparlo
+        borra la marca. Uno liberado antes de la marca propia lo dice `released_claim`. Si la
+        partida aún deja ocuparlo lo dice `QuickMatch.released_slot_ids`.
+        """
+        return self.is_open_slot and (self.freed_after_claim or self.released_claim is not None)
 
     def claimed_by(
         self,
@@ -226,9 +241,10 @@ class QuickMatchParticipant:
         covered_by: ParticipantId | None = None,
     ) -> "QuickMatchParticipant":
         """
-        El hueco, ocupado por esa cuenta (ADR-066): mismo equipo y barras, y el invitado
-        apuntado para devolverlo. Con `keep_handicap` (ya empezada) juega con el índice
-        del hueco: el fijado o, en una partida de antes de fijarlo, el del invitado.
+        El hueco, ocupado por esa cuenta (ADR-066): mismo equipo, y el invitado apuntado
+        para devolverlo. Con `keep_handicap` (ya empezada) juega con el índice del hueco: el
+        fijado o, en una partida de antes de fijarlo, el del invitado. Juega con la barra del
+        hueco (fija, ADR-067).
         """
         # Solo se fija al empezar: un hueco fijado es de una partida ya empezada
         fijado = self.handicap_frozen
@@ -255,9 +271,12 @@ class QuickMatchParticipant:
                 ),
                 max_hole=max_hole,
                 covered_by=covered_by,
+                tee_color=self.tee_color,
+                tee_gender=self.tee_gender,
             ),
             # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
             released_claim=None,
+            freed_after_claim=False,
         )
 
     def released(
@@ -268,7 +287,7 @@ class QuickMatchParticipant:
     ) -> "QuickMatchParticipant":
         """
         El invitado que era antes de que lo ocupara (ADR-066), con el índice fijado si lo
-        había: lo anotado se jugó con él. Con `released_at` (lo liberó el creador), quién lo
+        había (lo anotado se jugó con él) y la barra que le puso el creador (ADR-067). Con `released_at` (lo liberó el creador), quién lo
         ocupaba, cuándo y si se anotaba (`was_scorer`), para lo que anotó sin cobertura
         antes. Si lo deja él (o le quitan), nada: lo de su cola se pierde.
         """
@@ -279,6 +298,9 @@ class QuickMatchParticipant:
             self,
             participant_id=hueco.slot_id,
             user_id=None,
+            # La del creador; uno ocupado antes de guardarla se queda con la de ahora
+            tee_color=hueco.tee_color if hueco.tee_color is not None else self.tee_color,
+            tee_gender=hueco.tee_gender if hueco.tee_color is not None else self.tee_gender,
             first_name=hueco.first_name,
             last_name=hueco.last_name,
             handicap=hueco.handicap,
@@ -286,6 +308,8 @@ class QuickMatchParticipant:
             joined_via_link_id=None,
             reserved_for_link=True,
             claimed_slot=None,
+            # Libre otra vez tras ocuparlo, por la vía que sea: otro enlace (ADR-067)
+            freed_after_claim=True,
             released_claim=(
                 ReleasedClaim(
                     self.user_id,
@@ -348,7 +372,6 @@ class QuickMatchParticipant:
         team: str | None = None,
         tee_color: TeeColor | None = None,
         tee_gender: Gender | None = None,
-        joined_via_link_id: UUID | None = None,
     ) -> "QuickMatchParticipant":
         """Crea un participante registrado (identificado por su UserId)."""
         return cls(
@@ -360,7 +383,6 @@ class QuickMatchParticipant:
             team=team,
             tee_color=tee_color,
             tee_gender=tee_gender,
-            joined_via_link_id=joined_via_link_id,
         )
 
     @classmethod
@@ -397,6 +419,50 @@ class QuickMatchParticipant:
             tee_color=tee_color,
             tee_gender=tee_gender,
             reserved_for_link=reserved_for_link,
+        )
+
+    @classmethod
+    def prepared_slot(
+        cls, participant_id: ParticipantId, team: str | None = None
+    ) -> "QuickMatchParticipant":
+        """Un sitio preparado para un invitado por WhatsApp, sin nombre ni barra (ADR-067)."""
+        return cls(
+            participant_id=participant_id,
+            user_id=None,
+            first_name=None,
+            last_name=None,
+            handicap=None,
+            team=team,
+            reserved_for_link=True,
+            prepared=True,
+        )
+
+    def confirmed(
+        self,
+        first_name: str,
+        last_name: str | None,
+        tee_color: TeeColor,
+        tee_gender: Gender | None,
+        team: str | None,
+    ) -> "QuickMatchParticipant":
+        """
+        El hueco con su nombre (limpio, como `for_guest`), apellidos y barra: ya no está
+        preparado, y su enlace vale (ADR-067).
+
+        Raises:
+            ValueError: Si el nombre se queda vacío al limpiarlo
+        """
+        nombre = limpia_texto(first_name)
+        if not nombre:
+            raise ValueError(NOMBRE_VACIO_TRAS_LIMPIAR)
+        return replace(
+            self,
+            first_name=nombre,
+            last_name=limpia_texto(last_name or "") or None,
+            tee_color=tee_color,
+            tee_gender=tee_gender,
+            team=team,
+            prepared=False,
         )
 
     def __eq__(self, other: object) -> bool:

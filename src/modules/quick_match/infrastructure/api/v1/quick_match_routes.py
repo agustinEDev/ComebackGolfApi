@@ -35,13 +35,17 @@ from src.config.dependencies import (
     get_submit_quick_match_proxy_hole_score_use_case,
 )
 from src.config.rate_limit import limiter
+from src.modules.golf_course.application.dtos.patron_de_barra import (
+    TEE_COLOR_PATTERN,
+    TEE_GENDER_PATTERN,
+    require_tee_pair,
+)
 from src.modules.quick_match.application.dto.hora_de_la_cola import HoraDeLaCola
 from src.modules.quick_match.application.dto.quick_match_dto import (
     MAX_HANDICAP,
     MAX_NAME_LENGTH,
     MAX_SCORERS,
     MIN_HANDICAP,
-    TEE_COLOR_PATTERN,
     AddGuestParticipantRequestDTO,
     AddParticipantRequestDTO,
     CreateAndStartQuickMatchRequestDTO,
@@ -62,7 +66,7 @@ from src.modules.quick_match.application.dto.quick_match_dto import (
     StartQuickMatchRequestDTO,
     SubmitHoleScoreRequestDTO,
     SubmitProxyHoleScoreRequestDTO,
-    require_last_name_unless_reserved,
+    require_guest_fields,
     require_unique,
 )
 from src.modules.quick_match.application.exceptions import (
@@ -140,21 +144,6 @@ router = APIRouter()
 # ======================================================================================
 
 
-TEE_GENDER_PATTERN = "^(MALE|FEMALE)$"
-
-
-def _require_tee_color_for_gender(tee_color: str | None, tee_gender: str | None) -> None:
-    """
-    El color y el género van juntos: son las dos mitades de la misma identidad.
-
-    Ni un color suelto ni un género suelto señalan una salida concreta, así que
-    se rechaza cualquiera de las dos mitades por separado antes de que el caso
-    de uso pregunte al campo si esa salida existe.
-    """
-    if (tee_color is None) != (tee_gender is None):
-        raise ValueError("tee_color and tee_gender must be provided together.")
-
-
 class CreateQuickMatchBody(BaseModel):
     """Body para crear una partida rapida. Exactamente uno de match_format/scoring_format."""
 
@@ -166,6 +155,16 @@ class CreateQuickMatchBody(BaseModel):
     play_mode: str = Field("HANDICAP", pattern="^(SCRATCH|HANDICAP)$")
     creator_tee_color: str | None = Field(None, pattern=TEE_COLOR_PATTERN)
     creator_tee_gender: str | None = Field(None, pattern=TEE_GENDER_PATTERN)
+    quick_match_id: UUID | None = Field(
+        None,
+        description="El id de la web (ADR-067): reintentar con el mismo devuelve la misma "
+        "partida (200); el de una partida de otro, 409.",
+    )
+    from_wizard: bool = Field(
+        False,
+        description="La guarda el asistente sin empezar para invitar por WhatsApp (ADR-067): "
+        "no sale en «Mis partidas» hasta empezar y, abandonada, se borra a las 24 h.",
+    )
 
     @field_validator("name", mode="before")
     @classmethod
@@ -180,7 +179,7 @@ class CreateQuickMatchBody(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "CreateQuickMatchBody":
-        _require_tee_color_for_gender(self.creator_tee_color, self.creator_tee_gender)
+        require_tee_pair(self.creator_tee_color, self.creator_tee_gender)
         return self
 
 
@@ -194,7 +193,7 @@ class AddParticipantBody(BaseModel):
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddParticipantBody":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
+        require_tee_pair(self.tee_color, self.tee_gender)
         return self
 
 
@@ -206,7 +205,8 @@ class AddGuestParticipantBody(BaseModel):
         None,
         min_length=1,
         max_length=100,
-        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`).",
+        description="Obligatorio salvo en un hueco reservado (`reserved_for_link`), que sí "
+        "lleva barra (ADR-067).",
     )
     handicap: float | None = Field(None, ge=-10.0, le=54.0)
     team: str | None = Field(None, pattern="^(A|B)$")
@@ -215,15 +215,16 @@ class AddGuestParticipantBody(BaseModel):
     reserved_for_link: bool = Field(
         False,
         description=(
-            "Reserva el hueco para alguien que lo ocupará con su cuenta y el enlace de "
-            "invitación (ADR-066): «Juan (por WhatsApp)»."
+            "Reserva el hueco para alguien que lo ocupará con su cuenta y su enlace personal "
+            "(ADR-067): «Juan (por WhatsApp)». Lleva barra (422 sin ella), fija: juega con "
+            "ella."
         ),
     )
 
     @model_validator(mode="after")
     def _tee_gender_requires_color(self) -> "AddGuestParticipantBody":
-        _require_tee_color_for_gender(self.tee_color, self.tee_gender)
-        require_last_name_unless_reserved(self.last_name, self.reserved_for_link)
+        require_tee_pair(self.tee_color, self.tee_gender)
+        require_guest_fields(self.last_name, self.tee_color, self.reserved_for_link)
         return self
 
 
@@ -316,6 +317,7 @@ class SubmitHoleScoreBody(BaseModel):
 @limiter.limit("20/hour")
 async def create_quick_match(
     request: Request,  # noqa: ARG001 - Required by SlowAPI for rate limiting
+    response: Response,
     body: CreateQuickMatchBody,
     current_user: UserResponseDTO = Depends(get_current_user),
     use_case: CreateQuickMatchUseCase = Depends(get_create_quick_match_use_case),
@@ -331,8 +333,14 @@ async def create_quick_match(
             play_mode=body.play_mode,
             creator_tee_color=body.creator_tee_color,
             creator_tee_gender=body.creator_tee_gender,
+            quick_match_id=body.quick_match_id,
+            from_wizard=body.from_wizard,
         )
-        return await use_case.execute(request_dto)
+        resultado = await use_case.execute(request_dto)
+        # Un reintento con el mismo id devuelve la que ya había: 200, no 201
+        if not resultado.created:
+            response.status_code = status.HTTP_200_OK
+        return resultado.quick_match
 
     except GolfCourseNotApprovedError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e

@@ -272,6 +272,10 @@ class TestNamesFollowTheActivityRule:
             # Hueco reservado para el enlace, libre u ocupado (ADR-066): un sí o un no
             "reserved_for_link",
             "claimed",
+            # Un sitio de WhatsApp sin confirmar (ADR-067): un sí o un no
+            "prepared",
+            # Un hueco que liberó el creador (ADR-067): un sí o un no, solo para él
+            "released",
         }
 
         detalle = await escena.ver()
@@ -639,3 +643,75 @@ async def test_claimed_slot_name_never_reaches_an_outside_viewer(escena):
     assert suya.name == escena.bea.display_name
     assert suya.claimed is True and suya.slot_name is None
     assert propia.slot_name == "Juan Pérez"
+
+
+async def test_hide_names_claimed_slot_id_is_null_for_outside_viewer(escena):
+    """
+    Given: Bea ocupó un hueco reservado; Ana (la creadora) ve su id en la fila de Bea, y
+           quien mira de fuera es amigo de Bea
+    When: el de fuera ve la partida compartida, y se tapa lo de fuera sobre la vista de Ana
+    Then: `slot_id` null en los dos: el id del hueco es solo del creador (ADR-067)
+    """
+    from dataclasses import replace
+
+    from src.modules.quick_match.application.use_cases.get_shared_quick_match_use_case import (
+        GetSharedQuickMatchUseCase,
+    )
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import ClaimedSlot
+
+    await create_accepted_friendship(escena.social_uow, escena.viewer.id, escena.bea.id)
+    hueco = ClaimedSlot(ParticipantId.generate(), "Juan", "Pérez")
+    escena.qm._participants = [
+        replace(p, claimed_slot=hueco) if p.user_id == escena.bea.id else p
+        for p in escena.qm.participants
+    ]
+    async with escena.qm_uow:
+        await escena.qm_uow.quick_matches.update(escena.qm)
+
+    de_fuera = await escena.ver()
+    de_ana = await escena.ver(escena.ana)
+    antes = next(p for p in de_ana.participants if p.participant_id == escena.bea.id.value)
+    assert antes.slot_id == hueco.slot_id.value
+    GetSharedQuickMatchUseCase._hide_names(de_ana, escena.qm, set())
+
+    assert all(p.slot_id is None for p in de_fuera.participants)
+    assert all(p.slot_id is None for p in de_ana.participants)
+
+
+async def test_shared_view_released_slot_is_false_even_for_creator(escena):
+    """
+    Given: un hueco que Ana (la creadora) liberó, que ella ve con `released` en el detalle; y
+           quien mira de fuera es amigo de Bea
+    When: Ana y el de fuera ven la partida compartida
+    Then: `released` false para los dos: la compartida es de solo lectura, desde ella no se
+          manda otro enlace (ADR-067)
+    """
+    from dataclasses import replace
+
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import (
+        ReleasedClaim,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    await create_accepted_friendship(escena.social_uow, escena.viewer.id, escena.bea.id)
+    liberado = ReleasedClaim(escena.carlos.id, ahora_utc_sin_zona())
+    escena.qm._participants = [
+        replace(p, reserved_for_link=True, released_claim=liberado) if p.is_guest else p
+        for p in escena.qm.participants
+    ]
+    async with escena.qm_uow:
+        await escena.qm_uow.quick_matches.update(escena.qm)
+
+    detalle = await GetQuickMatchUseCase(
+        escena.qm_uow,
+        escena.user_uow,
+        MatchPlayScoring(),
+        ScoringCoverageService(),
+        escena.golf_course_uow,
+    ).execute(str(escena.qm.id.value), str(escena.ana.id.value))
+    de_ana = await escena.ver(escena.ana)
+    de_fuera = await escena.ver()
+
+    assert [p.released for p in detalle.participants].count(True) == 1
+    assert not any(p.released for p in de_ana.participants)
+    assert not any(p.released for p in de_fuera.participants)

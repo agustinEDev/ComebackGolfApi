@@ -8,6 +8,16 @@ El adaptador de destinos traduce lo de cada módulo a lo del puerto (ADR-066).
 | A3   | Entrar: lleno o cerrado en el módulo               | DestinoNoDisponibleError           |
 | A4   | Entrar sin género / sin hándicap                   | GENDER_REQUIRED / HANDICAP_REQUIRED|
 | A5   | Entrar en un destino que ya no existe              | DestinoDesaparecidoError           |
+| A8   | Ficha de una partida con huecos (uno preparado)    | Cada hueco con su barra; el        |
+|      |                                                    | preparado, aún sin valer           |
+| A12  | Ocupar en un torneo                                | Su invitación personal: atada a    |
+|      |                                                    | otro, SLOT_TAKEN; ya juega,        |
+|      |                                                    | ALREADY_PLAYING; FULL, CLOSED y el |
+|      |                                                    | perfil, tal cual                   |
+| A13  | Ficha de un torneo con personales                  | Cada una, un sitio                 |
+| A15  | Ficha de un torneo: el estado de una personal y las| Tal cual, en `personal_state` y     |
+|      | personales sin plaza                               | `full_slots`                       |
+| A14  | Ficha de un torneo que mira alguien ya inscrito    | Él, en sus jugadores; si no, nadie |
 """
 
 from datetime import date
@@ -37,10 +47,7 @@ from src.modules.invite_link.domain.value_objects.invite_target_kind import Invi
 from src.modules.invite_link.infrastructure.adapters.destinos_adapter import (
     DestinosDeLosEnlacesAdapter,
 )
-from src.modules.quick_match.application.exceptions import (
-    EntradaPorEnlaceNoDisponibleError as PartidaNoDisponibleError,
-    QuickMatchNotFoundError,
-)
+from src.modules.quick_match.application.exceptions import QuickMatchNotFoundError
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
 
@@ -71,10 +78,10 @@ def _adaptador(
     torneo=None,
     entrar_torneo=None,
     partida=None,
-    entrar_partida=None,
     ocupar=None,
     publicar=None,
     aprobar=None,
+    ocupar_invitacion=None,
 ):
     class _Repo:
         async def find_by_id(self, _id):
@@ -84,11 +91,11 @@ def _adaptador(
         torneo or _Caso(),
         entrar_torneo or _Caso(),
         partida or _Caso(),
-        entrar_partida or _Caso(),
         _Campos(golf_courses=_Repo()),
         ocupar or _Caso(),
         publicar or _Caso(),
         aprobar or _Caso(),
+        ocupar_invitacion or _Caso(),
     )
 
 
@@ -137,8 +144,6 @@ async def test_card_of_missing_target_is_none(kind, caso):
     [
         (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
         (COMP, TorneoNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
-        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.FULL), EstadoDeLaEntrada.FULL),
-        (QM, PartidaNoDisponibleError(EstadoDeLaEntrada.CLOSED), EstadoDeLaEntrada.CLOSED),
     ],
 )
 async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
@@ -147,10 +152,8 @@ async def test_join_unavailable_target_raises_with_reason(kind, error, motivo):
     When: se entra
     Then: DestinoNoDisponibleError con el motivo
     """
-    clave = "entrar_torneo" if kind is COMP else "entrar_partida"
-
     with pytest.raises(DestinoNoDisponibleError) as e:
-        await _adaptador(**{clave: _Caso(error=error)}).entrar(
+        await _adaptador(entrar_torneo=_Caso(error=error)).entrar(
             kind, uuid4(), UserId.generate(), uuid4()
         )
 
@@ -180,14 +183,49 @@ async def test_join_with_incomplete_profile_raises_its_code(error, codigo):
 
 async def test_join_missing_target_raises_gone():
     """
-    Given: una partida que se borró
+    Given: un torneo que se borró
     When: se entra
     Then: DestinoDesaparecidoError
     """
     with pytest.raises(DestinoDesaparecidoError):
-        await _adaptador(entrar_partida=_Caso(error=QuickMatchNotFoundError())).entrar(
-            QM, uuid4(), UserId.generate(), uuid4()
+        await _adaptador(entrar_torneo=_Caso(error=CompetitionNotFoundError())).entrar(
+            COMP, uuid4(), UserId.generate(), uuid4()
         )
+
+
+async def test_card_of_quick_match_gives_each_slot_its_tee():
+    """A8"""
+    from datetime import datetime
+
+    from src.modules.invite_link.application.ports.destinos_port import HuecoReservado
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        QuickMatchInviteCardDTO,
+        ReservedSlotDTO,
+    )
+
+    hueco, preparado = uuid4(), uuid4()
+    ficha = QuickMatchInviteCardDTO(
+        creator_id=uuid4(),
+        played_at=datetime(2026, 12, 20, 9, 0),
+        golf_course_id=uuid4(),
+        format="STABLEFORD",
+        reserved_slots=[
+            ReservedSlotDTO(participant_id=hueco, tee_color="WHITE", tee_gender="MALE"),
+            # Un sitio de WhatsApp preparado: su enlace aún no vale (ADR-067)
+            ReservedSlotDTO(participant_id=preparado, prepared=True),
+        ],
+    )
+
+    resultado = await _adaptador(partida=_Caso(ficha)).ficha(QM, uuid4())
+
+    assert resultado.reserved_slots == (
+        HuecoReservado(hueco, "WHITE", "MALE"),
+        HuecoReservado(preparado, ready=False),
+    )
+    assert resultado.hueco(hueco) == HuecoReservado(hueco, "WHITE", "MALE")
+    assert resultado.hueco(uuid4()) is None
+    # Una partida no tiene plazas por enlace: solo sus huecos
+    assert (resultado.free_places, resultado.state) == (None, EstadoDeLaEntrada.CLOSED)
 
 
 async def test_card_of_quick_match_carries_its_players():
@@ -207,8 +245,6 @@ async def test_card_of_quick_match_carries_its_players():
         played_at=datetime(2026, 12, 20, 9, 0),
         golf_course_id=uuid4(),
         format="STABLEFORD",
-        free_places=2,
-        state=EstadoDeLaEntrada.OPEN,
         player_ids=[ana, bea],
     )
 
@@ -217,16 +253,81 @@ async def test_card_of_quick_match_carries_its_players():
     assert resultado.players == frozenset({UserId(ana), UserId(bea)})
 
 
-async def test_claim_with_a_tournament_is_closed_without_touching_anything():
-    """Un torneo no tiene huecos: CLOSED, sin llamar a ocupar (ADR-066)."""
-    from src.modules.invite_link.application.ports.destinos_port import DestinoNoDisponibleError
+@pytest.mark.parametrize(
+    ("error", "esperado"),
+    [
+        ("TAKEN", "SLOT_TAKEN"),
+        ("ALREADY_PLAYING", "ALREADY_PLAYING"),
+        ("FULL", "FULL"),
+        ("CLOSED", "CLOSED"),
+        ("genero", "GENDER_REQUIRED"),
+        ("handicap", "HANDICAP_REQUIRED"),
+    ],
+)
+async def test_claim_in_a_tournament_goes_to_its_personal_invitation(error, esperado):
+    """A12: el sitio de un torneo es su invitación personal (ADR-067)."""
+    from src.modules.competition.application.exceptions import (
+        InvitacionPersonalNoDisponibleError,
+        MotivoDeLaInvitacionPersonal,
+    )
+    from src.modules.invite_link.application.ports.destinos_port import (
+        HuecoNoDisponibleError,
+    )
 
-    ocupar = _Caso(error=AssertionError("no se llama"))
+    errores = {
+        "TAKEN": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.TAKEN),
+        "ALREADY_PLAYING": InvitacionPersonalNoDisponibleError(
+            MotivoDeLaInvitacionPersonal.ALREADY_PLAYING
+        ),
+        "FULL": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.FULL),
+        "CLOSED": InvitacionPersonalNoDisponibleError(MotivoDeLaInvitacionPersonal.CLOSED),
+        "genero": GenderRequiredError("x"),
+        "handicap": HandicapRequiredError("x"),
+    }
 
-    with pytest.raises(DestinoNoDisponibleError) as error:
-        await _adaptador(ocupar=ocupar).reclamar(COMP, uuid4(), UserId(uuid4()), uuid4(), uuid4())
+    with pytest.raises(
+        (HuecoNoDisponibleError, DestinoNoDisponibleError, PerfilIncompletoParaEntrarError)
+    ) as capturado:
+        await _adaptador(ocupar_invitacion=_Caso(error=errores[error])).reclamar(
+            COMP, uuid4(), UserId(uuid4()), uuid4(), uuid4()
+        )
 
-    assert error.value.motivo is EstadoDeLaEntrada.CLOSED
+    e = capturado.value
+    dicho = e.error_code if isinstance(e, PerfilIncompletoParaEntrarError) else e.motivo.value
+    assert dicho == esperado
+
+
+async def test_claim_in_a_tournament_enters_with_the_invitee_name():
+    """A12: entra, con el nombre que puso el organizador (para el aviso)."""
+    from src.modules.competition.application.dto.invitation_dto import (
+        ClaimPersonalInvitationResponseDTO,
+    )
+
+    class _Apunta(_Caso):
+        def __init__(self):
+            super().__init__(
+                ClaimPersonalInvitationResponseDTO(already_in=False, invitee_name="Juan")
+            )
+            self.pedidos: list = []
+
+        async def execute(self, request):
+            self.pedidos.append(request)
+            return self.resultado
+
+    ocupar = _Apunta()
+    torneo, juan, invitacion = uuid4(), UserId(uuid4()), uuid4()
+
+    entrada = await _adaptador(ocupar_invitacion=ocupar).reclamar(
+        COMP, torneo, juan, uuid4(), invitacion
+    )
+
+    assert (entrada.already_in, entrada.slot_name) == (False, "Juan")
+    pedido = ocupar.pedidos[0]
+    assert (pedido.competition_id, pedido.invitation_id, pedido.user_id) == (
+        torneo,
+        invitacion,
+        juan.value,
+    )
 
 
 @pytest.mark.parametrize(
@@ -380,3 +481,83 @@ async def test_join_tournament_passes_on_a_repeated_request(repetida):
         True,
         repetida,
     )
+
+
+async def test_card_of_tournament_with_personal_invitations_one_slot_each():
+    """
+    A13. Given un torneo con dos invitaciones personales, una atada a Juan
+    When: se pide su ficha
+    Then: cada una es un sitio, la atada con quién la tiene
+    """
+    from src.modules.competition.application.dto.invite_link_entry_dto import (
+        PersonalInvitationSlotDTO,
+    )
+
+    libre, atada, juan = uuid4(), uuid4(), uuid4()
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="OPEN",
+        is_private=True,
+        personal_invitations=[
+            PersonalInvitationSlotDTO(invitation_id=libre),
+            PersonalInvitationSlotDTO(invitation_id=atada, bound_user_id=juan),
+        ],
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.hueco(libre).taken_by is None
+    assert resultado.hueco(atada).taken_by == UserId(juan)
+
+
+@pytest.mark.parametrize("inscrito", [True, False])
+async def test_card_of_tournament_viewer_enrolled_is_a_player(inscrito):
+    """
+    A14. Given un torneo que mira Juan, inscrito o no
+    When: se pide su ficha
+    Then: inscrito, Juan está en sus jugadores (quien usó su enlace personal y sigue); si
+          no, no hay nadie
+    """
+    juan = UserId(uuid4())
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="OPEN",
+        is_private=True,
+        viewer_enrolled=inscrito,
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4(), juan)
+
+    assert resultado.players == (frozenset({juan}) if inscrito else frozenset())
+
+
+async def test_card_of_tournament_carries_personal_state_and_no_room():
+    """
+    A15. Given un torneo cuyo enlace de grupo está cerrado, pero una personal se aceptaría, y
+         una personal sin plaza
+    When: se pide su ficha
+    Then: lleva el estado de una personal y las sin plaza, aparte
+    """
+    sin_plaza = uuid4()
+    ficha = CompetitionInviteCardDTO(
+        creator_id=uuid4(),
+        name="Copa",
+        start_date=date(2026, 12, 20),
+        tournament_type="MEDAL",
+        state="CLOSED",
+        is_private=True,
+        personal_state="OPEN",
+        no_room_personal_invitations=[sin_plaza],
+    )
+
+    resultado = await _adaptador(torneo=_Caso(ficha)).ficha(COMP, uuid4())
+
+    assert resultado.state is EstadoDeLaEntrada.CLOSED
+    assert resultado.personal_state is EstadoDeLaEntrada.OPEN
+    assert resultado.full_slots == frozenset({sin_plaza})

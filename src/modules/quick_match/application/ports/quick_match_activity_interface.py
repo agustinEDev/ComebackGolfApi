@@ -44,6 +44,16 @@ class QuickMatchActivityInterface(ABC):
         """
 
     @abstractmethod
+    async def forget_slot_claims(self, quick_match_id: str) -> int:
+        """
+        Borra los avisos al creador de que alguien ocupó un hueco de la partida con su enlace
+        («Juan ha aceptado tu invitación por WhatsApp», ADR-067), también de quien ya no está:
+        al borrar una sin empezar, abrirían una partida que ya no existe. Devuelve cuántos.
+
+        Corre en la transacción de quien llama: no confirma nada y PROPAGA los fallos.
+        """
+
+    @abstractmethod
     async def hand_over_new_course(self, golf_course_id: str, player_ids: Sequence[UserId]) -> None:
         """
         El «campo nuevo» que esos jugadores TENIAN por la partida borrada
@@ -63,3 +73,22 @@ class QuickMatchActivityInterface(ABC):
 
         Corre en la transacción de quien llama: no confirma nada y PROPAGA los fallos.
         """
+
+
+class _SinActividad(QuickMatchActivityInterface):
+    """Sin Actividad (los tests y quien no la necesita): no hay nada que olvidar."""
+
+    async def forget(self, quick_match_id: str, player_ids: Sequence[UserId]) -> ForgottenActivity:
+        return ForgottenActivity()
+
+    async def hand_over_new_course(self, golf_course_id: str, player_ids: Sequence[UserId]) -> None:
+        return None
+
+    async def forget_slot_claims(self, quick_match_id: str) -> int:
+        return 0
+
+    async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
+        return False
+
+
+SIN_ACTIVIDAD: QuickMatchActivityInterface = _SinActividad()

@@ -148,6 +148,12 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotClaimWindowClosedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotClaimedViolation": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.HoleAlreadyScoredViolation": 409,
+    # El sitio de WhatsApp del asistente (ADR-067)
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.SlotNotAvailableViolation": 409,
+    "src.modules.quick_match.domain.exceptions.quick_match_violations.UnconfirmedSlotViolation": 409,
+    "src.modules.quick_match.application.exceptions.PendingSettingsChangedError": 409,
+    "src.modules.quick_match.application.exceptions.NotFromWizardError": 409,
+    "src.modules.quick_match.application.exceptions.PlayersBlockedError": 409,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotAssignedScorerViolation": 403,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.NotQuickMatchParticipantViolation": 404,
     "src.modules.quick_match.domain.exceptions.quick_match_violations.QuickMatchFullViolation": 422,
@@ -462,6 +468,13 @@ def test_only_the_deadline_on_hold_draft_and_images_busy_errors_bring_their_code
         # HOLE_ALREADY_SCORED: lo de la cola de un liberado a un hoyo con golpe (ADR-066)
         "src.modules.quick_match.domain.exceptions.quick_match_violations."
         "HoleAlreadyScoredViolation",
+        # SLOT_NOT_AVAILABLE y SLOT_NOT_CONFIRMED: el sitio de WhatsApp del asistente (ADR-067)
+        "src.modules.quick_match.domain.exceptions.quick_match_violations."
+        "SlotNotAvailableViolation",
+        "src.modules.quick_match.domain.exceptions.quick_match_violations.UnconfirmedSlotViolation",
+        "src.modules.quick_match.application.exceptions.PendingSettingsChangedError",
+        "src.modules.quick_match.application.exceptions.NotFromWizardError",
+        "src.modules.quick_match.application.exceptions.PlayersBlockedError",
     }
     assert los_que_llevan_su_codigo() <= todos_los_codigos().keys()
 

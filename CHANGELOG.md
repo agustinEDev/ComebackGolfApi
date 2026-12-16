@@ -7,6 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.90.0] - 2026-12-16
+
+**La API y la web salen juntas** (la web deja de usar `reserved_slots` y `/claim`).
+
+Invitar por WhatsApp, rediseño tras probarlo en el iPhone (ADR-067, que sustituye la parte de
+la partida rápida de ADR-066). Migración `c3e5a7b9d1f2`: columnas nulas
+`invite_links.parent_target_id` (uno personal guarda su hueco en `target_id` y su partida
+aquí), `used_at` y `used_by` (clave ajena ON DELETE SET NULL, con su índice parcial), y anula
+los enlaces de grupo vivos de las partidas rápidas. No toca el índice único: la versión
+anterior sigue creando enlaces durante el despliegue.
+
+### Added
+
+- Invitar por WhatsApp a un torneo (además de su enlace de grupo): `POST
+  /competitions/{id}/invitations/personal {invitee_name, personal_message?}` crea una
+  invitación personal, solo con el nombre (sin correo ni cupo de correos; las reglas de
+  invitar de siempre). Su enlace, el personal: `POST /invite-links` con `target_kind:
+  COMPETITION` y `personal_for` = el id de la invitación. Al entrar con él se ata a quien
+  entra y se acepta con las reglas de siempre; atada a otro, `ALREADY_USED` (y la vista
+  previa, con sesión de otro, `USED`). Antes de atarla se mira lo que impide entrar: caducada,
+  torneo cerrado o en juego, plazo, ya inscrito (`ALREADY_PLAYING`, lo mismo que la vista
+  previa), quitado por el organizador después de invitarle, y el perfil (400 `GENDER_REQUIRED`/`HANDICAP_REQUIRED`): sin atarla, sigue libre.
+  Si aceptarla falla después (draft, equipos, sin plaza, o algo inesperado), vuelve a quedar
+  libre. Quien la usó
+  y sigue inscrito vuelve a abrirla: vista previa `OPEN` y entrar, `already_in`; si se fue,
+  `CLOSED`. Su vista previa sigue las reglas de aceptar una invitación (con equipos que aún se
+  deshacen, abierta; con el draft abierto, cerrada; sin plaza, `FULL`). Retirarla anula su
+  enlace (`REVOKED`), no si ya estaba aceptada; rechazar la solicitud de quien la tenía atada
+  la suelta. Solo la crea el creador del torneo. Su
+  inscripción recuerda el enlace. Al organizador, «Juan ha aceptado tu invitación por
+  WhatsApp a Copa». Migración `d4a6c8e0b2f4`: `invitations.invitee_email` admite nulo y
+  `invitations.invitee_name` nueva (una de las dos, siempre). Volver atrás esa migración BORRA
+  las invitaciones personales, también las aceptadas (las inscripciones se quedan).
+- Enlace personal de cada hueco de una partida rápida: `POST /invite-links` con
+  `personal_for` (el `participant_id` del hueco). De un solo uso: el primero que entra lo
+  gasta (`used_at` en la respuesta), en la misma transacción que ocupa el hueco; después, la
+  vista previa solo dice `USED` (como uno anulado; la tarjeta, la genérica) y entrar da 409
+  `INVITE_LINK_NOT_AVAILABLE` con `reason: ALREADY_USED` (a quien lo gastó y sigue dentro,
+  `already_in`). Su hueco ya no libre: `CLOSED`. «Sacar otro» de un personal da otro del
+  mismo hueco, solo con el hueco libre (si no, 404). Quitar el hueco anula su enlace.
+- Con sesión, quien ya juega en la partida ve el enlace personal de otro hueco como
+  `ALREADY_PLAYING`.
+- La barra de un hueco es FIJA, la que le puso el creador (decisión del dueño, 15 dic 2026):
+  `POST /invite-links/{token}/join` no lleva cuerpo y nunca la cambia; si el creador le libera,
+  el hueco vuelve con ella.
+- El hueco que vuelve a quedar libre tras ocuparlo alguien con su enlace (el creador le libera
+  con «Liberar» o le quita sin empezar, o se va él) trae `released: true`, solo para el creador
+  y mientras se puede volver a ocupar (sin empezar, en juego o terminada hace 48 h como mucho;
+  cancelada, no), también al volver a la partida: para ofrecer «Enviar otro enlace» con su
+  `participant_id`. False para los demás y siempre en la vista compartida. Se guarda (sin
+  migración: `freed_after_claim` en el JSONB, aparte de lo anotado sin cobertura, que no
+  cambia) y se va al ocuparlo otra vez. Un hueco liberado en la época del enlace de grupo
+  también: pedir su enlace crea uno personal.
+- El participante que ocupó un hueco trae `slot_id`, solo para el creador (null para los
+  demás): el id del hueco, para pedir su enlace (`personal_for`) y sacar otro tras liberarle.
+- La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y
+  `tee_gender` del hueco; sin plazas libres y sin el nombre del hueco.
+- Invitar por WhatsApp desde el asistente de la partida rápida, en un toque (migración
+  `e5b7d9f1a3c6`, columna `quick_matches.from_wizard`):
+  - `POST /quick-matches` admite `quick_match_id` (el de la web: reintentar devuelve la misma,
+    200, también si dos se cruzan; el de una de otro, 409) y `from_wizard` (solo ahí se marca). La partida del asistente sin empezar no sale
+    en «Mis partidas» hasta empezar; abandonada, se BORRA sola a las 24 h de crearse con sus
+    enlaces anulados (las demás pendientes siguen cancelándose a los 7 días).
+  - `POST /quick-matches/{id}/participants/slot {participant_id, team?}` (creador, sin
+    empezar): un sitio preparado, sin nombre ni barra (`prepared: true` en el participante),
+    con el id que genera la web (201; reintentar, 200 sin crear otro, ni revive uno ya quitado u
+    ocupado; el de otro participante o de una cuenta, 409). Prepararlo y confirmarlo, solo en la
+    del asistente; en otra, 409 `QUICK_MATCH_NOT_FROM_WIZARD`. Su enlace se pide como el de
+    cualquier hueco (`POST /invite-links` con `personal_for`); hasta confirmarlo, su vista
+    previa y entrar dicen `CLOSED`.
+  - `PATCH /quick-matches/{id}/participants/{participant_id}/slot {first_name, last_name?,
+    tee_color, tee_gender?, team?}`: le pone nombre y barra (obligatoria, del campo; 422 si
+    no); 409 `SLOT_NOT_AVAILABLE` si no es un hueco libre. Desde entonces su enlace vale.
+  - Empezar con un sitio sin confirmar: 409 `SLOT_NOT_CONFIRMED`.
+  - `POST /quick-matches/start` con el id de una partida guardada sin empezar (del asistente)
+    la completa con los jugadores de la petición (un amigo que ya entró con su enlace no se
+    repite; uno con un bloqueo con quien ya entró, 409 `PLAYERS_BLOCKED`, también al añadir un
+    amigo a una partida sin empezar) y la empieza; con otro campo, formato, porcentaje, modo o barra del creador, 409
+    `PENDING_SETTINGS_CHANGED`. Otra pendiente con ese id se devuelve sin tocar, como antes.
+  - `DELETE /quick-matches/{id}` (creador, solo la del asistente sin empezar; 204; otra
+    pendiente, 409 `QUICK_MATCH_NOT_FROM_WIZARD`): «Cancelar» el asistente la borra con sus
+    sitios y sus jugadores, olvida lo que dejó en Actividad (también todos los avisos al
+    creador de quien entró por WhatsApp, siga o no; uno que llegue tarde ya no se publica) y
+    sus enlaces quedan anulados (`REVOKED`). A quien ya había entrado no se le avisa.
+
+### Changed
+
+- Quien ocupa un hueco con su enlace antes de empezar la partida queda, al empezarla, de
+  anotador de sí mismo (como si hubiera entrado con ella en juego), aunque quien la empieza
+  no le cuente.
+- Un hueco reservado (`reserved_for_link`) lleva barra: sin ella, 422 (al añadirlo y al crear
+  y empezar de una vez).
+- El aviso al creador cuando ocupan su hueco dice «Juan ha aceptado tu invitación por
+  WhatsApp a tu partida en X».
+
+### Removed
+
+- El enlace de grupo de la partida rápida: pedirlo o sacar otro de uno viejo da 422
+  `GROUP_LINK_NOT_FOR_QUICK_MATCH`; los vivos se anulan en la migración.
+- `POST /invite-links/{token}/claim` y `reserved_slots` («¿Eres Juan?») en la vista previa.
+
 ## [2.89.0] - 2026-12-14
 
 **La API y la web salen juntas**: la web trae la pantalla `/i/<token>`, la tarjeta del tipo

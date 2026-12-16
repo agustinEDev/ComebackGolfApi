@@ -15,7 +15,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.config import dependencies
-from tests.unit.config.nombres_de_las_dependencias import NOMBRES_DE_ANTES
+from tests.unit.config.nombres_de_las_dependencias import (
+    NOMBRES_DE_ANTES,
+    SOLO_EN_SU_SUBMODULO,
+)
 
 RAIZ = Path(__file__).resolve().parents[3]
 PAQUETE = RAIZ / "src/config/dependencies"
@@ -61,7 +64,7 @@ def test_d1_el_paquete_expone_todo_lo_de_antes():
 def test_d1_no_aparece_ningun_proveedor_nuevo():
     """Given los submódulos, When se juntan sus definiciones, Then no hay nada que no estuviera antes."""
     nuevos = set().union(*(_definidos(m) for m in SUBMODULOS)) - set(NOMBRES_DE_ANTES)
-    assert nuevos <= {"_lanzador", "T"}
+    assert nuevos <= SOLO_EN_SU_SUBMODULO
 
 
 def test_d2_cada_nombre_se_define_en_un_solo_submodulo():
@@ -82,7 +85,7 @@ def test_d2_lo_reexportado_es_el_mismo_objeto(modulo):
     sub = importlib.import_module(f"src.config.dependencies.{modulo}")
     distintos = [
         n
-        for n in _definidos(modulo) - {"_lanzador", "T"}
+        for n in _definidos(modulo) - SOLO_EN_SU_SUBMODULO
         if getattr(dependencies, n) is not getattr(sub, n)
     ]
     assert distintos == []

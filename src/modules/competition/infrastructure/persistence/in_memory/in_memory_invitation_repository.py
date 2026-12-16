@@ -252,6 +252,27 @@ class InMemoryInvitationRepository(InvitationRepositoryInterface):
             if inv.inviter_id == inviter_id and inv.created_at >= since
         )
 
+    async def find_open_personal_ids(
+        self, competition_id: CompetitionId, now: datetime
+    ) -> list[tuple[InvitationId, UserId | None]]:
+        return [
+            (inv.id, inv.invitee_user_id)
+            for inv in self._invitations.values()
+            if inv.competition_id == competition_id
+            and inv.is_personal
+            and inv.status == InvitationStatus.PENDING
+            and inv.expires_at > now
+        ]
+
+    async def find_no_room_personal_ids(self, competition_id: CompetitionId) -> list[InvitationId]:
+        return [
+            inv.id
+            for inv in self._invitations.values()
+            if inv.competition_id == competition_id
+            and inv.is_personal
+            and inv.status == InvitationStatus.NO_ROOM
+        ]
+
     async def count_by_competition(
         self,
         competition_id: CompetitionId,

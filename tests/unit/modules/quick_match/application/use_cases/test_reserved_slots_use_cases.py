@@ -21,8 +21,8 @@ liberar y lo que enseña el enlace.
 | L2   | Libera terminada con «campo nuevo»                   | Se retira lo suyo y se cede el campo   |
 | L3   | Otro jugador intenta liberar                         | NotQuickMatchCreatorError              |
 | L4   | Alguien de fuera                                     | QuickMatchNotFoundError                |
-| F1   | Ficha: huecos libres, OPEN en juego y llena          | Solo los libres, en plazo              |
-| F2   | Ficha de una terminada fuera de plazo                | CLOSED, sin huecos                     |
+| F1   | Ficha: huecos libres en juego                        | Solo los libres, en plazo, con barra   |
+| F2   | Ficha de una terminada fuera de plazo                | Sin huecos                             |
 """
 
 from datetime import timedelta
@@ -31,6 +31,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
 from src.modules.quick_match.application.dto.quick_match_dto import (
     AddGuestParticipantRequestDTO,
     ClaimReservedSlotRequestDTO,
@@ -42,6 +43,9 @@ from src.modules.quick_match.application.exceptions import (
     HuecoReservadoNoDisponibleError,
     NotQuickMatchCreatorError,
     QuickMatchNotFoundError,
+)
+from src.modules.quick_match.application.ports.enlaces_de_los_huecos_interface import (
+    SIN_ENLACES,
 )
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     ForgottenActivity,
@@ -76,12 +80,14 @@ from src.modules.user.domain.value_objects.aviso_push import PushKind
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
 from src.shared.domain.value_objects.estado_de_la_entrada import EstadoDeLaEntrada
+from src.shared.domain.value_objects.gender import Gender
 from src.shared.domain.value_objects.scoring_format import ScoringFormat
 from tests.unit.modules.quick_match.conftest import create_golf_course, create_user
 
 pytestmark = pytest.mark.asyncio
 
 ENLACE = uuid4()
+# Sin campos que mirar: estos casos no cambian la barra del hueco
 AHORA = ahora_utc_sin_zona()
 
 
@@ -132,6 +138,9 @@ class _Actividad(QuickMatchActivityInterface):
     async def hand_over_new_course(self, golf_course_id, player_ids):
         self.cedidas.append((golf_course_id, tuple(player_ids)))
 
+    async def forget_slot_claims(self, quick_match_id, player_ids) -> int:
+        return 0
+
     async def withdraw_player(self, quick_match_id, player):
         self.retiradas.append((quick_match_id, player))
         return self._campo_nuevo
@@ -161,7 +170,14 @@ async def _partida(qm_uow, golf_course_uow, creador: UserId):
         golf_course_id=campo.id,
         scoring_format=ScoringFormat.STABLEFORD,
     )
-    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", handicap=18.4, reserved_for_link=True)
+    hueco = QuickMatchParticipant.for_guest(
+        "Juan",
+        "Pérez",
+        handicap=18.4,
+        tee_color=TeeColor.WHITE,
+        tee_gender=Gender.MALE,
+        reserved_for_link=True,
+    )
     partida.add_participant(hueco)
     async with qm_uow:
         await qm_uow.quick_matches.add(partida)
@@ -237,6 +253,8 @@ async def test_creator_reserves_slot_for_the_link(qm_uow, golf_course_uow, user_
             first_name="Luis",
             last_name="Gil",
             handicap=12.0,
+            tee_color="WHITE",
+            tee_gender="MALE",
             reserved_for_link=True,
         )
     )
@@ -571,11 +589,9 @@ async def test_card_lists_open_slots_and_is_open_while_claimable(qm_uow, golf_co
         GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
     )
 
-    # `state` es solo «hay plaza libre» (en juego, no); los huecos van aparte, con el
-    # nombre y la inicial del apellido (decisión del dueño)
-    assert ficha.state is EstadoDeLaEntrada.CLOSED
-    assert [(h.participant_id, h.name) for h in ficha.reserved_slots] == [
-        (hueco.participant_id.value, "Juan P.")
+    # Los huecos libres, con su barra y sin su nombre (ADR-067)
+    assert [(h.participant_id, h.tee_color, h.tee_gender) for h in ficha.reserved_slots] == [
+        (hueco.participant_id.value, "WHITE", "MALE")
     ]
 
 
@@ -595,7 +611,6 @@ async def test_card_after_window_is_closed_without_slots(qm_uow, golf_course_uow
         GetQuickMatchInviteCardRequestDTO(quick_match_id=partida.id.value)
     )
 
-    assert ficha.state is EstadoDeLaEntrada.CLOSED
     assert ficha.reserved_slots == []
 
 
@@ -637,6 +652,8 @@ async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_u
             quick_match_id=partida.id.value,
             requester_id=creador.id.value,
             first_name="Luis",
+            tee_color="YELLOW",
+            tee_gender="MALE",
             reserved_for_link=True,
         )
     )
@@ -646,10 +663,20 @@ async def test_reserve_slot_with_first_name_only(qm_uow, golf_course_uow, user_u
 
     luis = next(p for p in respuesta.participants if p.first_name == "Luis")
     assert (luis.name, luis.last_name) == ("Luis", None)
-    assert "Luis" in [h.name for h in ficha.reserved_slots]
+    assert [
+        h.tee_color for h in ficha.reserved_slots if h.participant_id == luis.participant_id
+    ] == ["YELLOW"]
     with pytest.raises(ValidationError):
         AddGuestParticipantRequestDTO(
             quick_match_id=partida.id.value, requester_id=creador.id.value, first_name="Ana"
+        )
+    # Un hueco por WhatsApp sin barra, tampoco (ADR-067)
+    with pytest.raises(ValidationError):
+        AddGuestParticipantRequestDTO(
+            quick_match_id=partida.id.value,
+            requester_id=creador.id.value,
+            first_name="Ana",
+            reserved_for_link=True,
         )
 
 
@@ -673,7 +700,7 @@ async def test_leaving_claimed_slot_through_remove_brings_it_back(
     partida, hueco = await _partida(qm_uow, golf_course_uow, creador.id)
     await _ocupar(qm_uow).execute(_pide(partida, juan.id, hueco))
 
-    respuesta = await RemoveParticipantUseCase(qm_uow, user_uow).execute(
+    respuesta = await RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES).execute(
         RemoveParticipantRequestDTO(
             quick_match_id=partida.id.value,
             requester_id=juan.id.value,
@@ -809,7 +836,11 @@ async def test_create_and_start_with_a_reserved_slot(qm_uow, golf_course_uow, us
             creator_id=creador.id.value,
             golf_course_id=campo.id.value,
             scoring_format="STABLEFORD",
-            participants=[QuickStartGuestDTO(first_name="Juan", reserved_for_link=True)],
+            participants=[
+                QuickStartGuestDTO(
+                    first_name="Juan", tee_color="WHITE", tee_gender="MALE", reserved_for_link=True
+                )
+            ],
             scorer_user_ids=[creador.id.value],
         )
     )
@@ -820,11 +851,12 @@ async def test_create_and_start_with_a_reserved_slot(qm_uow, golf_course_uow, us
     assert (hueco.name, hueco.reserved_for_link) == ("Juan", True)
 
 
-def test_quick_start_plain_guest_still_needs_a_surname():
+async def test_quick_start_plain_guest_still_needs_a_surname():
     """
     Given: crear y empezar con un invitado normal sin apellido, y con un hueco sin él
     When: se valida
-    Then: el invitado, rechazado; el hueco, válido (Q1)
+    Then: el invitado, rechazado; el hueco, válido con su barra y sin ella rechazado (Q1,
+          ADR-067)
     """
     from pydantic import ValidationError
 
@@ -832,7 +864,12 @@ def test_quick_start_plain_guest_still_needs_a_surname():
 
     with pytest.raises(ValidationError):
         QuickStartGuestDTO(first_name="Ana")
-    assert QuickStartGuestDTO(first_name="Juan", reserved_for_link=True).last_name is None
+    with pytest.raises(ValidationError):
+        QuickStartGuestDTO(first_name="Juan", reserved_for_link=True)
+    hueco = QuickStartGuestDTO(
+        first_name="Juan", tee_color="WHITE", tee_gender="MALE", reserved_for_link=True
+    )
+    assert hueco.last_name is None
 
 
 async def _con_hueco(qm_uow, golf_course_uow, creador, hueco, **formato):
@@ -997,7 +1034,7 @@ async def test_release_and_removal_leave_an_audit_line_with_ids_only(
 
     await _liberar(qm_uow, user_uow).execute(_suelta(partida, creador.id, juan))
     await _ocupar(qm_uow).execute(_pide(partida, bea, hueco))
-    await RemoveParticipantUseCase(qm_uow, user_uow).execute(
+    await RemoveParticipantUseCase(qm_uow, user_uow, SIN_ENLACES).execute(
         RemoveParticipantRequestDTO(
             quick_match_id=partida.id.value,
             requester_id=creador.id.value,

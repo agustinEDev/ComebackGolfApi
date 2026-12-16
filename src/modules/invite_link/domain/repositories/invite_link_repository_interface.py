@@ -34,15 +34,19 @@ class InviteLinkRepositoryInterface(ABC):
 
     @abstractmethod
     async def find_live_for_target(
-        self, target_kind: InviteTargetKind, target_id: UUID
+        self, target_kind: InviteTargetKind, target_id: UUID, personal_for: UUID | None = None
     ) -> InviteLink | None:
-        """El enlace vivo de ese destino, si lo hay (como mucho uno)."""
+        """
+        El enlace de grupo vivo de ese destino, si lo hay (como mucho uno); con
+        `personal_for`, el personal vivo de ese hueco (ADR-067). Una partida rápida no tiene
+        de grupo: sin `personal_for`, None (aunque lo dejara una versión anterior).
+        """
 
     @abstractmethod
     async def last_for_target(
         self, target_kind: InviteTargetKind, target_id: UUID
     ) -> InviteLink | None:
-        """El último enlace de ese destino (vivo o anulado), si tuvo alguno."""
+        """El último enlace de grupo de ese destino (vivo o anulado), si tuvo alguno."""
 
     @abstractmethod
     async def lock_target(self, target_kind: InviteTargetKind, target_id: UUID) -> None:
@@ -54,8 +58,8 @@ class InviteLinkRepositoryInterface(ABC):
     @abstractmethod
     async def add_unless_one_is_live(self, link: InviteLink) -> InviteLink:
         """
-        Guarda `link` si su destino no tiene ya uno vivo; si lo tiene (dos peticiones a la
-        vez), no guarda nada y devuelve el vivo. Así nunca hay dos.
+        Guarda `link` si su destino (o su hueco, si es personal) no tiene ya uno vivo; si lo
+        tiene (dos peticiones a la vez), no guarda nada y devuelve el vivo. Así nunca hay dos.
         """
 
     @abstractmethod

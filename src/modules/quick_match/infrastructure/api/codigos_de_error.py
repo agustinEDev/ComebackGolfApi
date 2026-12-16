@@ -17,8 +17,11 @@ from src.modules.quick_match.application.exceptions import (
     NotAScorerError,
     NotAuthorizedToRemoveError,
     NotFriendsError,
+    NotFromWizardError,
     NotQuickMatchCreatorError,
     NotQuickMatchParticipantError,
+    PendingSettingsChangedError,
+    PlayersBlockedError,
     QuickMatchIdTakenError,
     QuickMatchNotFoundError,
     QuickMatchNotSharedError,
@@ -43,7 +46,9 @@ from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     ReopenLimitReachedViolation,
     ReopenWindowClosedViolation,
     SlotClaimWindowClosedViolation,
+    SlotNotAvailableViolation,
     SlotNotClaimedViolation,
+    UnconfirmedSlotViolation,
 )
 
 CODIGOS: dict[type[Exception], int] = {
@@ -68,6 +73,10 @@ CODIGOS: dict[type[Exception], int] = {
     DuplicateParticipantViolation: status.HTTP_409_CONFLICT,
     InvalidQuickMatchStatusViolation: status.HTTP_409_CONFLICT,
     QuickMatchIdTakenError: status.HTTP_409_CONFLICT,
+    # Iniciar la del asistente con otros ajustes (ADR-067): con su código en la raíz
+    PendingSettingsChangedError: status.HTTP_409_CONFLICT,
+    NotFromWizardError: status.HTTP_409_CONFLICT,
+    PlayersBlockedError: status.HTTP_409_CONFLICT,
     # Reabrir (API #146): con su código en la raíz, ver CON_SU_CODIGO
     QuickMatchNotCompletedViolation: status.HTTP_409_CONFLICT,
     ReopenWindowClosedViolation: status.HTTP_409_CONFLICT,
@@ -76,6 +85,9 @@ CODIGOS: dict[type[Exception], int] = {
     # Huecos reservados para el enlace (ADR-066): con su código en la raíz
     SlotClaimWindowClosedViolation: status.HTTP_409_CONFLICT,
     SlotNotClaimedViolation: status.HTTP_409_CONFLICT,
+    # El sitio de WhatsApp del asistente (ADR-067): con su código en la raíz
+    SlotNotAvailableViolation: status.HTTP_409_CONFLICT,
+    UnconfirmedSlotViolation: status.HTTP_409_CONFLICT,
     # Lo de la cola de un liberado a un hoyo con golpe (ADR-066): con su código
     HoleAlreadyScoredViolation: status.HTTP_409_CONFLICT,
     # 422: datos que no se pueden procesar
@@ -104,5 +116,11 @@ CON_SU_CODIGO: frozenset[type[Exception]] = frozenset(
         SlotClaimWindowClosedViolation,
         SlotNotClaimedViolation,
         HoleAlreadyScoredViolation,
+        # El sitio de WhatsApp del asistente (ADR-067)
+        PendingSettingsChangedError,
+        NotFromWizardError,
+        PlayersBlockedError,
+        SlotNotAvailableViolation,
+        UnconfirmedSlotViolation,
     }
 )

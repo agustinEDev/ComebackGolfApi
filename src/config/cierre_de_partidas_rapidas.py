@@ -26,10 +26,19 @@ from src.config.dependencies import (
     get_activity_units_of_work,
     get_publish_quick_match_result_use_case,
     get_publish_round_achievements_use_case,
+    get_publish_tournament_achievements_use_case,
+    get_quick_match_activity,
     get_round_achievements_publisher,
+    get_social_uow,
 )
 from src.modules.golf_course.infrastructure.persistence.sqlalchemy.golf_course_unit_of_work import (
     SQLAlchemyGolfCourseUnitOfWork,
+)
+from src.modules.invite_link.infrastructure.adapters.enlaces_de_los_huecos_adapter import (
+    EnlacesDeLosHuecosAdapter,
+)
+from src.modules.invite_link.infrastructure.persistence.sqlalchemy.invite_link_unit_of_work import (
+    SQLAlchemyInviteLinkUnitOfWork,
 )
 from src.modules.quick_match.application.use_cases.close_expired_quick_matches_use_case import (
     ClosedQuickMatches,
@@ -71,13 +80,14 @@ class CierreDePartidasRapidas:
         while True:
             try:
                 resumen = await self.vuelta()
-                if resumen and (resumen.completed or resumen.cancelled):
+                if resumen and (resumen.completed or resumen.cancelled or resumen.deleted):
                     logger.info(
                         "Quick matches closed on their own: %s completed (%s published), "
-                        "%s cancelled",
+                        "%s cancelled, %s pending deleted",
                         resumen.completed,
                         resumen.published,
                         resumen.cancelled,
+                        resumen.deleted,
                     )
             except asyncio.CancelledError:
                 raise
@@ -96,6 +106,15 @@ class CierreDePartidasRapidas:
                 get_publish_round_achievements_use_case(uows),
                 get_publish_quick_match_result_use_case(uows),
             )
+            # Olvidar lo de una sin empezar que se borra va en la sesión del cierre, en
+            # su transacción (como la papelera); ceder un logro, en la de Actividad
+            actividad = get_quick_match_activity(
+                get_social_uow(sesion),
+                uows,
+                get_publish_round_achievements_use_case(uows),
+                get_publish_tournament_achievements_use_case(uows),
+                buzon_sobre(sesion),
+            )
             return await CloseExpiredQuickMatchesUseCase(
                 SQLAlchemyQuickMatchUnitOfWork(sesion),
                 SQLAlchemyGolfCourseUnitOfWork(sesion),
@@ -103,4 +122,7 @@ class CierreDePartidasRapidas:
                 reloj=self._reloj,
                 # Sobre la sesión del cierre: el número va en su transacción (decisión 9)
                 buzon=buzon_sobre(sesion),
+                # Y los enlaces de los huecos de una sin empezar que se borra (ADR-067)
+                enlaces=EnlacesDeLosHuecosAdapter(SQLAlchemyInviteLinkUnitOfWork(sesion)),
+                actividad=actividad,
             ).execute()

@@ -2,16 +2,21 @@
 
 import logging
 from collections.abc import Sequence
+from uuid import UUID
 
 from src.modules.quick_match.application.ports.quick_match_activity_interface import (
     ForgottenActivity,
     QuickMatchActivityInterface,
 )
+from src.modules.social.application.dto.forget_slot_claims_dto import ForgetSlotClaimsRequestDTO
 from src.modules.social.application.dto.withdraw_player_activity_dto import (
     WithdrawPlayerActivityRequestDTO,
 )
 from src.modules.social.application.use_cases.forget_quick_match_activity_use_case import (
     ForgetQuickMatchActivityUseCase,
+)
+from src.modules.social.application.use_cases.forget_slot_claims_use_case import (
+    ForgetSlotClaimsUseCase,
 )
 from src.modules.social.application.use_cases.hand_over_new_course_use_case import (
     HandOverNewCourseUseCase,
@@ -40,15 +45,24 @@ class QuickMatchActivityAdapter(QuickMatchActivityInterface):
         forget_use_case: ForgetQuickMatchActivityUseCase,
         hand_over_use_case: HandOverNewCourseUseCase,
         withdraw_use_case: WithdrawPlayerQuickMatchActivityUseCase,
+        forget_slot_claims_use_case: ForgetSlotClaimsUseCase,
     ):
         self._forget = forget_use_case
         self._hand_over = hand_over_use_case
         # Retirar lo de quien deja un hueco reservado (ADR-066), en la sesión de la petición
         self._withdraw = withdraw_use_case
+        # Los avisos de huecos ocupados de una sin empezar que se borra (ADR-067)
+        self._forget_slot_claims = forget_slot_claims_use_case
 
     async def forget(self, quick_match_id: str, player_ids: Sequence[UserId]) -> ForgottenActivity:
         borrados, con_campo_nuevo = await self._forget.execute(quick_match_id, player_ids)
         return ForgottenActivity(events=borrados, new_course_holders=tuple(con_campo_nuevo))
+
+    async def forget_slot_claims(self, quick_match_id: str) -> int:
+        olvidados = await self._forget_slot_claims.execute(
+            ForgetSlotClaimsRequestDTO(quick_match_id=UUID(quick_match_id))
+        )
+        return olvidados.forgotten
 
     async def withdraw_player(self, quick_match_id: str, player: UserId) -> bool:
         retirado = await self._withdraw.execute(
