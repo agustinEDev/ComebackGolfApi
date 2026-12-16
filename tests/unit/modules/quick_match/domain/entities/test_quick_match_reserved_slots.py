@@ -19,6 +19,8 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H12  | Liberar fuera de plazo                               | SlotClaimWindowClosedViolation         |
 | H13  | Ocuparla terminada                                   | No anota: el reparto de una cerrada no |
 |      |                                                      | cambia                                 |
+| H14  | Ocuparlo sin empezar y empezar sin contarle entre    | Anota lo suyo, como si hubiera entrado |
+|      | los anotadores                                       | en juego; sin repetirle si ya lo era   |
 """
 
 from datetime import timedelta
@@ -574,3 +576,22 @@ def test_claim_deadline_while_a_claimed_slot_can_be_released():
 
     assert partida.open_slots() == []
     assert partida.slot_claim_deadline == fin + timedelta(hours=48)
+
+
+def test_start_after_claim_makes_claimer_scorer_once():
+    """
+    H14. Given la partida sin empezar en la que Juan ya ocupó el hueco con su enlace
+    When: el creador la empieza sin contar a Juan entre los anotadores (o contándole)
+    Then: Juan anota lo suyo, como si hubiera entrado con la partida en juego, una sola vez
+    """
+    for le_cuenta in (False, True):
+        partida, hueco = _partida()
+        juan = UserId(uuid4())
+        partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+        suyo = ParticipantId(juan.value)
+        anotadores = [partida.creator_participant_id, *([suyo] if le_cuenta else [])]
+
+        partida.start(anotadores)
+
+        assert partida.scorer_ids == [partida.creator_participant_id, suyo]
+        assert partida.is_scorer(suyo)

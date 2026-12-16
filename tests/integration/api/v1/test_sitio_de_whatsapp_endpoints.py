@@ -26,6 +26,12 @@ PostgreSQL (ADR-067, 15 dic 2026).
 | X11  | Dos crean a la vez con el mismo id de la web           | Una partida: 201 y 200 con el mismo id |
 | X12  | Cancelar el asistente cuando Juan ya ocupó su sitio (y | El aviso a Ana de que entró, borrado   |
 |      | se fue)                                                | aunque ya no esté                      |
+| X14  | Juan entra por su enlace ANTES de «Confirmar e        | Tras empezar, Juan anota su hoyo (200):|
+|      | iniciar», que no le cuenta entre los anotadores        | queda de anotador de sí mismo          |
+| X15  | Juan entró en el sitio; Ana le libera y pide otro      | Ana ve el `slot_id` de la fila de Juan |
+|      | enlace con ese id                                      | (Juan no); con él, el enlace del sitio |
+|      |                                                        | (gastado) y sacar otro: OPEN y entra   |
+|      |                                                        | Bea                                    |
 | X13  | El reintento no ve la que ya hay y choca al guardarla  | 200 con la misma (el choque de la      |
 |      | (la clave primaria)                                    | clave se traduce), no un 500           |
 """
@@ -459,3 +465,85 @@ class TestElSitioDeWhatsApp:
 
         assert (otra_vez.status_code, otra_vez.json()["id"]) == (200, web)
         assert len(vistas) == 2
+
+    async def test_join_before_start_then_scores_own_hole(self, client: AsyncClient):
+        """
+        X14. Given la partida del asistente con un sitio confirmado
+        When: Juan entra con su enlace antes de «Confirmar e iniciar», que se envía solo con
+              Ana de anotadora, y después Juan anota su hoyo 1
+        Then: 200: Juan queda de anotador de sí mismo, como si hubiera entrado en juego
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+        campo = (await _detalle(client, ana, partida))["golf_course_id"]
+
+        set_auth_cookies(client, ana["cookies"])
+        iniciada = await client.post(
+            f"{PARTIDAS}/start",
+            json={
+                "quick_match_id": partida,
+                "golf_course_id": campo,
+                "scoring_format": "STABLEFORD",
+                "participants": [],
+                "scorer_user_ids": [ana["user"]["id"]],
+            },
+        )
+        set_auth_cookies(client, juan["cookies"])
+        anota = await client.post(f"{PARTIDAS}/{partida}/holes/1/score", json={"score": 5})
+
+        assert iniciada.status_code == 201, iniciada.text
+        assert anota.status_code == 200, anota.text
+
+    async def test_release_then_new_link_with_slot_id(self, client: AsyncClient):
+        """
+        X15. Given la partida del asistente en juego, con el sitio que ocupó Juan
+        When: Ana mira la partida (y Juan), libera a Juan y pide el enlace del sitio con el
+              `slot_id` de su fila; lo saca de nuevo y Bea entra con el nuevo
+        Then: solo Ana ve el `slot_id`; con él sale el enlace del sitio (el gastado), y el
+              nuevo deja entrar: OPEN, y Bea entra
+        """
+        ana, juan, bea = [await _persona(client, n) for n in ("Ana", "Juan", "Bea")]
+        for persona in (juan, bea):
+            await sql_en_la_bd_de_test(
+                "update users set handicap = 18.0 where id = :u", u=persona["user"]["id"]
+            )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        await client.post(f"{PARTIDAS}/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]})
+
+        fila_de_ana = next(
+            p
+            for p in (await _detalle(client, ana, partida))["participants"]
+            if p["user_id"] == juan["user"]["id"]
+        )
+        set_auth_cookies(client, juan["cookies"])
+        de_juan = (await client.get(f"{PARTIDAS}/{partida}")).json()["participants"]
+        set_auth_cookies(client, ana["cookies"])
+        liberado = await client.post(
+            f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release"
+        )
+        enlace = await _enlace(client, ana, partida, fila_de_ana["slot_id"])
+        set_auth_cookies(client, ana["cookies"])
+        otro = await client.post(f"{ENLACES}/{enlace.json()['id']}/rotate")
+        vista = await _vista(client, otro.json()["token"])
+        entra = await _entra(client, bea, otro.json()["token"])
+
+        assert fila_de_ana["slot_id"] == sitio
+        assert all(p["slot_id"] is None for p in de_juan)
+        assert liberado.status_code == 200, liberado.text
+        assert enlace.status_code == 200, enlace.text
+        assert enlace.json()["personal_for"] == sitio
+        assert otro.status_code == 200, otro.text
+        assert vista["state"] == "OPEN"
+        assert entra.status_code == 200, entra.text

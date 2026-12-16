@@ -96,6 +96,12 @@ class QuickMatchDTOMapper:
                     prepared=p.prepared,
                     claimed=p.claimed_slot is not None,
                     slot_name=p.claimed_slot.name if p.claimed_slot is not None else None,
+                    # El id de su hueco, solo al creador: para «Enviar otro enlace» (ADR-067)
+                    slot_id=(
+                        p.claimed_slot.slot_id.value
+                        if p.claimed_slot is not None and quick_match.creator_id == requester_id
+                        else None
+                    ),
                 )
             )
 

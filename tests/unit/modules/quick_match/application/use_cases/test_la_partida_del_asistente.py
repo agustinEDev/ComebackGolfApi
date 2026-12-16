@@ -17,6 +17,10 @@ del 15 dic 2026).
 | G7   | Dos crean a la vez con el mismo id de la web       | La segunda, la misma (`created` false) |
 | G8   | Falla al guardar por otra cosa                     | El error sigue su camino               |
 | G9   | Confirmar un sitio en una pendiente antigua        | NotFromWizardError                     |
+| G11  | Juan ocupó el sitio con su enlace                  | El creador ve el id del sitio en su    |
+|      |                                                    | fila (`slot_id`); Juan y los demás, no |
+| G12  | Juan entró antes de «Confirmar e iniciar», que no  | Queda de anotador de sí mismo          |
+|      | le cuenta entre los anotadores                     |                                        |
 | G10  | Añadir a un amigo (o iniciar con él) con un bloqueo| PlayersBlockedError, sin añadirlo; sin |
 |      | con quien ya entró por su enlace                   | bloqueo, entra                         |
 """
@@ -407,3 +411,82 @@ async def test_start_saved_with_friend_blocked_with_joined_refused(
     assert guardada.status.is_pending()
     assert not guardada.is_participant(ParticipantId(bea.id.value))
     assert bloqueos.preguntas == [(bea.id, {ana.id, juan.id})]
+
+
+async def test_slot_id_only_for_creator(qm_uow, golf_course_uow, user_uow):
+    """
+    G11. Given la partida del asistente en la que Juan ocupó el sitio con su enlace
+    When: la ven Ana (la creadora) y Juan
+    Then: Ana ve en la fila de Juan el id del sitio (`slot_id`), para pedir otro enlace tras
+          liberarle; Juan no (null), ni en las demás filas
+    """
+    from src.modules.quick_match.application.mappers.quick_match_mapper import (
+        QuickMatchDTOMapper,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana = await create_user(user_uow, "g11a@test.com")
+    juan = await create_user(user_uow, "g11j@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
+    sitio = ParticipantId(uuid4())
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+    partida.prepare_slot(sitio)
+    partida.confirm_slot(sitio, "Juan", None, TeeColor.WHITE, None)
+    partida.claim_slot(sitio, juan.id, uuid4(), ahora_utc_sin_zona())
+
+    de_ana = await QuickMatchDTOMapper.to_response_dto(partida, user_uow, requester_id=ana.id)
+    de_juan = await QuickMatchDTOMapper.to_response_dto(partida, user_uow, requester_id=juan.id)
+
+    assert {p.participant_id: p.slot_id for p in de_ana.participants} == {
+        ana.id.value: None,
+        juan.id.value: sitio.value,
+    }
+    assert all(p.slot_id is None for p in de_juan.participants)
+
+
+async def test_start_saved_with_claimer_makes_him_scorer(
+    qm_uow, golf_course_uow, social_uow, user_uow
+):
+    """
+    G12. Given la partida del asistente en la que Juan ya entró con su enlace
+    When: Ana la inicia contando solo consigo entre los anotadores
+    Then: Juan queda de anotador de sí mismo, como si hubiera entrado en juego
+    """
+    from src.modules.quick_match.application.dto.quick_match_dto import (
+        CreateAndStartQuickMatchRequestDTO,
+    )
+    from src.modules.quick_match.application.use_cases.create_and_start_quick_match_use_case import (
+        CreateAndStartQuickMatchUseCase,
+    )
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana = await create_user(user_uow, "g12a@test.com")
+    juan = await create_user(user_uow, "g12j@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
+    sitio = ParticipantId(uuid4())
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+        partida.prepare_slot(sitio)
+        partida.confirm_slot(sitio, "Juan", None, TeeColor.WHITE, None)
+        partida.claim_slot(sitio, juan.id, uuid4(), ahora_utc_sin_zona())
+        await qm_uow.quick_matches.update(partida)
+
+    iniciada = await CreateAndStartQuickMatchUseCase(
+        qm_uow, golf_course_uow, social_uow, user_uow
+    ).execute(
+        CreateAndStartQuickMatchRequestDTO(
+            quick_match_id=creada.quick_match.id,
+            creator_id=ana.id.value,
+            golf_course_id=campo.id.value,
+            scoring_format="STABLEFORD",
+            scorer_user_ids=[ana.id.value],
+        )
+    )
+
+    assert iniciada.quick_match.status == "IN_PROGRESS"
+    async with qm_uow:
+        guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+    assert guardada.is_scorer(ParticipantId(juan.id.value))

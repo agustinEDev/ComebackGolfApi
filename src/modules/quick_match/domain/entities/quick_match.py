@@ -1031,6 +1031,8 @@ class QuickMatch:
         - Todos deben ser participantes registrados (no invitados).
         - El creador debe estar siempre incluido.
         - No puede haber mas anotadores que participantes registrados.
+
+        Quien ya ocupó un hueco con su enlace queda además de anotador de sí mismo (ADR-067).
         """
         if not self._status.can_transition_to(QuickMatchStatus.IN_PROGRESS):
             raise InvalidQuickMatchStatusViolation(
@@ -1055,7 +1057,13 @@ class QuickMatch:
 
         now = ahora_utc_sin_zona()
         self._status = QuickMatchStatus.IN_PROGRESS
-        self._scorer_ids = list(scorer_ids)
+        # Quien ya entró con su enlace (ocupó un hueco) anota lo suyo, como si hubiera entrado
+        # con la partida ya en juego (ADR-067): quien la empieza no tiene por qué saberlo.
+        # Caben: con los huecos, los que tienen cuenta no pasan de MAX_SCORERS
+        self._scorer_ids = [
+            *scorer_ids,
+            *(c for c in self.claimed_slot_ids() if c not in scorer_ids),
+        ]
         self._started_at = now
         self._updated_at = now
 
