@@ -83,6 +83,10 @@ class Fila:
     # Su última tarjeta jugada quedó retirada: en Stableford cuenta lo jugado,
     # pero no sigue en el campo (QA del 11 oct 2026)
     retirado: bool = False
+    # Los golpes de lo que cuenta (la suma o la mejor tarjeta), para enseñar «87 golpes ·
+    # neto 73» al compartirla (ADR-068). Sin puesto, nada
+    golpes_brutos: int | None = None
+    golpes_netos: int | None = None
 
 
 # Sin puesto, en este orden detrás de los clasificados
@@ -98,6 +102,8 @@ class _Resultado:
     estado: EstadoEnClasificacion
     valor: int | None = None
     tarjetas: int = 0
+    golpes_brutos: int | None = None
+    golpes_netos: int | None = None
 
 
 class Clasificacion:
@@ -192,7 +198,13 @@ def _resultado(
         if not con_hoyos:
             return sin_nada
         valor = sum(_valor(t.tarjeta, medal, escala) for t in con_hoyos)
-        return _Resultado(EstadoEnClasificacion.CLASIFICADO, valor, len(con_hoyos))
+        return _Resultado(
+            EstadoEnClasificacion.CLASIFICADO,
+            valor,
+            len(con_hoyos),
+            sum(t.tarjeta.golpes_brutos for t in con_hoyos),
+            sum(t.tarjeta.golpes_netos for t in con_hoyos),
+        )
 
     # Mejor tarjeta: la mejor entregada, o la que juega si ya la mejora (P8)
     candidatas = [t for t in con_hoyos if not (medal and t.estado == EstadoDeTarjeta.RETIRADO)]
@@ -200,7 +212,14 @@ def _resultado(
         return sin_nada
     valores = [_valor(t.tarjeta, medal, escala) for t in candidatas]
     mejor = min(valores) if medal else max(valores)
-    return _Resultado(EstadoEnClasificacion.CLASIFICADO, mejor, len(candidatas))
+    elegida = candidatas[valores.index(mejor)].tarjeta
+    return _Resultado(
+        EstadoEnClasificacion.CLASIFICADO,
+        mejor,
+        len(candidatas),
+        elegida.golpes_brutos,
+        elegida.golpes_netos,
+    )
 
 
 def _clave(resultado: _Resultado, medal: bool, regla: OverallStanding) -> tuple[int, ...]:
@@ -257,4 +276,6 @@ def _fila(
         categoria=participante.categoria,
         handicap=participante.handicap,
         retirado=ultima_retirada,
+        golpes_brutos=resultado.golpes_brutos,
+        golpes_netos=resultado.golpes_netos,
     )
