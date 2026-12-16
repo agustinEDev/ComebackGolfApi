@@ -20,6 +20,7 @@ from src.shared.infrastructure.http.rutas_con_token_tapado import (
 )
 
 TOKEN = "QUJDREVGR0hJSktM.c2VjcmV0b19kZWxfZW5sYWNl"
+REF = "c2VjcmV0b19kZWxfY29tcGFydGlkb18x"
 
 
 def _registro(ruta: str) -> logging.LogRecord:
@@ -46,6 +47,16 @@ def _registro(ruta: str) -> logging.LogRecord:
         (f"/api/v1/invite-links/{TOKEN}?x=1", "/api/v1/invite-links/[token]?x=1"),
         ("/api/v1/users/me", "/api/v1/users/me"),
         ("/api/v1/invite-links", "/api/v1/invite-links"),
+        # A29: la referencia de un compartido (ADR-068), en la ficha, la tarjeta y la imagen
+        (f"/api/v1/shares/{REF}", "/api/v1/shares/[token]"),
+        (f"/api/v1/shares/{REF}/card", "/api/v1/shares/[token]/card"),
+        (f"/api/v1/shares/{REF}/image/v1/dark.png", "/api/v1/shares/[token]/image/v1/dark.png"),
+        ("/api/v1/shares", "/api/v1/shares"),
+        # Con letras en porcentaje: la misma ruta para el servidor, también tapada
+        (f"/api/v1/%73hares/{REF}/card", "/api/v1/%73hares/[token]/card"),
+        (f"/api/v1/SH%41RES/{REF}", "/api/v1/SH%41RES/[token]"),
+        (f"/api/v1/%69nvite-links/{TOKEN}/join", "/api/v1/%69nvite-links/[token]/join"),
+        (f"/api/v1/shares/{REF}/image/v1/dark.png", "/api/v1/shares/[token]/image/v1/dark.png"),
     ],
 )
 def test_access_log_filter_with_invite_route_hides_token(ruta, tapada):
@@ -65,6 +76,23 @@ def test_front_link_with_token_is_hidden():
     """Given: La dirección del front /i/{token} When: Se tapa Then: Sin el token."""
     assert tapa_los_tokens(f"https://www.comebackgolf.com/i/{TOKEN}") == (
         "https://www.comebackgolf.com/i/[token]"
+    )
+
+
+def test_a29_front_pages_with_percent_encoded_letters_are_hidden():
+    """Given: /%63/{ref} y /%49/{token} en el front When: Se tapa Then: Sin el token."""
+    assert tapa_los_tokens(f"https://www.comebackgolf.com/%63/{REF}") == (
+        "https://www.comebackgolf.com/%63/[token]"
+    )
+    assert tapa_los_tokens(f"https://www.comebackgolf.com/%49/{TOKEN}") == (
+        "https://www.comebackgolf.com/%49/[token]"
+    )
+
+
+def test_a29_front_share_page_with_reference_is_hidden():
+    """Given: La página del front /c/{ref} (ADR-068) When: Se tapa Then: Sin la referencia."""
+    assert tapa_los_tokens(f"https://www.comebackgolf.com/c/{REF}") == (
+        "https://www.comebackgolf.com/c/[token]"
     )
 
 

@@ -75,6 +75,7 @@ from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interf
 from src.modules.quick_match.infrastructure.persistence.sqlalchemy.quick_match_unit_of_work import (
     SQLAlchemyQuickMatchUnitOfWork,
 )
+from src.modules.share.infrastructure.persistence.borrado import SQLAlchemyCompartidosDeLaCuenta
 from src.modules.social.application.ports.player_course_history_interface import (
     PlayerCourseHistoryInterface,
 )
@@ -589,6 +590,7 @@ def get_anonimiza_la_cuenta(
         SQLAlchemyDatosPersonalesDeCompeticion(session),
         # Sus enlaces de invitación, anulados (ADR-066)
         SQLAlchemyEnlacesDeLaCuenta(session),
+        SQLAlchemyCompartidosDeLaCuenta(session),  # lo compartido; «Jugador» en lo de otros
         # La cola, la última: después de las invitaciones (ADR-063)
         SQLAlchemyColaDeAvisosDeLaCuenta(session),
     ]

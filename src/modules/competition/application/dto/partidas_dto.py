@@ -302,6 +302,12 @@ class StandingRowDTO(BaseModel):
         ),
     )
     status: str = Field(..., description="CLASIFICADO, SIN_EMPEZAR, NR o NP.")
+    gross_strokes: int | None = Field(
+        None, description="Golpes brutos de lo que cuenta (suma o mejor tarjeta); null sin puesto."
+    )
+    net_strokes: int | None = Field(
+        None, description="Golpes netos de lo que cuenta (suma o mejor tarjeta); null sin puesto."
+    )
     tee_gender: str | None = Field(
         None,
         description=(

@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Compartir por WhatsApp, primera parte (ADR-068): las clasificaciones. Migración
+`f6a8c0e2b4d7`: tabla nueva `shares` (sin datos; la versión anterior no la lee). Dependencia
+nueva: `resvg-py` 0.5.0 (MIT), y las fuentes Montserrat empaquetadas (SIL OFL 1.1).
+
+### Added
+
+- `POST /api/v1/shares {kind: STANDINGS, scope, target_id, theme, language?, time_zone?}`:
+  compartir la general de un torneo (`OVERALL`: la Ryder, su marcador por equipos; un
+  Stableford o un Medal, su tabla), la de una franja de stroke play (`ROUND`) o un
+  enfrentamiento de la Ryder (`RYDER_MATCH`). Se lee con las reglas del torneo, como lo ve
+  quien comparte: lo que no ve, el mismo 404 `SHARE_TARGET_NOT_FOUND` que lo que no existe
+  (también un torneo cancelado o en borrador); sin empezar o sin nadie con puesto, 409
+  `SHARE_NOT_AVAILABLE` (`reason: NOT_STARTED`), y un partido terminado sin resultado,
+  `NO_RESULT`. Guarda una instantánea (cinco filas centradas en quien comparte; sin puesto,
+  las cinco primeras; en el Medal, golpes brutos y neto respecto al par; en juego, los hoyos
+  de cada fila) con el nombre que enseña la app de quien comparte (su alias) y, del enlace,
+  solo su huella. Devuelve `url` (`<web>/c/<ref>`, no caduca), `image_paths` (claro y
+  oscuro) y `text`. Sesión y CSRF, sin correo verificado; 20/minuto y 200 al día por cuenta
+  (429 `SHARE_LIMIT_REACHED`).
+- `GET /api/v1/shares/{ref}`: la ficha mínima de la página `/c/` (sin sesión; con ella,
+  además `open_path`). Lo compartido ya borrado, solo `state: GONE`; una referencia mala, 404
+  `SHARE_NOT_FOUND`.
+- `GET /api/v1/shares/{ref}/card`: la tarjeta Open Graph para WhatsApp (siempre 200; sin un
+  compartido vivo, la genérica).
+- `GET|HEAD /api/v1/shares/{ref}/image/v1/{light|dark}.png`: la imagen de 1200 x 630,
+  pintada desde la instantánea, inmutable en el navegador y un día en Cloudflare. Con query
+  string, 404; el HEAD no pinta; las últimas, en memoria del proceso.
+- Borrar la cuenta (ADR-059) borra sus compartidos y, en los de otros donde sale, cambia su
+  nombre por «Jugador».
+- La general de stroke play da en cada fila `gross_strokes` y `net_strokes` (los golpes de
+  lo que cuenta).
+
+### Security
+
+- La referencia de un compartido no sale en los logs ni en Sentry (`/shares/[token]`,
+  `/c/[token]`), como el token de los enlaces de invitación.
+
 ### Changed
 
 - El vínculo nuevo de Google o Apple que hace el propio usuario

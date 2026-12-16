@@ -437,3 +437,29 @@ class TestCorte:
         participantes, filas = self._veintiseis()
 
         assert Clasificacion.cortar(filas, 25, participantes[0].user_id)[1] is None
+
+
+class TestGolpesDeLaFila:
+    """ADR-068, caso B4: la imagen del Medal lleva golpes brutos y netos, no solo «al par»."""
+
+    def test_b4_accumulated_adds_gross_and_net_strokes_of_every_card(self):
+        a = _jugador(_tarjeta(al_par=2, al_par_bruto=14), _tarjeta(al_par=-1, al_par_bruto=11))
+
+        (fila,) = _clasificar([a], tipo=MEDAL)
+
+        # Dos tarjetas de 18 hoyos (par 72 cada una)
+        assert (fila.golpes_brutos, fila.golpes_netos) == (144 + 25, 144 + 1)
+
+    def test_b4_best_card_takes_the_strokes_of_that_same_card(self):
+        a = _jugador(
+            _tarjeta(al_par=3, al_par_bruto=15), _tarjeta(al_par=-2, al_par_bruto=12), handicap="12"
+        )
+
+        (fila,) = _clasificar([a], tipo=MEDAL, regla=MEJOR)
+
+        assert (fila.valor, fila.golpes_brutos, fila.golpes_netos) == (-2, 84, 70)
+
+    def test_b4_without_position_there_are_no_strokes(self):
+        (fila,) = _clasificar([_jugador(_tarjeta(tras=0, estado=JUGANDO))], tipo=MEDAL)
+
+        assert (fila.golpes_brutos, fila.golpes_netos) == (None, None)
