@@ -151,6 +151,10 @@ class QuickMatchParticipant:
     # Un sitio preparado al abrir el formulario de WhatsApp del asistente, aún sin nombre ni
     # barra (ADR-067): su enlace no vale hasta confirmarlo, y no se empieza con él
     prepared: bool = False
+    # El hueco volvió a quedar libre tras ocuparlo alguien con su enlace (liberado, quitado o
+    # porque se fue): el creador puede mandarle otro enlace (ADR-067). Marca propia, aparte de
+    # `released_claim`, que es la de lo anotado sin cobertura y solo la deja «Liberar»
+    freed_after_claim: bool = False
 
     def __post_init__(self) -> None:
         """Valida equipo, variante (registrado o invitado), rangos de hándicap y barra."""
@@ -217,6 +221,16 @@ class QuickMatchParticipant:
         """Un hueco reservado que nadie ha ocupado todavía (ADR-066)."""
         return self.is_guest and self.reserved_for_link
 
+    @property
+    def quedo_libre_tras_ocuparse(self) -> bool:
+        """
+        Un hueco libre que alguien ocupó con su enlace y volvió a quedar libre (el creador le
+        liberó o le quitó, o se fue él), y que nadie ha vuelto a ocupar (ADR-067): ocuparlo
+        borra la marca. Uno liberado antes de la marca propia lo dice `released_claim`. Si la
+        partida aún deja ocuparlo lo dice `QuickMatch.released_slot_ids`.
+        """
+        return self.is_open_slot and (self.freed_after_claim or self.released_claim is not None)
+
     def claimed_by(
         self,
         user_id: UserId,
@@ -262,6 +276,7 @@ class QuickMatchParticipant:
             ),
             # Lo de quien lo ocupó antes ya no cuenta: ahora es de esta cuenta
             released_claim=None,
+            freed_after_claim=False,
         )
 
     def released(
@@ -293,6 +308,8 @@ class QuickMatchParticipant:
             joined_via_link_id=None,
             reserved_for_link=True,
             claimed_slot=None,
+            # Libre otra vez tras ocuparlo, por la vía que sea: otro enlace (ADR-067)
+            freed_after_claim=True,
             released_claim=(
                 ReleasedClaim(
                     self.user_id,

@@ -26,8 +26,17 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H16  | Ocupó y salió antes de empezar (liberado o se fue)   | No queda de anotador                   |
 | H17  | Por parejas (fourball, foursomes), un hueco ocupado  | Se anota solo a sí mismo; el creador   |
 |      | antes de empezar                                     | cubre al resto                         |
+| H18  | Liberar en juego y que otro lo vuelva a ocupar       | El hueco libre lleva la marca de       |
+|      |                                                      | liberado; al ocuparlo, se va           |
+| H19  | Huecos liberados por el creador: en juego, terminada | El liberado, mientras se puede ocupar  |
+|      | dentro / fuera de 48 h, cancelada; uno sin liberar   | (en juego, dentro); fuera o cancelada, |
+|      |                                                      | ninguno; sin liberar, nunca            |
+| H20  | Ocupado y vuelto a quedar libre sin «Liberar»: el    | Lleva la marca de libre tras ocuparse, |
+|      | creador le quita, o se va él (sin empezar)           | pero no la de «Liberar» (lo anotado    |
+|      |                                                      | sin cobertura no cambia)               |
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid4
 
@@ -705,3 +714,85 @@ def test_start_pairs_with_early_claimer_scores_only_himself(formato):
     assert partida.is_scorer(juan)
     assert reparto[juan] == [juan]
     assert set(reparto[creador]) == resto
+
+
+def test_release_then_reclaim_marks_and_clears_released_slot():
+    """
+    H18. Given la partida en juego con el hueco que ocupó Juan
+    When: el creador le libera, y después lo ocupa Bea
+    Then: el hueco libre lleva la marca de liberado (quién y cuándo); al ocuparlo, se va
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = _ocupa(partida, hueco)
+    ahora = ahora_utc_sin_zona()
+
+    partida.release_slot(juan, ahora)
+    libre = partida.find_participant(hueco.participant_id)
+    bea = _ocupa(partida, hueco)
+
+    assert libre is not None and libre.is_open_slot
+    assert libre.released_claim is not None
+    assert (libre.released_claim.user_id.value, libre.released_claim.released_at) == (
+        juan.value,
+        ahora,
+    )
+    assert partida.find_participant(bea).released_claim is None
+
+
+def test_released_slot_ids_within_claim_window_only():
+    """
+    H19. Given el hueco que el creador liberó de Juan (en juego), y otro hueco sin liberar
+    When: se mira en juego, terminada dentro y fuera de las 48 h, y cancelada
+    Then: el liberado, solo mientras se puede volver a ocupar (en juego y dentro de plazo);
+          fuera de plazo o cancelada, ninguno; el sin liberar, nunca
+    """
+
+    def con_liberado() -> tuple[QuickMatch, QuickMatchParticipant]:
+        partida, hueco = _partida()
+        _otro_hueco(partida, "Luis")
+        _empezada(partida)
+        partida.release_slot(_ocupa(partida, hueco), ahora_utc_sin_zona())
+        return partida, hueco
+
+    en_juego, hueco = con_liberado()
+    terminada, el_de_la_terminada = con_liberado()
+    fin = ahora_utc_sin_zona()
+    terminada.complete(fin)
+    cancelada, _ = con_liberado()
+    cancelada.cancel()
+    luis = next(p for p in en_juego.participants if p.first_name == "Luis")
+
+    assert en_juego.released_slot_ids(fin) == {hueco.participant_id}
+    assert terminada.released_slot_ids(fin + timedelta(hours=48)) == {
+        el_de_la_terminada.participant_id
+    }
+    assert terminada.released_slot_ids(fin + timedelta(hours=48, seconds=1)) == set()
+    assert cancelada.released_slot_ids(fin) == set()
+    assert luis.is_open_slot and not luis.quedo_libre_tras_ocuparse
+    # Solo un hueco libre: con la marca y sin ser hueco libre, no (a mano: el dominio la
+    # borra al ocuparlo)
+    libre = en_juego.find_participant(hueco.participant_id)
+    no_hueco = replace(libre, reserved_for_link=False)
+    assert libre.quedo_libre_tras_ocuparse and not no_hueco.quedo_libre_tras_ocuparse
+
+
+def test_remove_or_leave_claimed_slot_marks_freed_not_released_claim():
+    """
+    H20. Given la partida sin empezar con el hueco que ocupó Juan
+    When: el creador le quita (o se va él)
+    Then: el hueco libre lleva la marca de libre tras ocuparse (otro enlace), pero no la de
+          «Liberar» (`released_claim`): lo de anotar sin cobertura sigue igual
+    """
+    for por_el_creador in (True, False):
+        partida, hueco = _partida()
+        juan = _ocupa(partida, hueco)
+
+        partida.remove_participant(juan, by_creator=por_el_creador)
+
+        libre = partida.find_participant(hueco.participant_id)
+        assert libre is not None and libre.quedo_libre_tras_ocuparse
+        assert libre.freed_after_claim and libre.released_claim is None
+        assert partida.released_slot_ids(ahora_utc_sin_zona()) == {hueco.participant_id}
+        otra = _ocupa(partida, hueco)
+        assert partida.find_participant(otra).freed_after_claim is False

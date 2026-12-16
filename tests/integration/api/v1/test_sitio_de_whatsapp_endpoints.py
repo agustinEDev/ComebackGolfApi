@@ -35,6 +35,20 @@ PostgreSQL (ADR-067, 15 dic 2026).
 |      |                                                        | (gastado) y sacar otro: OPEN y entra   |
 |      |                                                        | Bea. Con ese id, Bea u otra partida de |
 |      |                                                        | Ana: 404 (Bea con el sitio, también W2)|
+| X16  | En juego, Ana libera a Juan y vuelve a leer la partida | El sitio libre, `released` solo para   |
+|      | (recarga); pide su enlace con el id del sitio, lo saca | Ana (Luis, false); enlace gastado,     |
+|      | de nuevo y Bea entra                                   | rotate 200, Bea entra; la marca se va  |
+| X17  | Sin empezar, Ana libera a Juan; la empieza y mira «mis | `released` en la respuesta de liberar, |
+|      | partidas» (la del asistente sin empezar no sale)       | en la de empezar y en /me              |
+| X18  | Terminada, con el sitio liberado: Ana la ve en el      | `released` en el detalle; en la        |
+|      | detalle y en /shared; Bea, amiga de Luis, en /shared   | compartida, false para las dos         |
+| X19  | Sitio liberado y la partida cancelada, o terminada     | `released` false para Ana: ya no se    |
+|      | hace más de 48 h                                       | puede ocupar                           |
+| X20  | Sin empezar, Ana quita a Juan del sitio, o Juan se va  | `released` true para Ana; con el id del|
+|      | solo; Ana relee, pide el enlace y saca otro; Bea entra | sitio, el enlace (gastado), rotate y   |
+|      |                                                        | Bea entra; la marca se va              |
+| X21  | En juego, Ana quita a Juan, o Juan se va solo          | 409: en juego solo se libera («Liberar»|
+|      |                                                        | , X16); la partida sigue igual         |
 """
 
 import uuid
@@ -565,3 +579,253 @@ class TestElSitioDeWhatsApp:
         assert otro.status_code == 200, otro.text
         assert vista["state"] == "OPEN"
         assert entra.status_code == 200, entra.text
+
+    async def test_reload_after_release_with_released_flag_lets_another_in(
+        self, client: AsyncClient
+    ):
+        """
+        X16. Given la partida del asistente en juego con dos sitios: Juan en uno, Luis en el
+              otro
+        When: Ana libera a Juan y vuelve a leer la partida (recarga, nada en memoria); pide
+              el enlace con el `participant_id` del sitio marcado, lo saca de nuevo y Bea
+              entra con el nuevo
+        Then: el sitio libre lleva `released` true solo para Ana (Luis lo ve false); su
+              enlace es el gastado, el nuevo deja entrar a Bea, y al ocuparlo la marca se va
+        """
+        ana, juan, luis, bea = [await _persona(client, n) for n in ("Ana", "Juan", "Luis", "Bea")]
+        for persona in (juan, luis, bea):
+            await sql_en_la_bd_de_test(
+                "update users set handicap = 18.0 where id = :u", u=persona["user"]["id"]
+            )
+        partida = await _partida(client, ana)
+        sitios = []
+        for persona in (juan, luis):
+            sitio, _ = await _prepara(client, ana, partida)
+            await _confirma(client, ana, partida, sitio)
+            token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+            assert (await _entra(client, persona, token)).status_code == 200
+            sitios.append(sitio)
+        set_auth_cookies(client, ana["cookies"])
+        empieza = await client.post(
+            f"{PARTIDAS}/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
+        )
+        set_auth_cookies(client, ana["cookies"])
+        liberado = await client.post(
+            f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release"
+        )
+
+        recargada = await _detalle(client, ana, partida)
+        de_luis = await _detalle(client, luis, partida)
+        marcados = [p["participant_id"] for p in recargada["participants"] if p["released"]]
+        assert marcados == [sitios[0]]
+        enlace = await _enlace(client, ana, partida, marcados[0])
+        set_auth_cookies(client, ana["cookies"])
+        otro = await client.post(f"{ENLACES}/{enlace.json()['id']}/rotate")
+        entra = await _entra(client, bea, otro.json()["token"])
+        despues = await _detalle(client, ana, partida)
+
+        assert empieza.status_code == 200, empieza.text
+        assert liberado.status_code == 200, liberado.text
+        assert not any(p["released"] for p in de_luis["participants"])
+        assert enlace.status_code == 200, enlace.text
+        assert enlace.json()["used_at"] is not None
+        assert otro.status_code == 200, otro.text
+        assert entra.status_code == 200, entra.text
+        assert not any(p["released"] for p in despues["participants"])
+
+    async def test_release_before_start_shows_released_in_release_me_and_start(
+        self, client: AsyncClient
+    ):
+        """
+        X17. Given la partida del asistente sin empezar, con el sitio que ocupó Juan
+        When: Ana le libera, la empieza con «Confirmar e iniciar» y mira «mis partidas»
+        Then: el sitio libre lleva `released` true en la respuesta de liberar, en la de
+              empezar y en /me (la marca se guarda: no depende de la pantalla)
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+        campo = (await _detalle(client, ana, partida))["golf_course_id"]
+
+        set_auth_cookies(client, ana["cookies"])
+        liberado = await client.post(
+            f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release"
+        )
+        iniciada = await client.post(
+            f"{PARTIDAS}/start",
+            json={
+                "quick_match_id": partida,
+                "golf_course_id": campo,
+                "scoring_format": "STABLEFORD",
+                "participants": [],
+                "scorer_user_ids": [ana["user"]["id"]],
+            },
+        )
+        # «Mis partidas» no trae la del asistente sin empezar (X8): empezada, sí
+        set_auth_cookies(client, ana["cookies"])
+        mias = (await client.get(f"{PARTIDAS}/me")).json()["quick_matches"]
+        en_me = next(m for m in mias if m["id"] == partida)
+
+        def marcados(respuesta: dict) -> list:
+            return [p["participant_id"] for p in respuesta["participants"] if p["released"]]
+
+        assert liberado.status_code == 200, liberado.text
+        assert iniciada.status_code == 201, iniciada.text
+        assert marcados(liberado.json()) == [sitio]
+        assert marcados(en_me) == [sitio]
+        assert marcados(iniciada.json()) == [sitio]
+
+    async def _liberado_en_juego(self, client: AsyncClient):
+        """En juego, Juan en un sitio y Luis en otro; Ana libera a Juan. (ana, luis, partida, sitio)"""
+        ana, juan, luis = [await _persona(client, n) for n in ("Ana", "Juan", "Luis")]
+        for persona in (juan, luis):
+            await sql_en_la_bd_de_test(
+                "update users set handicap = 18.0 where id = :u", u=persona["user"]["id"]
+            )
+        partida = await _partida(client, ana)
+        sitios = []
+        for persona in (juan, luis):
+            sitio, _ = await _prepara(client, ana, partida)
+            await _confirma(client, ana, partida, sitio)
+            token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+            assert (await _entra(client, persona, token)).status_code == 200
+            sitios.append(sitio)
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
+        )
+        assert r.status_code == 200, r.text
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}/release")
+        assert r.status_code == 200, r.text
+        return ana, luis, partida, sitios[0]
+
+    async def test_shared_view_with_released_slot_is_false_for_everyone(self, client: AsyncClient):
+        """
+        X18. Given la partida terminada con el sitio que Ana liberó de Juan; Bea, amiga de
+              Luis, no juega
+        When: Ana la ve en el detalle y en /shared, y Bea en /shared
+        Then: `released` en el detalle de Ana; en la compartida, false para las dos
+        """
+        from tests.integration.api.v1.test_quick_match_shared_view_endpoint import (
+            _make_friends,
+        )
+
+        ana, luis, partida, sitio = await self._liberado_en_juego(client)
+        bea = await _persona(client, "Bea")
+        await _make_friends(client, luis, bea)
+        set_auth_cookies(client, ana["cookies"])
+        assert (await client.post(f"{PARTIDAS}/{partida}/complete")).status_code == 200
+
+        detalle = await _detalle(client, ana, partida)
+        set_auth_cookies(client, ana["cookies"])
+        de_ana = await client.get(f"{PARTIDAS}/{partida}/shared")
+        set_auth_cookies(client, bea["cookies"])
+        de_bea = await client.get(f"{PARTIDAS}/{partida}/shared")
+
+        assert [p["participant_id"] for p in detalle["participants"] if p["released"]] == [sitio]
+        assert de_ana.status_code == 200, de_ana.text
+        assert de_bea.status_code == 200, de_bea.text
+        assert not any(p["released"] for p in de_ana.json()["participants"])
+        assert not any(p["released"] for p in de_bea.json()["participants"])
+
+    @pytest.mark.parametrize("como", ["cancelada", "fuera_de_plazo"])
+    async def test_closed_window_with_released_slot_is_false(self, client: AsyncClient, como):
+        """
+        X19. Given el sitio que Ana liberó de Juan en juego
+        When: la partida se cancela, o termina y pasan más de 48 h
+        Then: `released` false para Ana: el sitio ya no se puede ocupar
+        """
+        ana, _, partida, _ = await self._liberado_en_juego(client)
+        set_auth_cookies(client, ana["cookies"])
+        if como == "cancelada":
+            r = await client.post(f"{PARTIDAS}/{partida}/cancel")
+        else:
+            r = await client.post(f"{PARTIDAS}/{partida}/complete")
+            await sql_en_la_bd_de_test(
+                "update quick_matches set finished_at = finished_at - interval '49 hours' "
+                "where id = :m",
+                m=partida,
+            )
+        detalle = await _detalle(client, ana, partida)
+
+        assert r.status_code == 200, r.text
+        assert not any(p["released"] for p in detalle["participants"])
+
+    @pytest.mark.parametrize("quien_sale", ["ana_le_quita", "se_va_el"])
+    async def test_remove_before_start_marks_slot_and_lets_another_in(
+        self, client: AsyncClient, quien_sale
+    ):
+        """
+        X20. Given la partida del asistente sin empezar, con el sitio que ocupó Juan
+        When: Ana le quita, o se va él; Ana vuelve a leer la partida, pide el enlace con el
+              id del sitio marcado, lo saca de nuevo y Bea entra
+        Then: el sitio, `released` para Ana; su enlace es el gastado, el nuevo deja entrar a
+              Bea y la marca se va (Agustín, 16 dic 2026)
+        """
+        ana, juan, bea = [await _persona(client, n) for n in ("Ana", "Juan", "Bea")]
+        for persona in (juan, bea):
+            await sql_en_la_bd_de_test(
+                "update users set handicap = 18.0 where id = :u", u=persona["user"]["id"]
+            )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+
+        set_auth_cookies(client, (ana if quien_sale == "ana_le_quita" else juan)["cookies"])
+        sale = await client.delete(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}")
+        recargada = await _detalle(client, ana, partida)
+        marcados = [p["participant_id"] for p in recargada["participants"] if p["released"]]
+        assert sale.status_code == 200, sale.text
+        assert marcados == [sitio]
+        enlace = await _enlace(client, ana, partida, marcados[0])
+        set_auth_cookies(client, ana["cookies"])
+        otro = await client.post(f"{ENLACES}/{enlace.json()['id']}/rotate")
+        entra = await _entra(client, bea, otro.json()["token"])
+        despues = await _detalle(client, ana, partida)
+
+        assert enlace.status_code == 200, enlace.text
+        assert enlace.json()["used_at"] is not None
+        assert otro.status_code == 200, otro.text
+        assert entra.status_code == 200, entra.text
+        assert not any(p["released"] for p in despues["participants"])
+
+    @pytest.mark.parametrize("quien_sale", ["ana_le_quita", "se_va_el"])
+    async def test_remove_in_play_is_rejected_and_nothing_marked(
+        self, client: AsyncClient, quien_sale
+    ):
+        """
+        X21. Given la partida del asistente en juego, con el sitio que ocupó Juan
+        When: Ana le quita, o se va él
+        Then: 409: en juego el hueco solo se libera («Liberar», X16); sin marca, Juan sigue
+        """
+        ana, juan = await _persona(client, "Ana"), await _persona(client, "Juan")
+        await sql_en_la_bd_de_test(
+            "update users set handicap = 18.0 where id = :u", u=juan["user"]["id"]
+        )
+        partida = await _partida(client, ana)
+        sitio, _ = await _prepara(client, ana, partida)
+        await _confirma(client, ana, partida, sitio)
+        token = (await _enlace(client, ana, partida, sitio)).json()["token"]
+        assert (await _entra(client, juan, token)).status_code == 200
+        set_auth_cookies(client, ana["cookies"])
+        r = await client.post(
+            f"{PARTIDAS}/{partida}/start", json={"scorer_ids": [ana["user"]["id"]]}
+        )
+        assert r.status_code == 200, r.text
+
+        set_auth_cookies(client, (ana if quien_sale == "ana_le_quita" else juan)["cookies"])
+        sale = await client.delete(f"{PARTIDAS}/{partida}/participants/{juan['user']['id']}")
+        detalle = await _detalle(client, ana, partida)
+
+        assert sale.status_code == 409, sale.text
+        assert not any(p["released"] for p in detalle["participants"])
+        assert juan["user"]["id"] in [p["user_id"] for p in detalle["participants"]]

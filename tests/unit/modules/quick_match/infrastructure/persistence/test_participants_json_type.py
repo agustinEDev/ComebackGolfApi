@@ -216,6 +216,9 @@ def test_old_rows_without_claimed_at_nor_released_claim_still_read():
     # Uno de antes de guardar si se anotaba: no se anotaba (su cola no entra)
     assert liberado.released_claim.was_scorer is False
     assert ocupado.claimed_slot.tee_color is None and ocupado.claimed_slot.tee_gender is None
+    # Sin la marca propia (ADR-067): no; uno liberado de antes sigue contando por `released_claim`
+    assert ocupado.freed_after_claim is False and liberado.freed_after_claim is False
+    assert liberado.quedo_libre_tras_ocuparse
 
 
 def test_the_slot_tee_survives_the_save_and_comes_back_on_release():
@@ -260,3 +263,18 @@ def test_prepared_slot_survives_the_save():
     assert leido.prepared and leido.reserved_for_link and leido.team == "A"
     assert leido.first_name is None
     assert TIPO.process_result_value(viejo, None)[0].prepared is False
+
+
+def test_freed_after_claim_round_trip():
+    """
+    Given un hueco que alguien ocupó y volvió a quedar libre (sin «Liberar»)
+    When se guarda y se lee por el JSONB (ADR-067)
+    Then conserva la marca de libre tras ocuparse
+    """
+    hueco = QuickMatchParticipant.for_guest("Juan", "Pérez", reserved_for_link=True)
+    libre = hueco.claimed_by(UserId(uuid4()), uuid4(), keep_handicap=False).released()
+
+    leido = _ida_y_vuelta(libre)
+
+    assert leido.freed_after_claim is True and leido.released_claim is None
+    assert _ida_y_vuelta(hueco).freed_after_claim is False
