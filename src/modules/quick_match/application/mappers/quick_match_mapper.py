@@ -102,6 +102,9 @@ class QuickMatchDTOMapper:
                         if p.claimed_slot is not None and es_creador
                         else None
                     ),
+                    # El hueco libre que liberó el creador: para «Enviar otro enlace» al volver
+                    # (ocuparlo borra la marca: un hueco marcado siempre está libre)
+                    released=es_creador and p.released_claim is not None,
                 )
             )
 

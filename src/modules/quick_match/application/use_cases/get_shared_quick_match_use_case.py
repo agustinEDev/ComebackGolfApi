@@ -156,6 +156,7 @@ class GetSharedQuickMatchUseCase:
             # creador: a quien mira de fuera, nunca (ADR-066, ADR-067)
             participant.slot_name = None
             participant.slot_id = None
+            participant.released = False
             if participant.participant_id in nameless:
                 participant.name = None
                 participant.first_name = None

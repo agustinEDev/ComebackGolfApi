@@ -44,9 +44,10 @@ carries both. After that the preview says only `USED` (as `REVOKED`) and join gi
 `ALREADY_USED`, except for whoever spent it while still inside (`OPEN` / `already_in`); leaving or
 being released does not give it back. A slot no longer free: `CLOSED`; a player already in:
 `ALREADY_PLAYING` (preview too). **If it was not him**, the creator releases him and rotates the
-link of the free slot (creator-only `slot_id`); early claimers self-score. **Removing the slot
-revokes its link** in the same transaction (port `IEnlacesDeLosHuecos`). Lock order, everywhere:
-the target (advisory), the link row, the match row, then accounts; reads on the way never commit.
+link of the free slot (creator-only `slot_id`), which stays `released` (creator-only, saved) until
+claimed again; early claimers self-score. **Removing the slot revokes its link** in the same
+transaction (port `IEnlacesDeLosHuecos`). Lock order, everywhere: the target (advisory), the link
+row, the match row, then accounts; reads on the way never commit.
 
 **The tee is fixed** (owner, 15 Dec 2026): the creator's, also on joining (no join body); the
 preview shows it, the gender to play comes from it, and a released slot gets it back.
@@ -85,8 +86,7 @@ closes; `NO_ROOM`: `FULL`). Cancelling revokes its link. No tee.
 **Notice.** The creator gets `INVITE_LINK_SLOT_CLAIMED` (Activity and ALERT, grouped, usual
 budget): «Juan ha aceptado tu invitación por WhatsApp a tu partida en X» (or «a Copa»).
 
-**Kept.** Team assignment for whoever joined a pairs match without a team (old data), the slot
-window, the offline queue, release and its notices.
+**Kept.** Teams for pairs joiners without one (old data), slot window, offline queue, release.
 
 ## Consequences
 

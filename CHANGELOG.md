@@ -50,6 +50,10 @@ anterior sigue creando enlaces durante el despliegue.
 - La barra de un hueco es FIJA, la que le puso el creador (decisión del dueño, 15 dic 2026):
   `POST /invite-links/{token}/join` no lleva cuerpo y nunca la cambia; si el creador le libera,
   el hueco vuelve con ella.
+- El hueco libre que el creador liberó («Liberar») trae `released: true`, solo para el creador
+  (false para los demás y en la vista compartida), también al volver a la partida: para
+  ofrecer «Enviar otro enlace» con su `participant_id`. Se guarda (sin migración) y se va al
+  ocuparlo otra vez.
 - El participante que ocupó un hueco trae `slot_id`, solo para el creador (null para los
   demás): el id del hueco, para pedir su enlace (`personal_for`) y sacar otro tras liberarle.
 - La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y

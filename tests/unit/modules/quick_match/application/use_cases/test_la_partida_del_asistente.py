@@ -23,6 +23,11 @@ del 15 dic 2026).
 |      |                                                    | fila (`slot_id`); Juan y los demás, no |
 | G12  | Juan entró antes de «Confirmar e iniciar», que no  | Queda de anotador de sí mismo          |
 |      | le cuenta entre los anotadores                     |                                        |
+| G13  | Ana libera a Juan del sitio (en juego)             | Ana ve el sitio libre con `released`;  |
+|      |                                                    | Juan y otro que mire, false            |
+| G14  | Bea ocupa el sitio liberado                        | Sin marca: `released` false            |
+| G15  | Un sitio que nadie ocupó, o del que Ana quitó a    | `released` false también para Ana      |
+|      | Juan antes de empezar                              |                                        |
 """
 
 from uuid import uuid4
@@ -490,3 +495,91 @@ async def test_start_saved_with_claimer_makes_him_scorer(
     async with qm_uow:
         guardada = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
     assert guardada.is_scorer(ParticipantId(juan.id.value))
+
+
+async def _con_sitio_ocupado(qm_uow, golf_course_uow, user_uow, correo: str):
+    """La partida del asistente con un sitio confirmado que ocupó Juan; Ana, la creadora."""
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    ana = await create_user(user_uow, f"{correo}a@test.com")
+    juan = await create_user(user_uow, f"{correo}j@test.com")
+    otro = await create_user(user_uow, f"{correo}o@test.com")
+    campo = await create_golf_course(golf_course_uow, ana.id)
+    creada = await _crea(qm_uow, golf_course_uow, user_uow, ana, campo, from_wizard=True)
+    sitio = ParticipantId(uuid4())
+    async with qm_uow:
+        partida = await qm_uow.quick_matches.find_by_id(QuickMatchId(creada.quick_match.id))
+    partida.prepare_slot(sitio)
+    partida.confirm_slot(sitio, "Juan", None, TeeColor.WHITE, None)
+    partida.claim_slot(sitio, juan.id, uuid4(), ahora_utc_sin_zona())
+    return partida, sitio, ana, juan, otro
+
+
+async def _released(partida, user_uow, quien) -> dict:
+    from src.modules.quick_match.application.mappers.quick_match_mapper import (
+        QuickMatchDTOMapper,
+    )
+
+    dto = await QuickMatchDTOMapper.to_response_dto(partida, user_uow, requester_id=quien.id)
+    return {p.participant_id: p.released for p in dto.participants}
+
+
+async def test_map_released_slot_for_creator_only_shows_released(qm_uow, golf_course_uow, user_uow):
+    """
+    G13. Given la partida del asistente en juego en la que Juan ocupó el sitio
+    When: Ana le libera y la miran Ana, Juan y otro
+    Then: Ana ve el sitio (su id de antes) libre con `released` true, para ofrecer «Enviar
+          otro enlace» también al volver; Juan y el otro, false en todas las filas
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    partida, sitio, ana, juan, otro = await _con_sitio_ocupado(
+        qm_uow, golf_course_uow, user_uow, "g13"
+    )
+    partida.start([partida.creator_participant_id])
+    partida.release_slot(ParticipantId(juan.id.value), ahora_utc_sin_zona())
+
+    assert await _released(partida, user_uow, ana) == {ana.id.value: False, sitio.value: True}
+    for quien in (juan, otro):
+        assert not any((await _released(partida, user_uow, quien)).values())
+
+
+async def test_map_reclaimed_slot_after_release_is_not_released(qm_uow, golf_course_uow, user_uow):
+    """
+    G14. Given el sitio que Ana liberó de Juan
+    When: lo ocupa otro (Bea) con el enlace nuevo
+    Then: la marca se va: `released` false también para Ana
+    """
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    partida, sitio, ana, juan, bea = await _con_sitio_ocupado(
+        qm_uow, golf_course_uow, user_uow, "g14"
+    )
+    partida.start([partida.creator_participant_id])
+    partida.release_slot(ParticipantId(juan.id.value), ahora_utc_sin_zona())
+    partida.claim_slot(sitio, bea.id, uuid4(), ahora_utc_sin_zona())
+
+    assert await _released(partida, user_uow, ana) == {ana.id.value: False, bea.id.value: False}
+    assert partida.find_participant(ParticipantId(bea.id.value)).released_claim is None
+
+
+async def test_map_slot_never_released_is_not_released(qm_uow, golf_course_uow, user_uow):
+    """
+    G15. Given un sitio que nadie ocupó, y otro del que Ana quitó a Juan antes de empezar
+    When: Ana mira la partida
+    Then: `released` false en los dos: solo marca «Liberar» (la marca que lee el JSON
+          antiguo como ausente, ver `test_old_rows_without_claimed_at_nor_released_claim_still_read`)
+    """
+    partida, sitio, ana, juan, _ = await _con_sitio_ocupado(
+        qm_uow, golf_course_uow, user_uow, "g15"
+    )
+    libre = ParticipantId(uuid4())
+    partida.prepare_slot(libre)
+    partida.confirm_slot(libre, "Luis", None, TeeColor.WHITE, None)
+    partida.remove_participant(ParticipantId(juan.id.value), by_creator=True)
+
+    assert await _released(partida, user_uow, ana) == {
+        ana.id.value: False,
+        sitio.value: False,
+        libre.value: False,
+    }

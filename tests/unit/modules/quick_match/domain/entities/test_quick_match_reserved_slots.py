@@ -26,6 +26,8 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H16  | Ocupó y salió antes de empezar (liberado o se fue)   | No queda de anotador                   |
 | H17  | Por parejas (fourball, foursomes), un hueco ocupado  | Se anota solo a sí mismo; el creador   |
 |      | antes de empezar                                     | cubre al resto                         |
+| H18  | Liberar en juego y que otro lo vuelva a ocupar       | El hueco libre lleva la marca de       |
+|      |                                                      | liberado; al ocuparlo, se va           |
 """
 
 from datetime import timedelta
@@ -705,3 +707,27 @@ def test_start_pairs_with_early_claimer_scores_only_himself(formato):
     assert partida.is_scorer(juan)
     assert reparto[juan] == [juan]
     assert set(reparto[creador]) == resto
+
+
+def test_release_then_reclaim_marks_and_clears_released_slot():
+    """
+    H18. Given la partida en juego con el hueco que ocupó Juan
+    When: el creador le libera, y después lo ocupa Bea
+    Then: el hueco libre lleva la marca de liberado (quién y cuándo); al ocuparlo, se va
+    """
+    partida, hueco = _partida()
+    _empezada(partida)
+    juan = _ocupa(partida, hueco)
+    ahora = ahora_utc_sin_zona()
+
+    partida.release_slot(juan, ahora)
+    libre = partida.find_participant(hueco.participant_id)
+    bea = _ocupa(partida, hueco)
+
+    assert libre is not None and libre.is_open_slot
+    assert libre.released_claim is not None
+    assert (libre.released_claim.user_id.value, libre.released_claim.released_at) == (
+        juan.value,
+        ahora,
+    )
+    assert partida.find_participant(bea).released_claim is None
