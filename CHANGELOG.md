@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Vincular Google o Apple a una cuenta (`GoogleAccountLinkedAuditEvent`,
+  `AppleAccountLinkedAuditEvent`) pasa de HIGH a MEDIUM: sigue en el registro de auditoría,
+  pero ya no va a Sentry, donde saltaba con cada vinculación normal. Desvincular sigue HIGH.
+
 ## [2.90.0] - 2026-12-16
 
 **La API y la web salen juntas** (la web deja de usar `reserved_slots` y `/claim`).
