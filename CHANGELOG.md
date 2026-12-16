@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.90.0] - 2026-12-16
+
 **La API y la web salen juntas** (la web deja de usar `reserved_slots` y `/claim`).
 
 Invitar por WhatsApp, rediseño tras probarlo en el iPhone (ADR-067, que sustituye la parte de
