@@ -87,7 +87,6 @@ anterior sigue creando enlaces durante el despliegue.
 - Quien ocupa un hueco con su enlace antes de empezar la partida queda, al empezarla, de
   anotador de sí mismo (como si hubiera entrado con ella en juego), aunque quien la empieza
   no le cuente.
-
 - Un hueco reservado (`reserved_for_link`) lleva barra: sin ella, 422 (al añadirlo y al crear
   y empezar de una vez).
 - El aviso al creador cuando ocupan su hueco dice «Juan ha aceptado tu invitación por

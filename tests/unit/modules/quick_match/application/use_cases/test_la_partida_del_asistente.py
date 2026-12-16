@@ -17,12 +17,12 @@ del 15 dic 2026).
 | G7   | Dos crean a la vez con el mismo id de la web       | La segunda, la misma (`created` false) |
 | G8   | Falla al guardar por otra cosa                     | El error sigue su camino               |
 | G9   | Confirmar un sitio en una pendiente antigua        | NotFromWizardError                     |
+| G10  | Añadir a un amigo (o iniciar con él) con un bloqueo| PlayersBlockedError, sin añadirlo; sin |
+|      | con quien ya entró por su enlace                   | bloqueo, entra                         |
 | G11  | Juan ocupó el sitio con su enlace                  | El creador ve el id del sitio en su    |
 |      |                                                    | fila (`slot_id`); Juan y los demás, no |
 | G12  | Juan entró antes de «Confirmar e iniciar», que no  | Queda de anotador de sí mismo          |
 |      | le cuenta entre los anotadores                     |                                        |
-| G10  | Añadir a un amigo (o iniciar con él) con un bloqueo| PlayersBlockedError, sin añadirlo; sin |
-|      | con quien ya entró por su enlace                   | bloqueo, entra                         |
 """
 
 from uuid import uuid4
@@ -413,7 +413,7 @@ async def test_start_saved_with_friend_blocked_with_joined_refused(
     assert bloqueos.preguntas == [(bea.id, {ana.id, juan.id})]
 
 
-async def test_slot_id_only_for_creator(qm_uow, golf_course_uow, user_uow):
+async def test_map_claimed_slot_for_creator_only_shows_slot_id(qm_uow, golf_course_uow, user_uow):
     """
     G11. Given la partida del asistente en la que Juan ocupó el sitio con su enlace
     When: la ven Ana (la creadora) y Juan
