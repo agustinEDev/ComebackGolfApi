@@ -1,0 +1,253 @@
+"""
+Rutas de compartir por WhatsApp (ADR-068).
+
+- `POST /shares`: compartir una clasificación (sesión y CSRF; sin correo verificado). Se lee
+  con las reglas del torneo, como quien comparte: lo que no ve, el mismo 404 que lo que no
+  existe (`SHARE_TARGET_NOT_FOUND`). Sin empezar: 409 `SHARE_NOT_AVAILABLE` con `reason`.
+  200 al día por cuenta: 429 `SHARE_LIMIT_REACHED`.
+- `GET /shares/{ref}`: la ficha mínima de la página /c/, sin sesión (con ella, además la
+  pantalla del destino). Una referencia mala o que no existe: 404 `SHARE_NOT_FOUND`.
+- `GET /shares/{ref}/card`: la tarjeta HTML de WhatsApp para los robots. Siempre 200.
+- `GET|HEAD /shares/{ref}/image/v{n}/{light|dark}.png`: la imagen, inmutable (un día en
+  Cloudflare, para que un borrado dure como mucho eso).
+
+La referencia va en la ruta y deja ver lo compartido: no sale en los logs ni en Sentry
+(`rutas_con_token_tapado`).
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Path, Request, status
+from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.config.dependencies import (
+    get_create_share_use_case,
+    get_current_user,
+    get_current_user_optional,
+    get_public_share_use_case,
+    get_share_image_use_case,
+    get_sitio_de_los_compartidos,
+)
+from src.config.rate_limit import limite_de_lo_publico, limiter
+from src.modules.share.application.dto.share_dto import (
+    CreateShareRequestDTO,
+    CreateShareResponseDTO,
+    PublicShareRequestDTO,
+    PublicShareResponseDTO,
+    ShareImageRequestDTO,
+)
+from src.modules.share.application.exceptions import (
+    PintorOcupadoError,
+    ShareLimitReachedError,
+    ShareNotAvailableError,
+    ShareNotFoundError,
+    ShareTargetNotFoundError,
+)
+from src.modules.share.application.use_cases.create_share_use_case import CreateShareUseCase
+from src.modules.share.application.use_cases.get_public_share_use_case import (
+    GetPublicShareUseCase,
+)
+from src.modules.share.application.use_cases.get_share_image_use_case import (
+    GetShareImageUseCase,
+)
+from src.modules.share.application.use_cases.rutas_del_compartido import (
+    VERSION_DE_LA_IMAGEN,
+    url_de_la_pagina,
+)
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+from src.modules.share.infrastructure.api.v1.tarjeta_del_compartido import (
+    imagen_absoluta,
+    tarjeta,
+)
+from src.modules.user.application.dto.user_dto import UserResponseDTO
+from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
+from src.shared.infrastructure.http.dominio_de_las_cookies import dominios_permitidos
+
+router = APIRouter(prefix="/shares", tags=["Shares"])
+
+TEXTOS = {
+    ShareTargetNotFoundError.error_code: "No hemos encontrado lo que quieres compartir.",
+    ShareNotAvailableError.error_code: "Todavía no hay nada que compartir.",
+    ShareLimitReachedError.error_code: "Has compartido mucho hoy. Vuelve a probar mañana.",
+    ShareNotFoundError.error_code: "Este enlace no existe.",
+    PintorOcupadoError.error_code: "No hemos podido preparar la imagen. Prueba otra vez.",
+}
+
+# Una referencia mide 32. Su largo no va en la validación de la ruta (su 422 devolvería lo
+# enviado en `input`): una de más de 64 se mira a mano y es el 404 de una mala
+Referencia = Annotated[str, Path(min_length=1)]
+LARGO_MAXIMO = 64
+
+# Por usuario (o red) en toda la ruta, no por cada referencia (ver los enlaces, ADR-066)
+_CREAR, _LEER, _IMAGEN = "share-create", "share-read", "share-image"
+
+# Inmutable en el navegador y en WhatsApp; un día en Cloudflare (ADR-068)
+CACHE_DE_LA_IMAGEN = "public, max-age=31536000, s-maxage=86400, immutable"
+_SIN_CACHE = {"Cache-Control": "no-store"}
+
+
+class CreateShareBody(BaseModel):
+    """Qué se comparte, con qué tema, y el idioma y la zona de la web (opcionales)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: ShareKind
+    scope: ShareScope
+    target_id: UUID = Field(
+        ..., description="OVERALL: el torneo. ROUND: la franja. RYDER_MATCH: el partido."
+    )
+    theme: Theme
+    language: str | None = Field(None, max_length=35, description="El de la web («es», «en-GB»).")
+    time_zone: str | None = Field(None, max_length=64, description="La del navegador (IANA).")
+
+
+def _no_existe() -> Response:
+    return respuesta_con_codigo(status.HTTP_404_NOT_FOUND, TEXTOS, ShareNotFoundError.error_code)
+
+
+@router.post(
+    "",
+    response_model=CreateShareResponseDTO,
+    status_code=status.HTTP_201_CREATED,
+    summary="Compartir una clasificación",
+    description=(
+        "La general de un torneo, la de una franja de stroke play o un enfrentamiento de la "
+        "Ryder, como los ve quien comparte. Devuelve la página pública (no caduca), las rutas "
+        "de sus dos imágenes y el mensaje para el ordenador."
+    ),
+)
+@limiter.shared_limit("20/minute;200/day", scope=_CREAR)
+async def create_share(
+    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
+    body: CreateShareBody,
+    current_user: UserResponseDTO = Depends(get_current_user),
+    use_case: CreateShareUseCase = Depends(get_create_share_use_case),
+):
+    try:
+        return await use_case.execute(
+            CreateShareRequestDTO(
+                user_id=current_user.id,
+                is_admin=current_user.is_admin,
+                sharer_name=current_user.first_name,
+                kind=body.kind,
+                scope=body.scope,
+                target_id=body.target_id,
+                theme=body.theme,
+                language=body.language,
+                account_language=current_user.language,
+                time_zone=body.time_zone,
+                account_time_zone=current_user.time_zone,
+            )
+        )
+    except ShareTargetNotFoundError as e:
+        return respuesta_con_codigo(status.HTTP_404_NOT_FOUND, TEXTOS, e.error_code)
+    except ShareNotAvailableError as e:
+        return respuesta_con_codigo(
+            status.HTTP_409_CONFLICT, TEXTOS, e.error_code, reason=e.reason.value
+        )
+    except ShareLimitReachedError as e:
+        return respuesta_con_codigo(status.HTTP_429_TOO_MANY_REQUESTS, TEXTOS, e.error_code)
+
+
+@router.get(
+    "/{ref}",
+    response_model=PublicShareResponseDTO,
+    summary="Ficha pública de un compartido",
+    description=(
+        "Sin sesión: lo que ya dice la imagen y su ruta. Con sesión, además `open_path`. Si lo "
+        "compartido ya no existe, solo `state: GONE`."
+    ),
+)
+@limiter.shared_limit(limite_de_lo_publico, scope=_LEER)
+async def get_public_share(
+    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
+    ref: Referencia,
+    current_user: UserResponseDTO | None = Depends(get_current_user_optional),
+    use_case: GetPublicShareUseCase = Depends(get_public_share_use_case),
+):
+    if len(ref) > LARGO_MAXIMO:
+        return _no_existe()
+    try:
+        return await use_case.execute(
+            PublicShareRequestDTO(
+                referencia=ref, viewer_id=current_user.id if current_user is not None else None
+            )
+        )
+    except ShareNotFoundError:
+        return _no_existe()
+
+
+@router.get(
+    "/{ref}/card",
+    response_class=HTMLResponse,
+    summary="Tarjeta de WhatsApp",
+    description="HTML mínimo con Open Graph para los robots, sin script. Siempre 200.",
+)
+@limiter.limit(limite_de_lo_publico)
+async def share_card(
+    request: Request,
+    ref: Referencia,
+    use_case: GetPublicShareUseCase = Depends(get_public_share_use_case),
+    sitio: str = Depends(get_sitio_de_los_compartidos),
+):
+    ficha = None
+    if len(ref) <= LARGO_MAXIMO:
+        try:
+            ficha = await use_case.execute(PublicShareRequestDTO(referencia=ref))
+        except ShareNotFoundError:
+            ficha = None
+    imagen = None
+    if ficha is not None and ficha.image_path is not None:
+        imagen = imagen_absoluta(
+            str(request.base_url),
+            request.headers.get("host"),
+            ficha.image_path,
+            dominios_permitidos(),
+        )
+    return HTMLResponse(
+        tarjeta(ficha, url_de_la_pagina(sitio, ref), imagen, sitio),
+        headers={
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+@router.api_route(
+    "/{ref}/image/v{version}/{theme}.png",
+    methods=["GET", "HEAD"],
+    response_class=Response,
+    summary="Imagen de un compartido",
+    description="PNG de 1200 x 630, inmutable. Tema `light` o `dark`.",
+)
+@limiter.shared_limit(limite_de_lo_publico, scope=_IMAGEN)
+async def share_image(
+    request: Request,  # noqa: ARG001 - Requerido por SlowAPI limiter
+    ref: Referencia,
+    version: str,
+    theme: str,
+    use_case: GetShareImageUseCase = Depends(get_share_image_use_case),
+):
+    tema = next((t for t in Theme if t.value == theme), None)
+    if len(ref) > LARGO_MAXIMO or tema is None or version != str(VERSION_DE_LA_IMAGEN):
+        return Response(status_code=status.HTTP_404_NOT_FOUND, headers=_SIN_CACHE)
+    try:
+        datos = await use_case.execute(ShareImageRequestDTO(referencia=ref, theme=tema))
+    except ShareNotFoundError:
+        return Response(status_code=status.HTTP_404_NOT_FOUND, headers=_SIN_CACHE)
+    except PintorOcupadoError as e:
+        respuesta = respuesta_con_codigo(status.HTTP_503_SERVICE_UNAVAILABLE, TEXTOS, e.error_code)
+        respuesta.headers["Cache-Control"] = "no-store"
+        return respuesta
+    return Response(
+        content=datos,
+        media_type="image/png",
+        headers={
+            "Cache-Control": CACHE_DE_LA_IMAGEN,
+            "Cross-Origin-Resource-Policy": "cross-origin",
+            "X-Robots-Tag": "noindex",
+        },
+    )

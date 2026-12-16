@@ -1,0 +1,283 @@
+"""
+Leer un compartido sin sesión: la ficha pública y la imagen (ADR-068, bloques C y D).
+
+| Caso | Situación                                         | Resultado                           |
+|------|---------------------------------------------------|-------------------------------------|
+| C1   | Válido, sin sesión                                | OK con textos e imagen, sin `open`  |
+| C2   | Válido, con sesión                                | Además `open_path` al torneo        |
+| C3   | El destino ya no existe                           | GONE, y se vacía la instantánea     |
+| C3   | Ya marcado sin destino                            | GONE sin preguntar al destino       |
+| C5   | Referencia que no existe                          | ShareNotFoundError                  |
+| C6   | Referencia con mala forma                         | ShareNotFoundError sin tocar la base|
+| D1   | Imagen de uno válido, cada tema                   | Los bytes del pintor, con su tema   |
+| D9   | Imagen de uno sin destino o inexistente           | ShareNotFoundError                  |
+| D22  | Idioma en: los textos de la ficha                 | En inglés                           |
+"""
+
+import hashlib
+from dataclasses import replace
+from datetime import date, datetime
+from uuid import UUID, uuid4
+
+import pytest
+
+from src.modules.share.application.dto.share_dto import (
+    EstadoDelCompartido,
+    PublicShareRequestDTO,
+    ShareImageRequestDTO,
+)
+from src.modules.share.application.exceptions import ShareNotFoundError
+from src.modules.share.application.ports.lectura_port import IDestinosDeLosCompartidos
+from src.modules.share.application.ports.servicios_port import (
+    IPintorDeImagenes,
+    IReferenciasDeLosCompartidos,
+)
+from src.modules.share.application.use_cases.get_public_share_use_case import (
+    GetPublicShareUseCase,
+)
+from src.modules.share.application.use_cases.get_share_image_use_case import (
+    GetShareImageUseCase,
+)
+from src.modules.share.domain.entities.share import Share
+from src.modules.share.domain.value_objects.instantanea import (
+    EstadoDelJuego,
+    Instantanea,
+    MarcadorRyder,
+)
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+from src.modules.share.infrastructure.persistence.in_memory import InMemoryShareUnitOfWork
+from src.modules.user.domain.value_objects.language import Language
+from src.modules.user.domain.value_objects.user_id import UserId
+
+pytestmark = pytest.mark.asyncio
+
+REFERENCIA = "R" * 32
+TORNEO = uuid4()
+
+
+class _Referencias(IReferenciasDeLosCompartidos):
+    def __init__(self):
+        self.huellas_pedidas = 0
+
+    def nueva(self) -> str:
+        return REFERENCIA
+
+    def huella(self, referencia: str) -> str | None:
+        self.huellas_pedidas += 1
+        return hashlib.sha256(referencia.encode()).hexdigest() if len(referencia) == 32 else None
+
+
+class _Destinos(IDestinosDeLosCompartidos):
+    def __init__(self, existe: bool = True):
+        self.existe = existe
+        self.preguntas = 0
+
+    async def competicion_de(self, scope: ShareScope, target_id: UUID) -> UUID | None:
+        self.preguntas += 1
+        return TORNEO if self.existe else None
+
+
+class _Pintor(IPintorDeImagenes):
+    def __init__(self):
+        self.pintadas: list[tuple] = []
+
+    async def pinta(self, instantanea, scope, tema, idioma, zona) -> bytes:
+        self.pintadas.append((instantanea, scope, tema, idioma, zona))
+        return f"PNG-{tema.value}".encode()
+
+
+def _compartido(idioma: Language = Language.ES) -> Share:
+    return Share.crear(
+        huella=hashlib.sha256(REFERENCIA.encode()).hexdigest(),
+        kind=ShareKind.STANDINGS,
+        scope=ShareScope.OVERALL,
+        target_id=TORNEO,
+        shared_by=UserId.generate(),
+        theme=Theme.DARK,
+        idioma=idioma,
+        zona="Europe/Madrid",
+        instantanea=Instantanea(
+            titulo="Copa de Invierno",
+            subtitulo="Ryder Cup",
+            dia=date(2026, 12, 13),
+            estado=EstadoDelJuego.LIVE,
+            momento=datetime(2026, 12, 13, 12, 40),
+            quien_comparte="Agustín",
+            contenido=MarcadorRyder("Norte", "Sur", 8.5, 5.5),
+        ),
+        player_ids=(),
+        ahora=datetime(2026, 12, 13, 12, 40),
+    )
+
+
+class _Escena:
+    def __init__(self, existe: bool = True, idioma: Language = Language.ES):
+        self.uow = InMemoryShareUnitOfWork()
+        self.compartido = _compartido(idioma)
+        self.uow.shares._por_huella[self.compartido.huella] = self.compartido
+        self.destinos = _Destinos(existe)
+        self.referencias = _Referencias()
+        self.pintor = _Pintor()
+
+    async def ficha(self, referencia=REFERENCIA, viewer=None):
+        return await GetPublicShareUseCase(self.uow, self.destinos, self.referencias).execute(
+            PublicShareRequestDTO(referencia=referencia, viewer_id=viewer)
+        )
+
+    async def imagen(self, tema=Theme.LIGHT, referencia=REFERENCIA):
+        return await GetShareImageUseCase(
+            self.uow, self.destinos, self.referencias, self.pintor
+        ).execute(ShareImageRequestDTO(referencia=referencia, theme=tema))
+
+
+async def test_c1_public_share_without_session_gives_texts_and_image_only():
+    """
+    Given: un compartido vivo
+    When: lo abre alguien sin sesión
+    Then: OK con etiqueta, chip, título, titular e imagen de su tema; sin `open_path`
+    """
+    escena = _Escena()
+
+    ficha = await escena.ficha()
+
+    assert ficha.state is EstadoDelCompartido.OK
+    assert (ficha.kind, ficha.scope, ficha.theme) == (
+        ShareKind.STANDINGS,
+        ShareScope.OVERALL,
+        Theme.DARK,
+    )
+    assert ficha.label == "Clasificación general"
+    assert ficha.chip == "En juego · 13:40"
+    assert ficha.title == "Copa de Invierno"
+    assert ficha.sharer_first_name == "Agustín"
+    assert "Agustín" in ficha.headline and "Copa de Invierno" in ficha.headline
+    assert ficha.image_path == f"/api/v1/shares/{REFERENCIA}/image/v1/dark.png"
+    assert ficha.open_path is None
+
+
+async def test_c2_public_share_with_session_adds_the_target_route():
+    """
+    Given: un compartido vivo
+    When: lo abre alguien con sesión
+    Then: además la ruta del torneo, que aplica su propia regla al entrar
+    """
+    ficha = await _Escena().ficha(viewer=uuid4())
+
+    assert ficha.open_path == f"/competitions/{TORNEO}"
+
+
+async def test_c3_public_share_whose_target_is_gone_empties_it():
+    """
+    Given: un compartido cuyo torneo se borró
+    When: se abre
+    Then: GONE sin textos ni imagen, y la instantánea queda vacía
+    """
+    escena = _Escena(existe=False)
+
+    ficha = await escena.ficha(viewer=uuid4())
+
+    assert ficha.state is EstadoDelCompartido.GONE
+    assert (ficha.label, ficha.image_path, ficha.open_path, ficha.kind) == (None, None, None, None)
+    assert escena.compartido.sin_destino and escena.compartido.instantanea is None
+
+
+async def test_c3_public_share_already_gone_does_not_ask_the_target():
+    """
+    Given: uno ya marcado sin destino
+    When: se abre otra vez
+    Then: GONE sin volver a preguntar por el destino
+    """
+    escena = _Escena(existe=False)
+    await escena.ficha()
+
+    await escena.ficha()
+
+    assert escena.destinos.preguntas == 1
+
+
+async def test_c5_public_share_unknown_raises_not_found():
+    """
+    Given: una referencia bien formada que no existe
+    When: se abre
+    Then: ShareNotFoundError
+    """
+    with pytest.raises(ShareNotFoundError):
+        await _Escena().ficha(referencia="X" * 32)
+
+
+async def test_c6_public_share_malformed_raises_not_found():
+    """
+    Given: una referencia con mala forma
+    When: se abre
+    Then: ShareNotFoundError
+    """
+    with pytest.raises(ShareNotFoundError):
+        await _Escena().ficha(referencia="corta")
+
+
+async def test_d22_public_share_in_english_gives_english_texts():
+    """
+    Given: un compartido en inglés
+    When: se abre
+    Then: los textos en inglés, con la hora de 12 horas
+    """
+    ficha = await _Escena(idioma=Language.EN).ficha()
+
+    assert ficha.label == "Overall standings"
+    assert ficha.chip == "Live · 1:40 PM"
+
+
+@pytest.mark.parametrize(
+    ("utc", "esperada"),
+    [((11, 5), "Live · 12:05 PM"), ((23, 5), "Live · 12:05 AM"), ((8, 0), "Live · 9:00 AM")],
+)
+async def test_d22_english_hour_is_the_12_hour_clock_of_madrid(utc, esperada):
+    """
+    Given: compartido en inglés a esas horas UTC (Madrid, una más en invierno)
+    When: se abre
+    Then: la hora de 12 horas: mediodía y medianoche son las 12
+    """
+    escena = _Escena(idioma=Language.EN)
+    instantanea = escena.compartido.instantanea
+    escena.compartido.instantanea = replace(
+        instantanea, momento=instantanea.momento.replace(hour=utc[0], minute=utc[1])
+    )
+
+    assert (await escena.ficha()).chip == esperada
+
+
+@pytest.mark.parametrize("tema", list(Theme))
+async def test_d1_image_of_a_live_share_is_painted_with_the_theme(tema):
+    """
+    Given: un compartido vivo
+    When: se pide su imagen con cada tema
+    Then: los bytes del pintor, con la instantánea, ese tema, el idioma y la zona guardados
+    """
+    escena = _Escena()
+
+    datos = await escena.imagen(tema)
+
+    assert datos == f"PNG-{tema.value}".encode()
+    ((instantanea, scope, pintado, idioma, zona),) = escena.pintor.pintadas
+    assert (scope, pintado, idioma, zona) == (
+        ShareScope.OVERALL,
+        tema,
+        Language.ES,
+        "Europe/Madrid",
+    )
+    assert instantanea is escena.compartido.instantanea
+
+
+@pytest.mark.parametrize(("existe", "referencia"), [(False, REFERENCIA), (True, "Y" * 32)])
+async def test_d9_image_of_a_gone_or_unknown_share_raises_not_found(existe, referencia):
+    """
+    Given: un compartido sin destino, o una referencia que no existe
+    When: se pide la imagen
+    Then: ShareNotFoundError y no se pinta nada
+    """
+    escena = _Escena(existe=existe)
+
+    with pytest.raises(ShareNotFoundError):
+        await escena.imagen(referencia=referencia)
+
+    assert escena.pintor.pintadas == []

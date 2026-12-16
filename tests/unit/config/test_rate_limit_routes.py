@@ -49,6 +49,10 @@ PUBLICAS_POR_USUARIO = {
     # La vista previa y la tarjeta de WhatsApp de un enlace de invitación (ADR-066)
     "preview_invite_link",
     "invite_link_card",
+    # La tarjeta y la imagen de un compartido (ADR-068): las piden robots y navegadores sin
+    # sesión, como la tarjeta del enlace
+    "share_card",
+    "share_image",
 }
 
 

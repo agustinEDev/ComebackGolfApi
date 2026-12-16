@@ -1,0 +1,422 @@
+"""
+Crear un compartido (ADR-068, bloque A de CASOS.md, PR API-1: clasificaciones).
+
+| Caso | Situación                                              | Resultado                          |
+|------|--------------------------------------------------------|------------------------------------|
+| A5   | General de un torneo en juego                          | Enlace /c/, imágenes, texto        |
+| A7   | La lectura dice que no la ve (o no existe)             | ShareTargetNotFoundError           |
+| A9   | Sin empezar                                            | ShareNotAvailableError NOT_STARTED |
+| A10  | Quien comparte no está en la tabla                     | Podio de 5, sin resaltar           |
+| A11  | Franja: él 14.º de 32                                  | Filas 12.º a 16.º, la suya marcada |
+| A14  | Enfrentamiento Ryder                                   | Sus jugadores en `player_ids`      |
+| A25  | Idioma `EN`, `en-GB`; otro; sin él con cuenta en `en`  | en, en; el de la cuenta; es        |
+| A26  | Zona válida; desconocida; ninguna                      | Esa; la de la cuenta; Madrid       |
+| A27  | Dos veces lo mismo                                     | Dos enlaces distintos              |
+| A28  | 200 en 24 h                                            | ShareLimitReachedError             |
+| A36  | Cuenta que ya no está activa                           | AccountNoLongerActiveError         |
+| B1   | La instantánea                                         | Sin ids; quien comparte, momento   |
+| B9   | Él sin puesto (sin empezar, NR)                        | Podio de 5                         |
+"""
+
+import hashlib
+from datetime import date, timedelta
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+
+from src.modules.share.application.dto.share_dto import CreateShareRequestDTO
+from src.modules.share.application.exceptions import (
+    MotivoNoDisponible,
+    ShareLimitReachedError,
+    ShareNotAvailableError,
+    ShareTargetNotFoundError,
+)
+from src.modules.share.application.ports.lectura_port import (
+    ClasificacionLeida,
+    FilaLeida,
+    ILectorDeClasificaciones,
+    TablaLeida,
+)
+from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
+from src.modules.share.application.use_cases.create_share_use_case import (
+    COMPARTIDOS_AL_DIA,
+    CreateShareUseCase,
+)
+from src.modules.share.domain.entities.share import Share
+from src.modules.share.domain.value_objects.instantanea import (
+    EstadoDelJuego,
+    MarcadorRyder,
+    ModoDeLaTabla,
+    PartidoRyder,
+    TablaDeStrokePlay,
+    TipoDeTabla,
+)
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+from src.modules.share.infrastructure.persistence.in_memory import InMemoryShareUnitOfWork
+from src.modules.user.domain.errors.user_errors import AccountNoLongerActiveError
+from src.modules.user.domain.value_objects.language import Language
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+pytestmark = pytest.mark.asyncio
+
+SITIO = "https://www.comebackgolf.com"
+
+
+class _Referencias(IReferenciasDeLosCompartidos):
+    """Referencias predecibles con la huella de verdad."""
+
+    def __init__(self):
+        self.dadas = 0
+
+    def nueva(self) -> str:
+        self.dadas += 1
+        return f"{self.dadas:032d}"
+
+    def huella(self, referencia: str) -> str | None:
+        return hashlib.sha256(referencia.encode()).hexdigest() if len(referencia) == 32 else None
+
+
+class _Lector(ILectorDeClasificaciones):
+    def __init__(self, leida: ClasificacionLeida | None):
+        self.leida = leida
+        self.pedidas: list[tuple] = []
+
+    async def lee(self, scope, target_id, quien, es_admin):
+        self.pedidas.append((scope, target_id, quien, es_admin))
+        if self.leida is None:
+            raise ShareTargetNotFoundError("Not found")
+        return self.leida
+
+
+class _Usuarios(SimpleNamespace):
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return None
+
+
+def _tabla(filas: int, yo: UUID | None = None, mi_puesto: int | None = None) -> TablaLeida:
+    """`filas` jugadores por puntos; si `yo`, en el puesto `mi_puesto` (None: sin puesto)."""
+    leidas = []
+    for i in range(filas):
+        puesto = i + 1
+        user = uuid4()
+        if yo is not None and puesto == (mi_puesto or filas):
+            user = yo
+        leidas.append(
+            FilaLeida(
+                user_id=user,
+                puesto=None if (user == yo and mi_puesto is None) else puesto,
+                empatado=False,
+                nombre=f"Jugador {puesto}",
+                valor=50 - i,
+                golpes_brutos=None,
+                golpes_netos=None,
+            )
+        )
+    return TablaLeida(TipoDeTabla.STABLEFORD, tuple(leidas))
+
+
+def _leida(contenido, estado=EstadoDelJuego.LIVE, player_ids=()) -> ClasificacionLeida:
+    return ClasificacionLeida(
+        titulo="Liga Invierno",
+        subtitulo="Stableford",
+        dia=date(2026, 12, 13),
+        estado=estado,
+        contenido=contenido,
+        player_ids=tuple(player_ids),
+    )
+
+
+class _Escena:
+    def __init__(self, leida: ClasificacionLeida | None, activa: bool = True):
+        self.yo = UserId.generate()
+        self.uow = InMemoryShareUnitOfWork()
+        self.lector = _Lector(leida)
+        self.referencias = _Referencias()
+        self.bloqueadas: list[UserId] = []
+        escena = self
+
+        class _Repo:
+            async def lock_active(self, user_id):
+                escena.bloqueadas.append(user_id)
+                return activa
+
+        self.usuarios = _Usuarios(users=_Repo())
+
+    def caso(self) -> CreateShareUseCase:
+        return CreateShareUseCase(self.uow, self.usuarios, self.lector, self.referencias, SITIO)
+
+    async def crear(self, scope=ShareScope.OVERALL, **kw):
+        datos = {
+            "user_id": self.yo.value,
+            "is_admin": False,
+            "sharer_name": "Agustín",
+            "kind": ShareKind.STANDINGS,
+            "scope": scope,
+            "target_id": uuid4(),
+            "theme": Theme.LIGHT,
+            "language": None,
+            "account_language": None,
+            "time_zone": None,
+            "account_time_zone": None,
+        } | kw
+        return await self.caso().execute(CreateShareRequestDTO(**datos))
+
+    def guardados(self) -> list[Share]:
+        return list(self.uow.shares._por_huella.values())
+
+
+async def test_a5_create_overall_standings_returns_link_images_and_text():
+    """
+    Given: la general de una Ryder en juego
+    When: el jugador la comparte
+    Then: un enlace /c/ con su referencia, las dos imágenes, el texto, y un compartido guardado
+    """
+    escena = _Escena(_leida(MarcadorRyder("Norte", "Sur", 8.5, 5.5)))
+
+    respuesta = await escena.crear()
+
+    referencia = respuesta.url.removeprefix(f"{SITIO}/c/")
+    assert len(referencia) == 32
+    assert respuesta.image_paths == {
+        "light": f"/api/v1/shares/{referencia}/image/v1/light.png",
+        "dark": f"/api/v1/shares/{referencia}/image/v1/dark.png",
+    }
+    assert "Liga Invierno" in respuesta.text and respuesta.url in respuesta.text
+    (guardado,) = escena.guardados()
+    assert guardado.huella == hashlib.sha256(referencia.encode()).hexdigest()
+    assert guardado.shared_by == escena.yo
+    assert guardado.instantanea.contenido == MarcadorRyder("Norte", "Sur", 8.5, 5.5)
+    assert escena.bloqueadas == [escena.yo]
+
+
+async def test_a5_create_reads_through_the_owner_module_as_the_sharer():
+    """
+    Given: un admin que comparte
+    When: se crea
+    Then: la lectura recibe el alcance, el destino, quién mira y si es admin
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)))
+    destino = uuid4()
+
+    await escena.crear(target_id=destino, is_admin=True)
+
+    assert escena.lector.pedidas == [(ShareScope.OVERALL, destino, escena.yo, True)]
+
+
+async def test_a7_create_when_reader_cannot_see_it_raises_not_found():
+    """
+    Given: un destino que quien comparte no ve (o que no existe)
+    When: lo comparte
+    Then: ShareTargetNotFoundError y no se guarda nada
+    """
+    escena = _Escena(None)
+
+    with pytest.raises(ShareTargetNotFoundError):
+        await escena.crear()
+
+    assert escena.guardados() == []
+
+
+async def test_a9_create_not_started_raises_not_available():
+    """
+    Given: un torneo que no ha empezado (la lectura no trae estado)
+    When: se comparte
+    Then: ShareNotAvailableError con NOT_STARTED, sin guardar nada
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0), estado=None))
+
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear()
+
+    assert error.value.reason is MotivoNoDisponible.NOT_STARTED
+    assert escena.guardados() == []
+
+
+async def test_a11_b5_create_round_standings_keeps_the_window_around_the_sharer():
+    """
+    Given: una franja de 32 en la que quien comparte va 14.º
+    When: la comparte
+    Then: guarda las filas 12.ª a 16.ª, la suya resaltada, con 32 jugadores y modo WINDOW
+    """
+    escena = _Escena(None)
+    escena.lector.leida = _leida(_tabla(32, escena.yo.value, 14))
+
+    await escena.crear(scope=ShareScope.ROUND)
+
+    (guardado,) = escena.guardados()
+    tabla = guardado.instantanea.contenido
+    assert isinstance(tabla, TablaDeStrokePlay)
+    assert (tabla.jugadores, tabla.modo) == (32, ModoDeLaTabla.WINDOW)
+    assert [f.puesto for f in tabla.filas] == [12, 13, 14, 15, 16]
+    assert [f.resaltada for f in tabla.filas] == [False, False, True, False, False]
+    assert len(guardado.player_ids) == 5
+    assert escena.yo in guardado.player_ids
+
+
+@pytest.mark.parametrize("en_la_tabla", [False, True])
+async def test_a10_b9_create_without_a_position_keeps_the_top_five(en_la_tabla):
+    """
+    Given: quien comparte no juega (A10), o juega sin puesto (B9)
+    When: comparte la general de 8
+    Then: el podio de cinco, sin resaltar a nadie
+    """
+    escena = _Escena(None)
+    escena.lector.leida = _leida(_tabla(8, escena.yo.value if en_la_tabla else None, None))
+
+    await escena.crear()
+
+    tabla = escena.guardados()[0].instantanea.contenido
+    assert tabla.modo is ModoDeLaTabla.TOP
+    assert [f.puesto for f in tabla.filas] == [1, 2, 3, 4, 5]
+    assert not any(f.resaltada for f in tabla.filas)
+
+
+async def test_a14_create_ryder_match_keeps_its_players_ids():
+    """
+    Given: un enfrentamiento de la Ryder
+    When: se comparte
+    Then: guarda sus jugadores en `player_ids` (para anonimizarlos), no en la instantánea
+    """
+    jugadores = (uuid4(), uuid4())
+    partido = PartidoRyder("SINGLES", "Norte", "Sur", ("Ana R.",), ("Luis P.",), "2&1", "A", None)
+    escena = _Escena(_leida(partido, EstadoDelJuego.FINAL, jugadores))
+
+    await escena.crear(scope=ShareScope.RYDER_MATCH)
+
+    (guardado,) = escena.guardados()
+    assert {p.value for p in guardado.player_ids} == set(jugadores)
+    assert guardado.instantanea.estado is EstadoDelJuego.FINAL
+
+
+@pytest.mark.parametrize(
+    ("web", "cuenta", "esperado"),
+    [
+        ("EN", None, Language.EN),
+        ("en-GB", "es", Language.EN),
+        ("xx", "en", Language.EN),
+        (None, "en", Language.EN),
+        (None, None, Language.ES),
+        ("fr", None, Language.ES),
+    ],
+)
+async def test_a25_create_takes_the_web_language_then_the_account_one(web, cuenta, esperado):
+    """
+    Given: el idioma de la web y el de la cuenta
+    When: se crea
+    Then: el de la web si es uno de los dos; si no, el de la cuenta; si no, español
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)))
+
+    await escena.crear(language=web, account_language=cuenta)
+
+    assert escena.guardados()[0].idioma is esperado
+
+
+@pytest.mark.parametrize(
+    ("web", "cuenta", "esperada"),
+    [
+        ("America/Mexico_City", "Europe/Madrid", "America/Mexico_City"),
+        ("Marte/Olympus", "Europe/London", "Europe/London"),
+        ("europe/madrid", None, "Europe/Madrid"),
+        (None, None, "Europe/Madrid"),
+    ],
+)
+async def test_a26_create_takes_the_browser_zone_then_the_account_one(web, cuenta, esperada):
+    """
+    Given: la zona del navegador y la de la cuenta
+    When: se crea
+    Then: la del navegador si existe; si no, la de la cuenta; si no, Madrid
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)))
+
+    await escena.crear(time_zone=web, account_time_zone=cuenta)
+
+    assert escena.guardados()[0].zona == esperada
+
+
+async def test_a27_create_twice_gives_two_different_links():
+    """
+    Given: la misma clasificación
+    When: se comparte dos veces con el mismo tema
+    Then: dos enlaces distintos y dos filas (no se puede devolver uno ya dado)
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)))
+
+    primero = await escena.crear()
+    segundo = await escena.crear()
+
+    assert primero.url != segundo.url
+    assert len(escena.guardados()) == 2
+
+
+async def test_a28_create_over_the_daily_budget_raises_limit_reached():
+    """
+    Given: una cuenta que ya creó los que caben en 24 h
+    When: crea otro
+    Then: ShareLimitReachedError, sin guardar más
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)))
+    for _ in range(COMPARTIDOS_AL_DIA):
+        await escena.crear()
+
+    with pytest.raises(ShareLimitReachedError):
+        await escena.crear()
+
+    assert len(escena.guardados()) == COMPARTIDOS_AL_DIA
+
+
+async def test_a28_older_than_a_day_do_not_count():
+    """
+    Given: los que caben, pero creados hace más de 24 h
+    When: crea otro
+    Then: se crea
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)))
+    for _ in range(COMPARTIDOS_AL_DIA):
+        await escena.crear()
+    for share in escena.guardados():
+        share.created_at -= timedelta(hours=25)
+
+    await escena.crear()
+
+    assert len(escena.guardados()) == COMPARTIDOS_AL_DIA + 1
+
+
+async def test_a36_create_with_an_inactive_account_raises():
+    """
+    Given: una cuenta que se acaba de borrar (anonimizar)
+    When: intenta compartir
+    Then: AccountNoLongerActiveError (el 401 de siempre) y nada guardado
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 0, 0)), activa=False)
+
+    with pytest.raises(AccountNoLongerActiveError):
+        await escena.crear()
+
+    assert escena.guardados() == []
+
+
+async def test_b1_snapshot_keeps_the_sharer_the_moment_and_no_ids():
+    """
+    Given: una franja en juego
+    When: se comparte
+    Then: la instantánea guarda quién comparte, el momento, el título y el día; sus filas no
+        llevan ids
+    """
+    escena = _Escena(None)
+    escena.lector.leida = _leida(_tabla(3, escena.yo.value, 2))
+    antes = ahora_utc_sin_zona()
+
+    await escena.crear(scope=ShareScope.ROUND, sharer_name="Agustín")
+
+    instantanea = escena.guardados()[0].instantanea
+    assert instantanea.quien_comparte == "Agustín"
+    assert (instantanea.titulo, instantanea.dia) == ("Liga Invierno", date(2026, 12, 13))
+    assert antes <= instantanea.momento <= ahora_utc_sin_zona()
+    assert instantanea.estado is EstadoDelJuego.LIVE
+    assert not hasattr(instantanea.contenido.filas[0], "user_id")

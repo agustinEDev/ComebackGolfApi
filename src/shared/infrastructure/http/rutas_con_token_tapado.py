@@ -3,12 +3,15 @@ El token de un enlace de invitación (ADR-066) va en la ruta: `/invite-links/{to
 `/join` y `/card` en la API, y `/i/{token}` en el front (llega en Referer). Quien lo
 tiene entra, así que no se queda en los logs ni sale a Sentry: se tapa la parte de la
 ruta que lo lleva. Lo demás (el sufijo, la query) sigue, para poder depurar.
+
+Igual la referencia de un compartido (ADR-068): `/shares/{ref}` (ficha, tarjeta e imagen)
+en la API y `/c/{ref}` en el front. Quien la tiene ve lo compartido.
 """
 
 import logging
 import re
 
-_RUTA_CON_TOKEN = re.compile(r"(/invite-links/|/i/)[^/?#\s\"']+")
+_RUTA_CON_TOKEN = re.compile(r"(/invite-links/|/i/|/shares/|/c/)[^/?#\s\"']+")
 TAPADO = "[token]"
 
 

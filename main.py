@@ -111,6 +111,7 @@ from src.modules.quick_match.infrastructure.api.v1 import (  # noqa: E402
     asistente_routes,
     quick_match_routes,
 )
+from src.modules.share.infrastructure.api.v1 import share_routes  # noqa: E402
 from src.modules.social.application.use_cases.upload_profile_photo_use_case import (  # noqa: E402
     MAX_UPLOAD_BYTES as MAX_PHOTO_UPLOAD_BYTES,
 )
@@ -736,6 +737,12 @@ app.include_router(
     invite_link_routes.router,
     prefix="/api/v1",
     tags=["Invite Links"],
+)
+
+app.include_router(
+    share_routes.router,
+    prefix="/api/v1",
+    tags=["Shares"],
 )
 
 app.include_router(

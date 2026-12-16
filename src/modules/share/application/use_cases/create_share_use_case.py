@@ -1,0 +1,176 @@
+"""Caso de uso: compartir una clasificación (ADR-068)."""
+
+from datetime import timedelta
+from uuid import UUID
+
+from src.modules.share.application.dto.share_dto import (
+    CreateShareRequestDTO,
+    CreateShareResponseDTO,
+)
+from src.modules.share.application.exceptions import (
+    MotivoNoDisponible,
+    ShareLimitReachedError,
+    ShareNotAvailableError,
+)
+from src.modules.share.application.ports.lectura_port import (
+    ClasificacionLeida,
+    ILectorDeClasificaciones,
+    TablaLeida,
+)
+from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
+from src.modules.share.application.textos_del_compartido import para_enviar
+from src.modules.share.application.use_cases.rutas_del_compartido import (
+    ruta_de_la_imagen,
+    url_de_la_pagina,
+)
+from src.modules.share.domain.entities.share import Share
+from src.modules.share.domain.repositories.share_unit_of_work_interface import (
+    ShareUnitOfWorkInterface,
+)
+from src.modules.share.domain.services.ventana_de_cinco import ventana_de_cinco
+from src.modules.share.domain.value_objects.instantanea import (
+    Contenido,
+    FilaDeLaTabla,
+    Instantanea,
+    TablaDeStrokePlay,
+)
+from src.modules.share.domain.value_objects.share_kind import Theme
+from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
+from src.modules.user.domain.repositories.user_unit_of_work_interface import (
+    UserUnitOfWorkInterface,
+)
+from src.modules.user.domain.value_objects.language import Language
+from src.modules.user.domain.value_objects.time_zone import InvalidTimeZoneError, TimeZone
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+# Cada uno es una fila que se queda: un tope por cuenta en 24 h (ADR-068)
+COMPARTIDOS_AL_DIA = 200
+_VENTANA = timedelta(hours=24)
+ZONA_POR_DEFECTO = "Europe/Madrid"
+# El nombre de quien comparte que sale en la ficha y en la imagen
+_LARGO_DEL_NOMBRE = 60
+
+
+class CreateShareUseCase:
+    """
+    Lee lo compartido con el caso de uso del módulo dueño, como lo ve quien comparte (sus
+    reglas, tal cual: si no lo ve, el mismo 404 que si no existiera), guarda la instantánea
+    con la huella de una referencia nueva y devuelve el enlace. La cuenta, activa y
+    bloqueada antes de guardar (ADR-059), y el presupuesto contado con ella bloqueada.
+    """
+
+    def __init__(
+        self,
+        uow: ShareUnitOfWorkInterface,
+        user_uow: UserUnitOfWorkInterface,
+        lector: ILectorDeClasificaciones,
+        referencias: IReferenciasDeLosCompartidos,
+        sitio: str,
+    ):
+        self._uow = uow
+        self._user_uow = user_uow
+        self._lector = lector
+        self._referencias = referencias
+        self._sitio = sitio
+
+    async def execute(self, request: CreateShareRequestDTO) -> CreateShareResponseDTO:
+        """
+        Raises:
+            ShareTargetNotFoundError: Si no existe o no lo ve
+            ShareNotAvailableError: Si aún no ha empezado
+            ShareLimitReachedError: Si ya creó los que caben en 24 h
+            AccountNoLongerActiveError: Si su cuenta ya no está activa
+        """
+        quien = UserId(request.user_id)
+        # Antes de abrir la transacción propia: la lectura confirma la suya
+        leida = await self._lector.lee(request.scope, request.target_id, quien, request.is_admin)
+        if leida.estado is None:
+            raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
+        ahora = ahora_utc_sin_zona()
+        idioma = (
+            Language.from_web(request.language)
+            or Language.from_web(request.account_language)
+            or Language.ES
+        )
+        contenido, jugadores = _contenido(leida, quien.value)
+        instantanea = Instantanea(
+            titulo=leida.titulo,
+            subtitulo=leida.subtitulo,
+            dia=leida.dia,
+            estado=leida.estado,
+            momento=ahora,
+            quien_comparte=request.sharer_name.strip()[:_LARGO_DEL_NOMBRE],
+            contenido=contenido,
+        )
+        referencia = self._referencias.nueva()
+        huella = self._referencias.huella(referencia)
+        if huella is None:
+            raise ValueError("The new reference has no fingerprint.")
+        share = Share.crear(
+            huella=huella,
+            kind=request.kind,
+            scope=request.scope,
+            target_id=request.target_id,
+            shared_by=quien,
+            theme=request.theme,
+            idioma=idioma,
+            zona=_zona(request.time_zone) or _zona(request.account_time_zone) or ZONA_POR_DEFECTO,
+            instantanea=instantanea,
+            player_ids=tuple(UserId(j) for j in jugadores),
+            ahora=ahora,
+        )
+        async with self._uow:
+            await bloquea_la_cuenta_activa(self._user_uow.users, quien)
+            creados = await self._uow.shares.count_created_by_since(quien, ahora - _VENTANA)
+            if creados >= COMPARTIDOS_AL_DIA:
+                raise ShareLimitReachedError("Share limit reached")
+            await self._uow.shares.add(share)
+        url = url_de_la_pagina(self._sitio, referencia)
+        return CreateShareResponseDTO(
+            url=url,
+            image_paths={t.value: ruta_de_la_imagen(referencia, t) for t in Theme},
+            text=para_enviar(instantanea, request.scope, idioma, url),
+        )
+
+
+def _zona(nombre: str | None) -> str | None:
+    """La zona si existe (exacta, con sus mayúsculas); si no, nada."""
+    if nombre is None:
+        return None
+    try:
+        return TimeZone(nombre).value
+    except InvalidTimeZoneError:
+        return None
+
+
+def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple[UUID, ...]]:
+    """Lo que se guarda y las cuentas que salen en ello."""
+    if not isinstance(leida.contenido, TablaLeida):
+        return leida.contenido, leida.player_ids
+    filas = leida.contenido.filas
+    # Solo con puesto: sin él (sin empezar, NR, NP), el podio
+    suya = next(
+        (i for i, f in enumerate(filas) if f.user_id == quien and f.puesto is not None), None
+    )
+    inicio, fin, modo = ventana_de_cinco(len(filas), suya)
+    elegidas = filas[inicio:fin]
+    tabla = TablaDeStrokePlay(
+        tipo=leida.contenido.tipo,
+        jugadores=len(filas),
+        modo=modo,
+        filas=tuple(
+            FilaDeLaTabla(
+                puesto=f.puesto,
+                empatado=f.empatado,
+                nombre=f.nombre,
+                valor=f.valor,
+                golpes_brutos=f.golpes_brutos,
+                golpes_netos=f.golpes_netos,
+                # Solo en la ventana: sin él (el podio), `suya` es None
+                resaltada=inicio + i == suya,
+            )
+            for i, f in enumerate(elegidas)
+        ),
+    )
+    return tabla, tuple(f.user_id for f in elegidas if f.user_id is not None)

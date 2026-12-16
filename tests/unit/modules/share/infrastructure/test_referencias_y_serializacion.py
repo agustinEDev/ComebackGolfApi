@@ -1,0 +1,170 @@
+"""
+Las referencias de los enlaces y la instantánea guardada en JSON (ADR-068).
+
+| Caso | Situación                                         | Resultado                            |
+|------|---------------------------------------------------|--------------------------------------|
+| A5   | Referencia nueva                                  | 32 caracteres base64url, distintas   |
+| A5   | Su huella                                         | El SHA-256 en hexadecimal            |
+| C6   | Referencia de otro largo o con otros caracteres   | Sin huella (None)                    |
+| B1   | Cada contenido, guardado y leído                  | Igual que antes                      |
+| B21  | Con nombres de 60 caracteres                      | Por debajo de 8 KB                   |
+| B1   | Una versión desconocida                           | ValueError                           |
+"""
+
+import hashlib
+import json
+from datetime import date, datetime
+
+import pytest
+
+from src.modules.share.domain.value_objects.instantanea import (
+    EstadoDelJuego,
+    FilaDeLaTabla,
+    Instantanea,
+    MarcadorRyder,
+    ModoDeLaTabla,
+    PartidoRyder,
+    TablaDeStrokePlay,
+    TipoDeTabla,
+)
+from src.modules.share.infrastructure.adapters.referencias_de_los_compartidos import (
+    ReferenciasDeLosCompartidos,
+)
+from src.modules.share.infrastructure.persistence.instantanea_en_json import (
+    TAMANO_MAXIMO,
+    de_json,
+    en_json,
+)
+
+
+def test_a5_new_reference_is_32_url_safe_chars_and_unique():
+    """
+    Given: el generador
+    When: se piden muchas
+    Then: todas de 32 caracteres base64url y distintas
+    """
+    referencias = ReferenciasDeLosCompartidos()
+
+    dadas = {referencias.nueva() for _ in range(200)}
+
+    assert len(dadas) == 200
+    assert all(len(r) == 32 and set(r) <= set(_BASE64URL) for r in dadas)
+
+
+def test_a5_fingerprint_is_the_hex_sha256():
+    """
+    Given: una referencia
+    When: se pide su huella
+    Then: el SHA-256 de su texto, en hexadecimal minúsculo
+    """
+    referencias = ReferenciasDeLosCompartidos()
+    referencia = referencias.nueva()
+
+    assert referencias.huella(referencia) == hashlib.sha256(referencia.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "referencia",
+    ["", "a" * 31, "a" * 33, "a" * 31 + ".", "a" * 31 + "/", "á" * 32, "a" * 22 + "." + "a" * 22],
+)
+def test_c6_malformed_reference_has_no_fingerprint(referencia):
+    """
+    Given: algo que no tiene la forma de una referencia (un token de /i/ tampoco)
+    When: se pide su huella
+    Then: None, y quien llama contesta 404 sin tocar la base
+    """
+    assert ReferenciasDeLosCompartidos().huella(referencia) is None
+
+
+_BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def _instantanea(contenido) -> Instantanea:
+    return Instantanea(
+        titulo="Copa de Invierno",
+        subtitulo=None,
+        dia=date(2026, 12, 13),
+        estado=EstadoDelJuego.LIVE,
+        momento=datetime(2026, 12, 13, 12, 40, 5),
+        quien_comparte="Agustín",
+        contenido=contenido,
+    )
+
+
+_FILA = FilaDeLaTabla(14, True, "Agustín E.", 34, 87, 73, True)
+CONTENIDOS = [
+    MarcadorRyder("Norte", "Sur", 8.5, 5.5),
+    PartidoRyder("FOURBALL", "Norte", "Sur", ("A", "B"), ("C", "D"), "2&1", "A", None),
+    PartidoRyder("SINGLES", "Norte", "Sur", ("A",), ("C",), "3UP", "B", 12),
+    TablaDeStrokePlay(TipoDeTabla.MEDAL, 32, ModoDeLaTabla.WINDOW, (_FILA,) * 5),
+    TablaDeStrokePlay(
+        TipoDeTabla.STABLEFORD,
+        2,
+        ModoDeLaTabla.TOP,
+        (FilaDeLaTabla(None, False, "X", None, None, None, False),),
+    ),
+]
+
+
+@pytest.mark.parametrize("contenido", CONTENIDOS)
+def test_b1_snapshot_round_trips_through_json(contenido):
+    """
+    Given: cada clase de contenido
+    When: se guarda en JSON y se vuelve a leer
+    Then: es la misma instantánea
+    """
+    instantanea = _instantanea(contenido)
+
+    assert de_json(en_json(instantanea)) == instantanea
+
+
+def test_b21_snapshot_with_long_names_fits_in_8_kb():
+    """
+    Given: cinco filas con nombres de 60 caracteres y un título largo
+    When: se guarda
+    Then: cabe de sobra en el tope
+    """
+    fila = FilaDeLaTabla(100, True, "N" * 60, 999, 999, 999, False)
+    tabla = TablaDeStrokePlay(TipoDeTabla.MEDAL, 999, ModoDeLaTabla.WINDOW, (fila,) * 5)
+    instantanea = Instantanea(
+        "T" * 100,
+        "S" * 100,
+        date(2026, 1, 1),
+        EstadoDelJuego.FINAL,
+        datetime(2026, 1, 1),
+        "Q" * 60,
+        tabla,
+    )
+
+    datos = en_json(instantanea)
+
+    assert len(json.dumps(datos).encode()) < TAMANO_MAXIMO == 8 * 1024
+
+
+def test_b1_unknown_snapshot_version_raises():
+    """
+    Given: un JSON de una versión que este código no conoce
+    When: se lee
+    Then: ValueError
+    """
+    datos = en_json(_instantanea(CONTENIDOS[0])) | {"version": 99}
+
+    with pytest.raises(ValueError):
+        de_json(datos)
+
+
+def test_b1_snapshot_too_big_raises_on_save():
+    """
+    Given: una instantánea que pasaría del tope (no ocurre con los límites de los nombres)
+    When: se guarda
+    Then: ValueError, nunca una fila enorme
+    """
+    tabla = TablaDeStrokePlay(
+        TipoDeTabla.MEDAL,
+        1,
+        ModoDeLaTabla.TOP,
+        (FilaDeLaTabla(1, False, "N" * 9000, 1, 1, 1, False),),
+    )
+
+    with pytest.raises(ValueError):
+        en_json(_instantanea(tabla))

@@ -1,0 +1,43 @@
+"""Repositorio SQLAlchemy de los compartidos (ADR-068)."""
+
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.modules.share.domain.entities.share import Share
+from src.modules.share.domain.repositories.share_repository_interface import (
+    ShareRepositoryInterface,
+)
+from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import shares_table
+from src.modules.user.domain.value_objects.user_id import UserId
+
+
+class SQLAlchemyShareRepository(ShareRepositoryInterface):
+    """Sobre la sesión de la petición."""
+
+    def __init__(self, session: AsyncSession):
+        self._session = session
+
+    async def add(self, share: Share) -> None:
+        self._session.add(share)
+
+    async def update(self, share: Share) -> None:
+        # Ya está en la sesión (se leyó con ella): el flush lleva los cambios
+        await self._session.merge(share)
+
+    async def find_by_huella(self, huella: str) -> Share | None:
+        resultado = await self._session.execute(
+            select(Share).where(shares_table.c.fingerprint == huella)
+        )
+        return resultado.scalar_one_or_none()
+
+    async def count_created_by_since(self, user_id: UserId, desde: datetime) -> int:
+        """Por el índice de (`shared_by`, `created_at`)."""
+        c = shares_table.c
+        resultado = await self._session.execute(
+            select(func.count())
+            .select_from(shares_table)
+            .where(c.shared_by == user_id, c.created_at >= desde)
+        )
+        return resultado.scalar_one()
