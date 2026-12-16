@@ -62,20 +62,14 @@ def test_every_provider_logs_link_and_unlink_without_raising(monkeypatch, provee
         ),
     ],
 )
-def test_apple_events_with_user_write_apple_line_and_severity(evento, linea):
+def test_apple_events_with_user_write_apple_line_high_severity(evento, linea):
     """
     Given: Los eventos de Apple
     When: Se pide su línea
-    Then: Dicen APPLE; quitar es HIGH (quita una forma de entrar), vincular MEDIUM (lo
-          normal: al log, no a Sentry)
+    Then: Dicen APPLE, y son HIGH (dan o quitan una forma de entrar)
     """
     assert evento.resumen("User u-1") == linea
-    esperada = (
-        SecuritySeverity.MEDIUM
-        if isinstance(evento, AppleAccountLinkedAuditEvent)
-        else SecuritySeverity.HIGH
-    )
-    assert evento.severity == esperada
+    assert evento.severity == SecuritySeverity.HIGH
     assert json.dumps(evento.to_dict())
 
 

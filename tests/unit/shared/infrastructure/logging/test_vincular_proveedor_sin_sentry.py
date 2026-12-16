@@ -1,27 +1,24 @@
 """
-Vincular Google o Apple a una cuenta es lo normal: queda en el registro de auditoría, pero
-no va a Sentry (MEDIUM; antes HIGH, y cada vinculación saltaba como «Security event:
-GoogleAccountLinkedAuditEvent»).
+El vínculo nuevo de Google o Apple que hace el propio usuario es lo normal: queda en el
+registro de auditoría (HIGH), pero no va a Sentry, donde saltaba como «Security event:
+GoogleAccountLinkedAuditEvent». El automático por correo sí va, con su tope.
 
 | Caso | Situación                                     | Resultado                               |
 |------|-----------------------------------------------|-----------------------------------------|
-| V1   | Se vincula un Google o un Apple (a mano o     | MEDIUM; su línea en el log; nada a      |
-|      | automático por correo)                        | Sentry                                  |
-| V2   | Se desvincula                                 | Sigue HIGH y va a Sentry                |
+| V1   | El usuario vincula un Google o un Apple       | HIGH, su línea («by the user») en el    |
+|      |                                               | log; nada a Sentry                      |
+| V2   | Se desvincula un Google o un Apple            | Va a Sentry                             |
+| V3   | Vínculo automático por correo                 | Su línea («automatically, by email») en |
+|      |                                               | el log, y va a Sentry                   |
 """
 
 import json
-import shutil
-import tempfile
-from pathlib import Path
 
 import pytest
 
 from src.shared.domain.events.security_events import (
-    AppleAccountLinkedAuditEvent,
-    GoogleAccountLinkedAuditEvent,
+    AppleAccountUnlinkedAuditEvent,
     GoogleAccountUnlinkedAuditEvent,
-    SecuritySeverity,
 )
 from src.shared.infrastructure.logging import security_logger as modulo
 from src.shared.infrastructure.logging.security_logger import SecurityLogger
@@ -39,46 +36,63 @@ def a_sentry(monkeypatch) -> list[str]:
     return llamadas
 
 
+@pytest.fixture
+def registro(tmp_path):
+    """Un log de seguridad propio en `tmp_path`, con su hilo parado al terminar."""
+    log = SecurityLogger(log_dir=tmp_path, log_file="vincular.log")
+    yield log
+    log.para()
+
+
+def _ultima_linea(registro, tmp_path) -> tuple[str, dict]:
+    registro.vacia()
+    contenido = (tmp_path / "vincular.log").read_text()
+    return contenido, json.loads(contenido.strip().split("\n")[-1])
+
+
 @pytest.mark.parametrize("proveedor", ["google", "apple"])
-@pytest.mark.parametrize("automatico", [False, True])
-def test_log_account_linked_writes_log_without_sentry(a_sentry, proveedor, automatico):
+def test_log_manual_link_writes_high_line_without_sentry(a_sentry, registro, tmp_path, proveedor):
     """
     V1. Given el log de seguridad
-    When: se vincula un Google o un Apple (a mano o automático por correo)
-    Then: MEDIUM, su línea queda en el log, y nada va a Sentry
+    When: el usuario vincula un Google o un Apple (no automático)
+    Then: su línea acaba en «by the user», HIGH, y nada va a Sentry
     """
-    carpeta = Path(tempfile.mkdtemp())
-    try:
-        registro = SecurityLogger(log_dir=carpeta, log_file="vincular.log")
-        getattr(registro, f"log_{proveedor}_account_linked")(
-            user_id="u-1", automatic=automatico, ip_address=IP, user_agent=UA
-        )
-        registro.vacia()
-        contenido = (carpeta / "vincular.log").read_text()
-    finally:
-        shutil.rmtree(carpeta)
+    getattr(registro, f"log_{proveedor}_account_linked")(
+        user_id="u-1", automatic=False, ip_address=IP, user_agent=UA
+    )
 
-    assert f"{proveedor.upper()} LINKED | User u-1" in contenido
-    entrada = json.loads(contenido.strip().split("\n")[-1])
-    assert entrada["extra"]["severity"] == "MEDIUM"
+    contenido, entrada = _ultima_linea(registro, tmp_path)
+    assert f"{proveedor.upper()} LINKED | User u-1 | by the user" in contenido
+    assert entrada["extra"]["severity"] == "HIGH"
     assert a_sentry == []
 
 
-def test_account_events_linked_medium_unlinked_high_to_sentry(a_sentry):
+@pytest.mark.parametrize("proveedor", ["google", "apple"])
+def test_log_automatic_link_writes_line_and_reaches_sentry(a_sentry, registro, tmp_path, proveedor):
     """
-    V1-V2. Given los eventos de vincular (Google, Apple) y de desvincular
-    When: se mandan a Sentry
-    Then: vincular es MEDIUM y no va; desvincular sigue HIGH y va
+    V3. Given el log de seguridad
+    When: se vincula un Google o un Apple automáticamente, por el correo
+    Then: su línea acaba en «automatically, by email», y va a Sentry
     """
-    vinculados = [
-        cls(user_id="u-1", ip_address=IP, user_agent=UA)
-        for cls in (GoogleAccountLinkedAuditEvent, AppleAccountLinkedAuditEvent)
-    ]
-    quitado = GoogleAccountUnlinkedAuditEvent(user_id="u-1", ip_address=IP, user_agent=UA)
+    getattr(registro, f"log_{proveedor}_account_linked")(
+        user_id="u-1", automatic=True, ip_address=IP, user_agent=UA
+    )
 
-    for evento in [*vinculados, quitado]:
-        modulo.avisa_a_sentry(evento)
+    contenido, entrada = _ultima_linea(registro, tmp_path)
+    assert f"{proveedor.upper()} LINKED | User u-1 | automatically, by email" in contenido
+    assert entrada["extra"]["severity"] == "HIGH"
+    assert a_sentry == [f"Security event: {proveedor.capitalize()}AccountLinkedAuditEvent"]
 
-    assert {e.severity for e in vinculados} == {SecuritySeverity.MEDIUM}
-    assert quitado.severity is SecuritySeverity.HIGH
-    assert a_sentry == ["Security event: GoogleAccountUnlinkedAuditEvent"]
+
+@pytest.mark.parametrize(
+    "evento", [GoogleAccountUnlinkedAuditEvent, AppleAccountUnlinkedAuditEvent]
+)
+def test_unlink_event_with_any_provider_reaches_sentry(a_sentry, evento):
+    """
+    V2. Given un Google o un Apple desvinculado
+    When: se manda a Sentry
+    Then: va
+    """
+    modulo.avisa_a_sentry(evento(user_id="u-1", ip_address=IP, user_agent=UA))
+
+    assert a_sentry == [f"Security event: {evento.__name__}"]

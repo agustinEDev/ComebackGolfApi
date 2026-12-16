@@ -794,13 +794,9 @@ class OAuthAccountLinkedAuditEvent(SecurityAuditEvent):
     automatic: bool = False
 
     def __post_init__(self) -> None:
-        """
-        Validación y severidad: MEDIUM. Vincular es lo normal (cada alta o login con Google
-        o Apple): queda en el registro de auditoría, pero no va a Sentry, que solo recibe
-        HIGH y CRITICAL (antes HIGH: saltaba con cada vinculación, Agustín, 16 dic 2026).
-        """
+        """Validación y severidad: un acceso nuevo a la cuenta es HIGH."""
         super().__post_init__()
-        object.__setattr__(self, "severity", SecuritySeverity.MEDIUM)
+        object.__setattr__(self, "severity", SecuritySeverity.HIGH)
 
     def resumen(self, user_info: str) -> str:
         """La línea del log."""
