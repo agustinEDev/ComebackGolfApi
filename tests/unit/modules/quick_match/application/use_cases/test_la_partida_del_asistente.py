@@ -28,6 +28,8 @@ del 15 dic 2026).
 | G14  | Bea ocupa el sitio liberado                        | Sin marca: `released` false            |
 | G15  | Un sitio que nadie ocupó, o del que Ana quitó a    | `released` false también para Ana      |
 |      | Juan antes de empezar                              |                                        |
+| G16  | El sitio liberado, con la partida cancelada o      | `released` false también para Ana: ya  |
+|      | terminada hace más de 48 h                         | no se puede ocupar (dentro, true)      |
 """
 
 from uuid import uuid4
@@ -515,12 +517,14 @@ async def _con_sitio_ocupado(qm_uow, golf_course_uow, user_uow, correo: str):
     return partida, sitio, ana, juan, otro
 
 
-async def _released(partida, user_uow, quien) -> dict:
+async def _released(partida, user_uow, quien, now=None) -> dict:
     from src.modules.quick_match.application.mappers.quick_match_mapper import (
         QuickMatchDTOMapper,
     )
 
-    dto = await QuickMatchDTOMapper.to_response_dto(partida, user_uow, requester_id=quien.id)
+    dto = await QuickMatchDTOMapper.to_response_dto(
+        partida, user_uow, requester_id=quien.id, now=now
+    )
     return {p.participant_id: p.released for p in dto.participants}
 
 
@@ -583,3 +587,35 @@ async def test_map_slot_never_released_is_not_released(qm_uow, golf_course_uow, 
         sitio.value: False,
         libre.value: False,
     }
+
+
+async def test_map_released_slot_with_closed_window_is_not_released(
+    qm_uow, golf_course_uow, user_uow
+):
+    """
+    G16. Given el sitio que Ana liberó de Juan en juego
+    When: Ana mira la partida cancelada, y otra terminada dentro y fuera de las 48 h
+    Then: `released` false cancelada y fuera de plazo: ya no se puede ocupar; dentro, true
+    """
+    from datetime import timedelta
+
+    from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+
+    vistas = []
+    for correo in ("g16c", "g16t"):
+        partida, sitio, ana, juan, _ = await _con_sitio_ocupado(
+            qm_uow, golf_course_uow, user_uow, correo
+        )
+        partida.start([partida.creator_participant_id])
+        partida.release_slot(ParticipantId(juan.id.value), ahora_utc_sin_zona())
+        vistas.append((partida, sitio, ana))
+    (cancelada, _, ana_c), (terminada, sitio_t, ana_t) = vistas
+    cancelada.cancel()
+    fin = ahora_utc_sin_zona()
+    terminada.complete(fin)
+
+    assert not any((await _released(cancelada, user_uow, ana_c)).values())
+    dentro = await _released(terminada, user_uow, ana_t, now=fin + timedelta(hours=48))
+    fuera = await _released(terminada, user_uow, ana_t, now=fin + timedelta(hours=49))
+    assert dentro[sitio_t.value] is True
+    assert not any(fuera.values())

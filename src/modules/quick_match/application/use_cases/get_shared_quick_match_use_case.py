@@ -119,6 +119,9 @@ class GetSharedQuickMatchUseCase:
         shared = SharedQuickMatchDetailResponseDTO(
             **detail.model_dump(), read_only=True, viewer_is_participant=is_participant
         )
+        # Solo lectura: no se manda otro enlace desde aquí, tampoco el creador (ADR-067)
+        for participant in shared.participants:
+            participant.released = False
         if not is_participant:
             self._hide_names(shared, quick_match, hidden_names)
             self._hide_blocked_ids(shared, quick_match, blocked)
@@ -156,7 +159,6 @@ class GetSharedQuickMatchUseCase:
             # creador: a quien mira de fuera, nunca (ADR-066, ADR-067)
             participant.slot_name = None
             participant.slot_id = None
-            participant.released = False
             if participant.participant_id in nameless:
                 participant.name = None
                 participant.first_name = None

@@ -16,6 +16,8 @@ Los enlaces personales de los huecos de una partida rápida (ADR-067, tabla del 
 |      | bloqueo del destino                                | destino bloqueado: 404, sin crear nada   |
 | PE9  | Un sitio de WhatsApp preparado (sin nombre ni      | Tiene enlace; su vista previa, CLOSED  |
 |      | barra); y al confirmarlo                           | hasta confirmarlo; luego, OPEN         |
+| PE10 | Hueco libre de la época del enlace de grupo        | Se crea uno personal suyo (el de grupo,|
+|      | (ADR-066): sin personal, con el de grupo vivo      | intacto); sacar otro, también          |
 | PV1  | Vista previa del personal                          | OPEN, personal, con la barra del hueco   |
 | PV2  | Vista previa de uno ya usado                       | USED y nada más; a quien lo usó y sigue, |
 |      |                                                    | OPEN                                     |
@@ -142,6 +144,27 @@ async def test_rotating_a_personal_link_revokes_it_and_keeps_the_slot(escena):
     assert (await escena.ver(de_luis.token)).state == "OPEN"
     # Pedirlo después da el nuevo
     assert (await escena.mio(partida, kind=QM, hueco=juan)).id == nuevo.id
+
+
+async def test_personal_link_of_slot_from_group_link_era_is_created(escena):
+    """
+    PE10. Given un hueco libre de una partida de la época del enlace de grupo (ADR-066): sin
+    enlace personal, y con el de grupo aún vivo (p. ej. liberado entonces)
+    When: el creador pide el enlace de ese hueco (`personal_for`) y luego saca otro
+    Then: se crea uno personal suyo, sin tocar el de grupo, y sacar otro también vale
+    """
+    hueco = uuid4()
+    partida = _partida(escena, hueco)
+    grupo = InviteLink.create(QM, partida, escena.creador, datetime(2026, 12, 1))
+    await escena.uow.invite_links.add_unless_one_is_live(grupo)
+
+    enlace = await escena.mio(partida, kind=QM, hueco=hueco)
+    otro = await escena.otro(enlace.id)
+
+    assert (enlace.personal_for, enlace.used_at) == (hueco, None)
+    assert enlace.id != grupo.id.value
+    assert otro.personal_for == hueco and otro.id != enlace.id
+    assert (await escena.uow.invite_links.find_by_id(grupo.id)).revoked_at is None
 
 
 async def test_rotating_an_old_group_link_of_a_quick_match_is_not_supported(escena):

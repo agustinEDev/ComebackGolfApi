@@ -406,9 +406,10 @@ class QuickMatchParticipantDTO(BaseModel):
         default=False,
         description=(
             "Solo para el creador: el hueco libre lo liberó él tras ocuparlo alguien "
-            "(«Liberar»), para ofrecerle «Enviar otro enlace» también al volver; su enlace se "
-            "pide con el `participant_id` del hueco. False para los demás y en cualquier otra "
-            "fila (ADR-067)."
+            "(«Liberar») y aún se puede ocupar (la ventana de ocupar: sin empezar, en juego o "
+            "terminada hace 48 h como mucho), para ofrecerle «Enviar otro enlace» también al "
+            "volver; su enlace se pide con el `participant_id` del hueco. False para los demás, "
+            "en cualquier otra fila y en la vista compartida (ADR-067)."
         ),
     )
 
@@ -616,7 +617,9 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     slot_id: UUID | None = Field(
         default=None, description="Como en el detalle: solo para el creador."
     )
-    released: bool = Field(default=False, description="Como en el detalle: solo para el creador.")
+    released: bool = Field(
+        default=False, description="Siempre false: solo lectura, ni el creador manda enlaces."
+    )
 
 
 class SharedScoringAssignmentDTO(BaseModel):

@@ -678,18 +678,16 @@ async def test_hide_names_claimed_slot_id_is_null_for_outside_viewer(escena):
     assert all(p.slot_id is None for p in de_ana.participants)
 
 
-async def test_hide_names_released_slot_is_false_for_outside_viewer(escena):
+async def test_shared_view_released_slot_is_false_even_for_creator(escena):
     """
-    Given: un hueco que Ana (la creadora) liberó; Ana lo ve con `released`, y quien mira de
-           fuera es amigo de Bea
-    When: el de fuera ve la partida compartida, y se tapa lo de fuera sobre la vista de Ana
-    Then: `released` false en los dos: la marca es solo del creador (ADR-067)
+    Given: un hueco que Ana (la creadora) liberó, que ella ve con `released` en el detalle; y
+           quien mira de fuera es amigo de Bea
+    When: Ana y el de fuera ven la partida compartida
+    Then: `released` false para los dos: la compartida es de solo lectura, desde ella no se
+          manda otro enlace (ADR-067)
     """
     from dataclasses import replace
 
-    from src.modules.quick_match.application.use_cases.get_shared_quick_match_use_case import (
-        GetSharedQuickMatchUseCase,
-    )
     from src.modules.quick_match.domain.value_objects.quick_match_participant import (
         ReleasedClaim,
     )
@@ -704,10 +702,16 @@ async def test_hide_names_released_slot_is_false_for_outside_viewer(escena):
     async with escena.qm_uow:
         await escena.qm_uow.quick_matches.update(escena.qm)
 
-    de_fuera = await escena.ver()
+    detalle = await GetQuickMatchUseCase(
+        escena.qm_uow,
+        escena.user_uow,
+        MatchPlayScoring(),
+        ScoringCoverageService(),
+        escena.golf_course_uow,
+    ).execute(str(escena.qm.id.value), str(escena.ana.id.value))
     de_ana = await escena.ver(escena.ana)
-    assert any(p.released for p in de_ana.participants)
-    GetSharedQuickMatchUseCase._hide_names(de_ana, escena.qm, set())
+    de_fuera = await escena.ver()
 
-    assert not any(p.released for p in de_fuera.participants)
+    assert [p.released for p in detalle.participants].count(True) == 1
     assert not any(p.released for p in de_ana.participants)
+    assert not any(p.released for p in de_fuera.participants)

@@ -743,6 +743,16 @@ class QuickMatch:
             return None
         return self._finished_at + SLOT_CLAIM_WINDOW
 
+    def released_slot_ids(self, now: datetime) -> set[ParticipantId]:
+        """
+        Los huecos libres que liberó el creador y que en `now` se pueden volver a ocupar (la
+        ventana de ocupar y liberar): a los que puede mandar otro enlace (ADR-067).
+        Cancelada o terminada fuera de plazo, ninguno.
+        """
+        if not self.slots_claimable_at(now):
+            return set()
+        return {p.participant_id for p in self._participants if p.fue_liberado_por_el_creador}
+
     def slots_claimable_at(self, now: datetime) -> bool:
         """
         Si en `now` un hueco reservado se puede ocupar (o liberar): sin empezar, en juego,

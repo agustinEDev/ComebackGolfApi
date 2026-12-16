@@ -217,6 +217,15 @@ class QuickMatchParticipant:
         """Un hueco reservado que nadie ha ocupado todavía (ADR-066)."""
         return self.is_guest and self.reserved_for_link
 
+    @property
+    def fue_liberado_por_el_creador(self) -> bool:
+        """
+        Un hueco libre que el creador liberó («Liberar») tras ocuparlo alguien, y que nadie
+        ha vuelto a ocupar (ADR-067): ocuparlo borra la marca. Si la partida aún deja
+        ocuparlo lo dice `QuickMatch.released_slot_ids`.
+        """
+        return self.is_open_slot and self.released_claim is not None
+
     def claimed_by(
         self,
         user_id: UserId,

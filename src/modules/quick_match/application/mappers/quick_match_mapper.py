@@ -57,6 +57,9 @@ class QuickMatchDTOMapper:
 
         # Lo que solo ve el creador (quién entró por enlace, el id de su hueco, cancelar…)
         es_creador = quick_match.creator_id == requester_id
+        ahora = now or ahora_utc_sin_zona()
+        # Los huecos que liberó y aún se pueden ocupar: solo para el creador (ADR-067)
+        liberados = quick_match.released_slot_ids(ahora) if es_creador else set()
         participants_dto = []
         for p in quick_match.participants:
             # `is_guest` es esto mismo; mirado aquí, el tipo sabe que hay `user_id`
@@ -103,8 +106,7 @@ class QuickMatchDTOMapper:
                         else None
                     ),
                     # El hueco libre que liberó el creador: para «Enviar otro enlace» al volver
-                    # (ocuparlo borra la marca: un hueco marcado siempre está libre)
-                    released=es_creador and p.released_claim is not None,
+                    released=p.participant_id in liberados,
                 )
             )
 
@@ -113,7 +115,7 @@ class QuickMatchDTOMapper:
         puede_reabrir = (
             es_creador
             and not quick_match.is_hidden_for(yo)
-            and quick_match.can_be_reopened_at(now or ahora_utc_sin_zona())
+            and quick_match.can_be_reopened_at(ahora)
         )
         return QuickMatchResponseDTO(
             id=quick_match.id.value,
