@@ -50,6 +50,8 @@ anterior sigue creando enlaces durante el despliegue.
 - La barra de un hueco es FIJA, la que le puso el creador (decisión del dueño, 15 dic 2026):
   `POST /invite-links/{token}/join` no lleva cuerpo y nunca la cambia; si el creador le libera,
   el hueco vuelve con ella.
+- El participante que ocupó un hueco trae `slot_id`, solo para el creador (null para los
+  demás): el id del hueco, para pedir su enlace (`personal_for`) y sacar otro tras liberarle.
 - La vista previa trae `personal`, y en uno personal que deja entrar `tee_color` y
   `tee_gender` del hueco; sin plazas libres y sin el nombre del hueco.
 - Invitar por WhatsApp desde el asistente de la partida rápida, en un toque (migración
@@ -82,6 +84,9 @@ anterior sigue creando enlaces durante el despliegue.
 
 ### Changed
 
+- Quien ocupa un hueco con su enlace antes de empezar la partida queda, al empezarla, de
+  anotador de sí mismo (como si hubiera entrado con ella en juego), aunque quien la empieza
+  no le cuente.
 - Un hueco reservado (`reserved_for_link`) lleva barra: sin ella, 422 (al añadirlo y al crear
   y empezar de una vez).
 - El aviso al creador cuando ocupan su hueco dice «Juan ha aceptado tu invitación por

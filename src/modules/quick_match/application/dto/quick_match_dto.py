@@ -394,6 +394,14 @@ class QuickMatchParticipantDTO(BaseModel):
         default=None,
         description="El nombre del hueco que ocupó («Juan Pérez»); null si no ocupó ninguno.",
     )
+    slot_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Solo para el creador: el id del hueco que ocupó con su enlace (el `participant_id` "
+            "que vuelve a tener al liberarlo), para pedir su enlace personal (`personal_for`) "
+            "tras «Liberar». Null para los demás y en quien no ocupó ninguno (ADR-067)."
+        ),
+    )
 
 
 class QuickMatchResponseDTO(BaseModel):
@@ -596,6 +604,9 @@ class SharedQuickMatchParticipantDTO(BaseModel):
     )
     claimed: bool = Field(default=False, description="Como en el detalle: ocupó un hueco.")
     slot_name: str | None = Field(default=None, description="Como en el detalle.")
+    slot_id: UUID | None = Field(
+        default=None, description="Como en el detalle: solo para el creador."
+    )
 
 
 class SharedScoringAssignmentDTO(BaseModel):

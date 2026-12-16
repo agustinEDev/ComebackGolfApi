@@ -791,10 +791,9 @@ class QuickMatch:
         self._participants = [
             ocupado if p.participant_id == slot_id else p for p in self._participants
         ]
-        # En juego: anota él. Cabe siempre: con el hueco, los que tienen cuenta no llegan
-        # a los MAX_SCORERS. Terminada, no: el reparto de una cerrada no cambia
+        # En juego: anota él. Terminada, no: el reparto de una cerrada no cambia
         if self._status.is_in_progress():
-            self._scorer_ids = [*self._scorer_ids, nuevo]
+            self._scorer_ids = self._suma_a_los_que_ocuparon(self._scorer_ids)
         self._updated_at = ahora_utc_sin_zona()
 
     def release_slot(
@@ -1031,6 +1030,10 @@ class QuickMatch:
         - Todos deben ser participantes registrados (no invitados).
         - El creador debe estar siempre incluido.
         - No puede haber mas anotadores que participantes registrados.
+
+        Se valida la lista que llega; después, quien ya ocupó un hueco con su enlace (y
+        sigue en él) se suma como anotador de sí mismo, sin repetir y sin pasar de
+        MAX_SCORERS (ADR-067): quien la empieza no tiene por qué saber que entró.
         """
         if not self._status.can_transition_to(QuickMatchStatus.IN_PROGRESS):
             raise InvalidQuickMatchStatusViolation(
@@ -1055,7 +1058,8 @@ class QuickMatch:
 
         now = ahora_utc_sin_zona()
         self._status = QuickMatchStatus.IN_PROGRESS
-        self._scorer_ids = list(scorer_ids)
+        # Quien ya entró con su enlace anota lo suyo, como si hubiera entrado en juego
+        self._scorer_ids = self._suma_a_los_que_ocuparon(scorer_ids)
         self._started_at = now
         self._updated_at = now
 
@@ -1081,6 +1085,17 @@ class QuickMatch:
             for p in self._participants
         ]
         self._updated_at = ahora_utc_sin_zona()
+
+    def _suma_a_los_que_ocuparon(self, anotadores: list[ParticipantId]) -> list[ParticipantId]:
+        """
+        Los anotadores más quien ocupa un hueco con su enlace y aún no anota (se anota a sí
+        mismo), sin repetir y nunca más de MAX_SCORERS. Lo comparten ocupar en juego,
+        empezar y reabrir (ADR-066, ADR-067).
+        """
+        return [
+            *anotadores,
+            *(c for c in self.claimed_slot_ids() if c not in anotadores),
+        ][:MAX_SCORERS]
 
     def _validate_scorer_ids(self, scorer_ids: list[ParticipantId]) -> None:
         if not (1 <= len(scorer_ids) <= MAX_SCORERS):
@@ -1146,13 +1161,8 @@ class QuickMatch:
         self._reopened_at = now
         self._reopen_count += 1
         # Quien ocupó un hueco con la partida terminada no anotaba; en juego otra vez,
-        # anota él, como quien lo ocupa en juego (ADR-066). Nunca más de MAX_SCORERS
-        ocuparon = [
-            p.participant_id
-            for p in self._participants
-            if p.claimed_slot is not None and p.participant_id not in self._scorer_ids
-        ]
-        self._scorer_ids = [*self._scorer_ids, *ocuparon][:MAX_SCORERS]
+        # anota él, como quien lo ocupa en juego (ADR-066)
+        self._scorer_ids = self._suma_a_los_que_ocuparon(self._scorer_ids)
         self._updated_at = now
 
     def cancel(self) -> None:

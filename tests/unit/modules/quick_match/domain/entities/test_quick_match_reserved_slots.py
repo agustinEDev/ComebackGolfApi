@@ -19,6 +19,13 @@ Huecos reservados para el enlace de invitación (ADR-066): el creador guarda el 
 | H12  | Liberar fuera de plazo                               | SlotClaimWindowClosedViolation         |
 | H13  | Ocuparla terminada                                   | No anota: el reparto de una cerrada no |
 |      |                                                      | cambia                                 |
+| H14  | Ocuparlo sin empezar y empezar sin contarle entre    | Anota lo suyo, como si hubiera entrado |
+|      | los anotadores                                       | en juego; sin repetirle si ya lo era   |
+| H15  | Llena: el creador y 3 huecos ocupados antes de       | 4 anotadores, no más; y nunca más de   |
+|      | empezar                                              | MAX_SCORERS al sumar a los que ocuparon|
+| H16  | Ocupó y salió antes de empezar (liberado o se fue)   | No queda de anotador                   |
+| H17  | Por parejas (fourball, foursomes), un hueco ocupado  | Se anota solo a sí mismo; el creador   |
+|      | antes de empezar                                     | cubre al resto                         |
 """
 
 from datetime import timedelta
@@ -28,7 +35,7 @@ import pytest
 
 from src.modules.golf_course.domain.value_objects.golf_course_id import GolfCourseId
 from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
-from src.modules.quick_match.domain.entities.quick_match import QuickMatch
+from src.modules.quick_match.domain.entities.quick_match import MAX_SCORERS, QuickMatch
 from src.modules.quick_match.domain.exceptions.quick_match_violations import (
     DuplicateParticipantViolation,
     SlotClaimWindowClosedViolation,
@@ -574,3 +581,127 @@ def test_claim_deadline_while_a_claimed_slot_can_be_released():
 
     assert partida.open_slots() == []
     assert partida.slot_claim_deadline == fin + timedelta(hours=48)
+
+
+def test_start_after_claim_makes_claimer_scorer_once():
+    """
+    H14. Given la partida sin empezar en la que Juan ya ocupó el hueco con su enlace
+    When: el creador la empieza sin contar a Juan entre los anotadores (o contándole)
+    Then: Juan anota lo suyo, como si hubiera entrado con la partida en juego, una sola vez
+    """
+    for le_cuenta in (False, True):
+        partida, hueco = _partida()
+        juan = UserId(uuid4())
+        partida.claim_slot(hueco.participant_id, juan, ENLACE, ahora_utc_sin_zona())
+        suyo = ParticipantId(juan.value)
+        anotadores = [partida.creator_participant_id, *([suyo] if le_cuenta else [])]
+
+        partida.start(anotadores)
+
+        assert partida.scorer_ids == [partida.creator_participant_id, suyo]
+        assert partida.is_scorer(suyo)
+
+
+def _ocupa(partida: QuickMatch, hueco: QuickMatchParticipant) -> ParticipantId:
+    quien = UserId(uuid4())
+    partida.claim_slot(hueco.participant_id, quien, uuid4(), ahora_utc_sin_zona())
+    return ParticipantId(quien.value)
+
+
+def _otro_hueco(
+    partida: QuickMatch, nombre: str, team: str | None = None, *, reservado: bool = True
+) -> QuickMatchParticipant:
+    hueco = QuickMatchParticipant.for_guest(
+        nombre,
+        "Pérez",
+        handicap=10.0,
+        tee_color=TeeColor.YELLOW,
+        tee_gender=Gender.MALE,
+        reserved_for_link=reservado,
+        team=team,
+    )
+    partida.add_participant(hueco)
+    return hueco
+
+
+def test_start_full_with_three_claimers_caps_scorers_at_max():
+    """
+    H15. Given la partida llena: el creador y 3 huecos que ocuparon con su enlace antes de
+    empezar
+    When: el creador la empieza contando solo consigo
+    Then: 4 anotadores (él y los 3), no más; sumar a los que ocuparon nunca pasa de
+          MAX_SCORERS
+    """
+    partida, hueco = _partida()
+    huecos = [hueco, _otro_hueco(partida, "Luis"), _otro_hueco(partida, "Rafa")]
+    ocuparon = [_ocupa(partida, h) for h in huecos]
+
+    partida.start([partida.creator_participant_id])
+
+    assert partida.scorer_ids == [partida.creator_participant_id, *ocuparon]
+    assert len(partida.scorer_ids) == MAX_SCORERS
+    de_mas = [ParticipantId(uuid4()) for _ in range(MAX_SCORERS)]
+    assert partida._suma_a_los_que_ocuparon(de_mas) == de_mas
+
+
+def test_start_after_claimer_left_or_released_is_not_scorer():
+    """
+    H16. Given Juan ocupó el hueco antes de empezar y luego salió (el creador le liberó, o
+    se fue él)
+    When: el creador la empieza contando solo consigo
+    Then: Juan no queda de anotador: solo el creador
+    """
+    for por_el_creador in (True, False):
+        partida, hueco = _partida()
+        juan = _ocupa(partida, hueco)
+        if por_el_creador:
+            partida.release_slot(juan, ahora_utc_sin_zona())
+        else:
+            partida.remove_participant(juan)
+
+        partida.start([partida.creator_participant_id])
+
+        assert partida.scorer_ids == [partida.creator_participant_id]
+
+
+@pytest.mark.parametrize("formato", ["FOURBALL", "FOURSOMES"])
+def test_start_pairs_with_early_claimer_scores_only_himself(formato):
+    """
+    H17. Given una por parejas (fourball, foursomes) con un hueco que Juan ocupó con su
+    enlace antes de empezar
+    When: el creador la empieza contando solo consigo
+    Then: Juan anota y se anota solo a sí mismo; el creador cubre al resto
+    """
+    from src.modules.quick_match.domain.services.scoring_coverage_service import (
+        ScoringCoverageService,
+    )
+    from src.shared.domain.value_objects.match_format import MatchFormat
+
+    partida = QuickMatch.create(
+        id=QuickMatchId.generate(),
+        creator_id=UserId(uuid4()),
+        golf_course_id=GolfCourseId(uuid4()),
+        match_format=MatchFormat(formato),
+    )
+    creador = partida.creator_participant_id
+    partida.assign_team(creador, "A")
+    hueco = _otro_hueco(partida, "Juan", team="A")
+    for nombre in ("Luis", "Rafa"):
+        _otro_hueco(partida, nombre, team="B", reservado=False)
+    juan = _ocupa(partida, hueco)
+    if juan in partida.participants_without_team():
+        partida.assign_team(juan, "A")
+
+    partida.start([creador])
+
+    reparto = ScoringCoverageService().compute_assignments(
+        participants=partida.participants,
+        scorer_ids=partida.active_scorer_ids(),
+        creator_participant_id=creador,
+        match_format=partida.match_format,
+        self_scorers=partida.claimed_slot_ids(),
+    )
+    resto = {p.participant_id for p in partida.participants} - {juan}
+    assert partida.is_scorer(juan)
+    assert reparto[juan] == [juan]
+    assert set(reparto[creador]) == resto

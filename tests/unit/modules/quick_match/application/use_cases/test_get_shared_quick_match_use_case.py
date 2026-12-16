@@ -641,3 +641,36 @@ async def test_claimed_slot_name_never_reaches_an_outside_viewer(escena):
     assert suya.name == escena.bea.display_name
     assert suya.claimed is True and suya.slot_name is None
     assert propia.slot_name == "Juan Pérez"
+
+
+async def test_hide_names_claimed_slot_id_is_null_for_outside_viewer(escena):
+    """
+    Given: Bea ocupó un hueco reservado; Ana (la creadora) ve su id en la fila de Bea, y
+           quien mira de fuera es amigo de Bea
+    When: el de fuera ve la partida compartida, y se tapa lo de fuera sobre la vista de Ana
+    Then: `slot_id` null en los dos: el id del hueco es solo del creador (ADR-067)
+    """
+    from dataclasses import replace
+
+    from src.modules.quick_match.application.use_cases.get_shared_quick_match_use_case import (
+        GetSharedQuickMatchUseCase,
+    )
+    from src.modules.quick_match.domain.value_objects.quick_match_participant import ClaimedSlot
+
+    await create_accepted_friendship(escena.social_uow, escena.viewer.id, escena.bea.id)
+    hueco = ClaimedSlot(ParticipantId.generate(), "Juan", "Pérez")
+    escena.qm._participants = [
+        replace(p, claimed_slot=hueco) if p.user_id == escena.bea.id else p
+        for p in escena.qm.participants
+    ]
+    async with escena.qm_uow:
+        await escena.qm_uow.quick_matches.update(escena.qm)
+
+    de_fuera = await escena.ver()
+    de_ana = await escena.ver(escena.ana)
+    antes = next(p for p in de_ana.participants if p.participant_id == escena.bea.id.value)
+    assert antes.slot_id == hueco.slot_id.value
+    GetSharedQuickMatchUseCase._hide_names(de_ana, escena.qm, set())
+
+    assert all(p.slot_id is None for p in de_fuera.participants)
+    assert all(p.slot_id is None for p in de_ana.participants)
