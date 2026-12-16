@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- El vínculo nuevo de Google o Apple que hace el propio usuario
+  (`GoogleAccountLinkedAuditEvent`, `AppleAccountLinkedAuditEvent` con `automatic` false)
+  queda solo en el registro de auditoría, todavía HIGH: ya no va a Sentry, donde saltaba con
+  cada vínculo nuevo. El automático por correo y desvincular siguen yendo, con su tope.
+
 ## [2.90.0] - 2026-12-16
 
 **La API y la web salen juntas** (la web deja de usar `reserved_slots` y `/claim`).

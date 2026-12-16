@@ -51,6 +51,7 @@ from ...domain.events.security_events import (
     GoogleAccountUnlinkedAuditEvent,
     LoginAttemptEvent,
     LogoutEvent,
+    OAuthAccountLinkedAuditEvent,
     PasswordChangedEvent,
     PasswordResetRequestedAuditEvent,
     PushTokenMovedAuditEvent,
@@ -177,9 +178,14 @@ def solo_en_el_log(event: SecurityAuditEvent) -> bool:
     Los eventos que no van a Sentry aunque sean HIGH (Agustín, 9 nov 2026): los
     logins fallidos y los restablecimientos pedidos para un correo que no es de nadie.
     Son los más frecuentes y no dicen nada que el log (stdout) no guarde ya.
+
+    Tampoco el vínculo nuevo de Google o Apple que hace el propio usuario (Agustín, 16 dic
+    2026): es lo normal y saltaba cada vez. El automático por correo sí va, con su tope.
     """
     if isinstance(event, LoginAttemptEvent):
         return not event.success
+    if isinstance(event, OAuthAccountLinkedAuditEvent):
+        return not event.automatic
     return isinstance(event, PasswordResetRequestedAuditEvent) and event.user_id is None
 
 
