@@ -7,11 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Compartir por WhatsApp, primera parte (ADR-068): las clasificaciones. Migración
-`f6a8c0e2b4d7`: tabla nueva `shares` (sin datos; la versión anterior no la lee). Dependencia
+Compartir por WhatsApp (ADR-068): las clasificaciones, las tarjetas y las estadísticas.
+Migraciones `f6a8c0e2b4d7` (tabla nueva `shares`, sin datos; la versión anterior no la lee) y
+`a7c9e1f3b5d8` (`shares.subject_id` y los tipos y alcances nuevos en sus CHECK). Dependencia
 nueva: `resvg-py` 0.5.0 (MIT), y las fuentes Montserrat empaquetadas (SIL OFL 1.1).
 
 ### Added
+
+- Compartir la tarjeta de un jugador (`kind: SCORECARD`, con `subject_id`): de un partido de la
+  Ryder (`RYDER_MATCH`), de una partida de stroke play (`STROKE_GROUP`) o de una partida rápida
+  (`QUICK_MATCH`, también la de un invitado sin cuenta, por su `participant_id`). Los 18 hoyos
+  (una sola fila si acabó con nueve), solo lo validado, con golpes y puntos Stableford por
+  hoyo (la raya, «—» y 0), hándicap de juego, bruto, neto respecto al par y total; en juego,
+  «tras N». En foursomes, la de la pareja, sin puntos. Sin hoyos, 409 `NO_SCORES`.
+- Compartir la clasificación de una partida rápida terminada (`STANDINGS` / `QUICK_MATCH`): en
+  Stableford por puntos y en Medal por el neto respecto al par, con el hándicap de juego de
+  cada uno; un match play, sus jugadores y su resultado. Sin terminar, 409 `NOT_FINISHED`.
+- Compartir las estadísticas propias (`kind: STATS`, `scope: PROFILE`, sin destino): hándicap y
+  tendencia, mejor vuelta, birdies y vueltas, sin gráfico. Sin vueltas, 409 `NO_SCORES`. Un tipo
+  y un alcance que no van juntos (o con destino de más o de menos), 422 `SHARE_NOT_SUPPORTED`.
+- Las estadísticas del jugador dan `best_round`: los golpes de la mejor vuelta entera (18
+  hoyos) de las que ya cuentan.
 
 - `POST /api/v1/shares {kind: STANDINGS, scope, target_id, theme, language?, time_zone?}`:
   compartir la general de un torneo (`OVERALL`: la Ryder, su marcador por equipos; un

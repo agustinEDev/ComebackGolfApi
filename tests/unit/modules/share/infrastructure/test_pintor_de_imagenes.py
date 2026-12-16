@@ -36,7 +36,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     TablaDeStrokePlay,
     TipoDeTabla,
 )
-from src.modules.share.domain.value_objects.share_kind import ShareScope, Theme
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
 from src.modules.share.infrastructure.imagen.pintor_svg import FUENTES, PintorSvg
 from src.modules.share.infrastructure.imagen.plantillas import svg_de
 from src.modules.user.domain.value_objects.language import Language
@@ -111,7 +111,9 @@ async def test_d1_d2_each_standings_and_theme_is_a_1200x630_png(pintor, cual, te
     When: se pinta en claro y en oscuro
     Then: un PNG de 1200 x 630 con el fondo de su tema, por debajo de 300 KB
     """
-    datos = await pintor.pinta(_instantanea(CONTENIDOS[cual]), _scope(cual), tema, ES, ZONA)
+    datos = await pintor.pinta(
+        _instantanea(CONTENIDOS[cual]), ShareKind.STANDINGS, _scope(cual), tema, ES, ZONA
+    )
 
     imagen = Image.open(io.BytesIO(datos))
     assert imagen.format == "PNG"
@@ -130,7 +132,9 @@ async def test_d3_worst_case_stays_under_300_kb(pintor):
         TipoDeTabla.MEDAL, 999, ModoDeLaTabla.WINDOW, _filas("Ñandú Ölmez-Wójcik " * 4)
     )
     for tema in Theme:
-        datos = await pintor.pinta(_instantanea(tabla), ShareScope.OVERALL, tema, ES, ZONA)
+        datos = await pintor.pinta(
+            _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, tema, ES, ZONA
+        )
         assert len(datos) < 300 * 1024
 
 
@@ -143,7 +147,9 @@ def test_d4_long_name_is_cut_with_an_ellipsis():
     largo = "Bartolomé" * 7
     tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas(largo))
 
-    svg = svg_de(_instantanea(tabla), ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
 
     assert largo not in svg
     assert "…" in svg
@@ -161,12 +167,16 @@ async def test_d5_hostile_names_are_escaped_and_the_svg_stays_valid(pintor):
         raro, raro, None, EstadoDelJuego.FINAL, datetime(2026, 1, 1), raro, partido
     )
 
-    svg = svg_de(instantanea, ShareScope.OVERALL, Theme.DARK, ES, ZONA)
+    svg = svg_de(instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.DARK, ES, ZONA)
 
     ElementTree.fromstring(svg)
     assert "<script>" not in svg
     assert Image.open(
-        io.BytesIO(await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.DARK, ES, ZONA))
+        io.BytesIO(
+            await pintor.pinta(
+                instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.DARK, ES, ZONA
+            )
+        )
     ).size == (
         1200,
         630,
@@ -181,7 +191,9 @@ def test_d6_english_snapshot_gives_english_texts():
     """
     tabla = CONTENIDOS["stableford_ventana"]
 
-    svg = svg_de(_instantanea(tabla), ShareScope.OVERALL, Theme.LIGHT, EN, ZONA)
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, EN, ZONA
+    )
 
     # Las cabeceras y el chip van en mayúsculas, como en el canvas
     assert "PLAYER" in svg and "POINTS" in svg
@@ -194,7 +206,14 @@ def test_d6_spanish_snapshot_gives_the_madrid_hour():
     Given: lo mismo en castellano
     Then: «EN JUEGO · 13:40» y los medios puntos
     """
-    svg = svg_de(_instantanea(CONTENIDOS["ryder"]), ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+    svg = svg_de(
+        _instantanea(CONTENIDOS["ryder"]),
+        ShareKind.STANDINGS,
+        ShareScope.OVERALL,
+        Theme.LIGHT,
+        ES,
+        ZONA,
+    )
 
     assert "EN JUEGO · 13:40" in svg
     assert "8½" in svg and "5½" in svg
@@ -208,8 +227,12 @@ async def test_d10_same_snapshot_gives_the_same_bytes(pintor):
     """
     instantanea = _instantanea(CONTENIDOS["medal"])
 
-    primera = await pintor.pinta(instantanea, ShareScope.ROUND, Theme.LIGHT, ES, ZONA)
-    segunda = await pintor.pinta(instantanea, ShareScope.ROUND, Theme.LIGHT, ES, ZONA)
+    primera = await pintor.pinta(
+        instantanea, ShareKind.STANDINGS, ShareScope.ROUND, Theme.LIGHT, ES, ZONA
+    )
+    segunda = await pintor.pinta(
+        instantanea, ShareKind.STANDINGS, ShareScope.ROUND, Theme.LIGHT, ES, ZONA
+    )
 
     assert primera == segunda
 
@@ -238,7 +261,12 @@ async def test_d11_third_render_waits_for_a_free_slot():
     instantanea = _instantanea(CONTENIDOS["ryder"])
 
     resultados = await asyncio.gather(
-        *(pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA) for _ in range(3))
+        *(
+            pintor.pinta(
+                instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+            )
+            for _ in range(3)
+        )
     )
 
     assert resultados == [b"png"] * 3
@@ -259,12 +287,14 @@ async def test_d11_waiting_longer_than_the_deadline_for_a_slot_raises_busy():
     pintor = PintorSvg(pintar=lento, concurrentes=1, tope_s=0.05)
     instantanea = _instantanea(CONTENIDOS["ryder"])
     primera = asyncio.create_task(
-        pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+        pintor.pinta(instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
     )
     await asyncio.sleep(0.01)
 
     with pytest.raises(PintorOcupadoError):
-        await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+        await pintor.pinta(
+            instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+        )
 
     assert await primera == b"png"
 
@@ -285,17 +315,24 @@ async def test_d11_slot_is_freed_when_the_thread_ends_not_when_the_request_is_ca
     pintor = PintorSvg(pintar=lento, concurrentes=1, tope_s=0.02)
     instantanea = _instantanea(CONTENIDOS["ryder"])
     primera = asyncio.create_task(
-        pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+        pintor.pinta(instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
     )
     await asyncio.sleep(0.01)
     primera.cancel()
 
     with pytest.raises(PintorOcupadoError):
-        await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+        await pintor.pinta(
+            instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+        )
 
     await asyncio.to_thread(terminado.wait, 2)
     await asyncio.sleep(0.05)
-    assert await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA) == b"png"
+    assert (
+        await pintor.pinta(
+            instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+        )
+        == b"png"
+    )
 
 
 async def test_d11_any_error_while_painting_is_busy_and_frees_the_slot():
@@ -313,7 +350,9 @@ async def test_d11_any_error_while_painting_is_busy_and_frees_the_slot():
 
     for _ in range(2):
         with pytest.raises(PintorOcupadoError):
-            await pintor.pinta(instantanea, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+            await pintor.pinta(
+                instantanea, ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+            )
 
 
 def test_h6_every_font_has_its_ofl_license_beside_it():
@@ -337,7 +376,9 @@ def test_d5_characters_outside_xml_are_removed():
         TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas("Ana\x01 G.\x0b")
     )
 
-    svg = svg_de(_instantanea(tabla), ShareScope.OVERALL, Theme.LIGHT, ES, ZONA)
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
 
     assert "\x01" not in svg and "\x0b" not in svg
     ElementTree.fromstring(svg)
@@ -361,9 +402,21 @@ def test_b4_medal_shows_net_to_par_and_gross_strokes():
         golpes brutos, tal cual (el menos, el tipográfico)
     """
     ventana = svg_de(
-        _instantanea(_medal(ModoDeLaTabla.WINDOW)), ShareScope.ROUND, Theme.LIGHT, ES, ZONA
+        _instantanea(_medal(ModoDeLaTabla.WINDOW)),
+        ShareKind.STANDINGS,
+        ShareScope.ROUND,
+        Theme.LIGHT,
+        ES,
+        ZONA,
     )
-    podio = svg_de(_instantanea(_medal(ModoDeLaTabla.TOP)), ShareScope.ROUND, Theme.LIGHT, ES, ZONA)
+    podio = svg_de(
+        _instantanea(_medal(ModoDeLaTabla.TOP)),
+        ShareKind.STANDINGS,
+        ShareScope.ROUND,
+        Theme.LIGHT,
+        ES,
+        ZONA,
+    )
 
     for valor in (f">{MENOS}3<", ">Par<", ">+2<", ">80<", ">81<"):
         assert valor in ventana
@@ -379,5 +432,176 @@ def test_b18_live_rows_say_how_many_holes_they_have_played():
     """
     tabla = _medal(ModoDeLaTabla.WINDOW, tras=12)
 
-    assert "Tras el 12" in svg_de(_instantanea(tabla), ShareScope.ROUND, Theme.LIGHT, ES, ZONA)
-    assert "Thru 12" in svg_de(_instantanea(tabla), ShareScope.ROUND, Theme.LIGHT, EN, ZONA)
+    assert "Tras el 12" in svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.ROUND, Theme.LIGHT, ES, ZONA
+    )
+    assert "Thru 12" in svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.ROUND, Theme.LIGHT, EN, ZONA
+    )
+
+
+# ---- API-2: tarjeta, partida rápida y estadísticas (S-tarjeta, S-rapida, S-estadisticas) ----
+from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
+    HoyoDeLaTarjeta,
+    TarjetaDelJugador,
+)
+
+_GOLPES = [4, 5, 3, 4, 4, 6, 3, 5, 5, 5, 3, 3, 4, 5, 4, 4, 6, 6]
+_PARES = [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 3, 5, 4, 4, 4, 3, 5, 4]
+
+
+def _tarjeta(jugados=18, raya=(), con_puntos=True, nombres=("Agustín E.",)) -> TarjetaDelJugador:
+    hoyos = []
+    for n, (g, par) in enumerate(zip(_GOLPES, _PARES, strict=True), start=1):
+        jugado = n <= jugados
+        es_raya = n in raya
+        golpes = None if (not jugado or es_raya) else g
+        puntos = None if not jugado else (0 if es_raya else max(0, 2 + par - (g - 1)))
+        hoyos.append(HoyoDeLaTarjeta(n, par, golpes, es_raya and jugado, 1, puntos))
+    return TarjetaDelJugador(nombres, 14, con_puntos, tuple(hoyos))
+
+
+def _svg_tarjeta(tarjeta, estado=EstadoDelJuego.FINAL, idioma=ES):
+    return svg_de(
+        _instantanea(tarjeta, estado),
+        ShareKind.SCORECARD,
+        ShareScope.QUICK_MATCH,
+        Theme.LIGHT,
+        idioma,
+        ZONA,
+    )
+
+
+CONTENIDOS_API2 = {
+    "tarjeta": (ShareKind.SCORECARD, _tarjeta()),
+    "tarjeta_nueve": (ShareKind.SCORECARD, _tarjeta(jugados=9)),
+    "tarjeta_foursomes": (ShareKind.SCORECARD, _tarjeta(con_puntos=False, nombres=("Ana", "Luis"))),
+    "estadisticas": (ShareKind.STATS, EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41)),
+    "estadisticas_vacias": (ShareKind.STATS, EstadisticasDelPerfil(None, None, None, 0, 1)),
+    "rapida": (
+        ShareKind.STANDINGS,
+        TablaDeStrokePlay(
+            TipoDeTabla.MEDAL,
+            4,
+            ModoDeLaTabla.WINDOW,
+            tuple(
+                FilaDeLaTabla(i + 1, False, n, v, 76 + i, None, i == 2, None, h)
+                for i, (n, v, h) in enumerate(
+                    [
+                        ("Rubén D.", -2, 9),
+                        ("Agustín E.", 0, 14),
+                        ("Lucía F.", 1, 18),
+                        ("C. M.", 4, 22),
+                    ]
+                )
+            ),
+        ),
+    ),
+    "rapida_match": (
+        ShareKind.STANDINGS,
+        PartidoRyder("SINGLES", "", "", ("Ana G.",), ("Luis P.",), "2&1", "A", None),
+    ),
+}
+
+
+@pytest.mark.parametrize("tema", list(Theme))
+@pytest.mark.parametrize("cual", list(CONTENIDOS_API2))
+async def test_d1_cards_quick_standings_and_stats_are_1200x630_pngs(pintor, cual, tema):
+    """
+    Given: una tarjeta (entera, de nueve, de foursomes), unas estadísticas y la clasificación
+        de una partida rápida (stroke play y match play)
+    When: se pintan en claro y en oscuro
+    Then: PNG de 1200 x 630 con el fondo de su tema, por debajo de 300 KB
+    """
+    kind, contenido = CONTENIDOS_API2[cual]
+    scope = ShareScope.PROFILE if kind is ShareKind.STATS else ShareScope.QUICK_MATCH
+
+    datos = await pintor.pinta(_instantanea(contenido), kind, scope, tema, ES, ZONA)
+
+    imagen = Image.open(io.BytesIO(datos))
+    assert imagen.size == (1200, 630)
+    assert imagen.convert("RGB").getpixel((4, 4)) == _FONDO[tema]
+    assert len(datos) < 300 * 1024
+
+
+def test_b13_card_has_its_name_strokes_points_and_totals():
+    """
+    Given: una tarjeta entera (79 golpes, 14 de HCP de juego)
+    When: se compone
+    Then: el nombre como título, la etiqueta «Tarjeta», hoyo a hoyo, los totales de ida y
+        vuelta, el bruto grande, el neto respecto al par y los puntos
+    """
+    tarjeta = _tarjeta()
+    svg = _svg_tarjeta(tarjeta)
+
+    ElementTree.fromstring(svg)
+    assert ">Agustín E.<" in svg and ">TARJETA<" in svg
+    assert ">HOYO<" in svg and ">IDA<" in svg and ">VTA.<" in svg
+    assert f">{tarjeta.bruto}<" in svg
+    assert f"{tarjeta.puntos} puntos" in svg
+    assert "HCP de juego 14" in svg
+    assert ">39<" in svg and ">40<" in svg
+
+
+def test_b16_pickup_shows_a_dash_and_zero_points():
+    """Given: raya en el 2 When: se compone Then: «—» en sus golpes."""
+    svg = _svg_tarjeta(_tarjeta(raya={2}))
+
+    assert ">—<" in svg
+
+
+def test_b17_nine_hole_card_has_a_single_row():
+    """
+    Given: una tarjeta terminada con solo los nueve primeros
+    When: se compone
+    Then: solo la fila de ida
+    """
+    svg = _svg_tarjeta(_tarjeta(jugados=9))
+
+    assert ">IDA<" in svg and ">VTA.<" not in svg
+
+
+def test_b18_live_card_says_holes_played():
+    """Given: tarjeta en juego tras el 12 When: se compone Then: «Tras el 12», las dos filas."""
+    svg = _svg_tarjeta(_tarjeta(jugados=12), EstadoDelJuego.LIVE)
+
+    assert "Tras el 12" in svg and ">VTA.<" in svg
+
+
+def test_b19_foursomes_card_has_the_pair_and_no_points():
+    """Given: tarjeta de una pareja de foursomes When: se compone Then: «Ana / Luis», sin puntos."""
+    svg = _svg_tarjeta(_tarjeta(con_puntos=False, nombres=("Ana", "Luis")))
+
+    assert ">Ana / Luis<" in svg
+    assert "puntos" not in svg and ">PTS<" not in svg
+
+
+def test_b20_stats_have_their_four_numbers_and_month():
+    """
+    Given: unas estadísticas (14,2 de hándicap, -1,3 de tendencia, 76, 23 y 41)
+    When: se componen en castellano
+    Then: las cuatro cifras con coma decimal, la tendencia y el mes en el chip
+    """
+    svg = svg_de(
+        _instantanea(EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41)),
+        ShareKind.STATS,
+        ShareScope.PROFILE,
+        Theme.DARK,
+        ES,
+        ZONA,
+    )
+
+    for cifra in (">14,2<", ">76<", ">23<", ">41<", "HÁNDICAP", "MEJOR VUELTA", "DICIEMBRE 2026"):
+        assert cifra in svg
+    assert f"{MENOS}1,3" in svg
+
+
+def test_b12_quick_standings_show_the_playing_handicap():
+    """Given: clasificación de una partida rápida When: se compone Then: columna HCP con cada uno."""
+    _, tabla = CONTENIDOS_API2["rapida"]
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.QUICK_MATCH, Theme.LIGHT, ES, ZONA
+    )
+
+    assert ">HCP<" in svg and ">22<" in svg and ">CLASIFICACIÓN<" in svg

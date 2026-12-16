@@ -107,6 +107,8 @@ shares_table = Table(
     Column("kind", _enum(ShareKind, "share_kind", 20), nullable=False),
     Column("scope", _enum(ShareScope, "share_scope", 20), nullable=False),
     Column("target_id", Uuid(as_uuid=True), nullable=False),
+    # De quién es la tarjeta: su cuenta, o su participante en una partida rápida
+    Column("subject_id", Uuid(as_uuid=True), nullable=True),
     Column(
         "shared_by",
         ShareUserIdType,

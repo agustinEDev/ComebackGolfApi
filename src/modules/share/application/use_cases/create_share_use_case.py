@@ -1,5 +1,6 @@
 """Caso de uso: compartir una clasificación (ADR-068)."""
 
+from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from src.modules.share.application.exceptions import (
     MotivoNoDisponible,
     ShareLimitReachedError,
     ShareNotAvailableError,
+    ShareNotSupportedError,
     ShareTooBigError,
 )
 from src.modules.share.application.ports.lectura_port import (
@@ -31,13 +33,15 @@ from src.modules.share.domain.repositories.share_unit_of_work_interface import (
 from src.modules.share.domain.services.ventana_de_cinco import ventana_de_cinco
 from src.modules.share.domain.value_objects.instantanea import (
     Contenido,
+    EstadisticasDelPerfil,
     EstadoDelJuego,
     FilaDeLaTabla,
     Instantanea,
     InstantaneaInvalidaError,
     TablaDeStrokePlay,
+    TarjetaDelJugador,
 )
-from src.modules.share.domain.value_objects.share_kind import Theme
+from src.modules.share.domain.value_objects.share_kind import ShareKind, Theme, peticion_valida
 from src.modules.user.application.services.cuenta_activa import bloquea_la_cuenta_activa
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
@@ -82,14 +86,30 @@ class CreateShareUseCase:
     async def execute(self, request: CreateShareRequestDTO) -> CreateShareResponseDTO:
         """
         Raises:
+            ShareNotSupportedError: Si el tipo no va con el alcance, o le falta algo
             ShareTargetNotFoundError: Si no existe o no lo ve
-            ShareNotAvailableError: Si aún no ha empezado
+            ShareNotAvailableError: Si aún no ha empezado, no ha terminado o no hay golpes
             ShareLimitReachedError: Si ya creó los que caben en 24 h
             AccountNoLongerActiveError: Si su cuenta ya no está activa
         """
         quien = UserId(request.user_id)
+        if not peticion_valida(request.kind, request.scope, request.target_id, request.subject_id):
+            raise ShareNotSupportedError("Kind and scope do not go together")
+        # Unas estadísticas son las de quien comparte: su cuenta es el destino
+        destino = request.target_id if request.kind is not ShareKind.STATS else quien.value
+        if destino is None:
+            raise ShareNotSupportedError("No target")
         # Antes de abrir la transacción propia: la lectura confirma la suya
-        leida = await self._lector.lee(request.scope, request.target_id, quien, request.is_admin)
+        leida = await self._lector.lee(
+            request.scope,
+            destino,
+            quien,
+            request.is_admin,
+            kind=request.kind,
+            subject_id=request.subject_id,
+        )
+        if _sin_golpes(leida):
+            raise ShareNotAvailableError(MotivoNoDisponible.NO_SCORES)
         if leida.estado is None or _nadie_con_puesto(leida):
             raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
         ahora = ahora_utc_sin_zona()
@@ -100,7 +120,8 @@ class CreateShareUseCase:
         )
         contenido, jugadores = _contenido(leida, quien.value)
         instantanea = Instantanea(
-            titulo=leida.titulo[:LARGO_DEL_TITULO],
+            # Sin título (unas estadísticas), el de quien comparte
+            titulo=(leida.titulo or request.sharer_name.strip())[:LARGO_DEL_TITULO],
             subtitulo=leida.subtitulo[:LARGO_DEL_NOMBRE] if leida.subtitulo else None,
             dia=leida.dia,
             estado=leida.estado,
@@ -114,7 +135,8 @@ class CreateShareUseCase:
             huella=self._referencias.huella(referencia) or "",
             kind=request.kind,
             scope=request.scope,
-            target_id=request.target_id,
+            target_id=destino,
+            subject_id=request.subject_id,
             shared_by=quien,
             theme=request.theme,
             idioma=idioma,
@@ -140,7 +162,7 @@ class CreateShareUseCase:
         return CreateShareResponseDTO(
             url=url,
             image_paths={t.value: ruta_de_la_imagen(referencia, t) for t in Theme},
-            text=para_enviar(instantanea, request.scope, idioma, url),
+            text=para_enviar(instantanea, request.kind, request.scope, idioma, url),
         )
 
     async def _anonimiza_las_borradas(self, share: Share, quien: UserId) -> None:
@@ -165,6 +187,16 @@ def _zona(nombre: str | None) -> str | None:
         return None
 
 
+def _sin_golpes(leida: ClasificacionLeida) -> bool:
+    """Una tarjeta sin ningún hoyo jugado, o unas estadísticas sin ninguna vuelta."""
+    contenido = leida.contenido
+    if isinstance(contenido, TarjetaDelJugador):
+        return contenido.jugados == 0
+    if isinstance(contenido, EstadisticasDelPerfil):
+        return contenido.vueltas == 0
+    return False
+
+
 def _nadie_con_puesto(leida: ClasificacionLeida) -> bool:
     """Una tabla donde aún no tiene puesto nadie: no hay nada que enseñar (A9, A13)."""
     return isinstance(leida.contenido, TablaLeida) and all(
@@ -181,6 +213,9 @@ def _tras(tras: int | None, estado: EstadoDelJuego) -> int | None:
 
 def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple[UUID | None, ...]]:
     """Lo que se guarda y las cuentas que salen en ello, en su orden (None sin cuenta)."""
+    if isinstance(leida.contenido, TarjetaDelJugador):
+        nombres = tuple(n[:LARGO_DEL_NOMBRE] for n in leida.contenido.nombres)
+        return replace(leida.contenido, nombres=nombres), leida.player_ids
     if not isinstance(leida.contenido, TablaLeida):
         return leida.contenido, leida.player_ids
     estado = leida.estado or EstadoDelJuego.FINAL
@@ -206,6 +241,7 @@ def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple
                 # Solo en la ventana: sin él (el podio), `suya` es None
                 resaltada=inicio + i == suya,
                 tras=_tras(f.tras, estado),
+                hcp=f.hcp,
             )
             for i, f in enumerate(elegidas)
         ),

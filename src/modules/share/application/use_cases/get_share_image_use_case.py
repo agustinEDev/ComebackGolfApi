@@ -45,10 +45,10 @@ class GetShareImageUseCase:
             ShareNotFoundError: Si no existe o su destino ya no existe
             PintorOcupadoError: Si no se pudo pintar
         """
-        share, competicion = await compartido_de(
+        share, destino = await compartido_de(
             self._uow, self._destinos, self._referencias, request.referencia
         )
-        if competicion is None or share.instantanea is None:
+        if destino is None or share.instantanea is None:
             raise ShareNotFoundError("Share not found")
         # Con la revisión de la instantánea de ahora: tras anonimizarla, la pintada antes
         # (o una que acabe de pintar otra petición con la vieja) no vale
@@ -61,7 +61,7 @@ class GetShareImageUseCase:
         datos = self._cache.lee(clave)
         if datos is None and request.pintar:
             datos = await self._pintor.pinta(
-                share.instantanea, share.scope, request.theme, share.idioma, share.zona
+                share.instantanea, share.kind, share.scope, request.theme, share.idioma, share.zona
             )
             self._cache.guarda(clave, datos)
         return ShareImageResponseDTO(datos=datos)

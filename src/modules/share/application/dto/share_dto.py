@@ -17,7 +17,8 @@ class CreateShareRequestDTO(BaseModel):
     sharer_name: str
     kind: ShareKind
     scope: ShareScope
-    target_id: UUID
+    target_id: UUID | None = None
+    subject_id: UUID | None = None
     theme: Theme
     language: str | None = Field(None, max_length=35)
     account_language: str | None = None

@@ -37,11 +37,11 @@ class GetPublicShareUseCase:
         Raises:
             ShareNotFoundError: Si la referencia no es de ningún compartido
         """
-        share, competicion = await compartido_de(
+        share, destino = await compartido_de(
             self._uow, self._destinos, self._referencias, request.referencia
         )
         instantanea = share.instantanea
-        if competicion is None or instantanea is None:
+        if destino is None or instantanea is None:
             return PublicShareResponseDTO(state=EstadoDelCompartido.GONE)
         return PublicShareResponseDTO(
             state=EstadoDelCompartido.OK,
@@ -49,12 +49,12 @@ class GetPublicShareUseCase:
             scope=share.scope,
             theme=share.theme,
             language=share.idioma.value,
-            label=etiqueta(share.scope, share.idioma),
+            label=etiqueta(share.kind, share.scope, share.idioma),
             chip=chip(instantanea, share.idioma, share.zona),
             title=instantanea.titulo,
             subtitle=instantanea.subtitulo,
             sharer_name=instantanea.quien_comparte,
-            headline=titular(instantanea, share.scope, share.idioma),
+            headline=titular(instantanea, share.kind, share.scope, share.idioma),
             image_path=ruta_de_la_imagen(request.referencia, share.theme),
-            open_path=f"/competitions/{competicion}" if request.viewer_id is not None else None,
+            open_path=destino.ruta if request.viewer_id is not None else None,
         )

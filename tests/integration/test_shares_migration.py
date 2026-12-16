@@ -124,7 +124,7 @@ async def test_m4_marking_a_share_gone_passes_the_alembic_check(base_desechable)
     from src.modules.user.domain.value_objects.language import Language
     from src.modules.user.domain.value_objects.user_id import UserId
 
-    _alembic(base_desechable, "upgrade", COMPARTIDOS)
+    _alembic(base_desechable, "upgrade", "head")
     sincrono = create_engine(base_desechable)
     with sincrono.begin() as conn:
         usuario = _usuario(conn)
@@ -172,3 +172,44 @@ async def test_m4_marking_a_share_gone_passes_the_alembic_check(base_desechable)
         assert fila.vacia is True and fila.gone_at == ahora
     finally:
         await motor.dispose()
+
+
+TARJETAS = "a7c9e1f3b5d8"
+
+
+def test_m5_cards_and_stats_migration_round_trip(base_desechable):  # noqa: F811
+    """
+    Given: la base con la segunda migración (tarjetas y estadísticas)
+    When: se guarda una tarjeta con su jugador y una clasificación, y se baja a la anterior
+    Then: arriba entran las dos; al bajar, la tarjeta se borra, la clasificación se queda y
+        la columna `subject_id` desaparece; subir otra vez, sin error
+    """
+    _alembic(base_desechable, "upgrade", TARJETAS)
+    engine = create_engine(base_desechable)
+    try:
+        with engine.begin() as conn:
+            usuario = _usuario(conn)
+            conn.execute(text(_INSERTA), _datos(usuario))
+            conn.execute(
+                text(_INSERTA.replace("'STANDINGS'", "'SCORECARD'")),
+                _datos(usuario, scope="QUICK_MATCH"),
+            )
+            conn.execute(text("UPDATE shares SET subject_id = gen_random_uuid()"))
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text(_INSERTA.replace("'STANDINGS'", "'PHOTO'")), _datos(usuario))
+        _alembic(base_desechable, "downgrade", COMPARTIDOS)
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT kind FROM shares")).scalars().all() == ["STANDINGS"]
+            columnas = (
+                conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns WHERE table_name = 'shares'"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert "subject_id" not in columnas
+        _alembic(base_desechable, "upgrade", TARJETAS)
+    finally:
+        engine.dispose()

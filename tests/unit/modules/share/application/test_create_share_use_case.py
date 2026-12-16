@@ -38,6 +38,7 @@ from src.modules.share.application.exceptions import (
     MotivoNoDisponible,
     ShareLimitReachedError,
     ShareNotAvailableError,
+    ShareNotSupportedError,
     ShareTargetNotFoundError,
 )
 from src.modules.share.application.ports.lectura_port import (
@@ -53,11 +54,14 @@ from src.modules.share.application.use_cases.create_share_use_case import (
 )
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
     EstadoDelJuego,
+    HoyoDeLaTarjeta,
     MarcadorRyder,
     ModoDeLaTabla,
     PartidoRyder,
     TablaDeStrokePlay,
+    TarjetaDelJugador,
     TipoDeTabla,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
@@ -90,9 +94,11 @@ class _Lector(ILectorDeClasificaciones):
     def __init__(self, leida: ClasificacionLeida | None):
         self.leida = leida
         self.pedidas: list[tuple] = []
+        self.tipos: list[tuple] = []
 
-    async def lee(self, scope, target_id, quien, es_admin):
+    async def lee(self, scope, target_id, quien, es_admin, *, kind=None, subject_id=None):
         self.pedidas.append((scope, target_id, quien, es_admin))
+        self.tipos.append((kind, subject_id))
         if self.leida is None:
             raise ShareTargetNotFoundError("Not found")
         return self.leida
@@ -593,3 +599,89 @@ async def test_g3_create_locks_the_players_in_order_and_names_a_deleted_one_juga
     assert borrada not in guardado.player_ids
     assert [f.nombre for f in guardado.instantanea.contenido.filas].count("Jugador") == 1
     assert nombres[escena.yo].nombre != "Jugador"
+
+
+def _tarjeta(jugados: int) -> TarjetaDelJugador:
+    hoyos = tuple(
+        HoyoDeLaTarjeta(n, 4, 5 if n <= jugados else None, False, 1, 2 if n <= jugados else None)
+        for n in range(1, 19)
+    )
+    return TarjetaDelJugador(("Luis P.",), 14, True, hoyos)
+
+
+@pytest.mark.parametrize(
+    ("kind", "scope", "target", "subject"),
+    [
+        (ShareKind.SCORECARD, ShareScope.QUICK_MATCH, uuid4(), None),
+        (ShareKind.STATS, ShareScope.PROFILE, uuid4(), None),
+        (ShareKind.STANDINGS, ShareScope.STROKE_GROUP, uuid4(), None),
+    ],
+)
+async def test_a24_create_with_a_pair_that_does_not_go_together_is_not_supported(
+    kind, scope, target, subject
+):
+    """
+    Given: tipo y alcance que no van juntos, o sin lo que necesitan
+    When: se comparte
+    Then: ShareNotSupportedError (un 422) sin leer nada
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 1, 0)))
+
+    with pytest.raises(ShareNotSupportedError):
+        await escena.crear(kind=kind, scope=scope, target_id=target, subject_id=subject)
+
+    assert escena.lector.pedidas == []
+
+
+async def test_a18_create_scorecard_keeps_its_player_and_reads_with_kind_and_subject():
+    """
+    Given: la tarjeta de un jugador de una partida rápida
+    When: se comparte
+    Then: se lee como tarjeta de ese jugador, y el compartido guarda de quién es
+    """
+    luis = uuid4()
+    escena = _Escena(_leida(_tarjeta(18), estado=EstadoDelJuego.FINAL))
+
+    await escena.crear(kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=luis)
+
+    assert escena.lector.tipos == [(ShareKind.SCORECARD, luis)]
+    guardado = escena.guardados()[0]
+    assert guardado.subject_id == luis
+    assert isinstance(guardado.instantanea.contenido, TarjetaDelJugador)
+
+
+async def test_a21_create_scorecard_without_any_hole_is_no_scores():
+    """
+    Given: una tarjeta sin ningún hoyo jugado
+    When: se comparte
+    Then: ShareNotAvailableError NO_SCORES
+    """
+    escena = _Escena(_leida(_tarjeta(0)))
+
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear(
+            kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=uuid4()
+        )
+
+    assert error.value.reason is MotivoNoDisponible.NO_SCORES
+
+
+async def test_a22_a23_create_stats_reads_the_sharers_own_and_needs_rounds():
+    """
+    Given: estadísticas con 41 vueltas, y otras sin ninguna
+    When: se comparten (sin destino)
+    Then: se leen las de quien comparte (su cuenta como destino); sin vueltas, NO_SCORES
+    """
+    # Como las lee su lector: sin título
+    escena = _Escena(replace(_leida(EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41)), titulo=""))
+
+    await escena.crear(kind=ShareKind.STATS, scope=ShareScope.PROFILE, target_id=None)
+
+    assert escena.lector.pedidas[0][1] == escena.yo.value
+    assert escena.guardados()[0].target_id == escena.yo.value
+    # El título de unas estadísticas es quien comparte
+    assert escena.guardados()[0].instantanea.titulo == "Agustín"
+    escena.lector.leida = _leida(EstadisticasDelPerfil(None, None, None, 0, 0))
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear(kind=ShareKind.STATS, scope=ShareScope.PROFILE, target_id=None)
+    assert error.value.reason is MotivoNoDisponible.NO_SCORES

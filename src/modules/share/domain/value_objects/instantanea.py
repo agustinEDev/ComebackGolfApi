@@ -53,6 +53,8 @@ class FilaDeLaTabla:
     resaltada: bool
     # Los hoyos jugados mientras va en juego (sin acabar la vuelta); si no, None
     tras: int | None = None
+    # El hándicap de juego (la clasificación de una partida rápida lo enseña)
+    hcp: int | None = None
 
 
 @dataclass(frozen=True)
@@ -92,7 +94,102 @@ class PartidoRyder:
     hoyos: int | None
 
 
-Contenido = TablaDeStrokePlay | MarcadorRyder | PartidoRyder
+# Lo que se suma a un hoyo con raya sobre su par y sus golpes recibidos: doble bogey neto
+_RAYA_SOBRE_EL_PAR = 2
+_HOYOS_DE_IDA = 9
+
+
+@dataclass(frozen=True)
+class HoyoDeLaTarjeta:
+    """
+    Un hoyo de la tarjeta: sin jugar, `golpes` None y `raya` falso; con raya (recogió),
+    `golpes` None y `raya` cierto. `puntos`, los Stableford (None sin jugar).
+    """
+
+    numero: int
+    par: int
+    golpes: int | None
+    raya: bool
+    recibidos: int
+    puntos: int | None
+
+    @property
+    def jugado(self) -> bool:
+        return self.golpes is not None or self.raya
+
+    @property
+    def bruto(self) -> int | None:
+        """Los golpes; la raya vale su doble bogey neto (par + 2 + recibidos)."""
+        if self.raya:
+            return self.par + _RAYA_SOBRE_EL_PAR + self.recibidos
+        return self.golpes
+
+
+@dataclass(frozen=True)
+class TarjetaDelJugador:
+    """
+    La tarjeta de un jugador (o de la pareja de un foursomes, dos nombres y sin puntos: no
+    es vuelta propia), hoyo a hoyo, con su hándicap de juego (None en scratch).
+    """
+
+    nombres: tuple[str, ...]
+    hcp_de_juego: int | None
+    con_puntos: bool
+    hoyos: tuple[HoyoDeLaTarjeta, ...]
+
+    @property
+    def nombre(self) -> str:
+        return " / ".join(self.nombres)
+
+    @property
+    def jugados(self) -> int:
+        return sum(1 for h in self.hoyos if h.jugado)
+
+    @property
+    def bruto(self) -> int:
+        return sum(h.bruto or 0 for h in self.hoyos if h.jugado)
+
+    @property
+    def neto(self) -> int:
+        """Los golpes netos de lo jugado (una raya, par + 2)."""
+        return sum((h.bruto or 0) - h.recibidos for h in self.hoyos if h.jugado)
+
+    @property
+    def neto_al_par(self) -> int:
+        return self.neto - sum(h.par for h in self.hoyos if h.jugado)
+
+    @property
+    def puntos(self) -> int | None:
+        if not self.con_puntos:
+            return None
+        return sum(h.puntos or 0 for h in self.hoyos if h.jugado)
+
+    @property
+    def con_ida(self) -> bool:
+        return any(h.jugado for h in self.hoyos if h.numero <= _HOYOS_DE_IDA)
+
+    @property
+    def con_vuelta(self) -> bool:
+        return any(h.jugado for h in self.hoyos if h.numero > _HOYOS_DE_IDA)
+
+
+@dataclass(frozen=True)
+class EstadisticasDelPerfil:
+    """
+    Las de quien comparte: su hándicap y su tendencia (negativa es mejorar), su mejor
+    vuelta (golpes de la mejor de 18 hoyos), sus birdies o mejor y sus vueltas.
+    """
+
+    handicap: float | None
+    tendencia: float | None
+    mejor_vuelta: int | None
+    birdies: int
+    vueltas: int
+
+
+Contenido = (
+    TablaDeStrokePlay | MarcadorRyder | PartidoRyder | TarjetaDelJugador | EstadisticasDelPerfil
+)
 
 
 class InstantaneaInvalidaError(ValueError):

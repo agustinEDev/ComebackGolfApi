@@ -1,9 +1,11 @@
 """
 Rutas de compartir por WhatsApp (ADR-068).
 
-- `POST /shares`: compartir una clasificación (sesión y CSRF; sin correo verificado). Se lee
-  con las reglas del torneo, como quien comparte: lo que no ve, el mismo 404 que lo que no
-  existe (`SHARE_TARGET_NOT_FOUND`). Sin empezar: 409 `SHARE_NOT_AVAILABLE` con `reason`.
+- `POST /shares`: compartir una clasificación, una tarjeta o las estadísticas propias
+  (sesión y CSRF; sin correo verificado). Se lee con las reglas del dueño, como quien
+  comparte: lo que no ve, el mismo 404 que lo que no existe (`SHARE_TARGET_NOT_FOUND`). Sin
+  empezar, sin terminar o sin golpes: 409 `SHARE_NOT_AVAILABLE` con `reason`. Tipo y alcance
+  que no van juntos: 422 `SHARE_NOT_SUPPORTED`.
   20 por minuto y 200 al día por cuenta: 429 `SHARE_LIMIT_REACHED`.
 - `GET /shares/{ref}`: la ficha mínima de la página /c/, sin sesión (con ella, además la
   pantalla del destino). Una referencia mala o que no existe: 404 `SHARE_NOT_FOUND`.
@@ -44,6 +46,7 @@ from src.modules.share.application.exceptions import (
     ShareLimitReachedError,
     ShareNotAvailableError,
     ShareNotFoundError,
+    ShareNotSupportedError,
     ShareTargetNotFoundError,
     ShareTooBigError,
 )
@@ -74,6 +77,7 @@ TEXTOS = {
     ShareNotAvailableError.error_code: "Todavía no hay nada que compartir.",
     ShareLimitReachedError.error_code: "Has compartido mucho hoy. Vuelve a probar mañana.",
     ShareTooBigError.error_code: "No hemos podido preparar lo que quieres compartir.",
+    ShareNotSupportedError.error_code: "Eso no se puede compartir así.",
     ShareNotFoundError.error_code: "Este enlace no existe.",
     PintorOcupadoError.error_code: "No hemos podido preparar la imagen. Prueba otra vez.",
 }
@@ -98,8 +102,18 @@ class CreateShareBody(BaseModel):
 
     kind: ShareKind
     scope: ShareScope
-    target_id: UUID = Field(
-        ..., description="OVERALL: el torneo. ROUND: la franja. RYDER_MATCH: el partido."
+    target_id: UUID | None = Field(
+        None,
+        description=(
+            "OVERALL: el torneo. ROUND: la franja. RYDER_MATCH: el partido. STROKE_GROUP: la "
+            "partida de stroke play. QUICK_MATCH: la partida rápida. Unas estadísticas, sin él."
+        ),
+    )
+    subject_id: UUID | None = Field(
+        None,
+        description=(
+            "Solo una tarjeta: de quién es (su cuenta; en una partida rápida, su participant_id)."
+        ),
     )
     theme: Theme
     language: str | None = Field(None, max_length=35, description="El de la web («es», «en-GB»).")
@@ -114,11 +128,13 @@ def _no_existe() -> Response:
     "",
     response_model=CreateShareResponseDTO,
     status_code=status.HTTP_201_CREATED,
-    summary="Compartir una clasificación",
+    summary="Compartir una clasificación, una tarjeta o las estadísticas",
     description=(
-        "La general de un torneo, la de una franja de stroke play o un enfrentamiento de la "
-        "Ryder, como los ve quien comparte. Devuelve la página pública (no caduca), las rutas "
-        "de sus dos imágenes y el mensaje para el ordenador."
+        "STANDINGS: la general de un torneo, la de una franja, un enfrentamiento de la Ryder "
+        "o una partida rápida terminada. SCORECARD: la tarjeta de un jugador (Ryder, partida "
+        "de stroke play, partida rápida). STATS: las estadísticas de quien comparte. Como lo "
+        "ve quien comparte. Devuelve la página pública (no caduca), las rutas de sus dos "
+        "imágenes y el mensaje para el ordenador."
     ),
 )
 @limiter.shared_limit("20/minute", scope=_CREAR)
@@ -138,6 +154,7 @@ async def create_share(
                 kind=body.kind,
                 scope=body.scope,
                 target_id=body.target_id,
+                subject_id=body.subject_id,
                 theme=body.theme,
                 language=body.language,
                 account_language=current_user.language,
@@ -153,7 +170,7 @@ async def create_share(
         )
     except ShareLimitReachedError as e:
         return respuesta_con_codigo(status.HTTP_429_TOO_MANY_REQUESTS, TEXTOS, e.error_code)
-    except ShareTooBigError as e:
+    except (ShareTooBigError, ShareNotSupportedError) as e:
         return respuesta_con_codigo(status.HTTP_422_UNPROCESSABLE_CONTENT, TEXTOS, e.error_code)
 
 

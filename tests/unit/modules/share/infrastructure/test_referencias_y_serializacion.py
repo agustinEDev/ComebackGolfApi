@@ -92,6 +92,16 @@ def _instantanea(contenido) -> Instantanea:
 
 
 _FILA = FilaDeLaTabla(14, True, "Agustín E.", 34, 87, 73, True)
+from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
+    HoyoDeLaTarjeta,
+    TarjetaDelJugador,
+)
+
+_HOYOS = tuple(
+    HoyoDeLaTarjeta(n, 4, None if n == 3 else 5, n == 3, 1, 0 if n == 3 else 2)
+    for n in range(1, 19)
+)
 CONTENIDOS = [
     MarcadorRyder("Norte", "Sur", 8.5, 5.5),
     PartidoRyder("FOURBALL", "Norte", "Sur", ("A", "B"), ("C", "D"), "2&1", "A", None),
@@ -103,6 +113,16 @@ CONTENIDOS = [
         ModoDeLaTabla.TOP,
         (FilaDeLaTabla(None, False, "X", None, None, None, False),),
     ),
+    TablaDeStrokePlay(
+        TipoDeTabla.MEDAL,
+        4,
+        ModoDeLaTabla.WINDOW,
+        (FilaDeLaTabla(1, False, "Ana", -2, 80, 70, True, None, 12),),
+    ),
+    TarjetaDelJugador(("Ana",), 14, True, _HOYOS),
+    TarjetaDelJugador(("Ana", "Luis"), None, False, _HOYOS),
+    EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41),
+    EstadisticasDelPerfil(None, None, None, 0, 0),
 ]
 
 

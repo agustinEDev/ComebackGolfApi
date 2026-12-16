@@ -3,17 +3,19 @@ Los textos de un compartido en el idioma de quien lo compartió (ADR-068): los d
 la tarjeta de WhatsApp, el mensaje para el ordenador y la imagen.
 """
 
-from datetime import UTC
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
     EstadoDelJuego,
     Instantanea,
     MarcadorRyder,
     TablaDeStrokePlay,
+    TarjetaDelJugador,
     TipoDeTabla,
 )
-from src.modules.share.domain.value_objects.share_kind import ShareScope
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.user.domain.value_objects.language import Language
 
 _ES, _EN = Language.ES, Language.EN
@@ -28,6 +30,35 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "OVERALL": "Clasificación general",
         "ROUND": "Clasificación de la franja",
         "RYDER_MATCH": "Partido",
+        "QUICK_MATCH": "Clasificación",
+        "SCORECARD": "Tarjeta",
+        "STATS": "Estadísticas",
+        "titular_tarjeta": "{quien} te ha compartido la tarjeta de {jugador} en {titulo}",
+        "titular_estadisticas": "{quien} te ha compartido sus estadísticas",
+        "enviar_tarjeta": "Tarjeta de {jugador} en {titulo}, en Comeback Golf: {url}",
+        "enviar_estadisticas": "Mis estadísticas en Comeback Golf: {url}",
+        "hoyo": "Hoyo",
+        "par_corto": "Par",
+        "ida": "Ida",
+        "vuelta": "Vta.",
+        "hcp_de_juego": "HCP de juego {hcp} · neto {neto}",
+        "scratch_neto": "Scratch · neto {neto}",
+        "neto_chip": "{valor} neto",
+        "puntos_chip": "{valor} puntos",
+        "pie_tarjeta": "Bruto {bruto} · Neto {neto}",
+        "pie_stableford": " · Stableford {puntos}",
+        "eagle": "Eagle",
+        "birdie": "Birdie",
+        "bogey": "Bogey",
+        "doble_bogey": "Doble bogey",
+        "handicap": "Hándicap",
+        "mejor_vuelta": "Mejor vuelta",
+        "birdies": "Birdies",
+        "vueltas": "Vueltas",
+        "tendencia": "{valor} en sus últimas vueltas",
+        "pie_estadisticas": "Partidas jugadas en Comeback Golf",
+        "perfil": "Perfil de jugador",
+        "meses": "Enero,Febrero,Marzo,Abril,Mayo,Junio,Julio,Agosto,Septiembre,Octubre,Noviembre,Diciembre",
         "LIVE": "En juego",
         "FINAL": "Final",
         "titular": "{quien} te ha compartido la {que} de {titulo}",
@@ -57,6 +88,35 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "OVERALL": "Overall standings",
         "ROUND": "Tee window standings",
         "RYDER_MATCH": "Match",
+        "QUICK_MATCH": "Standings",
+        "SCORECARD": "Scorecard",
+        "STATS": "Stats",
+        "titular_tarjeta": "{quien} shared {jugador}'s scorecard at {titulo} with you",
+        "titular_estadisticas": "{quien} shared their stats with you",
+        "enviar_tarjeta": "{jugador}'s scorecard at {titulo}, on Comeback Golf: {url}",
+        "enviar_estadisticas": "My stats on Comeback Golf: {url}",
+        "hoyo": "Hole",
+        "par_corto": "Par",
+        "ida": "Out",
+        "vuelta": "In",
+        "hcp_de_juego": "Playing HCP {hcp} · net {neto}",
+        "scratch_neto": "Scratch · net {neto}",
+        "neto_chip": "{valor} net",
+        "puntos_chip": "{valor} points",
+        "pie_tarjeta": "Gross {bruto} · Net {neto}",
+        "pie_stableford": " · Stableford {puntos}",
+        "eagle": "Eagle",
+        "birdie": "Birdie",
+        "bogey": "Bogey",
+        "doble_bogey": "Double bogey",
+        "handicap": "Handicap",
+        "mejor_vuelta": "Best round",
+        "birdies": "Birdies",
+        "vueltas": "Rounds",
+        "tendencia": "{valor} over the last rounds",
+        "pie_estadisticas": "Rounds played on Comeback Golf",
+        "perfil": "Player profile",
+        "meses": "January,February,March,April,May,June,July,August,September,October,November,December",
         "LIVE": "Live",
         "FINAL": "Final",
         "titular": "{quien} shared the {que} of {titulo} with you",
@@ -100,14 +160,20 @@ def formato(idioma: Language, valor: str) -> str:
     return _FORMATOS[idioma].get(valor, valor)
 
 
-def etiqueta(scope: ShareScope, idioma: Language) -> str:
-    """«Clasificación general», «Clasificación de la franja», «Partido»."""
+def etiqueta(kind: ShareKind, scope: ShareScope, idioma: Language) -> str:
+    """«Clasificación general», «Clasificación de la franja», «Partido», «Tarjeta»..."""
+    if kind is not ShareKind.STANDINGS:
+        return TEXTOS[idioma][kind.value]
     return TEXTOS[idioma][scope.value]
+
+
+def _local(instantanea: Instantanea, zona: str) -> datetime:
+    return instantanea.momento.replace(tzinfo=UTC).astimezone(ZoneInfo(zona))
 
 
 def hora(instantanea: Instantanea, idioma: Language, zona: str) -> str:
     """La hora del momento en la zona de quien compartió: «13:40» o «1:40 PM»."""
-    local = instantanea.momento.replace(tzinfo=UTC).astimezone(ZoneInfo(zona))
+    local = _local(instantanea, zona)
     if idioma is _EN:
         return (
             f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < _MEDIODIA else 'PM'}"
@@ -116,34 +182,50 @@ def hora(instantanea: Instantanea, idioma: Language, zona: str) -> str:
 
 
 def chip(instantanea: Instantanea, idioma: Language, zona: str) -> str:
-    """«En juego · 13:40» o «Final»."""
+    """«En juego · 13:40» o «Final»; unas estadísticas, su mes («Diciembre 2026»)."""
+    if isinstance(instantanea.contenido, EstadisticasDelPerfil):
+        local = _local(instantanea, zona)
+        return f"{TEXTOS[idioma]['meses'].split(',')[local.month - 1]} {local.year}"
     estado = TEXTOS[idioma][instantanea.estado.value]
     if instantanea.estado is EstadoDelJuego.LIVE:
         return f"{estado} · {hora(instantanea, idioma, zona)}"
     return estado
 
 
-def titular(instantanea: Instantanea, scope: ShareScope, idioma: Language) -> str:
+def titular(instantanea: Instantanea, kind: ShareKind, scope: ShareScope, idioma: Language) -> str:
     """«Agustín te ha compartido la clasificación general de Copa de Invierno»."""
-    if scope is ShareScope.RYDER_MATCH:
+    quien, titulo = instantanea.quien_comparte, instantanea.titulo
+    contenido = instantanea.contenido
+    if isinstance(contenido, TarjetaDelJugador):
         return texto(
-            idioma, "titular_partido", quien=instantanea.quien_comparte, titulo=instantanea.titulo
+            idioma, "titular_tarjeta", quien=quien, jugador=contenido.nombre, titulo=titulo
         )
-    que = etiqueta(scope, idioma)
+    if kind is ShareKind.STATS:
+        return texto(idioma, "titular_estadisticas", quien=quien)
+    if scope is ShareScope.RYDER_MATCH:
+        return texto(idioma, "titular_partido", quien=quien, titulo=titulo)
+    que = etiqueta(kind, scope, idioma)
     return texto(
         idioma,
         "titular",
-        quien=instantanea.quien_comparte,
+        quien=quien,
         que=que[0].lower() + que[1:] if idioma is _ES else que.lower(),
-        titulo=instantanea.titulo,
+        titulo=titulo,
     )
 
 
-def para_enviar(instantanea: Instantanea, scope: ShareScope, idioma: Language, url: str) -> str:
+def para_enviar(
+    instantanea: Instantanea, kind: ShareKind, scope: ShareScope, idioma: Language, url: str
+) -> str:
     """El mensaje del ordenador (WhatsApp Web): qué es y el enlace."""
+    contenido, titulo = instantanea.contenido, instantanea.titulo
+    if isinstance(contenido, TarjetaDelJugador):
+        return texto(idioma, "enviar_tarjeta", jugador=contenido.nombre, titulo=titulo, url=url)
+    if kind is ShareKind.STATS:
+        return texto(idioma, "enviar_estadisticas", url=url)
     if scope is ShareScope.RYDER_MATCH:
-        return texto(idioma, "enviar_partido", titulo=instantanea.titulo, url=url)
-    return texto(idioma, "enviar", que=etiqueta(scope, idioma), titulo=instantanea.titulo, url=url)
+        return texto(idioma, "enviar_partido", titulo=titulo, url=url)
+    return texto(idioma, "enviar", que=etiqueta(kind, scope, idioma), titulo=titulo, url=url)
 
 
 def pie(instantanea: Instantanea, idioma: Language) -> str:
@@ -155,6 +237,15 @@ def pie(instantanea: Instantanea, idioma: Language) -> str:
     if isinstance(contenido, MarcadorRyder):
         repartidos = puntos(contenido.puntos_a + contenido.puntos_b)
         return f"Ryder Cup · {texto(idioma, 'repartidos', n=repartidos)}"
+    if isinstance(contenido, TarjetaDelJugador):
+        pie_ = texto(idioma, "pie_tarjeta", bruto=contenido.bruto, neto=contenido.neto)
+        if contenido.puntos is not None:
+            pie_ += texto(idioma, "pie_stableford", puntos=contenido.puntos)
+        return pie_
+    if isinstance(contenido, EstadisticasDelPerfil):
+        return texto(idioma, "pie_estadisticas")
+    if not contenido.equipo_a:
+        return formato(idioma, contenido.formato)
     return f"Ryder Cup · {formato(idioma, contenido.formato)}"
 
 

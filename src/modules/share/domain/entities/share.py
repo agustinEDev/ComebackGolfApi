@@ -15,6 +15,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     Instantanea,
     PartidoRyder,
     TablaDeStrokePlay,
+    TarjetaDelJugador,
 )
 from src.modules.share.domain.value_objects.share_id import ShareId
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
@@ -33,8 +34,8 @@ class Share:
     La instantánea y lo necesario para pintarla y saber de dónde salió.
 
     `player_ids` va alineado con los nombres de la instantánea (las filas de una tabla; los
-    jugadores de un partido, primero los del lado A): None donde no hay cuenta, o donde la
-    cuenta se borró. Así, al borrar una cuenta, se cambia su nombre y solo el suyo.
+    jugadores de un partido, primero los del lado A; el o los de una tarjeta): None donde no
+    hay cuenta, o donde la cuenta se borró. Así, al borrar una cuenta, se cambia su nombre y solo el suyo.
     """
 
     def __init__(
@@ -52,6 +53,7 @@ class Share:
         player_ids: tuple[UserId | None, ...],
         created_at: datetime,
         gone_at: datetime | None = None,
+        subject_id: UUID | None = None,
     ):
         if not _HUELLA.fullmatch(huella):
             raise InvalidShareError("The fingerprint must be a lowercase hex SHA-256.")
@@ -68,6 +70,8 @@ class Share:
         self.player_ids = tuple(player_ids)
         self.created_at = created_at
         self.gone_at = gone_at
+        # De quién es la tarjeta (su cuenta, o su participante en una partida rápida)
+        self.subject_id = subject_id
 
     @classmethod
     def crear(
@@ -84,6 +88,7 @@ class Share:
         instantanea: Instantanea,
         player_ids: tuple[UserId | None, ...],
         ahora: datetime,
+        subject_id: UUID | None = None,
     ) -> "Share":
         """Uno nuevo, con destino."""
         return cls(
@@ -99,6 +104,7 @@ class Share:
             instantanea,
             player_ids,
             ahora,
+            subject_id=subject_id,
         )
 
     @property
@@ -129,6 +135,13 @@ class Share:
                 for i, f in enumerate(contenido.filas)
             )
             contenido = replace(contenido, filas=filas)
+        elif isinstance(contenido, TarjetaDelJugador):
+            contenido = replace(
+                contenido,
+                nombres=tuple(
+                    nombre if i in sitios else n for i, n in enumerate(contenido.nombres)
+                ),
+            )
         elif isinstance(contenido, PartidoRyder):
             nombres = [
                 nombre if i in sitios else n

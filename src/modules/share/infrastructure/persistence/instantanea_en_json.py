@@ -12,14 +12,17 @@ from typing import Any
 from src.modules.share.domain.value_objects.instantanea import (
     VERSION_DE_LA_INSTANTANEA,
     Contenido,
+    EstadisticasDelPerfil,
     EstadoDelJuego,
     FilaDeLaTabla,
+    HoyoDeLaTarjeta,
     Instantanea,
     InstantaneaInvalidaError,
     MarcadorRyder,
     ModoDeLaTabla,
     PartidoRyder,
     TablaDeStrokePlay,
+    TarjetaDelJugador,
     TipoDeTabla,
 )
 
@@ -27,6 +30,7 @@ from src.modules.share.domain.value_objects.instantanea import (
 TAMANO_MAXIMO = 8 * 1024
 
 _MARCADOR, _PARTIDO, _TABLA = "RYDER_SCORE", "RYDER_MATCH", "STROKE_TABLE"
+_TARJETA, _ESTADISTICAS = "SCORECARD", "STATS"
 
 
 def en_json(instantanea: Instantanea) -> dict[str, Any]:
@@ -68,6 +72,25 @@ def de_json(datos: dict[str, Any]) -> Instantanea:
 
 
 def _contenido_en_json(contenido: Contenido) -> dict[str, Any]:
+    if isinstance(contenido, TarjetaDelJugador):
+        return {
+            "clase": _TARJETA,
+            "nombres": list(contenido.nombres),
+            "hcp_de_juego": contenido.hcp_de_juego,
+            "con_puntos": contenido.con_puntos,
+            "hoyos": [
+                [h.numero, h.par, h.golpes, h.raya, h.recibidos, h.puntos] for h in contenido.hoyos
+            ],
+        }
+    if isinstance(contenido, EstadisticasDelPerfil):
+        return {
+            "clase": _ESTADISTICAS,
+            "handicap": contenido.handicap,
+            "tendencia": contenido.tendencia,
+            "mejor_vuelta": contenido.mejor_vuelta,
+            "birdies": contenido.birdies,
+            "vueltas": contenido.vueltas,
+        }
     if isinstance(contenido, MarcadorRyder):
         return {
             "clase": _MARCADOR,
@@ -103,6 +126,7 @@ def _contenido_en_json(contenido: Contenido) -> dict[str, Any]:
                 "golpes_netos": f.golpes_netos,
                 "resaltada": f.resaltada,
                 "tras": f.tras,
+                "hcp": f.hcp,
             }
             for f in contenido.filas
         ],
@@ -142,8 +166,24 @@ def _contenido_de_json(datos: dict[str, Any]) -> Contenido:
                     resaltada=f["resaltada"],
                     # Las guardadas antes de que existiera, sin él
                     tras=f.get("tras"),
+                    hcp=f.get("hcp"),
                 )
                 for f in datos["filas"]
             ),
+        )
+    if clase == _TARJETA:
+        return TarjetaDelJugador(
+            nombres=tuple(datos["nombres"]),
+            hcp_de_juego=datos["hcp_de_juego"],
+            con_puntos=datos["con_puntos"],
+            hoyos=tuple(HoyoDeLaTarjeta(*h) for h in datos["hoyos"]),
+        )
+    if clase == _ESTADISTICAS:
+        return EstadisticasDelPerfil(
+            handicap=datos["handicap"],
+            tendencia=datos["tendencia"],
+            mejor_vuelta=datos["mejor_vuelta"],
+            birdies=datos["birdies"],
+            vueltas=datos["vueltas"],
         )
     raise InstantaneaInvalidaError("Unknown snapshot content.")

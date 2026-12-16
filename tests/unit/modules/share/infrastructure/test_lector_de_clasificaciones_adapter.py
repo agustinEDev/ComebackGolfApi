@@ -65,9 +65,9 @@ from src.modules.share.domain.value_objects.instantanea import (
 )
 from src.modules.share.domain.value_objects.share_kind import ShareScope
 from src.modules.share.infrastructure.adapters.clasificaciones_de_competition_adapter import (
-    DestinosDeCompetitionAdapter,
     LectorDeClasificacionesAdapter,
 )
+from src.modules.share.infrastructure.adapters.destinos_adapter import DestinosAdapter
 from src.modules.user.domain.value_objects.user_id import UserId
 
 pytestmark = pytest.mark.asyncio
@@ -422,29 +422,50 @@ async def test_a14_ryder_match_not_visible_or_missing_raises(hay_partido):
         await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
 
 
+PARTIDA, RAPIDA = uuid4(), uuid4()
+
+
+def _destinos(hay: bool = True) -> DestinosAdapter:
+    competicion = _uow_del_partido() if hay else _uow()
+    competicion.partidas = _Repo(
+        {PARTIDA: SimpleNamespace(competition_id=SimpleNamespace(value=TORNEO))} if hay else {}
+    )
+    rapidas = _Uow(quick_matches=_Repo({RAPIDA: SimpleNamespace()} if hay else {}))
+    return DestinosAdapter(competicion, rapidas)
+
+
 @pytest.mark.parametrize(
-    ("scope", "destino"),
-    [(ShareScope.OVERALL, TORNEO), (ShareScope.ROUND, FRANJA), (ShareScope.RYDER_MATCH, PARTIDO)],
+    ("scope", "destino", "ruta"),
+    [
+        (ShareScope.OVERALL, TORNEO, f"/competitions/{TORNEO}"),
+        (ShareScope.ROUND, FRANJA, f"/competitions/{TORNEO}"),
+        (ShareScope.RYDER_MATCH, PARTIDO, f"/competitions/{TORNEO}"),
+        (ShareScope.STROKE_GROUP, PARTIDA, f"/competitions/{TORNEO}"),
+        (ShareScope.QUICK_MATCH, RAPIDA, f"/quick-matches/{RAPIDA}/shared"),
+        (ShareScope.PROFILE, uuid4(), None),
+    ],
+    ids=lambda v: v.value if isinstance(v, ShareScope) else "-",
 )
-async def test_c3_target_that_exists_gives_its_competition(scope, destino):
+async def test_c3_target_that_exists_gives_its_screen(scope, destino, ruta):
     """
-    Given: un torneo, una franja o un partido que existen
+    Given: un torneo, una franja, un partido, una partida de stroke play, una partida rápida
+        que existen, o unas estadísticas
     When: se pregunta por su destino
-    Then: el id de su torneo
+    Then: la pantalla de su torneo o de la partida rápida; las estadísticas, ninguna
     """
-    destinos = DestinosDeCompetitionAdapter(_uow_del_partido())
+    vivo = await _destinos().pantalla_de(scope, destino)
 
-    assert await destinos.competicion_de(scope, destino) == TORNEO
+    assert vivo is not None and vivo.ruta == ruta
 
 
-@pytest.mark.parametrize("scope", list(ShareScope))
+@pytest.mark.parametrize("scope", [s for s in ShareScope if s is not ShareScope.PROFILE])
 async def test_c3_target_that_is_gone_gives_none(scope):
     """
-    Given: un destino borrado (torneo, franja o partido regenerado)
+    Given: un destino borrado (torneo, franja, partido o partida regenerados, rápida purgada)
     When: se pregunta
     Then: None
     """
-    assert await DestinosDeCompetitionAdapter(_uow()).competicion_de(scope, uuid4()) is None
+    assert await _destinos(hay=False).pantalla_de(scope, uuid4()) is None
 
 
 @pytest.mark.parametrize("estado", [CompetitionStatus.CANCELLED, CompetitionStatus.DRAFT])
