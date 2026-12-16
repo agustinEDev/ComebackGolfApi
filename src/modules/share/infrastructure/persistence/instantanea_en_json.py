@@ -102,6 +102,7 @@ def _contenido_en_json(contenido: Contenido) -> dict[str, Any]:
                 "golpes_brutos": f.golpes_brutos,
                 "golpes_netos": f.golpes_netos,
                 "resaltada": f.resaltada,
+                "tras": f.tras,
             }
             for f in contenido.filas
         ],
@@ -130,6 +131,19 @@ def _contenido_de_json(datos: dict[str, Any]) -> Contenido:
             tipo=TipoDeTabla(datos["tipo"]),
             jugadores=datos["jugadores"],
             modo=ModoDeLaTabla(datos["modo"]),
-            filas=tuple(FilaDeLaTabla(**f) for f in datos["filas"]),
+            filas=tuple(
+                FilaDeLaTabla(
+                    puesto=f["puesto"],
+                    empatado=f["empatado"],
+                    nombre=f["nombre"],
+                    valor=f["valor"],
+                    golpes_brutos=f["golpes_brutos"],
+                    golpes_netos=f["golpes_netos"],
+                    resaltada=f["resaltada"],
+                    # Las guardadas antes de que existiera, sin él
+                    tras=f.get("tras"),
+                )
+                for f in datos["filas"]
+            ),
         )
     raise InstantaneaInvalidaError("Unknown snapshot content.")

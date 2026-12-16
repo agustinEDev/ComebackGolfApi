@@ -14,6 +14,9 @@ Crear un compartido (ADR-068, bloque A de CASOS.md, PR API-1: clasificaciones).
 | A27  | Dos veces lo mismo                                     | Dos enlaces distintos              |
 | A28  | 200 en 24 h                                            | ShareLimitReachedError             |
 | A36  | Cuenta que ya no está activa                           | AccountNoLongerActiveError         |
+| A28  | La cuota del día                                       | Bloqueada por cuenta antes de contar|
+| G3   | Las cuentas que salen, a la vez que su borrado         | Bloqueadas en orden; una ya borrada,|
+|      |                                                        | «Jugador»                          |
 | B1   | La instantánea                                         | Sin ids; quien comparte, momento   |
 | B9   | Él sin puesto (sin empezar, NR)                        | Podio de 5                         |
 | A13  | Tabla sin ninguna fila con puesto                      | ShareNotAvailableError NOT_STARTED |
@@ -146,10 +149,18 @@ class _Escena:
         self.bloqueadas: list[UserId] = []
         escena = self
 
+        self.borradas: set[UserId] = set()
+
         class _Repo:
             async def lock_active(self, user_id):
                 escena.bloqueadas.append(user_id)
-                return activa
+                return activa and user_id not in escena.borradas
+
+            async def lock_for_pairing(self, user_ids):
+                """Como el de verdad: en orden de id, y solo las activas."""
+                ordenadas = sorted(user_ids, key=lambda u: str(u.value))
+                escena.bloqueadas.extend(ordenadas)
+                return {u for u in ordenadas if u not in escena.borradas}
 
         self.usuarios = _Usuarios(users=_Repo())
 
@@ -531,3 +542,54 @@ async def test_b21_create_when_the_snapshot_does_not_fit_raises_too_big():
         await escena.crear()
 
     assert escena.guardados() == []
+
+
+async def test_a2_create_accepts_the_longest_display_name_and_cuts_it():
+    """
+    Given: un nombre visible de 101 caracteres (nombre y apellidos de 50 y un espacio)
+    When: se comparte
+    Then: el DTO lo acepta (es el contrato del nombre visible) y la instantánea lo corta a 60
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 1, 0)))
+
+    await escena.crear(sharer_name="N" * 50 + " " + "A" * 50)
+
+    assert len(escena.guardados()[0].instantanea.quien_comparte) == 60
+
+
+async def test_a28_create_locks_the_daily_quota_of_the_account_before_counting():
+    """
+    Given: una cuenta que comparte
+    When: se crea
+    Then: se bloquea su cuota (un cerrojo exclusivo por cuenta) antes de contar e insertar,
+        así dos a la vez en el límite no pasan las dos
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 1, 0)))
+
+    await escena.crear()
+
+    assert escena.uow.shares.cuotas_bloqueadas == [escena.yo]
+
+
+async def test_g3_create_locks_the_players_in_order_and_names_a_deleted_one_jugador():
+    """
+    Given: una franja con cinco jugadores, y uno cuya cuenta se acaba de borrar
+    When: se comparte
+    Then: se bloquean quien comparte y, después, las cuentas que salen en orden estable (el
+        de los ids, como el borrado); la borrada sale como «Jugador» y sin su cuenta
+    """
+    escena = _Escena(None)
+    escena.lector.leida = _leida(_tabla(5, escena.yo.value, 3))
+    otras = [f.user_id for f in escena.lector.leida.contenido.filas if f.user_id != escena.yo.value]
+    borrada = UserId(otras[1])
+    escena.borradas.add(borrada)
+
+    await escena.crear(scope=ShareScope.ROUND)
+
+    assert escena.bloqueadas[0] == escena.yo
+    assert escena.bloqueadas[1:] == sorted((UserId(u) for u in otras), key=lambda u: str(u.value))
+    guardado = escena.guardados()[0]
+    nombres = dict(zip(guardado.player_ids, guardado.instantanea.contenido.filas, strict=True))
+    assert borrada not in guardado.player_ids
+    assert [f.nombre for f in guardado.instantanea.contenido.filas].count("Jugador") == 1
+    assert nombres[escena.yo].nombre != "Jugador"

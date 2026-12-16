@@ -5,13 +5,31 @@ tiene entra, así que no se queda en los logs ni sale a Sentry: se tapa la parte
 ruta que lo lleva. Lo demás (el sufijo, la query) sigue, para poder depurar.
 
 Igual la referencia de un compartido (ADR-068): `/shares/{ref}` (ficha, tarjeta e imagen)
-en la API y `/c/{ref}` en el front. Quien la tiene ve lo compartido.
+en la API y `/c/{ref}` en el front. Quien la tiene ve lo compartido. También con las letras
+en porcentaje (`/%73hares/`), que el servidor entiende igual.
 """
 
 import logging
 import re
 
-_RUTA_CON_TOKEN = re.compile(r"(/invite-links/|/i/|/shares/|/c/)[^/?#\s\"']+")
+
+def _con_porcentajes(segmento: str) -> str:
+    """
+    El segmento con cada letra también en porcentaje, en mayúscula o minúscula
+    (`%73hares` es `shares` para el servidor): una petición así no saca su token al log.
+    """
+    partes = []
+    for letra in segmento:
+        codigos = {f"%{ord(letra):02x}", f"%{ord(letra.upper()):02x}"} if letra.isalpha() else set()
+        partes.append("(?:" + "|".join([re.escape(letra), *sorted(codigos)]) + ")")
+    return "".join(partes)
+
+
+_SEGMENTOS = ("invite-links", "i", "shares", "c")
+_RUTA_CON_TOKEN = re.compile(
+    "(/(?:" + "|".join(_con_porcentajes(s) for s in _SEGMENTOS) + r")/)[^/?#\s\"']+",
+    re.IGNORECASE,
+)
 TAPADO = "[token]"
 
 

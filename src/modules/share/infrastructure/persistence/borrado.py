@@ -13,7 +13,7 @@ este borrador. Solo filas de `shares`, que nadie más bloquea en el borrado.
 
 from collections.abc import Mapping
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.modules.share.application.textos_del_compartido import texto
@@ -30,13 +30,21 @@ class SQLAlchemyCompartidosDeLaCuenta:
         self._session = session
 
     async def borra_los_de(self, user_id: UserId) -> Mapping[str, int]:
-        """Cuántos borró y en cuántos de otros cambió su nombre, para el log."""
+        """
+        Cuántos borró y en cuántos de otros cambió su nombre, para el log. Primero bloquea
+        todas las filas que va a tocar (las suyas y donde sale), en orden de id: dos borrados
+        a la vez que se crucen en un compartido no se esperan en cruz.
+        """
         c = shares_table.c
+        suyos_o_donde_sale = or_(c.shared_by == user_id, c.player_ids.contains((user_id,)))
+        await self._session.execute(
+            select(c.id).where(suyos_o_donde_sale).order_by(c.id).with_for_update()
+        )
         borrados = await self._session.execute(delete(shares_table).where(c.shared_by == user_id))
         resultado = await self._session.execute(
             select(Share)
             .where(c.player_ids.contains((user_id,)))
-            .with_for_update()
+            .order_by(c.id)
             .execution_options(populate_existing=True)
         )
         donde_sale = list(resultado.scalars())

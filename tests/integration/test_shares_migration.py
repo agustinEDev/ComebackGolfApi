@@ -95,3 +95,80 @@ def test_m3_downgrade_and_upgrade_again(base_desechable):  # noqa: F811
             assert conn.execute(text("SELECT count(*) FROM shares")).scalar_one() == 0
     finally:
         engine.dispose()
+
+
+async def test_m4_marking_a_share_gone_passes_the_alembic_check(base_desechable):  # noqa: F811
+    """
+    Given: la base creada por las migraciones (con la CHECK de instantánea y fecha) y un
+        compartido guardado por el repositorio
+    When: se vacía (su destino se borró) y se guarda
+    Then: sin IntegrityError: la instantánea queda en NULL de SQL y con su fecha
+    """
+    import hashlib
+    from datetime import date, datetime
+    from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from src.config.mappers import start_all_mappers
+    from src.modules.share.domain.entities.share import Share
+    from src.modules.share.domain.value_objects.instantanea import (
+        EstadoDelJuego,
+        Instantanea,
+        MarcadorRyder,
+    )
+    from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+    from src.modules.share.infrastructure.persistence.sqlalchemy.share_repository import (
+        SQLAlchemyShareRepository,
+    )
+    from src.modules.user.domain.value_objects.language import Language
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    _alembic(base_desechable, "upgrade", COMPARTIDOS)
+    sincrono = create_engine(base_desechable)
+    with sincrono.begin() as conn:
+        usuario = _usuario(conn)
+    sincrono.dispose()
+    start_all_mappers()
+    motor = create_async_engine(
+        base_desechable.replace("postgresql+psycopg2", "postgresql+asyncpg")
+    )
+    ahora = datetime(2026, 12, 16, 12, 0)
+    compartido = Share.crear(
+        huella=hashlib.sha256(uuid4().bytes).hexdigest(),
+        kind=ShareKind.STANDINGS,
+        scope=ShareScope.OVERALL,
+        target_id=uuid4(),
+        shared_by=UserId(usuario),
+        theme=Theme.DARK,
+        idioma=Language.ES,
+        zona="Europe/Madrid",
+        instantanea=Instantanea(
+            "Copa",
+            None,
+            date(2026, 12, 13),
+            EstadoDelJuego.FINAL,
+            ahora,
+            "Ana",
+            MarcadorRyder("A", "B", 1, 0),
+        ),
+        player_ids=(),
+        ahora=ahora,
+    )
+    try:
+        async with AsyncSession(motor, expire_on_commit=False) as sesion:
+            repo = SQLAlchemyShareRepository(sesion)
+            await repo.add(compartido)
+            await sesion.commit()
+            compartido.marcar_sin_destino(ahora)
+            await repo.update(compartido)
+            await sesion.commit()
+            fila = (
+                await sesion.execute(
+                    text("SELECT snapshot IS NULL AS vacia, gone_at FROM shares WHERE id = :id"),
+                    {"id": compartido.id.value},
+                )
+            ).one()
+        assert fila.vacia is True and fila.gone_at == ahora
+    finally:
+        await motor.dispose()

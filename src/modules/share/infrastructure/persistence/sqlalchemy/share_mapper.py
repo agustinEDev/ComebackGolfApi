@@ -45,9 +45,12 @@ ShareUserIdType = tipo_de_id(UserId)
 
 
 class InstantaneaType(TypeDecorator):
-    """La instantánea, en JSONB con su versión; None cuando se vació."""
+    """
+    La instantánea, en JSONB con su versión; None cuando se vació, como NULL de SQL (no el
+    `null` de JSON): la CHECK de la tabla exige NULL exactamente cuando hay `gone_at`.
+    """
 
-    impl = JSONB
+    impl = JSONB(none_as_null=True)
     cache_ok = True
 
     def process_bind_param(self, value: Instantanea | None, dialect: Any) -> dict | None:

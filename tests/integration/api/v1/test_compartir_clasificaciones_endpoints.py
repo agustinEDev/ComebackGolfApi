@@ -301,6 +301,8 @@ async def test_d8_head_of_the_image_is_200_and_never_paints(client: AsyncClient)
     despues = await client.head(ruta)
 
     assert antes.status_code == 200 and antes.content == b""
+    # En frío no dice un largo que no sabe (ni un 0 que sería mentira)
+    assert "content-length" not in antes.headers
     assert antes.headers["content-type"] == "image/png"
     assert despues.headers["content-length"] == str(len(imagen.content))
 
@@ -389,6 +391,41 @@ async def test_a2_sharer_name_is_the_alias_never_the_legal_name(client: AsyncCli
 
     assert ficha["sharer_name"] == "Chuchi"
     assert "Chuchi" in ficha["headline"] and "Prueba" not in ficha["headline"]
+
+
+async def _ya_compartidos(torneo: dict, cuenta: dict, cuantos: int) -> None:
+    """`cuantos` compartidos de esa cuenta en las últimas 24 h, escritos a mano."""
+    await sql_en_la_bd_de_test(
+        "INSERT INTO shares (id, fingerprint, kind, scope, target_id, shared_by, theme, "
+        "language, time_zone, snapshot, player_ids, created_at) SELECT gen_random_uuid(), "
+        "md5(i::text) || md5((i + 1000)::text), 'STANDINGS', 'OVERALL', CAST(:t AS uuid), :u, "
+        "'dark', 'es', 'Europe/Madrid', CAST(:s AS jsonb), ARRAY[]::varchar[], "
+        "timezone('UTC', now()) FROM generate_series(1, :n) AS i",
+        t=torneo["id"],
+        u=cuenta["user"]["id"],
+        s=json.dumps({"version": 1}),
+        n=cuantos,
+    )
+
+
+async def test_a28_two_at_once_at_the_limit_only_one_passes(client: AsyncClient):
+    """
+    Given: una cuenta con 199 compartidos en las últimas 24 h
+    When: comparte dos veces a la vez
+    Then: una 201 y otra 429 SHARE_LIMIT_REACHED: la cuota se cuenta con un cerrojo por cuenta
+    """
+    ana = await _persona(client, "Ana")
+    torneo = await _torneo(client, ana)
+    await _en_juego(torneo)
+    await _ya_compartidos(torneo, ana, 199)
+    set_auth_cookies(client, ana["cookies"])
+    cuerpo = {"kind": "STANDINGS", "scope": "OVERALL", "target_id": torneo["id"], "theme": "dark"}
+
+    una, otra = await asyncio.gather(
+        client.post(SHARES, json=cuerpo), client.post(SHARES, json=cuerpo)
+    )
+
+    assert sorted((una.status_code, otra.status_code)) == [201, 429], (una.text, otra.text)
 
 
 async def test_a28_share_over_the_daily_budget_is_429(client: AsyncClient):

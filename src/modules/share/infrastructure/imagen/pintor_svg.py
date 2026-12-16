@@ -3,9 +3,15 @@ El pintor de las imágenes compartidas (ADR-068): la plantilla SVG pintada a PNG
 sin navegador. Solo con las fuentes empaquetadas (Montserrat, SIL OFL 1.1, con su licencia
 al lado) y sin las del sistema: la misma imagen en el CI, en local y en Render.
 
-Pintar cuesta CPU: como mucho dos a la vez, en un hilo aparte para no parar el bucle de la
-API, y con un tope de tiempo (Cloudflare sirve las repeticiones). Si pasa de 300 KB, el
+Pintar cuesta CPU: como mucho dos a la vez, en un hilo aparte, con un tope para esperar
+hueco (Cloudflare y la caché del proceso sirven las repeticiones). Si pasa de 300 KB, el
 tope de WhatsApp, se reduce a una paleta.
+
+resvg-py NO suelta el GIL mientras pinta (medido el 16 dic 2026: unos 40 ms por imagen;
+cuatro en hilos tardan lo mismo que en serie, y el hilo principal avanza a una cuarta parte).
+Dos hilos no pintan en paralelo, y mientras pinta el bucle de la API va más lento. No se
+pasa a procesos: un pool en la instancia pequeña de Render cuesta un proceso residente más
+(memoria) y no está medido allí; con 40 ms por imagen y las cachés delante, el hilo basta.
 """
 
 import asyncio

@@ -185,6 +185,7 @@ async def test_g1_g2_deleting_an_account_removes_its_shares_and_its_name_from_ot
 
     ana, bea, luis = await _cuenta(db_session), await _cuenta(db_session), await _cuenta(db_session)
     repo = SQLAlchemyShareRepository(db_session)
+    # El suyo la nombra a ella misma (sale en su propia franja): se borra, no se anonimiza
     suyo = _compartido(ana)
     de_bea = _compartido(bea)
     tabla = de_bea.instantanea.contenido

@@ -23,5 +23,12 @@ class ShareRepositoryInterface(ABC):
         """El de esa huella, o nada."""
 
     @abstractmethod
+    async def bloquea_la_cuota(self, user_id: UserId) -> None:
+        """
+        Un cerrojo exclusivo de la cuota diaria de esa cuenta hasta el final de la
+        transacción: dos creaciones a la vez se cuentan una detrás de otra.
+        """
+
+    @abstractmethod
     async def count_created_by_since(self, user_id: UserId, desde: datetime) -> int:
         """Cuántos ha creado esa cuenta desde ese instante (el presupuesto)."""

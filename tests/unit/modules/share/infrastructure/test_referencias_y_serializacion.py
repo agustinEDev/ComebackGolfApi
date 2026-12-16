@@ -223,3 +223,83 @@ def test_c3_unreadable_snapshot_reads_as_empty():
     datos = en_json(_instantanea(CONTENIDOS[0])) | {"version": 99}
 
     assert InstantaneaType().process_result_value(datos, None) is None
+
+
+def test_b18_holes_played_survive_the_round_trip_and_old_rows_default_to_none():
+    """
+    Given: una fila en juego «tras el 12», y un JSON de antes sin el campo `tras`
+    When: se guarda y se lee, y se lee el viejo
+    Then: la primera conserva el 12; la vieja sale con `tras` None
+    """
+    fila = FilaDeLaTabla(3, False, "Ana", 36, 80, 72, True, 12)
+    instantanea = _instantanea(
+        TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 9, ModoDeLaTabla.WINDOW, (fila,))
+    )
+    datos = en_json(instantanea)
+
+    assert de_json(datos) == instantanea
+    sin_tras = {k: v for k, v in datos["contenido"]["filas"][0].items() if k != "tras"}
+    viejo = datos | {"contenido": datos["contenido"] | {"filas": [sin_tras]}}
+    assert de_json(viejo).contenido.filas[0].tras is None
+
+
+def test_c3_empty_snapshot_is_sql_null_not_json_null():
+    """
+    Given: la columna de la instantánea
+    Then: un None se guarda como NULL de SQL (la CHECK de la tabla lo exige al vaciarla),
+        no como el `null` de JSON
+    """
+    from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import (
+        InstantaneaType,
+    )
+
+    assert InstantaneaType().impl.none_as_null is True
+
+
+async def test_g3_in_memory_rollback_restores_the_state_of_existing_shares():
+    """
+    Given: un compartido guardado en la unidad de trabajo en memoria
+    When: dentro de un `async with` se vacía, se crea otro y algo falla
+    Then: como en la base, el primero vuelve a tener su instantánea (el mismo objeto) y el
+        nuevo no está
+    """
+    from datetime import datetime as dt
+    from uuid import uuid4
+
+    from src.modules.share.domain.entities.share import Share
+    from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+    from src.modules.share.infrastructure.persistence.in_memory import InMemoryShareUnitOfWork
+    from src.modules.user.domain.value_objects.language import Language
+    from src.modules.user.domain.value_objects.user_id import UserId
+
+    def nuevo(huella: str) -> Share:
+        return Share.crear(
+            huella=huella,
+            kind=ShareKind.STANDINGS,
+            scope=ShareScope.OVERALL,
+            target_id=uuid4(),
+            shared_by=UserId.generate(),
+            theme=Theme.LIGHT,
+            idioma=Language.ES,
+            zona="Europe/Madrid",
+            instantanea=_instantanea(CONTENIDOS[0]),
+            player_ids=(),
+            ahora=dt(2026, 12, 16),
+        )
+
+    uow = InMemoryShareUnitOfWork()
+    primero = nuevo("a" * 64)
+    async with uow:
+        await uow.shares.add(primero)
+
+    with pytest.raises(RuntimeError):
+        async with uow:
+            primero.marcar_sin_destino(dt(2026, 12, 17))
+            await uow.shares.update(primero)
+            await uow.shares.add(nuevo("b" * 64))
+            raise RuntimeError("falla")
+
+    assert await uow.shares.find_by_huella("b" * 64) is None
+    leido = await uow.shares.find_by_huella("a" * 64)
+    assert leido is primero
+    assert primero.instantanea == _instantanea(CONTENIDOS[0]) and primero.gone_at is None

@@ -338,12 +338,32 @@ def test_d31_cache_keeps_only_the_most_recent():
     Then: se va la que llevaba más sin pedirse
     """
     cache = CacheDeImagenes(tope=2)
-    cache.guarda(("a", "light", 1), b"a")
-    cache.guarda(("b", "light", 1), b"b")
-    cache.lee(("a", "light", 1))
+    cache.guarda(("a", "light", 1, 0), b"a")
+    cache.guarda(("b", "light", 1, 0), b"b")
+    cache.lee(("a", "light", 1, 0))
 
-    cache.guarda(("c", "light", 1), b"c")
+    cache.guarda(("c", "light", 1, 0), b"c")
 
-    assert cache.lee(("b", "light", 1)) is None
-    assert cache.lee(("a", "light", 1)) == b"a"
-    assert cache.lee(("c", "light", 1)) == b"c"
+    assert cache.lee(("b", "light", 1, 0)) is None
+    assert cache.lee(("a", "light", 1, 0)) == b"a"
+    assert cache.lee(("c", "light", 1, 0)) == b"c"
+
+
+async def test_d31_cache_does_not_serve_an_image_of_an_older_snapshot():
+    """
+    Given: una imagen pintada y, después, la instantánea cambia (alguien borró su cuenta y
+        su nombre pasó a «Jugador»)
+    When: se pide otra vez
+    Then: se pinta de nuevo con la instantánea de ahora, nunca la vieja de la caché
+    """
+    escena = _Escena()
+    await escena.imagen()
+    instantanea = escena.compartido.instantanea
+    escena.compartido.instantanea = replace(instantanea, titulo="Copa de Primavera")
+
+    await escena.imagen()
+
+    assert [p[0].titulo for p in escena.pintor.pintadas] == [
+        "Copa de Invierno",
+        "Copa de Primavera",
+    ]

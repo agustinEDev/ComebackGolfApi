@@ -7,23 +7,25 @@ recientes (LRU); se pierden al reiniciar, y no pasa nada.
 from collections import OrderedDict
 
 TOPE = 64
+# (huella, tema, versión de la plantilla, revisión de la instantánea)
+Clave = tuple[str, str, int, int]
 
 
 class CacheDeImagenes:
-    """Por clave (huella, tema, versión): los bytes del PNG."""
+    """Por clave (huella, tema, versión, revisión): los bytes del PNG."""
 
     def __init__(self, tope: int = TOPE):
         self._tope = tope
-        self._imagenes: OrderedDict[tuple[str, str, int], bytes] = OrderedDict()
+        self._imagenes: OrderedDict[Clave, bytes] = OrderedDict()
 
-    def lee(self, clave: tuple[str, str, int]) -> bytes | None:
+    def lee(self, clave: Clave) -> bytes | None:
         """La imagen si está (y pasa a ser la más reciente)."""
         datos = self._imagenes.get(clave)
         if datos is not None:
             self._imagenes.move_to_end(clave)
         return datos
 
-    def guarda(self, clave: tuple[str, str, int], datos: bytes) -> None:
+    def guarda(self, clave: Clave, datos: bytes) -> None:
         """La guarda; si ya hay `tope`, se va la que lleva más sin pedirse."""
         self._imagenes[clave] = datos
         self._imagenes.move_to_end(clave)

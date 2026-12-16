@@ -13,7 +13,8 @@ class CreateShareRequestDTO(BaseModel):
 
     user_id: UUID
     is_admin: bool
-    sharer_name: str = Field(..., max_length=100)
+    # El nombre visible tal cual (alias, o nombre y apellidos); la instantánea lo corta
+    sharer_name: str
     kind: ShareKind
     scope: ShareScope
     target_id: UUID

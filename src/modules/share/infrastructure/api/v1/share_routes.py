@@ -253,8 +253,18 @@ async def share_image(
         "X-Robots-Tag": "noindex",
     }
     if cabeza:
-        # Sin pintar: lo que diría el GET, sin cuerpo (con su largo si ya estaba pintada)
-        if respuesta.datos is not None:
-            cabeceras["Content-Length"] = str(len(respuesta.datos))
-        return Response(status_code=status.HTTP_200_OK, media_type="image/png", headers=cabeceras)
+        return _cabeza(respuesta.datos, cabeceras)
     return Response(content=respuesta.datos, media_type="image/png", headers=cabeceras)
+
+
+def _cabeza(datos: bytes | None, cabeceras: dict[str, str]) -> Response:
+    """
+    El HEAD, sin pintar ni cuerpo: con el largo del GET si ya estaba pintada; en frío, sin
+    `Content-Length` (Starlette pondría un 0, que sería mentira).
+    """
+    if datos is not None:
+        cabeceras = cabeceras | {"Content-Length": str(len(datos))}
+    respuesta = Response(status_code=status.HTTP_200_OK, media_type="image/png", headers=cabeceras)
+    if datos is None:
+        del respuesta.headers["content-length"]
+    return respuesta

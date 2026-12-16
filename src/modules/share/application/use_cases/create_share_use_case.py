@@ -23,7 +23,7 @@ from src.modules.share.application.services.rutas_del_compartido import (
     ruta_de_la_imagen,
     url_de_la_pagina,
 )
-from src.modules.share.application.textos_del_compartido import para_enviar
+from src.modules.share.application.textos_del_compartido import para_enviar, texto
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.repositories.share_unit_of_work_interface import (
     ShareUnitOfWorkInterface,
@@ -124,7 +124,11 @@ class CreateShareUseCase:
             ahora=ahora,
         )
         async with self._uow:
+            # El orden de los bloqueos, el del borrado de cuentas (la cuenta y luego lo que
+            # cuelga de ella): quien comparte, las cuentas que salen (por id) y su cuota
             await bloquea_la_cuenta_activa(self._user_uow.users, quien)
+            await self._anonimiza_las_borradas(share, quien)
+            await self._uow.shares.bloquea_la_cuota(quien)
             creados = await self._uow.shares.count_created_by_since(quien, ahora - _VENTANA)
             if creados >= COMPARTIDOS_AL_DIA:
                 raise ShareLimitReachedError("Share limit reached")
@@ -138,6 +142,17 @@ class CreateShareUseCase:
             image_paths={t.value: ruta_de_la_imagen(referencia, t) for t in Theme},
             text=para_enviar(instantanea, request.scope, idioma, url),
         )
+
+    async def _anonimiza_las_borradas(self, share: Share, quien: UserId) -> None:
+        """
+        Bloquea las cuentas que salen (FOR KEY SHARE, en orden estable de id): un borrado a
+        la vez espera, o ya ganó y su nombre se guarda como «Jugador» (ADR-059).
+        """
+        cuentas = {c for c in share.player_ids if c is not None and c != quien}
+        # Una sola lectura, ordenada por id (la de los emparejamientos, ADR-059)
+        activas = await self._user_uow.users.lock_for_pairing(cuentas)
+        for cuenta in cuentas - activas:
+            share.anonimiza(cuenta, texto(share.idioma, "jugador_borrado"))
 
 
 def _zona(nombre: str | None) -> str | None:

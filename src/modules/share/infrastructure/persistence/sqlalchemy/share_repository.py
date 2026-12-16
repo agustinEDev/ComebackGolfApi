@@ -39,6 +39,12 @@ class SQLAlchemyShareRepository(ShareRepositoryInterface):
         )
         return resultado.scalar_one_or_none()
 
+    async def bloquea_la_cuota(self, user_id: UserId) -> None:
+        """Un bloqueo consultivo de la transacción, con la clave de la cuota de la cuenta."""
+        await self._session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(f"share-quota:{user_id}", 0)))
+        )
+
     async def count_created_by_since(self, user_id: UserId, desde: datetime) -> int:
         """Por el índice de (`shared_by`, `created_at`)."""
         c = shares_table.c

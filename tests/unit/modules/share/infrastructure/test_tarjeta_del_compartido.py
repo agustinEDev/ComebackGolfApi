@@ -130,3 +130,19 @@ def test_e1_e3_absolute_image_only_for_a_trusted_host(host, base, esperada):
     """
     permitidos = [".comebackgolf.com", ".otro-dominio.com"]
     assert imagen_absoluta(base, host, "/x", permitidos) == esperada
+
+
+@pytest.mark.parametrize(("datos", "largo"), [(None, None), (b"png-de-7", "8")])
+def test_d8_head_has_no_length_cold_and_the_get_length_when_painted(datos, largo):
+    """
+    Given: un HEAD de la imagen, sin pintar o ya pintada
+    When: se compone la respuesta
+    Then: sin cuerpo; en frío, sin `Content-Length`; pintada, el largo del GET
+    """
+    from src.modules.share.infrastructure.api.v1.share_routes import _cabeza
+
+    respuesta = _cabeza(datos, {"Cache-Control": "public"})
+
+    assert respuesta.body == b""
+    assert respuesta.headers.get("content-length") == largo
+    assert respuesta.headers["cache-control"] == "public"

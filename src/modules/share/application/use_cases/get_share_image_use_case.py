@@ -50,7 +50,14 @@ class GetShareImageUseCase:
         )
         if competicion is None or share.instantanea is None:
             raise ShareNotFoundError("Share not found")
-        clave = (share.huella, request.theme.value, VERSION_DE_LA_IMAGEN)
+        # Con la revisión de la instantánea de ahora: tras anonimizarla, la pintada antes
+        # (o una que acabe de pintar otra petición con la vieja) no vale
+        clave = (
+            share.huella,
+            request.theme.value,
+            VERSION_DE_LA_IMAGEN,
+            hash(share.instantanea),
+        )
         datos = self._cache.lee(clave)
         if datos is None and request.pintar:
             datos = await self._pintor.pinta(
