@@ -11,7 +11,11 @@ rutas de compartir; el resto de la API sigue con el 422 de siempre.
 | V2   | Tipo o alcance desconocido                     | 422 SHARE_NOT_SUPPORTED, sin el valor      |
 | V3   | Campo de más / target_id que no es UUID        | 422 SHARE_NOT_SUPPORTED, sin el valor      |
 | V4   | Una ruta de fuera de compartir                 | El 422 de FastAPI, como siempre            |
+| V5   | Un cuerpo que no vale                          | Al log, el campo y el tipo; nunca el valor |
+| V6   | El esquema OpenAPI del POST                    | Su 422 real: detail y error_code           |
 """
+
+import logging
 
 import pytest
 from fastapi import FastAPI
@@ -79,3 +83,37 @@ def test_v4_other_routes_keep_the_default_422():
 
     assert respuesta.status_code == 422
     assert respuesta.json()["detail"][0]["input"] == VALOR
+
+
+def test_v5_the_failing_fields_go_to_the_log_without_the_value(caplog):
+    """
+    Given: un tema desconocido y un campo de más
+    When: se comparte
+    Then: el log dice qué campo falló y de qué tipo (el de más, sin su nombre), nunca el valor
+    """
+    with caplog.at_level(logging.INFO, logger=share_routes.__name__):
+        TestClient(_app()).post("/api/v1/shares", json=BUENO | {"theme": VALOR, VALOR: 1})
+
+    registro = " ".join(r.getMessage() for r in caplog.records)
+    assert "body.theme:enum" in registro
+    assert "extra_forbidden" in registro
+    assert "azulito" not in registro
+
+
+def test_v6_openapi_declares_the_real_422_of_the_post():
+    """
+    Given: el esquema OpenAPI
+    When: se mira el 422 de POST /shares
+    Then: es el de verdad ({detail, error_code}, los dos texto), no el de FastAPI
+    """
+    esquema = _app().openapi()
+    respuesta = esquema["paths"]["/api/v1/shares"]["post"]["responses"]["422"]
+    ref = respuesta["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
+    modelo = esquema["components"]["schemas"][ref]
+
+    assert ref != "HTTPValidationError"
+    assert modelo["required"] == ["detail", "error_code"]
+    assert {c: v["type"] for c, v in modelo["properties"].items()} == {
+        "detail": "string",
+        "error_code": "string",
+    }

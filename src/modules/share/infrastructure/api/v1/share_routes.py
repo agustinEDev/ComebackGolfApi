@@ -19,7 +19,8 @@ La referencia va en la ruta y deja ver lo compartido: no sale en los logs ni en 
 (`rutas_con_token_tapado`).
 """
 
-from collections.abc import Callable, Coroutine
+import logging
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -85,11 +86,39 @@ TEXTOS = {
 }
 
 
+logger = logging.getLogger(__name__)
+
+
+class ErrorDeCompartir(BaseModel):
+    """El error de las rutas de compartir: un texto fijo y su código."""
+
+    detail: str
+    error_code: str
+
+
+def _que_fallo(errores: Sequence[Any]) -> str:
+    """
+    «body.theme:enum, body.[extra]:extra_forbidden»: el campo y el tipo de cada fallo, nunca
+    lo enviado (`input`). El nombre de un campo de más también lo escribe quien llama: no sale.
+    """
+    partes = []
+    for error in errores:
+        tipo = str(error.get("type", "?"))[:40]
+        loc = [str(p)[:40] for p in error.get("loc", ())]
+        if tipo == "extra_forbidden" and loc:
+            loc[-1] = "[extra]"
+        partes.append(f"{'.'.join(loc)}:{tipo}")
+    return ", ".join(partes[:10])
+
+
 class RutaDeCompartir(APIRoute):
     """
-    Un cuerpo o un parámetro que no vale: 422 `SHARE_NOT_SUPPORTED` con su texto fijo, sin el
-    `input` del 422 de FastAPI, que repetiría lo enviado (caso A24). Solo estas rutas: el
-    resto de la API sigue con el 422 de siempre.
+    Un cuerpo que no vale: 422 `SHARE_NOT_SUPPORTED` con su texto fijo, sin el `input` del 422
+    de FastAPI, que repetiría lo enviado (caso A24); al log, qué campos fallaron. Solo estas
+    rutas: el resto de la API sigue con el 422 de siempre.
+
+    Va en todo el router, pero solo `POST /shares` puede dar 422: las GET reciben texto sin
+    reglas (la referencia, la versión y el tema los mira la ruta o el caso de uso, con su 404).
     """
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
@@ -98,7 +127,8 @@ class RutaDeCompartir(APIRoute):
         async def sin_eco(request: Request) -> Response:
             try:
                 return await manejador(request)
-            except RequestValidationError:
+            except RequestValidationError as error:
+                logger.info("Compartir: cuerpo que no vale (%s)", _que_fallo(error.errors()))
                 return respuesta_con_codigo(
                     status.HTTP_422_UNPROCESSABLE_CONTENT,
                     TEXTOS,
@@ -156,6 +186,15 @@ def _no_existe() -> Response:
     "",
     response_model=CreateShareResponseDTO,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": ErrorDeCompartir,
+            "description": (
+                "SHARE_NOT_SUPPORTED: tipo y alcance que no van juntos, o un cuerpo que no vale "
+                "(sin repetir lo enviado). SHARE_TOO_BIG: demasiado grande para compartirlo."
+            ),
+        }
+    },
     summary="Compartir una clasificación, una tarjeta o las estadísticas",
     description=(
         "STANDINGS: la general de un torneo, la de una franja, un enfrentamiento de la Ryder "

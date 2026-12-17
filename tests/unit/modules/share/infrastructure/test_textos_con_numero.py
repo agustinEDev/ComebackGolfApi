@@ -16,14 +16,18 @@ con cero o más de uno, el plural. Lo mismo en inglés.
 | P8   | Ventana Medal con 1 golpe bruto               | 1 golpe · neto …            | 1 stroke · net …         |
 | P9   | Podio Stableford con 1 punto                  | PUNTO STABLEFORD            | STABLEFORD POINT         |
 | P10  | Podio Medal con 1 golpe bruto                 | NETO · 1 GOLPE              | NET · 1 STROKE           |
+| P11  | Las claves: cada `X_1` con su `X`, es = en    |                             |                          |
+| P12  | Sin número (None), 0 golpes o más de uno      | Plural («— golpes»)         | Plural                   |
+| P13  | Estadísticas con 1 birdie y 1 vuelta          | BIRDIE, VUELTA (100+: plural)| BIRDIE, ROUND           |
 """
 
 from datetime import date, datetime
 
 import pytest
 
-from src.modules.share.application.textos_del_compartido import pie
+from src.modules.share.application.textos_del_compartido import TEXTOS, con_numero, pie
 from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
     EstadoDelJuego,
     FilaDeLaTabla,
     HoyoDeLaTarjeta,
@@ -185,3 +189,71 @@ def test_p10_medal_podium_unit_agrees_with_the_gross_strokes(idioma, singular, p
     ochenta = _svg(_tabla(TipoDeTabla.MEDAL, ModoDeLaTabla.TOP, 8, 80), ShareKind.STANDINGS, idioma)
 
     assert singular in uno and plural in ochenta
+
+
+# ---- Revisión: las claves, los casos sin número y las estadísticas ----
+
+
+def test_p11_every_singular_key_has_its_plural_and_both_languages_match():
+    """
+    Given: los textos de los compartidos
+    When: se recorren
+    Then: cada `X_1` tiene su `X` y los dos idiomas tienen las mismas claves
+    """
+    assert set(TEXTOS[ES]) == set(TEXTOS[EN])
+    singulares = [c for c in TEXTOS[ES] if c.endswith("_1")]
+    assert len(singulares) >= 8
+    assert [c for c in singulares if c.removesuffix("_1") not in TEXTOS[ES]] == []
+
+
+@pytest.mark.parametrize("cantidad", [None, 0, 2, 1.5])
+def test_p12_without_a_number_zero_or_more_than_one_is_plural(cantidad):
+    """Given: sin número, cero o más de uno When: se pide el texto Then: el plural."""
+    assert con_numero(ES, "golpes", cantidad) == "Golpes"
+    assert con_numero(EN, "jugadores", cantidad, n="x") == "x players"
+
+
+@pytest.mark.parametrize(("valor", "medal"), [(None, False), (0, True)])
+def test_p12_window_without_gross_strokes_is_plural_with_a_dash(valor, medal):
+    """
+    Given: tu fila de Medal sin golpes brutos (None o 0)
+    When: se compone la ventana y el podio
+    Then: «— golpes», en plural, sin romperse
+    """
+    fila = FilaDeLaTabla(1, False, "Ana", 0, valor, None, True)
+    for modo in (ModoDeLaTabla.WINDOW, ModoDeLaTabla.TOP):
+        tabla = TablaDeStrokePlay(TipoDeTabla.MEDAL, 3, modo, (fila,))
+        svg = _svg(tabla, ShareKind.STANDINGS, ES)
+        assert "— golpes" in svg.lower() and "golpe ·" not in svg.lower()
+
+
+def test_p12_card_with_no_strokes_says_strokes():
+    """Given: una tarjeta sin golpes (0) When: se compone Then: «GOLPES», en plural."""
+    hoyos = tuple(HoyoDeLaTarjeta.de(n, 4, None, False, 0) for n in range(1, 19))
+    tarjeta = TarjetaDelJugador(("Ana",), None, True, hoyos)
+
+    assert ">GOLPES<" in _svg(tarjeta, ShareKind.SCORECARD, ES)
+
+
+@pytest.mark.parametrize(
+    ("birdies", "vueltas", "tope", "idioma", "esperados", "nunca"),
+    [
+        (1, 1, False, ES, (">BIRDIE<", ">VUELTA<"), (">BIRDIES<", ">VUELTAS<")),
+        (1, 1, False, EN, (">BIRDIE<", ">ROUND<"), (">BIRDIES<", ">ROUNDS<")),
+        (2, 100, True, ES, (">BIRDIES<", ">VUELTAS<", ">100+<"), (">VUELTA<",)),
+        (0, 3, False, EN, (">BIRDIES<", ">ROUNDS<"), (">BIRDIE<", ">ROUND<")),
+    ],
+)
+def test_p13_stats_labels_agree_with_their_number(birdies, vueltas, tope, idioma, esperados, nunca):
+    """
+    Given: unas estadísticas con 1 birdie y 1 vuelta, con el tope de vueltas, o con varias
+    When: se compone
+    Then: «BIRDIE» y «VUELTA» («ROUND») con uno; con el tope («100+») o varios, el plural
+    """
+    datos = EstadisticasDelPerfil(14.2, None, 80, birdies, vueltas, tope)
+    svg = svg_de(
+        _instantanea(datos), ShareKind.STATS, ShareScope.PROFILE, Theme.LIGHT, idioma, ZONA
+    )
+
+    assert all(e in svg for e in esperados)
+    assert not any(n in svg for n in nunca)

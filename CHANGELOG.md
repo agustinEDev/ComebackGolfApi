@@ -76,9 +76,10 @@ nueva: `resvg-py` 0.5.0 (MIT), y las fuentes Montserrat empaquetadas (SIL OFL 1.
 
 - Compartir (tras la pasada del Kind): un cuerpo de `POST /api/v1/shares` que no vale (un
   tema, tipo o alcance desconocidos, un campo de más) da 422 `SHARE_NOT_SUPPORTED` con su
-  texto fijo, sin repetir lo enviado; el resto de la API sigue con el 422 de FastAPI. Las
-  imágenes concuerdan con el número: «1 punto repartido» (y «½»), «1 jugador», «1 punto»,
-  «1 golpe», «1 punto stableford», también en inglés.
+  texto fijo, sin repetir lo enviado (al log, solo qué campos fallaron y de qué tipo; en
+  OpenAPI, ese 422); el resto de la API sigue con el 422 de FastAPI. Las imágenes concuerdan
+  con el número: «1 punto repartido» (y «½»), «1 jugador», «1 punto», «1 golpe», «1 punto
+  stableford», «1 birdie», «1 vuelta», también en inglés.
 
 ## [2.90.0] - 2026-12-16
 
