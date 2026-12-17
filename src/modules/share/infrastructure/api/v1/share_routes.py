@@ -5,7 +5,8 @@ Rutas de compartir por WhatsApp (ADR-068).
   (sesión y CSRF; sin correo verificado). Se lee con las reglas del dueño, como quien
   comparte: lo que no ve, el mismo 404 que lo que no existe (`SHARE_TARGET_NOT_FOUND`). Sin
   empezar, sin terminar o sin golpes: 409 `SHARE_NOT_AVAILABLE` con `reason`. Tipo y alcance
-  que no van juntos: 422 `SHARE_NOT_SUPPORTED`.
+  que no van juntos: 422 `SHARE_NOT_SUPPORTED`; un cuerpo que no vale (un tema, un tipo o
+  un campo que no existen), el mismo 422, sin repetir lo enviado (`RutaDeCompartir`).
   20 por minuto y 200 al día por cuenta: 429 `SHARE_LIMIT_REACHED`.
 - `GET /shares/{ref}`: la ficha mínima de la página /c/, sin sesión (con ella, además la
   pantalla del destino). Una referencia mala o que no existe: 404 `SHARE_NOT_FOUND`.
@@ -18,11 +19,14 @@ La referencia va en la ruta y deja ver lo compartido: no sale en los logs ni en 
 (`rutas_con_token_tapado`).
 """
 
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.dependencies import (
@@ -70,8 +74,6 @@ from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
 from src.shared.infrastructure.http.dominio_de_las_cookies import dominios_permitidos
 
-router = APIRouter(prefix="/shares", tags=["Shares"])
-
 TEXTOS = {
     ShareTargetNotFoundError.error_code: "No hemos encontrado lo que quieres compartir.",
     ShareNotAvailableError.error_code: "Todavía no hay nada que compartir.",
@@ -81,6 +83,32 @@ TEXTOS = {
     ShareNotFoundError.error_code: "Este enlace no existe.",
     PintorOcupadoError.error_code: "No hemos podido preparar la imagen. Prueba otra vez.",
 }
+
+
+class RutaDeCompartir(APIRoute):
+    """
+    Un cuerpo o un parámetro que no vale: 422 `SHARE_NOT_SUPPORTED` con su texto fijo, sin el
+    `input` del 422 de FastAPI, que repetiría lo enviado (caso A24). Solo estas rutas: el
+    resto de la API sigue con el 422 de siempre.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        manejador = super().get_route_handler()
+
+        async def sin_eco(request: Request) -> Response:
+            try:
+                return await manejador(request)
+            except RequestValidationError:
+                return respuesta_con_codigo(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    TEXTOS,
+                    ShareNotSupportedError.error_code,
+                )
+
+        return sin_eco
+
+
+router = APIRouter(prefix="/shares", tags=["Shares"], route_class=RutaDeCompartir)
 
 # Su forma la mira el caso de uso (32 caracteres base64url) antes de tocar la base: nada de
 # validación aquí, cuyo 422 devolvería lo enviado en `input`

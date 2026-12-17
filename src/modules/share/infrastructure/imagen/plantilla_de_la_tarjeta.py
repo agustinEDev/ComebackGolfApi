@@ -6,7 +6,7 @@ Stableford, y la leyenda. Una raya, «—» y cero puntos. Terminada con solo nu
 sola fila. En foursomes (la pareja), sin puntos.
 """
 
-from src.modules.share.application.textos_del_compartido import al_par, texto
+from src.modules.share.application.textos_del_compartido import al_par, con_numero, texto
 from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
     HoyoDeLaTarjeta,
@@ -162,7 +162,15 @@ def tarjeta(
     neto = al_par(tarjeta_.neto_al_par, idioma)
     partes += [
         t(56, 392, str(tarjeta_.bruto), 200, 900, c.texto, espaciado=-10),
-        t(64, 428, texto(idioma, "golpes").upper(), 22, 800, c.texto, espaciado=1.8),
+        t(
+            64,
+            428,
+            con_numero(idioma, "golpes", tarjeta_.bruto).upper(),
+            22,
+            800,
+            c.texto,
+            espaciado=1.8,
+        ),
     ]
     x: float = 64
     chip_neto = texto(idioma, "neto_chip", valor=neto)
@@ -173,7 +181,7 @@ def tarjeta(
     ]
     if tarjeta_.puntos is not None:
         x += ancho_neto + 8
-        chip_puntos = texto(idioma, "puntos_chip", valor=tarjeta_.puntos)
+        chip_puntos = con_numero(idioma, "puntos_chip", tarjeta_.puntos, valor=tarjeta_.puntos)
         ancho_puntos = ancho(chip_puntos, 900, 26) + 20
         partes += [
             f'<rect x="{x + 0.75}" y="446.75" width="{ancho_puntos - 1.5:.1f}" height="36.5" rx="6" '

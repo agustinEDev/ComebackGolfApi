@@ -46,6 +46,7 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "scratch_neto": "Scratch · neto {neto}",
         "neto_chip": "{valor} neto",
         "puntos_chip": "{valor} puntos",
+        "puntos_chip_1": "{valor} punto",
         "pie_tarjeta": "Bruto {bruto} · Neto {neto}",
         "pie_stableford": " · Stableford {puntos}",
         "eagle": "Eagle",
@@ -71,9 +72,12 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "puntos": "Puntos",
         "pts": "pts",
         "golpes": "Golpes",
+        "golpes_1": "Golpe",
         "neto": "Neto",
         "jugadores": "{n} jugadores",
+        "jugadores_1": "{n} jugador",
         "repartidos": "{n} puntos repartidos",
+        "repartidos_1": "{n} punto repartido",
         "ganan": "Ganan",
         "empate": "Empate",
         "tras": "Tras el {n}",
@@ -81,7 +85,9 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "de": "de {n}",
         "gana": "Primero",
         "puntos_stableford": "puntos stableford",
+        "puntos_stableford_1": "punto stableford",
         "golpes_neto": "{bruto} golpes · neto {neto}",
+        "golpes_neto_1": "{bruto} golpe · neto {neto}",
         "par": "Par",
         "jugador_borrado": "Jugador",
     },
@@ -104,6 +110,7 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "scratch_neto": "Scratch · net {neto}",
         "neto_chip": "{valor} net",
         "puntos_chip": "{valor} points",
+        "puntos_chip_1": "{valor} point",
         "pie_tarjeta": "Gross {bruto} · Net {neto}",
         "pie_stableford": " · Stableford {puntos}",
         "eagle": "Eagle",
@@ -129,9 +136,12 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "puntos": "Points",
         "pts": "pts",
         "golpes": "Strokes",
+        "golpes_1": "Stroke",
         "neto": "Net",
         "jugadores": "{n} players",
+        "jugadores_1": "{n} player",
         "repartidos": "{n} points played",
+        "repartidos_1": "{n} point played",
         "ganan": "Win",
         "empate": "Halved",
         "tras": "Thru {n}",
@@ -139,7 +149,9 @@ TEXTOS: dict[Language, dict[str, str]] = {
         "de": "of {n}",
         "gana": "Leader",
         "puntos_stableford": "stableford points",
+        "puntos_stableford_1": "stableford point",
         "golpes_neto": "{bruto} strokes · net {neto}",
+        "golpes_neto_1": "{bruto} stroke · net {neto}",
         "par": "E",
         "jugador_borrado": "Player",
     },
@@ -154,6 +166,16 @@ _FORMATOS = {
 def texto(idioma: Language, clave: str, **datos: object) -> str:
     """El texto de esa clave en ese idioma, con sus datos."""
     return TEXTOS[idioma][clave].format(**datos)
+
+
+def con_numero(idioma: Language, clave: str, cantidad: float | None, **datos: object) -> str:
+    """
+    El texto de una clave que lleva un número delante, en singular con uno (o con medio
+    punto de la Ryder: «½ punto repartido») y en plural con cero, más de uno o sin número
+    («— golpes»). El singular es la clave con `_1`.
+    """
+    singular = cantidad is not None and 0 < cantidad <= 1
+    return texto(idioma, f"{clave}_1" if singular else clave, **datos)
 
 
 def formato(idioma: Language, valor: str) -> str:
@@ -239,10 +261,11 @@ def pie(instantanea: Instantanea, idioma: Language) -> str:
     contenido = instantanea.contenido
     if isinstance(contenido, TablaDeStrokePlay):
         tipo = "Stableford" if contenido.tipo is TipoDeTabla.STABLEFORD else "Medal"
-        return f"{tipo} · {texto(idioma, 'jugadores', n=contenido.jugadores)}"
+        jugadores = con_numero(idioma, "jugadores", contenido.jugadores, n=contenido.jugadores)
+        return f"{tipo} · {jugadores}"
     if isinstance(contenido, MarcadorRyder):
-        repartidos = puntos(contenido.puntos_a + contenido.puntos_b)
-        return f"Ryder Cup · {texto(idioma, 'repartidos', n=repartidos)}"
+        total = contenido.puntos_a + contenido.puntos_b
+        return f"Ryder Cup · {con_numero(idioma, 'repartidos', total, n=puntos(total))}"
     if isinstance(contenido, TarjetaDelJugador):
         pie_ = texto(idioma, "pie_tarjeta", bruto=contenido.bruto, neto=contenido.neto)
         if contenido.puntos is not None:
