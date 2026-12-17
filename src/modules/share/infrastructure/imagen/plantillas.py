@@ -7,6 +7,7 @@ clasificaciones y el reparto; la tarjeta y las estadísticas tienen la suya.
 
 from src.modules.share.application.textos_del_compartido import (
     al_par,
+    con_numero,
     etiqueta,
     formato,
     puntos,
@@ -103,11 +104,13 @@ def _destacado(c: Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
     stableford = tabla.tipo is TipoDeTabla.STABLEFORD
     if tabla.modo is ModoDeLaTabla.WINDOW and suya is not None and suya.puesto is not None:
         if stableford:
-            detalle = f"{_valor(suya, tabla.tipo, idioma)} {texto(idioma, 'puntos_stableford')}"
+            unidad = con_numero(idioma, "puntos_stableford", suya.valor)
+            detalle = f"{_valor(suya, tabla.tipo, idioma)} {unidad}"
         else:
-            detalle = texto(
+            detalle = con_numero(
                 idioma,
                 "golpes_neto",
+                suya.golpes_brutos,
                 bruto=suya.golpes_brutos or "—",
                 neto=_valor(suya, tabla.tipo, idioma),
             )
@@ -123,9 +126,10 @@ def _destacado(c: Colores, tabla: TablaDeStrokePlay, idioma: Language) -> str:
     if primero is None:
         return ""
     unidad = (
-        texto(idioma, "puntos_stableford")
+        con_numero(idioma, "puntos_stableford", primero.valor)
         if stableford
-        else f"{texto(idioma, 'neto')} · {primero.golpes_brutos or '—'} {texto(idioma, 'golpes')}"
+        else f"{texto(idioma, 'neto')} · {primero.golpes_brutos or '—'} "
+        f"{con_numero(idioma, 'golpes', primero.golpes_brutos)}"
     )
     return "".join(
         [

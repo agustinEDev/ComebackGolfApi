@@ -6,7 +6,7 @@ vueltas). Sin gráfico (Agustín, 16 dic 2026).
 
 from dataclasses import dataclass
 
-from src.modules.share.application.textos_del_compartido import texto
+from src.modules.share.application.textos_del_compartido import con_numero, texto
 from src.modules.share.domain.value_objects.instantanea import EstadisticasDelPerfil
 from src.modules.share.infrastructure.imagen.base import (
     LIMA,
@@ -33,6 +33,8 @@ class Cifra:
     """Una cifra colocada: su rótulo, su valor, dónde empieza, hasta dónde puede y su cuerpo."""
 
     clave: str
+    # El número que decide el singular del rótulo («1 birdie»); None, siempre el plural
+    cantidad: int | None
     valor: str
     x: float
     hasta: float
@@ -61,16 +63,21 @@ def columnas_de_las_cifras(datos: EstadisticasDelPerfil, idioma: Language) -> li
     """Las cuatro cifras, cada una con el cuerpo que le deja su columna."""
     vueltas = f"{datos.vueltas}+" if datos.vueltas_con_tope else str(datos.vueltas)
     valores = (
-        ("handicap", _hcp(datos.handicap, idioma) if datos.handicap is not None else "—"),
-        ("mejor_vuelta", str(datos.mejor_vuelta) if datos.mejor_vuelta is not None else "—"),
-        ("birdies", str(datos.birdies)),
-        ("vueltas", vueltas),
+        ("handicap", None, _hcp(datos.handicap, idioma) if datos.handicap is not None else "—"),
+        (
+            "mejor_vuelta",
+            None,
+            str(datos.mejor_vuelta) if datos.mejor_vuelta is not None else "—",
+        ),
+        ("birdies", datos.birdies, str(datos.birdies)),
+        # Con el tope («100+») ya son más de una: en plural
+        ("vueltas", datos.vueltas, vueltas),
     )
     cifras = []
-    for i, (clave, valor) in enumerate(valores):
+    for i, (clave, cantidad, valor) in enumerate(valores):
         x = (_X[i] if i == 0 else _X[i] + 24) - 6
         tamano, espaciado = _que_quepa(valor, x, _HASTA[i])
-        cifras.append(Cifra(clave, valor, x, _HASTA[i], tamano, espaciado))
+        cifras.append(Cifra(clave, cantidad, valor, x, _HASTA[i], tamano, espaciado))
     return cifras
 
 
@@ -104,7 +111,7 @@ def estadisticas(c: Colores, datos: EstadisticasDelPerfil, idioma: Language) -> 
             t(
                 cifra.x + 6,
                 266,
-                texto(idioma, cifra.clave).upper(),
+                con_numero(idioma, cifra.clave, cifra.cantidad).upper(),
                 15,
                 800,
                 c.suave,

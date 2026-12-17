@@ -213,6 +213,29 @@ async def test_a24_share_with_an_extra_field_is_422(client: AsyncClient):
     respuesta = await _comparte(client, ana, target=str(uuid.uuid4()), shared_by="otro")
 
     assert respuesta.status_code == 422, respuesta.text
+    assert respuesta.json()["error_code"] == "SHARE_NOT_SUPPORTED"
+    assert "shared_by" not in respuesta.text and "otro" not in respuesta.text
+
+
+@pytest.mark.parametrize("campo", ["theme", "kind", "scope"])
+async def test_a24_unknown_theme_kind_or_scope_is_422_without_the_value(
+    client: AsyncClient, campo: str
+):
+    """
+    Given: un tema, tipo o alcance desconocidos (caso A24 del Kind)
+    When: se comparte, con la app de verdad (CSRF, límites y sesión)
+    Then: 422 SHARE_NOT_SUPPORTED, sin repetir lo enviado
+    """
+    ana = await _persona(client, "Ana")
+
+    respuesta = await _comparte(client, ana, target=str(uuid.uuid4()), **{campo: "azulito<script>"})
+
+    assert respuesta.status_code == 422, respuesta.text
+    assert respuesta.json() == {
+        "detail": "Eso no se puede compartir así.",
+        "error_code": "SHARE_NOT_SUPPORTED",
+    }
+    assert "azulito" not in respuesta.text
 
 
 async def test_c1_c2_public_share_with_and_without_session(client: AsyncClient):

@@ -5,7 +5,8 @@ Rutas de compartir por WhatsApp (ADR-068).
   (sesión y CSRF; sin correo verificado). Se lee con las reglas del dueño, como quien
   comparte: lo que no ve, el mismo 404 que lo que no existe (`SHARE_TARGET_NOT_FOUND`). Sin
   empezar, sin terminar o sin golpes: 409 `SHARE_NOT_AVAILABLE` con `reason`. Tipo y alcance
-  que no van juntos: 422 `SHARE_NOT_SUPPORTED`.
+  que no van juntos: 422 `SHARE_NOT_SUPPORTED`; un cuerpo que no vale (un tema, un tipo o
+  un campo que no existen), el mismo 422, sin repetir lo enviado (`RutaDeCompartir`).
   20 por minuto y 200 al día por cuenta: 429 `SHARE_LIMIT_REACHED`.
 - `GET /shares/{ref}`: la ficha mínima de la página /c/, sin sesión (con ella, además la
   pantalla del destino). Una referencia mala o que no existe: 404 `SHARE_NOT_FOUND`.
@@ -18,11 +19,15 @@ La referencia va en la ruta y deja ver lo compartido: no sale en los logs ni en 
 (`rutas_con_token_tapado`).
 """
 
-from typing import Annotated
+import logging
+from collections.abc import Callable, Coroutine, Sequence
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.dependencies import (
@@ -70,8 +75,6 @@ from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.shared.infrastructure.api.respuesta_con_codigo import respuesta_con_codigo
 from src.shared.infrastructure.http.dominio_de_las_cookies import dominios_permitidos
 
-router = APIRouter(prefix="/shares", tags=["Shares"])
-
 TEXTOS = {
     ShareTargetNotFoundError.error_code: "No hemos encontrado lo que quieres compartir.",
     ShareNotAvailableError.error_code: "Todavía no hay nada que compartir.",
@@ -81,6 +84,61 @@ TEXTOS = {
     ShareNotFoundError.error_code: "Este enlace no existe.",
     PintorOcupadoError.error_code: "No hemos podido preparar la imagen. Prueba otra vez.",
 }
+
+
+logger = logging.getLogger(__name__)
+
+
+class ErrorDeCompartir(BaseModel):
+    """El error de las rutas de compartir: un texto fijo y su código."""
+
+    detail: str
+    error_code: str
+
+
+def _que_fallo(errores: Sequence[Any]) -> str:
+    """
+    «body.theme:enum, body.[extra]:extra_forbidden»: el campo y el tipo de cada fallo, nunca
+    lo enviado (`input`). El nombre de un campo de más también lo escribe quien llama: no sale.
+    """
+    partes = []
+    for error in errores:
+        tipo = str(error.get("type", "?"))[:40]
+        loc = [str(p)[:40] for p in error.get("loc", ())]
+        if tipo == "extra_forbidden" and loc:
+            loc[-1] = "[extra]"
+        partes.append(f"{'.'.join(loc)}:{tipo}")
+    return ", ".join(partes[:10])
+
+
+class RutaDeCompartir(APIRoute):
+    """
+    Un cuerpo que no vale: 422 `SHARE_NOT_SUPPORTED` con su texto fijo, sin el `input` del 422
+    de FastAPI, que repetiría lo enviado (caso A24); al log, qué campos fallaron. Solo estas
+    rutas: el resto de la API sigue con el 422 de siempre.
+
+    Va en todo el router, pero solo `POST /shares` puede dar 422: las GET reciben texto sin
+    reglas (la referencia, la versión y el tema los mira la ruta o el caso de uso, con su 404).
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        manejador = super().get_route_handler()
+
+        async def sin_eco(request: Request) -> Response:
+            try:
+                return await manejador(request)
+            except RequestValidationError as error:
+                logger.info("Compartir: cuerpo que no vale (%s)", _que_fallo(error.errors()))
+                return respuesta_con_codigo(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    TEXTOS,
+                    ShareNotSupportedError.error_code,
+                )
+
+        return sin_eco
+
+
+router = APIRouter(prefix="/shares", tags=["Shares"], route_class=RutaDeCompartir)
 
 # Su forma la mira el caso de uso (32 caracteres base64url) antes de tocar la base: nada de
 # validación aquí, cuyo 422 devolvería lo enviado en `input`
@@ -128,6 +186,15 @@ def _no_existe() -> Response:
     "",
     response_model=CreateShareResponseDTO,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": ErrorDeCompartir,
+            "description": (
+                "SHARE_NOT_SUPPORTED: tipo y alcance que no van juntos, o un cuerpo que no vale "
+                "(sin repetir lo enviado). SHARE_TOO_BIG: demasiado grande para compartirlo."
+            ),
+        }
+    },
     summary="Compartir una clasificación, una tarjeta o las estadísticas",
     description=(
         "STANDINGS: la general de un torneo, la de una franja, un enfrentamiento de la Ryder "
