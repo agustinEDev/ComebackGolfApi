@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- La imagen de una tarjeta no repite el par cuando el nombre del campo ya dice el de la
+  vuelta: «Golf de Meis - Par 72», no «Golf de Meis - Par 72 · Par 72» (también «Par-72» o
+  «Par.72»). Con otro número («Par 3 Valencia», o el campo jugado a 9 hoyos), el par real
+  detrás, como siempre: «La Reserva · Par 72».
+
 ## [2.91.0] - 2026-12-17
 
 **La web 2.107.0 sale justo después** (la página `/c/<ref>` y el botón «Compartir»). La ruta
