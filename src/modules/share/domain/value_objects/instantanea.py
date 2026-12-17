@@ -160,6 +160,14 @@ class TarjetaDelJugador:
         return sum(h.bruto or 0 for h in self.hoyos if h.jugado)
 
     @property
+    def golpes_recibidos(self) -> int:
+        """
+        Los que recibe en esa partida: la suma de los de cada hoyo (en match play, sobre la
+        diferencia; en foursomes, los de la pareja). Negativo, los que devuelve un «plus».
+        """
+        return sum(h.recibidos for h in self.hoyos)
+
+    @property
     def neto(self) -> int:
         """Los golpes netos de lo jugado (una raya, par + 2)."""
         return sum((h.bruto or 0) - h.recibidos for h in self.hoyos if h.jugado)

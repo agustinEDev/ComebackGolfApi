@@ -532,10 +532,10 @@ async def test_d1_cards_quick_standings_and_stats_are_1200x630_pngs(pintor, cual
 
 def test_b13_card_has_its_name_strokes_points_and_totals():
     """
-    Given: una tarjeta entera (79 golpes, 14 de HCP de juego)
+    Given: una tarjeta entera (79 golpes, un golpe recibido en cada hoyo)
     When: se compone
     Then: el nombre como título, la etiqueta «Tarjeta», hoyo a hoyo, los totales de ida y
-        vuelta, el bruto grande, el neto respecto al par y los puntos
+        vuelta, el bruto grande, el neto respecto al par, los puntos y los golpes recibidos
     """
     tarjeta = _tarjeta()
     svg = _svg_tarjeta(tarjeta)
@@ -545,7 +545,7 @@ def test_b13_card_has_its_name_strokes_points_and_totals():
     assert ">HOYO<" in svg and ">IDA<" in svg and ">VTA.<" in svg
     assert f">{tarjeta.bruto}<" in svg
     assert f"{tarjeta.puntos} puntos" in svg
-    assert "HCP de juego 14" in svg
+    assert f"Recibe 18 golpes · neto {tarjeta.neto}" in svg
     assert ">39<" in svg and ">40<" in svg
 
 

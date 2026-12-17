@@ -20,8 +20,9 @@ nueva: `resvg-py` 0.5.0 (MIT), y las fuentes Montserrat empaquetadas (SIL OFL 1.
   Ryder (`RYDER_MATCH`), de una partida de stroke play (`STROKE_GROUP`) o de una partida rápida
   (`QUICK_MATCH`, también la de un invitado sin cuenta, por su `participant_id`). Los 18 hoyos
   (una sola fila si acabó con nueve), solo lo validado, con golpes y puntos Stableford por
-  hoyo (la raya, «—» y 0), hándicap de juego, bruto, neto respecto al par y total; en juego,
-  «tras el N» (el último hoyo jugado). En foursomes, la de la pareja, sin puntos. Sin hoyos,
+  hoyo (la raya, «—» y 0), los golpes que recibe en esa partida («Recibe 3 golpes», «Sin
+  golpes», «Devuelve 2 golpes»; en match play, sobre la diferencia; en foursomes, los de la
+  pareja), bruto, neto respecto al par y total; en juego, «tras el N» (el último hoyo jugado). En foursomes, la de la pareja, sin puntos. Sin hoyos,
   409 `NO_SCORES`. Quien no comparte su actividad sale como «Jugador» (sin hándicap) en lo que
   comparten otros, y su tarjeta solo la comparte él (a otro, el mismo 404).
 - Compartir la clasificación de una partida rápida terminada (`STANDINGS` / `QUICK_MATCH`), con

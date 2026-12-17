@@ -136,6 +136,19 @@ def _leyenda(c: Colores, y: float, idioma: Language) -> str:
     return "".join(partes)
 
 
+def _golpes_recibidos(tarjeta_: TarjetaDelJugador, idioma: Language) -> str:
+    """
+    «Recibe 3 golpes · neto 75», «Sin golpes · neto 78» o «Devuelve 2 golpes» (un «plus»):
+    los de esa partida en todas las modalidades, no el HCP de juego, que en match play (el
+    reparto va sobre la diferencia) y en foursomes (los de la pareja) confundía (B11).
+    """
+    recibidos = tarjeta_.golpes_recibidos
+    if recibidos == 0:
+        return texto(idioma, "sin_golpes_neto", neto=tarjeta_.neto)
+    clave = "recibe_neto" if recibidos > 0 else "devuelve_neto"
+    return con_numero(idioma, clave, abs(recibidos), n=abs(recibidos), neto=tarjeta_.neto)
+
+
 def tarjeta(
     c: Colores, tarjeta_: TarjetaDelJugador, estado: EstadoDelJuego, idioma: Language
 ) -> str:
@@ -188,10 +201,7 @@ def tarjeta(
             f'fill="none" stroke="{c.tinta}" stroke-width="1.5"/>',
             t(x + 10, 474, chip_puntos, 26, 900, c.texto),
         ]
-    if tarjeta_.hcp_de_juego:
-        detalle = texto(idioma, "hcp_de_juego", hcp=tarjeta_.hcp_de_juego, neto=tarjeta_.neto)
-    else:
-        detalle = texto(idioma, "scratch_neto", neto=tarjeta_.neto)
+    detalle = _golpes_recibidos(tarjeta_, idioma)
     if not terminada and 0 < tarjeta_.jugados < len(tarjeta_.hoyos):
         # El número del último hoyo jugado (empezada en el 10, «tras el 13»), no cuántos lleva
         detalle = f"{texto(idioma, 'tras', n=tarjeta_.ultimo_jugado)} · {detalle}"
