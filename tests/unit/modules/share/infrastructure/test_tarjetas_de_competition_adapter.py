@@ -415,3 +415,54 @@ async def test_read_stroke_play_card_half_played_keeps_strokes_on_every_hole():
 
     assert [h.recibidos for h in leida.contenido.hoyos] == [1] * 14 + [0] * 4
     assert leida.contenido.golpes_recibidos == 2
+
+
+@pytest.mark.parametrize(
+    ("campo", "hoyos", "esperado"),
+    [
+        ("La Reserva", 18, "La Reserva · Par 72"),
+        ("Golf de Meis - Par 72", 18, "Golf de Meis - Par 72"),
+        ("Pitch & Putt (par 36)", 9, "Pitch & Putt (par 36)"),
+        ("PAR72 Club", 18, "PAR72 Club"),
+        ("Golf Par-72", 18, "Golf Par-72"),
+        ("Golf Par.72", 18, "Golf Par.72"),
+        # El número del nombre no es el par de la vuelta: el par real
+        ("Par 3 Valencia", 18, "Par 3 Valencia · Par 72"),
+        ("Golf de Meis - Par 72", 9, "Golf de Meis - Par 72 · Par 36"),
+        ("Parador de El Saler", 18, "Parador de El Saler · Par 72"),
+        ("Campo Par", 18, "Campo Par · Par 72"),
+        # «par» dentro de otra palabra no es su par
+        ("Spar 72 Golf", 18, "Spar 72 Golf · Par 72"),
+        (None, 18, None),
+        ("", 18, None),
+    ],
+)
+def test_subtitle_omits_the_par_only_when_the_course_name_says_the_same_par(campo, hoyos, esperado):
+    """
+    Given: el nombre de un campo, con o sin par, y una tarjeta de 18 o de 9 hoyos (par 4)
+    When: se compone el subtítulo de la tarjeta (iPhone de Agustín, 17 dic 2026)
+    Then: si el nombre dice el mismo par que la vuelta («Par 72», «Par-72», «Par.72»),
+        el nombre tal cual; si no, «· Par N» con el par real
+    """
+    from src.modules.share.domain.value_objects.instantanea import HoyoDeLaTarjeta
+    from src.modules.share.infrastructure.adapters.tarjetas_de_competition_adapter import (
+        subtitulo,
+    )
+
+    de_la_vuelta = [HoyoDeLaTarjeta.de(n, 4, None, False, 0) for n in range(1, hoyos + 1)]
+
+    assert subtitulo(campo, de_la_vuelta) == esperado
+
+
+async def test_read_ryder_card_on_a_course_named_with_its_par_says_it_once():
+    """
+    Given: un partido de la Ryder en «Golf de Meis - Par 71», cuyos hoyos suman 71
+    When: se lee la tarjeta
+    Then: el subtítulo es el nombre del campo, sin «· Par 71» repetido
+    """
+    vista = _vista_ryder()
+    vista.round_info.golf_course_name = "Golf de Meis - Par 71"
+
+    leida = await _lee(_lector(ryder=vista), ShareScope.RYDER_MATCH, PARTIDO, ANA)
+
+    assert leida.subtitulo == "Golf de Meis - Par 71"

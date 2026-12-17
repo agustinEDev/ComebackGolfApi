@@ -8,6 +8,7 @@ bando y va a nombre de su primer jugador: la tarjeta es la de la pareja, sin pun
 vuelta propia).
 """
 
+import re
 from collections.abc import Iterable
 from datetime import date
 from uuid import UUID
@@ -67,11 +68,22 @@ _SIN_EMPEZAR, _EN_JUEGO = "SCHEDULED", "IN_PROGRESS"
 _JUGANDO = "JUGANDO"
 
 
+# El par que dice el nombre de un campo («Golf de Meis - Par 72», «Par-72», «Par.72»)
+_PAR_DEL_NOMBRE = re.compile(r"\bpar[\s.-]*(\d+)\b", re.IGNORECASE)
+
+
 def subtitulo(campo: str | None, hoyos: Iterable[HoyoDeLaTarjeta]) -> str | None:
-    """«La Reserva · Par 72»."""
+    """
+    «La Reserva · Par 72». Si el nombre del campo ya dice el par de la vuelta, tal cual:
+    la imagen decía «Golf de Meis - Par 72 · Par 72» (iPhone de Agustín, 17 dic 2026).
+    Con otro número («Par 3 Valencia», o el campo de 18 jugado a 9), el par real.
+    """
     if not campo:
         return None
-    return f"{campo} · Par {sum(h.par for h in hoyos)}"
+    par = sum(h.par for h in hoyos)
+    if any(int(n) == par for n in _PAR_DEL_NOMBRE.findall(campo)):
+        return campo
+    return f"{campo} · Par {par}"
 
 
 class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
