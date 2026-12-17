@@ -808,3 +808,55 @@ async def test_b24_quick_match_play_text_is_a_match_one():
     de_la_ryder = await ryder.crear(scope=ShareScope.RYDER_MATCH)
 
     assert rapida.text.split("http")[0] == de_la_ryder.text.split("http")[0]
+
+
+async def test_b25_final_table_with_nobody_ranked_can_be_shared_live_cannot():
+    """
+    Given: una tabla sin ningún puesto (uno solo que cuenta), terminada o en juego
+    When: se comparte
+    Then: terminada, 201; en juego, NOT_STARTED
+    """
+    sin_puestos = TablaLeida(
+        TipoDeTabla.STABLEFORD,
+        tuple(replace(f, puesto=None) for f in _tabla(3).filas),
+    )
+    final = _Escena(_leida(sin_puestos, estado=EstadoDelJuego.FINAL))
+    en_juego = _Escena(_leida(sin_puestos, estado=EstadoDelJuego.LIVE))
+
+    await final.crear(scope=ShareScope.QUICK_MATCH)
+    with pytest.raises(ShareNotAvailableError) as error:
+        await en_juego.crear(scope=ShareScope.ROUND)
+
+    assert len(final.guardados()) == 1
+    assert error.value.reason is MotivoNoDisponible.NOT_STARTED
+
+
+async def test_g2_text_to_send_comes_from_the_anonymized_snapshot():
+    """
+    Given: un match play de una rápida cuyo rival acaba de borrar su cuenta
+    When: se comparte
+    Then: el texto para enviar sale de la instantánea guardada (anonimizada), no de lo leído
+    """
+    escena = _Escena(None)
+    borrada = UserId.generate()
+    partido = PartidoRyder("SINGLES", "", "", ("Agustín",), ("Rival Borrado",), "3&2", "A", None)
+    escena.lector.leida = _leida(
+        partido, estado=EstadoDelJuego.FINAL, player_ids=[escena.yo.value, borrada.value]
+    )
+    escena.borradas.add(borrada)
+    usados = []
+    import src.modules.share.application.use_cases.create_share_use_case as modulo
+
+    original = modulo.para_enviar
+
+    def espia(instantanea, *args):
+        usados.append(instantanea)
+        return original(instantanea, *args)
+
+    modulo.para_enviar = espia
+    try:
+        await escena.crear(scope=ShareScope.QUICK_MATCH)
+    finally:
+        modulo.para_enviar = original
+
+    assert usados[0].contenido.jugadores_b == ("Jugador",)

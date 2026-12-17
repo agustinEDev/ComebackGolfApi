@@ -5,6 +5,7 @@ punta a punta sobre PostgreSQL (ADR-068).
 | Caso | Situación                                              | Resultado                              |
 |------|--------------------------------------------------------|----------------------------------------|
 | A18  | Tarjeta de una partida de stroke play, validada        | 201; el día, el de su franja           |
+| A17  | Tarjeta de la Ryder con un hoyo validado               | 201 con ese hoyo (la vista, minúsculas)|
 | A19  | `subject_id` en mayúsculas                             | 201, el mismo participante             |
 | C4   | Ficha e imagen de tarjeta, estadísticas y rápida       | Con sesión `open_path` (no en          |
 |      |                                                        | estadísticas); sin sesión, ninguno     |
@@ -35,6 +36,7 @@ from tests.integration.api.v1.test_quick_match_endpoints import (
     _create_approved_golf_course,
     _make_friends,
 )
+from tests.integration.api.v1.test_scoring_endpoints import setup_match_in_progress
 from tests.integration.api.v1.test_tee_group_scoring_endpoints import (
     _anotar,
     _con_partida,
@@ -304,3 +306,36 @@ async def test_m2_player_not_sharing_activity(client: AsyncClient):
     assert luis["user"]["id"] not in guardado["player_ids"]
     assert de_ana.status_code == 404, de_ana.text
     assert suya.status_code == 201, suya.text
+
+
+async def test_a17_ryder_card_with_a_validated_hole(client: AsyncClient):
+    """
+    Given: un partido de la Ryder en juego: A hace 4 en el 1 y B se lo valida
+    When: A comparte su tarjeta
+    Then: 201 con el 1 jugado con 4 golpes (la vista de la Ryder valida en minúsculas)
+    """
+    ctx = await setup_match_in_progress(client)
+    a, b = ctx["player_a"], ctx["player_b"]
+    partido = f"/api/v1/competitions/matches/{ctx['match_id']}/scores/holes/1"
+    set_auth_cookies(client, a["cookies"])
+    await client.post(
+        partido, json={"own_score": 4, "marked_player_id": b["user"]["id"], "marked_score": 5}
+    )
+    set_auth_cookies(client, b["cookies"])
+    validado = await client.post(
+        partido, json={"own_score": 5, "marked_player_id": a["user"]["id"], "marked_score": 4}
+    )
+    assert validado.status_code == 200, validado.text
+
+    compartido = await _comparte(
+        client,
+        a,
+        kind="SCORECARD",
+        scope="RYDER_MATCH",
+        target_id=ctx["match_id"],
+        subject_id=a["user"]["id"],
+    )
+
+    assert compartido.status_code == 201, compartido.text
+    hoyos = (await _instantanea(compartido.json()["url"]))["snapshot"]["contenido"]["hoyos"]
+    assert [h["golpes"] for h in hoyos if h["golpes"] is not None] == [4]

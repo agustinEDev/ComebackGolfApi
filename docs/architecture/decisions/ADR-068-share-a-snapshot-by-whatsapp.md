@@ -86,8 +86,10 @@ the owner module's rules, public reads give only the image's facts; A02 192-bit 
 hash at rest; A03 escaped SVG and HTML, enums, `extra=forbid`; A04 budget, LRU, semaphore;
 A05 CSP, `noindex`; A07 session + CSRF; A08 hashes in `requirements.lock`; A09 `/shares/` and
 `/c/` hidden by `rutas_con_token_tapado`; A10 nothing fetched from outside.
+
 **Architecture.** `src/modules/share`, ports in application, adapters calling the owners' use
 cases; import-linter: `share-no-foreign-infra`, `nadie-importa-share`, `resvg_py` only in infra.
+
 **Worker and web** (next PRs): the Worker also takes `www…/c/*` (bots get the card); a
 «Compartir» sheet with Claro|Oscuro preloads the PNG for `navigator.share({files})`; the page
 `/c/:token` shows the big logo, the image and the stores.
@@ -96,4 +98,5 @@ cases; import-linter: `share-no-foreign-infra`, `nadie-importa-share`, `resvg_py
 
 - An image outlives later changes, by design. **Rollback REQUIRES `downgrade`** (an older
   version can't read the new kinds; from this one an unknown kind/scope reads as gone): it
-  deletes the card and stats shares; `f6a8c0e2b4d7`'s drops the table (`/c/`: generic page).
+  deletes the card, stats and quick-match standings (`STANDINGS`/`QUICK_MATCH`) shares;
+  `f6a8c0e2b4d7`'s drops the table (`/c/`: generic page).

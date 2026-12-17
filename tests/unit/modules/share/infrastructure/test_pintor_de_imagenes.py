@@ -685,3 +685,26 @@ def test_b24_quick_match_play_is_labelled_partido():
 
     assert "PARTIDO" in svg.upper()
     assert "CLASIFICACIÓN" not in svg.upper()
+
+
+def test_b26_long_course_name_leaves_room_for_the_player_name():
+    """
+    Given: una tarjeta de «Agustín E.» en un campo de nombre larguísimo
+    When: se compone
+    Then: el nombre del jugador sale entero y el subtítulo, cortado con «…»
+    """
+    campo = "Real Club de Golf de Las Palmas de Gran Canaria, Recorrido Bandama " * 3
+    instantanea = Instantanea(
+        titulo="Copa de Invierno",
+        subtitulo=f"{campo} · Par 72",
+        dia=date(2026, 12, 13),
+        estado=EstadoDelJuego.FINAL,
+        momento=datetime(2026, 12, 13, 12, 40),
+        quien_comparte="Agustín",
+        contenido=_tarjeta(),
+    )
+
+    svg = svg_de(instantanea, ShareKind.SCORECARD, ShareScope.QUICK_MATCH, Theme.LIGHT, ES, "UTC")
+
+    assert ">Agustín E.<" in svg
+    assert "…" in svg and campo not in svg

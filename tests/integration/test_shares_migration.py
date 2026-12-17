@@ -181,7 +181,8 @@ def test_m5_cards_and_stats_migration_round_trip(base_desechable):  # noqa: F811
     """
     Given: la base con la segunda migración (tarjetas y estadísticas)
     When: se guarda una tarjeta con su jugador y una clasificación, y se baja a la anterior
-    Then: arriba entran las dos; al bajar, la tarjeta se borra y la clasificación se queda;
+    Then: arriba entran las tres; al bajar, la tarjeta y la clasificación de la rápida se
+        borran y la general se queda;
         subir otra vez, sin error
     """
     _alembic(base_desechable, "upgrade", TARJETAS)
@@ -194,6 +195,8 @@ def test_m5_cards_and_stats_migration_round_trip(base_desechable):  # noqa: F811
                 text(_INSERTA.replace("'STANDINGS'", "'SCORECARD'")),
                 _datos(usuario, scope="QUICK_MATCH"),
             )
+            # La clasificación de una partida rápida: su alcance es nuevo, también se borra
+            conn.execute(text(_INSERTA), _datos(usuario, scope="QUICK_MATCH"))
         with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.execute(text(_INSERTA.replace("'STANDINGS'", "'PHOTO'")), _datos(usuario))
         _alembic(base_desechable, "downgrade", COMPARTIDOS)

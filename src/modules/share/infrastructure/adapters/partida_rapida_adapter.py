@@ -164,6 +164,9 @@ class LectorDePartidaRapidaAdapter(ILectorDeLoCompartido):
         bando = (
             [p for p in vista.participants if p.team == jugador.team] if foursomes else [jugador]
         )
+        # La tarjeta de una pareja con alguien que no ve: el mismo 404 que la de él
+        if not all(_visible(p) for p in bando):
+            raise ShareTargetNotFoundError("Participant not in the match")
         tarjeta = _tarjeta(vista, bando[0], bando, contexto)
         return ClasificacionLeida(
             titulo=titulo,

@@ -24,6 +24,8 @@ from src.modules.share.infrastructure.imagen import wordmark
 from src.modules.user.domain.value_objects.language import Language
 
 ANCHO, ALTO = 1200, 630
+# Lo más que ocupa el subtítulo de la cabecera: deja al título más de la mitad del papel
+_ANCHO_DEL_SUBTITULO = 440
 DIRECTORIO_DE_FUENTES = Path(__file__).parent / "fuentes"
 _PESOS = {700: "Montserrat-Bold.ttf", 800: "Montserrat-ExtraBold.ttf", 900: "Montserrat-Black.ttf"}
 LIMA = "#DDF478"
@@ -134,6 +136,9 @@ def papel(
     ancho_del_chip = ancho(texto_del_chip.upper(), 800, 16, 1.28) + 24
     x_del_chip = 1136 - ancho_del_chip
     subtitulo = (subtitulo if subtitulo is not None else instantanea.subtitulo) or ""
+    # El subtítulo (un campo de nombre larguísimo) no se come el título: en la tarjeta, el
+    # nombre del jugador
+    subtitulo = recorta(subtitulo, 700, 20, _ANCHO_DEL_SUBTITULO) if subtitulo else ""
     ancho_del_subtitulo = ancho(subtitulo, 700, 20) if subtitulo else 0
     titulo = recorta(titulo or instantanea.titulo, 900, 44, 1072 - ancho_del_subtitulo - 32)
     partes = [

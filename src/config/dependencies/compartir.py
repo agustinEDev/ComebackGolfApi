@@ -177,6 +177,7 @@ def get_lector_de_clasificaciones(
             golf_courses=gc_uow.golf_courses,
             eventos=eventos,
         ),
+        social=social_uow,
     )
     rapida = LectorDePartidaRapidaAdapter(
         compartida=GetSharedQuickMatchUseCase(

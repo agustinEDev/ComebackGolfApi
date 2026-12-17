@@ -94,7 +94,7 @@ def _jugador(user_id, team, hcp=14):
     )
 
 
-def _golpe(user_id, golpes, estado="MATCH", recibidos=1):
+def _golpe(user_id, golpes, estado="match", recibidos=1):
     return SimpleNamespace(
         user_id=user_id,
         own_score=golpes,
@@ -110,7 +110,8 @@ def _vista_ryder(formato="SINGLES", estado="COMPLETED", jugadores=None, golpes=N
         SimpleNamespace(
             hole_number=n,
             player_scores=[
-                _golpe(jugadores[0].user_id, g, "PENDING" if n == 4 else "MATCH"),
+                # La vista de la Ryder da la validación en minúsculas
+                _golpe(jugadores[0].user_id, g, "pending" if n == 4 else "match"),
                 _golpe(jugadores[-1].user_id, 4),
             ],
         )
@@ -126,8 +127,22 @@ def _vista_ryder(formato="SINGLES", estado="COMPLETED", jugadores=None, golpes=N
     )
 
 
-def _lector(ryder=None, partida=None):
-    return LectorDeTarjetasDeTorneoAdapter(uow=_uow(), partido=_Caso(ryder), partida=_Caso(partida))
+class _Bloqueos:
+    def __init__(self, bloqueados):
+        self.bloqueados = bloqueados
+
+    async def find_blocked_ids(self, user_id):
+        """Los bloqueos en los dos sentidos de quien comparte."""
+        return [UserId(b) for b in self.bloqueados] if user_id == YO else []
+
+
+def _lector(ryder=None, partida=None, bloqueados=()):
+    return LectorDeTarjetasDeTorneoAdapter(
+        uow=_uow(),
+        partido=_Caso(ryder),
+        partida=_Caso(partida),
+        social=_Uow(friendships=_Bloqueos(set(bloqueados))),
+    )
 
 
 async def _lee(lector, scope, target, subject):
@@ -296,3 +311,22 @@ async def test_a20_stroke_play_card_not_visible_is_not_found(error):
     """Given: una partida que no se ve o no existe When: su tarjeta Then: no encontrada."""
     with pytest.raises(ShareTargetNotFoundError):
         await _lee(_lector(partida=error), ShareScope.STROKE_GROUP, PARTIDA, uuid_de(LUIS))
+
+
+@pytest.mark.parametrize("scope", [ShareScope.RYDER_MATCH, ShareScope.STROKE_GROUP])
+async def test_m2_card_of_someone_with_a_block_is_not_found(scope):
+    """
+    Given: un bloqueo (en cualquier sentido) entre quien comparte y Ana
+    When: comparte la tarjeta de Ana, de la Ryder o de su partida de stroke play
+    Then: ShareTargetNotFoundError, el 404 de no verla
+    """
+    partida = _vista_partida()
+    ana_en_la_partida = partida.players[0].user_id
+    bloqueados = {ANA, ana_en_la_partida}
+    lector = _lector(ryder=_vista_ryder(), partida=partida, bloqueados=bloqueados)
+    destino, sujeto = (
+        (PARTIDO, ANA) if scope is ShareScope.RYDER_MATCH else (PARTIDA, ana_en_la_partida)
+    )
+
+    with pytest.raises(ShareTargetNotFoundError):
+        await _lee(lector, scope, destino, sujeto)

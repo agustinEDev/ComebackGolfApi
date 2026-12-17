@@ -114,7 +114,9 @@ class CreateShareUseCase:
             raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
         if _sin_golpes(leida):
             raise ShareNotAvailableError(MotivoNoDisponible.NO_SCORES)
-        if _nadie_con_puesto(leida):
+        # Sin ningún puesto aún, en juego: nada que enseñar. Terminada (uno solo que cuenta,
+        # sin puesto, como en Actividad), sí se comparte
+        if leida.estado is not EstadoDelJuego.FINAL and _nadie_con_puesto(leida):
             raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
         ahora = ahora_utc_sin_zona()
         zona = _zona(request.time_zone) or _zona(request.account_time_zone) or ZONA_POR_DEFECTO
@@ -166,7 +168,10 @@ class CreateShareUseCase:
         return CreateShareResponseDTO(
             url=url,
             image_paths={t.value: ruta_de_la_imagen(referencia, t) for t in Theme},
-            text=para_enviar(instantanea, request.kind, request.scope, idioma, url),
+            # De la instantánea guardada: ya anonimizada (un borrado, quien no comparte)
+            text=para_enviar(
+                share.instantanea or instantanea, request.kind, request.scope, idioma, url
+            ),
         )
 
     async def _anonimiza_las_que_no_se_ven(self, share: Share, quien: UserId) -> None:

@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 Compartir por WhatsApp (ADR-068): las clasificaciones, las tarjetas y las estadísticas.
 Migraciones `f6a8c0e2b4d7` (tabla nueva `shares`, sin datos; la versión anterior no la lee) y
 `a7c9e1f3b5d8` (los tipos y alcances nuevos en sus CHECK; volver atrás EXIGE su `downgrade`,
-que borra las tarjetas y estadísticas compartidas: la versión anterior no sabe leerlas). Dependencia
+que borra las tarjetas, las estadísticas y las clasificaciones de partidas rápidas compartidas:
+la versión anterior no sabe leerlas). Dependencia
 nueva: `resvg-py` 0.5.0 (MIT), y las fuentes Montserrat empaquetadas (SIL OFL 1.1).
 
 ### Added

@@ -10,8 +10,9 @@ Dos CHECK cambiadas en una tabla pequena: va en la transaccion y vale en modo of
 
 Volver atras EXIGE `downgrade`: la version anterior no sabe leer un tipo o un alcance nuevo
 (su mapper falla al leer la fila: la pagina y el borrado de una cuenta con compartidos de
-esos darian error). El `downgrade` borra los compartidos de tipos nuevos (sus enlaces pasan
-a la pagina generica) y vuelven las CHECK de antes. Desde esta version, un tipo o un alcance
+esos darian error). El `downgrade` borra los compartidos de tipos o alcances nuevos: las
+tarjetas, las estadisticas y tambien las clasificaciones de partidas rapidas (`STANDINGS` /
+`QUICK_MATCH`); sus enlaces pasan a la pagina generica. Vuelven las CHECK de antes. Desde esta version, un tipo o un alcance
 que no conoce se lee como compartido sin destino, sin error.
 
 Revision ID: a7c9e1f3b5d8

@@ -245,3 +245,24 @@ async def test_b23_card_keeps_the_moment_and_leaves_the_day_to_create():
     leida = await _lee(lector, ShareKind.SCORECARD, ana.participant_id)
 
     assert (leida.dia, leida.jugada_en) == (None, datetime(2026, 12, 20, 23, 30))
+
+
+async def test_m2_foursomes_card_with_a_hidden_partner_is_not_found():
+    """
+    Given: un foursomes donde quien mira no puede ver a Ana (bloqueo: sin nombre ni cuenta),
+        la dueña de la bola del bando A
+    When: se lee la tarjeta de su compañero Luis
+    Then: ShareTargetNotFoundError: la tarjeta es de la pareja, y a Ana no la ve
+    """
+    ana, luis = _participante("Ana G.", "A"), _participante("Luis P.", "A")
+    eva, pau = _participante("Eva R.", "B"), _participante("Pau T.", "B")
+    ana.name, ana.user_id = None, None
+    lector = await _escena(
+        [ana, luis, eva, pau],
+        [{1: 5}, {}, {1: 4}, {}],
+        formato="FOURSOMES",
+        estado="IN_PROGRESS",
+    )
+
+    with pytest.raises(ShareTargetNotFoundError):
+        await _lee(lector, ShareKind.SCORECARD, luis.participant_id)

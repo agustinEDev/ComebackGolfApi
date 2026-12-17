@@ -32,6 +32,7 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
+from src.modules.competition.domain.value_objects.validation_status import ValidationStatus
 from src.modules.share.application.exceptions import ShareTargetNotFoundError
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
@@ -43,6 +44,9 @@ from src.modules.share.domain.value_objects.instantanea import (
     TarjetaDelJugador,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
+from src.modules.social.domain.repositories.social_unit_of_work_interface import (
+    SocialUnitOfWorkInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
 
 _NO_LA_VE = (
@@ -52,7 +56,10 @@ _NO_LA_VE = (
     RoundNotFoundError,
     PartidaNotFoundError,
 )
-_VALIDADO = "MATCH"
+# La vista de anotar de la partida de stroke play da la validación en mayúsculas; la del
+# partido de la Ryder, en minúsculas (`GetScoringViewUseCase`)
+_VALIDADO = ValidationStatus.MATCH.value
+_VALIDADO_EN_LA_RYDER = ValidationStatus.MATCH.value.lower()
 _HOYOS = 18
 _FOURSOMES = "FOURSOMES"
 # El partido, por su estado; la tarjeta de stroke play, por el suyo
@@ -75,10 +82,12 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
         uow: CompetitionUnitOfWorkInterface,
         partido: GetScoringViewUseCase,
         partida: VerAnotacionDePartidaUseCase,
+        social: SocialUnitOfWorkInterface,
     ):
         self._uow = uow
         self._partido = partido
         self._partida = partida
+        self._social = social
 
     async def lee(
         self,
@@ -93,9 +102,18 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
         try:
             if scope is ShareScope.RYDER_MATCH:
                 vista = await self._partido.execute(str(target_id), quien=quien, es_admin=es_admin)
-                return await self._de_la_ryder(vista, subject_id)
-            de_la_partida = await self._partida.execute(target_id, quien, es_admin=es_admin)
-            return await self._de_la_partida(de_la_partida, target_id, subject_id)
+                leida = await self._de_la_ryder(vista, subject_id)
+            else:
+                de_la_partida = await self._partida.execute(target_id, quien, es_admin=es_admin)
+                leida = await self._de_la_partida(de_la_partida, target_id, subject_id)
+            # Con un bloqueo, en cualquier sentido, con alguien de la tarjeta (el jugador o su
+            # pareja de foursomes): el mismo 404 que si no la viera
+            async with self._social:
+                bloqueos = await self._social.friendships.find_blocked_ids(quien)
+            con_bloqueo = {str(b.value) for b in bloqueos}
+            if any(str(j) in con_bloqueo for j in leida.player_ids if j is not None):
+                raise PartidaNotFoundError("Blocked")
+            return leida
         except _NO_LA_VE as error:
             raise ShareTargetNotFoundError("Share target not found") from error
 
@@ -114,7 +132,7 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
             entrada.hole_number: golpe
             for entrada in vista.scores
             for golpe in entrada.player_scores
-            if golpe.user_id == dueno.user_id and golpe.validation_status == _VALIDADO
+            if golpe.user_id == dueno.user_id and golpe.validation_status == _VALIDADO_EN_LA_RYDER
         }
         hoyos = tuple(
             HoyoDeLaTarjeta.de(
