@@ -303,7 +303,6 @@ def _tarjeta(
     )
     return TarjetaDelJugador(
         nombres=tuple(_nombre(p) for p in bando),
-        hcp_de_juego=golpes.playing_handicap if golpes else None,
         # DECISIÓN (ADR-068): en foursomes la tarjeta es de la pareja, sin puntos
         con_puntos=vista.match_format != MatchFormat.FOURSOMES.value,
         hoyos=hoyos,

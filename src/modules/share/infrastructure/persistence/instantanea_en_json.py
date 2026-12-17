@@ -76,7 +76,6 @@ def _contenido_en_json(contenido: Contenido) -> dict[str, Any]:
         return {
             "clase": _TARJETA,
             "nombres": list(contenido.nombres),
-            "hcp_de_juego": contenido.hcp_de_juego,
             "con_puntos": contenido.con_puntos,
             # Cada hoyo por sus claves, no por su posición: un campo nuevo no descoloca nada
             "hoyos": [
@@ -184,7 +183,7 @@ def _contenido_de_json(datos: dict[str, Any]) -> Contenido:
     if clase == _TARJETA:
         return TarjetaDelJugador(
             nombres=tuple(datos["nombres"]),
-            hcp_de_juego=datos["hcp_de_juego"],
+            # Una de antes trae además `hcp_de_juego`: ya no se usa
             con_puntos=datos["con_puntos"],
             hoyos=tuple(
                 HoyoDeLaTarjeta(

@@ -11,6 +11,9 @@ La tarjeta y la clasificación de una partida rápida, vistas desde compartir (A
 | A16  | Clasificación de una en juego o pendiente            | ShareNotAvailableError NOT_FINISHED |
 | A17  | Partida cancelada                                    | ShareTargetNotFoundError            |
 | B23  | Tarjeta de una partida con fecha                     | El instante, sin día (lo pone crear)|
+| R5   | Tarjeta de una en juego, a medias                    | Golpes recibidos en los 18; la      |
+|      |                                                      | cuenta, solo los jugados            |
+| R6   | Tarjeta de una acabada con nueve hoyos               | La cuenta, los de esos nueve        |
 
 La clasificación y el match play terminados, con el cálculo de Actividad, en
 `test_partida_rapida_coincide_con_actividad.py`.
@@ -150,7 +153,7 @@ async def test_a19_b16_card_of_a_participant_with_a_pickup():
 
     tarjeta = leida.contenido
     assert isinstance(tarjeta, TarjetaDelJugador)
-    assert (tarjeta.nombres, tarjeta.hcp_de_juego, tarjeta.con_puntos) == (("Ana G.",), 18, True)
+    assert (tarjeta.nombres, tarjeta.con_puntos) == (("Ana G.",), True)
     assert (tarjeta.hoyos[0].golpes, tarjeta.hoyos[0].par, tarjeta.hoyos[0].puntos) == (5, 4, 2)
     assert (tarjeta.hoyos[1].raya, tarjeta.hoyos[1].puntos) == (True, 0)
     assert tarjeta.jugados == 2
@@ -266,3 +269,33 @@ async def test_m2_foursomes_card_with_a_hidden_partner_is_not_found():
 
     with pytest.raises(ShareTargetNotFoundError):
         await _lee(lector, ShareKind.SCORECARD, luis.participant_id)
+
+
+async def test_read_quick_match_card_half_played_keeps_strokes_on_every_hole():
+    """
+    Given: una partida rápida en juego donde Ana recibe uno en cada hoyo y lleva cinco
+    When: se lee su tarjeta (R5)
+    Then: un golpe en cada uno de los 18; la cuenta, los de lo jugado (5)
+    """
+    ana = _participante("Ana G.")
+    lector = await _escena([ana], [dict.fromkeys(range(1, 6), 5)], estado="IN_PROGRESS")
+
+    leida = await _lee(lector, ShareKind.SCORECARD, ana.participant_id)
+
+    assert [h.recibidos for h in leida.contenido.hoyos] == [1] * 18
+    assert leida.contenido.golpes_recibidos == 5
+
+
+async def test_read_quick_match_card_finished_with_nine_holes_counts_those_nine():
+    """
+    Given: una partida rápida acabada con nueve hoyos, uno recibido en cada hoyo
+    When: se lee su tarjeta (R6)
+    Then: la cuenta, los de esos nueve
+    """
+    ana = _participante("Ana G.")
+    lector = await _escena([ana], [dict.fromkeys(range(1, 10), 5)])
+
+    leida = await _lee(lector, ShareKind.SCORECARD, ana.participant_id)
+
+    assert leida.contenido.jugados == 9
+    assert leida.contenido.golpes_recibidos == 9

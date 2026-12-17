@@ -120,8 +120,8 @@ CONTENIDOS = [
         ModoDeLaTabla.WINDOW,
         (FilaDeLaTabla(1, False, "Ana", -2, 80, 70, True, None, 12),),
     ),
-    TarjetaDelJugador(("Ana",), 14, True, _HOYOS),
-    TarjetaDelJugador(("Ana", "Luis"), None, False, _HOYOS),
+    TarjetaDelJugador(("Ana",), True, _HOYOS),
+    TarjetaDelJugador(("Ana", "Luis"), False, _HOYOS),
     EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41),
     EstadisticasDelPerfil(None, None, None, 0, 0),
 ]
@@ -350,3 +350,17 @@ def test_m3_unknown_kind_or_scope_reads_as_none(clase, guardado, leido):
 
     assert tipo.process_result_value(guardado, None) == leido
     assert tipo.process_bind_param(leido, None) == (None if leido is None else guardado)
+
+
+def test_read_old_card_snapshot_with_playing_handicap_ignores_it():
+    """
+    Given: una tarjeta guardada antes de dejar de guardar el HCP de juego (`hcp_de_juego`)
+    When: se lee, y se guarda una nueva
+    Then: la vieja se lee igual, sin él; la nueva ya no lo lleva
+    """
+    instantanea = _instantanea(TarjetaDelJugador(("Ana",), True, _HOYOS))
+    datos = en_json(instantanea)
+    vieja = datos | {"contenido": datos["contenido"] | {"hcp_de_juego": 14}}
+
+    assert de_json(vieja) == instantanea
+    assert "hcp_de_juego" not in datos["contenido"]
