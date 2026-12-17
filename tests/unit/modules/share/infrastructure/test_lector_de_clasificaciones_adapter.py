@@ -63,7 +63,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     PartidoRyder,
     TipoDeTabla,
 )
-from src.modules.share.domain.value_objects.share_kind import ShareScope
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.share.infrastructure.adapters.clasificaciones_de_competition_adapter import (
     LectorDeClasificacionesAdapter,
 )
@@ -195,7 +195,7 @@ async def test_a5_overall_of_a_live_ryder_is_the_team_score():
     """
     lector = _lector(_uow(_competicion()), leaderboard=_Caso(_leaderboard()))
 
-    leida = await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)
+    leida = await lector.lee(ShareScope.OVERALL, TORNEO, YO, False, kind=ShareKind.STANDINGS)
 
     assert leida.contenido == MarcadorRyder("Norte", "Sur", 8.5, 5.5)
     assert (leida.estado, leida.titulo, leida.subtitulo) == (
@@ -215,7 +215,7 @@ async def test_a6_overall_reads_as_the_sharer_with_the_owner_rules():
     leaderboard = _Caso(_leaderboard())
     lector = _lector(_uow(_competicion()), leaderboard=leaderboard)
 
-    await lector.lee(ShareScope.OVERALL, TORNEO, YO, True)
+    await lector.lee(ShareScope.OVERALL, TORNEO, YO, True, kind=ShareKind.STANDINGS)
 
     assert leaderboard.llamadas == [((str(TORNEO),), {"quien": YO, "es_admin": True})]
 
@@ -232,7 +232,7 @@ async def test_a7_overall_that_cannot_be_seen_raises_not_found(error):
     lector = _lector(_uow(_competicion()), leaderboard=_Caso(error))
 
     with pytest.raises(ShareTargetNotFoundError):
-        await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)
+        await lector.lee(ShareScope.OVERALL, TORNEO, YO, False, kind=ShareKind.STANDINGS)
 
 
 @pytest.mark.parametrize("estado", [CompetitionStatus.ACTIVE, CompetitionStatus.CLOSED])
@@ -244,7 +244,9 @@ async def test_a9_overall_not_started_has_no_state(estado):
     """
     lector = _lector(_uow(_competicion(estado=estado)), leaderboard=_Caso(_leaderboard()))
 
-    assert (await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)).estado is None
+    assert (
+        await lector.lee(ShareScope.OVERALL, TORNEO, YO, False, kind=ShareKind.STANDINGS)
+    ).estado is None
 
 
 async def test_b3_overall_of_a_finished_stableford_is_its_table():
@@ -260,7 +262,7 @@ async def test_b3_overall_of_a_finished_stableford_is_its_table():
         general=general,
     )
 
-    leida = await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)
+    leida = await lector.lee(ShareScope.OVERALL, TORNEO, YO, False, kind=ShareKind.STANDINGS)
 
     assert isinstance(leida.contenido, TablaLeida)
     assert leida.contenido.tipo is TipoDeTabla.STABLEFORD
@@ -282,7 +284,7 @@ async def test_b4_overall_of_a_medal_keeps_gross_and_net_strokes():
     general = _Caso(_tabla("MEDAL", [_fila(1, "A", 1, bruto=87, neto=73)]))
     lector = _lector(_uow(_competicion(TournamentType.MEDAL)), general=general)
 
-    leida = await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)
+    leida = await lector.lee(ShareScope.OVERALL, TORNEO, YO, False, kind=ShareKind.STANDINGS)
 
     (fila,) = leida.contenido.filas
     assert leida.contenido.tipo is TipoDeTabla.MEDAL
@@ -317,7 +319,7 @@ async def test_a11_a13_round_standings_take_the_round_day_and_state(
         _uow(_competicion(TournamentType.STABLEFORD, estado_torneo), ronda=ronda), franja=franja
     )
 
-    leida = await lector.lee(ShareScope.ROUND, FRANJA, YO, True)
+    leida = await lector.lee(ShareScope.ROUND, FRANJA, YO, True, kind=ShareKind.STANDINGS)
 
     assert (leida.estado, leida.dia) == (esperado, date(2026, 12, 14))
     assert franja.llamadas == [((FRANJA,), {"quien": YO, "es_admin": True})]
@@ -333,7 +335,7 @@ async def test_a12_round_that_is_not_stroke_play_or_cannot_be_seen_raises(error)
     lector = _lector(_uow(_competicion()), franja=_Caso(error))
 
     with pytest.raises(ShareTargetNotFoundError):
-        await lector.lee(ShareScope.ROUND, FRANJA, YO, False)
+        await lector.lee(ShareScope.ROUND, FRANJA, YO, False, kind=ShareKind.STANDINGS)
 
 
 def _uow_del_partido(estado=MatchStatus.COMPLETED):
@@ -355,7 +357,7 @@ async def test_a14_finished_ryder_match_gives_players_result_and_winner():
     partido = _partido(result=DecidedResultDTO(winner="A", score="2&1"))
     lector = _lector(_uow_del_partido(), leaderboard=_Caso(_leaderboard([partido])))
 
-    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
 
     assert leida.contenido == PartidoRyder(
         "FOURBALL",
@@ -383,7 +385,7 @@ async def test_a14_live_ryder_match_says_how_it_goes():
         _uow_del_partido(MatchStatus.IN_PROGRESS), leaderboard=_Caso(_leaderboard([partido]))
     )
 
-    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
 
     assert (leida.contenido.resultado, leida.contenido.ganador, leida.contenido.hoyos) == (
         "3UP",
@@ -404,7 +406,9 @@ async def test_a14_scheduled_ryder_match_has_no_state():
         _uow_del_partido(MatchStatus.SCHEDULED), leaderboard=_Caso(_leaderboard([partido]))
     )
 
-    assert (await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)).estado is None
+    assert (
+        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
+    ).estado is None
 
 
 @pytest.mark.parametrize("hay_partido", [False, True])
@@ -419,7 +423,7 @@ async def test_a14_ryder_match_not_visible_or_missing_raises(hay_partido):
     lector = _lector(uow, leaderboard=_Caso(_leaderboard([])))
 
     with pytest.raises(ShareTargetNotFoundError):
-        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
 
 
 PARTIDA, RAPIDA = uuid4(), uuid4()
@@ -488,7 +492,13 @@ async def test_a8_cancelled_or_draft_competition_is_not_found(estado, scope):
     )
 
     with pytest.raises(ShareTargetNotFoundError):
-        await lector.lee(scope, TORNEO if scope is ShareScope.OVERALL else FRANJA, YO, False)
+        await lector.lee(
+            scope,
+            TORNEO if scope is ShareScope.OVERALL else FRANJA,
+            YO,
+            False,
+            kind=ShareKind.STANDINGS,
+        )
 
 
 async def test_r1_overall_of_a_stroke_play_does_not_ask_the_ryder_one():
@@ -504,7 +514,7 @@ async def test_r1_overall_of_a_stroke_play_does_not_ask_the_ryder_one():
         general=_Caso(_tabla(filas=[_fila(1, "A", 40)])),
     )
 
-    await lector.lee(ShareScope.OVERALL, TORNEO, YO, False)
+    await lector.lee(ShareScope.OVERALL, TORNEO, YO, False, kind=ShareKind.STANDINGS)
 
     assert leaderboard.llamadas == []
 
@@ -522,7 +532,7 @@ async def test_a14_finished_match_without_result_cannot_be_shared(estado):
     )
 
     with pytest.raises(ShareNotAvailableError) as error:
-        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
 
     assert error.value.reason is MotivoNoDisponible.NO_RESULT
 
@@ -538,7 +548,9 @@ async def test_a14_live_match_without_any_hole_has_no_state():
         _uow_del_partido(MatchStatus.IN_PROGRESS), leaderboard=_Caso(_leaderboard([partido]))
     )
 
-    assert (await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)).estado is None
+    assert (
+        await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
+    ).estado is None
 
 
 async def test_b18_rows_carry_their_holes_played():
@@ -558,7 +570,7 @@ async def test_b18_rows_carry_their_holes_played():
         franja=_Caso(_tabla(filas=[fila])),
     )
 
-    leida = await lector.lee(ShareScope.ROUND, FRANJA, YO, False)
+    leida = await lector.lee(ShareScope.ROUND, FRANJA, YO, False, kind=ShareKind.STANDINGS)
 
     assert leida.contenido.filas[0].tras == 12
 
@@ -573,7 +585,7 @@ async def test_g2_match_player_ids_are_aligned_with_a_none_for_no_account():
     partido.team_b_players[0].user_id = None
     lector = _lector(_uow_del_partido(), leaderboard=_Caso(_leaderboard([partido])))
 
-    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False)
+    leida = await lector.lee(ShareScope.RYDER_MATCH, PARTIDO, YO, False, kind=ShareKind.STANDINGS)
 
     assert len(leida.player_ids) == 4
     assert leida.player_ids[2] is None and leida.player_ids[3] is not None

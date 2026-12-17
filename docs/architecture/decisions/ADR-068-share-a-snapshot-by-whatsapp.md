@@ -1,8 +1,6 @@
 # ADR-068: Sharing a Snapshot by WhatsApp (Image + Link)
 
-**Status:** Proposed
-**Date:** December 16, 2026
-**Version:** Unreleased
+**Status:** Proposed · **Date:** December 16, 2026 · **Version:** Unreleased
 **Context:** WhatsApp integration, phase 2 (share); OWASP A01, A02, A04, A05, A09
 **Related:** ADR-066/067 (card, Worker), ADR-059 (deletion), ADR-064 (language, zone), ADR-038/041
 
@@ -16,8 +14,8 @@ opens the image, the big logo and the stores without the app. Names are fine.
 ## Decision
 
 **A share is an immutable snapshot** (module `share`), table `shares`: `id, fingerprint, kind,
-scope, target_id, subject_id, shared_by, theme, language, time_zone, snapshot JSONB (version
-inside), player_ids, created_at, gone_at`; unique `fingerprint`, indexes `(shared_by, created_at)`,
+scope, target_id, shared_by, theme, language, time_zone, snapshot JSONB (version inside),
+player_ids, created_at, gone_at`; unique `fingerprint`, indexes `(shared_by, created_at)`,
 `(scope, target_id)`, GIN `player_ids`. The link never expires; in play the image says «En
 juego · 13:40» (the moment of sharing, in the sharer's zone).
 
@@ -30,20 +28,23 @@ juego · 13:40» (the moment of sharing, in the sharer's zone).
 - `STANDINGS` / `RYDER_MATCH` (the match): its players and result («2&1», «3UP» thru 12). A
   finished one without a result (walkover, conceded) is not shared (409 `NO_RESULT`).
 - `STANDINGS` / `QUICK_MATCH`: a finished quick match (else 409 `NOT_FINISHED`), with each
-  playing handicap; ranked as the app (fewer handicap first), only those with all its holes
-  (9 at least); match play, its players and result.
-- `SCORECARD` / `RYDER_MATCH`, `STROKE_GROUP` or `QUICK_MATCH` + `subject_id` (account, or
-  quick-match participant: a guest too): the 18 holes (one row if it ended with nine), only
+  playing handicap, by THE calculation of Activity (`clasificacion_de_la_partida_rapida`): who
+  counts (9 holes at least; none, `NO_SCORES`), ties by the played index, one alone counting
+  has no position; match play, its players and result as Activity's («3&2», `Partido`).
+- `SCORECARD` / `RYDER_MATCH`, `STROKE_GROUP` or `QUICK_MATCH` + `subject_id` (read, not
+  stored; account, or quick-match participant: a guest too): the 18 holes (one row if it ended with nine), only
   validated ones, strokes and Stableford points per hole (a pickup «—», 0), playing handicap,
-  gross, net to par, total; live, thru N. Foursomes: the pair's ball, no points.
-- `STATS` / `PROFILE` (no target: the sharer's own): handicap and trend, best round (lowest
-  gross of the counted 18-hole rounds, new `best_round`), gross birdies, rounds; no chart.
+  gross, net to par, total; live, thru N (last hole). Foursomes: the pair's ball, no points.
+  Someone with `share_activity` off is «Jugador» (no handicap) in what others share, and only
+  he shares his card (others: the same 404); also a quick-match player the viewer can't see.
+- `STATS` / `PROFILE` (no target: the sharer's own): handicap («+2,1» if plus) and trend, best
+  round (lowest gross of the 18-hole rounds the stats count, capped per origin by
+  `MAX_ROUNDS_AGGREGATED`: new `best_round`), gross birdies, rounds («100+» at the cap).
 Stroke play keeps 5 rows centred on the sharer; without a position, the top 5. No holes or
 rounds: 409 `NO_SCORES`; a pair kind/scope that does not exist: 422 `SHARE_NOT_SUPPORTED`.
 
-**Reference.** `secrets.token_urlsafe(24)` (32 chars, 192 bits); only its SHA-256 is stored: a
-DB leak gives no links, rotating `SECRET_KEY` voids none, and it is never handed out twice (no
-dedup; the web creates one share per sheet and theme).
+**Reference.** `secrets.token_urlsafe(24)` (192 bits); only its SHA-256 is stored: a DB leak
+gives no links, rotating `SECRET_KEY` voids none; never handed out twice (no dedup).
 
 **Creating.** `POST /api/v1/shares {kind, scope, target_id?, subject_id?, theme, language?,
 time_zone?}`: session, CSRF, terms; no verified email. Read **through the owning module's use
@@ -85,15 +86,14 @@ the owner module's rules, public reads give only the image's facts; A02 192-bit 
 hash at rest; A03 escaped SVG and HTML, enums, `extra=forbid`; A04 budget, LRU, semaphore;
 A05 CSP, `noindex`; A07 session + CSRF; A08 hashes in `requirements.lock`; A09 `/shares/` and
 `/c/` hidden by `rutas_con_token_tapado`; A10 nothing fetched from outside.
-
 **Architecture.** `src/modules/share`, ports in application, adapters calling the owners' use
 cases; import-linter: `share-no-foreign-infra`, `nadie-importa-share`, `resvg_py` only in infra.
-
 **Worker and web** (next PRs): the Worker also takes `www…/c/*` (bots get the card); a
 «Compartir» sheet with Claro|Oscuro preloads the PNG for `navigator.share({files})`; the page
 `/c/:token` shows the big logo, the image and the stores.
 
 ## Consequences
 
-- An image outlives later changes, by design. **Rollback:** downgrading `a7c9e1f3b5d8` deletes the
-  card and stats shares; `f6a8c0e2b4d7` drops the table (every `/c/` link, the generic page).
+- An image outlives later changes, by design. **Rollback REQUIRES `downgrade`** (an older
+  version can't read the new kinds; from this one an unknown kind/scope reads as gone): it
+  deletes the card and stats shares; `f6a8c0e2b4d7`'s drops the table (`/c/`: generic page).

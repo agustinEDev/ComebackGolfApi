@@ -185,6 +185,7 @@ def tarjeta(
     else:
         detalle = texto(idioma, "scratch_neto", neto=tarjeta_.neto)
     if not terminada and 0 < tarjeta_.jugados < len(tarjeta_.hoyos):
-        detalle = f"{texto(idioma, 'tras', n=tarjeta_.jugados)} · {detalle}"
+        # El número del último hoyo jugado (empezada en el 10, «tras el 13»), no cuántos lleva
+        detalle = f"{texto(idioma, 'tras', n=tarjeta_.ultimo_jugado)} · {detalle}"
     partes.append(t(64, 512, detalle, 15, 700, c.suave))
     return "".join(partes)

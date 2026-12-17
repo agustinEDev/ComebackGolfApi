@@ -11,6 +11,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
     Instantanea,
     MarcadorRyder,
+    PartidoRyder,
     TablaDeStrokePlay,
     TarjetaDelJugador,
     TipoDeTabla,
@@ -160,10 +161,15 @@ def formato(idioma: Language, valor: str) -> str:
     return _FORMATOS[idioma].get(valor, valor)
 
 
-def etiqueta(kind: ShareKind, scope: ShareScope, idioma: Language) -> str:
-    """«Clasificación general», «Clasificación de la franja», «Partido», «Tarjeta»..."""
+def etiqueta(kind: ShareKind, scope: ShareScope, idioma: Language, contenido: object = None) -> str:
+    """
+    «Clasificación general», «Clasificación de la franja», «Tarjeta»... Un partido (de la
+    Ryder o un match play de una partida rápida), «Partido»: lo dice su contenido.
+    """
     if kind is not ShareKind.STANDINGS:
         return TEXTOS[idioma][kind.value]
+    if isinstance(contenido, PartidoRyder):
+        return TEXTOS[idioma][ShareScope.RYDER_MATCH.value]
     return TEXTOS[idioma][scope.value]
 
 
@@ -202,7 +208,7 @@ def titular(instantanea: Instantanea, kind: ShareKind, scope: ShareScope, idioma
         )
     if kind is ShareKind.STATS:
         return texto(idioma, "titular_estadisticas", quien=quien)
-    if scope is ShareScope.RYDER_MATCH:
+    if isinstance(contenido, PartidoRyder):
         return texto(idioma, "titular_partido", quien=quien, titulo=titulo)
     que = etiqueta(kind, scope, idioma)
     return texto(
@@ -223,7 +229,7 @@ def para_enviar(
         return texto(idioma, "enviar_tarjeta", jugador=contenido.nombre, titulo=titulo, url=url)
     if kind is ShareKind.STATS:
         return texto(idioma, "enviar_estadisticas", url=url)
-    if scope is ShareScope.RYDER_MATCH:
+    if isinstance(contenido, PartidoRyder):
         return texto(idioma, "enviar_partido", titulo=titulo, url=url)
     return texto(idioma, "enviar", que=etiqueta(kind, scope, idioma), titulo=titulo, url=url)
 

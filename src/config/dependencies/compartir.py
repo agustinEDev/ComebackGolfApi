@@ -61,7 +61,7 @@ from src.modules.quick_match.domain.services.scoring_coverage_service import (
 )
 from src.modules.share.application.ports.lectura_port import (
     IDestinosDeLosCompartidos,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
 )
 from src.modules.share.application.ports.servicios_port import (
     IPintorDeImagenes,
@@ -87,6 +87,7 @@ from src.modules.share.infrastructure.adapters.estadisticas_adapter import (
 )
 from src.modules.share.infrastructure.adapters.lector_adapter import LectorAdapter
 from src.modules.share.infrastructure.adapters.partida_rapida_adapter import (
+    ComoAcaboLaPartidaRapida,
     LectorDePartidaRapidaAdapter,
 )
 from src.modules.share.infrastructure.adapters.referencias_de_los_compartidos import (
@@ -149,7 +150,7 @@ def get_lector_de_clasificaciones(
     social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
     match_play: MatchPlayScoring = Depends(get_match_play_scoring),
     estadisticas: GetPlayerStatsUseCase = Depends(get_get_player_stats_use_case),
-) -> ILectorDeClasificaciones:
+) -> ILectorDeLoCompartido:
     """
     Cada cosa con los casos de uso de su módulo y su llave (privada ≠ secreta): las
     clasificaciones y las tarjetas de los torneos, la partida rápida y las estadísticas.
@@ -182,6 +183,7 @@ def get_lector_de_clasificaciones(
             quick_match_uow, user_uow, social_uow, match_play, ScoringCoverageService(), gc_uow
         ),
         campos=gc_uow,
+        como_acabo=ComoAcaboLaPartidaRapida(quick_match_uow, gc_uow, user_uow),
     )
     return LectorAdapter(
         clasificaciones=clasificaciones,
@@ -202,7 +204,7 @@ def get_destinos_de_los_compartidos(
 def get_create_share_use_case(
     uow: ShareUnitOfWorkInterface = Depends(get_share_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
-    lector: ILectorDeClasificaciones = Depends(get_lector_de_clasificaciones),
+    lector: ILectorDeLoCompartido = Depends(get_lector_de_clasificaciones),
     referencias: IReferenciasDeLosCompartidos = Depends(get_referencias_de_los_compartidos),
     sitio: str = Depends(get_sitio_de_los_compartidos),
 ) -> CreateShareUseCase:

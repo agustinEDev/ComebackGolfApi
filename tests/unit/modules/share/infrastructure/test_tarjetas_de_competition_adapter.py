@@ -37,6 +37,7 @@ from src.modules.user.domain.value_objects.user_id import UserId
 pytestmark = pytest.mark.asyncio
 
 TORNEO, PARTIDO, PARTIDA = uuid4(), uuid4(), uuid4()
+DIA_DE_LA_FRANJA = date(2026, 12, 20)
 # Fijos: van en los ids de la parametrización, que tienen que ser iguales en cada proceso
 ANA, LUIS, EVA, PAU = (f"00000000-0000-4000-8000-00000000000{i}" for i in range(1, 5))
 YO = UserId.generate()
@@ -72,8 +73,15 @@ class _Repo:
 
 def _uow():
     torneo = SimpleNamespace(name=SimpleNamespace(value="Copa de Invierno"))
-    partida = SimpleNamespace(competition_id=SimpleNamespace(value=TORNEO))
-    return _Uow(competitions=_Repo({TORNEO: torneo}), partidas=_Repo({PARTIDA: partida}))
+    franja = uuid4()
+    partida = SimpleNamespace(
+        competition_id=SimpleNamespace(value=TORNEO), round_id=SimpleNamespace(value=franja)
+    )
+    return _Uow(
+        competitions=_Repo({TORNEO: torneo}),
+        partidas=_Repo({PARTIDA: partida}),
+        rounds=_Repo({franja: SimpleNamespace(round_date=DIA_DE_LA_FRANJA)}),
+    )
 
 
 def _jugador(user_id, team, hcp=14):
@@ -280,6 +288,7 @@ async def test_a18_stroke_play_card_of_a_group_mate(tarjeta, esperado):
     assert leida.estado is esperado
     assert leida.titulo == "Copa de Invierno"
     assert leida.subtitulo == "Abama · Par 72"
+    assert leida.dia == DIA_DE_LA_FRANJA
 
 
 @pytest.mark.parametrize("error", [NoPuedeVerloError(), PartidaNotFoundError("x")])

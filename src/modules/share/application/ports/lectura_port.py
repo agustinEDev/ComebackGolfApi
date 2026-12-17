@@ -5,7 +5,7 @@ módulo dueño, con quien comparte como quien mira, para que se apliquen sus reg
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from src.modules.share.domain.value_objects.instantanea import (
@@ -59,9 +59,11 @@ class ClasificacionLeida:
     estado: EstadoDelJuego | None
     contenido: TablaLeida | MarcadorRyder | PartidoRyder | TarjetaDelJugador | EstadisticasDelPerfil
     player_ids: tuple[UUID | None, ...]
+    # Cuándo se jugó, con su zona: el día se saca en la de quien comparte (partida rápida)
+    jugada_en: datetime | None = None
 
 
-class ILectorDeClasificaciones(ABC):
+class ILectorDeLoCompartido(ABC):
     """Lee lo compartido (una clasificación, una tarjeta, unas estadísticas) como lo ve quien comparte."""
 
     @abstractmethod
@@ -72,7 +74,7 @@ class ILectorDeClasificaciones(ABC):
         quien: UserId,
         es_admin: bool,
         *,
-        kind: ShareKind = ShareKind.STANDINGS,
+        kind: ShareKind,
         subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
         """

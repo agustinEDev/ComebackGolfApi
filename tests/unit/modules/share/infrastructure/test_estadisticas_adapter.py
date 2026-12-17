@@ -26,18 +26,21 @@ pytestmark = pytest.mark.asyncio
 
 
 class _Estadisticas:
-    def __init__(self):
+    def __init__(self, vueltas=41):
         self.pedidas: list = []
+        self.vueltas = vueltas
 
-    async def execute(self, user_id):
-        self.pedidas.append(("resumen", user_id))
-        return SimpleNamespace(handicap=14.2, handicap_trend=-1.3, best_round=76, rounds_played=41)
-
-    async def execute_breakdown(self, user_id):
-        self.pedidas.append(("desglose", user_id))
-        return SimpleNamespace(
-            gross_distribution=SimpleNamespace(birdie_or_better=23),
-            net_distribution=SimpleNamespace(birdie_or_better=99),
+    async def execute_with_breakdown(self, user_id):
+        """Resumen y desglose de una sola recolección de vueltas."""
+        self.pedidas.append(("los_dos", user_id))
+        return (
+            SimpleNamespace(
+                handicap=14.2, handicap_trend=-1.3, best_round=76, rounds_played=self.vueltas
+            ),
+            SimpleNamespace(
+                gross_distribution=SimpleNamespace(birdie_or_better=23),
+                net_distribution=SimpleNamespace(birdie_or_better=99),
+            ),
         )
 
 
@@ -56,5 +59,19 @@ async def test_b20_a22_stats_are_the_sharers_own():
 
     assert leida.contenido == EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41)
     assert leida.estado is EstadoDelJuego.FINAL
-    assert estadisticas.pedidas == [("resumen", yo), ("desglose", yo)]
+    assert estadisticas.pedidas == [("los_dos", yo)]
     assert leida.player_ids == ()
+
+
+@pytest.mark.parametrize(("vueltas", "con_tope"), [(99, False), (100, True), (101, True)])
+async def test_b22_rounds_at_the_cap_are_marked(vueltas, con_tope):
+    """
+    Given: 99, 100 (el tope que miran las estadísticas) o más vueltas
+    When: se leen
+    Then: solo desde el tope se marca, para que la imagen diga «100+»
+    """
+    leida = await LectorDeEstadisticasAdapter(_Estadisticas(vueltas)).lee(
+        ShareScope.PROFILE, UserId.generate().value, UserId.generate(), False, kind=ShareKind.STATS
+    )
+
+    assert leida.contenido.vueltas_con_tope is con_tope

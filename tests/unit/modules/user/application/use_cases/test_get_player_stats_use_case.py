@@ -2349,3 +2349,36 @@ class TestMejorVuelta:
         stats = await _use_case(user_uow, competition_uow, qm_uow, golf_course_uow).execute(user.id)
 
         assert stats.best_round is None
+
+
+@pytest.mark.asyncio
+class TestResumenYDesgloseDeUnaVez:
+    """Para compartir las estadísticas (ADR-068): las dos cosas de una sola recolección."""
+
+    async def test_b20_stats_and_breakdown_in_one_pass_match_the_separate_ones(
+        self, user_uow, competition_uow, qm_uow, golf_course_uow, monkeypatch
+    ):
+        """
+        Given: un jugador con dos vueltas
+        When: se piden resumen y desglose a la vez
+        Then: lo mismo que por separado, recorriendo sus vueltas una sola vez
+        """
+        user = await create_user(user_uow, unique_email("una-vez"), handicap=10)
+        course = await create_golf_course(golf_course_uow, user.id)
+        await _played_quick_match(qm_uow, course, user, strokes_per_hole=4)
+        await _played_quick_match(qm_uow, course, user, strokes_per_hole=5)
+        caso = _use_case(user_uow, competition_uow, qm_uow, golf_course_uow)
+        por_separado = (await caso.execute(user.id), await caso.execute_breakdown(user.id))
+        recorridos = []
+        original = caso._collect_rounds
+
+        async def contado(*args, **kwargs):
+            recorridos.append(args)
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(caso, "_collect_rounds", contado)
+
+        juntos = await caso.execute_with_breakdown(user.id)
+
+        assert juntos == por_separado
+        assert len(recorridos) == 1

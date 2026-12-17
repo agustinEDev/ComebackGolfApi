@@ -78,8 +78,17 @@ def _contenido_en_json(contenido: Contenido) -> dict[str, Any]:
             "nombres": list(contenido.nombres),
             "hcp_de_juego": contenido.hcp_de_juego,
             "con_puntos": contenido.con_puntos,
+            # Cada hoyo por sus claves, no por su posición: un campo nuevo no descoloca nada
             "hoyos": [
-                [h.numero, h.par, h.golpes, h.raya, h.recibidos, h.puntos] for h in contenido.hoyos
+                {
+                    "numero": h.numero,
+                    "par": h.par,
+                    "golpes": h.golpes,
+                    "raya": h.raya,
+                    "recibidos": h.recibidos,
+                    "puntos": h.puntos,
+                }
+                for h in contenido.hoyos
             ],
         }
     if isinstance(contenido, EstadisticasDelPerfil):
@@ -90,6 +99,7 @@ def _contenido_en_json(contenido: Contenido) -> dict[str, Any]:
             "mejor_vuelta": contenido.mejor_vuelta,
             "birdies": contenido.birdies,
             "vueltas": contenido.vueltas,
+            "vueltas_con_tope": contenido.vueltas_con_tope,
         }
     if isinstance(contenido, MarcadorRyder):
         return {
@@ -176,7 +186,17 @@ def _contenido_de_json(datos: dict[str, Any]) -> Contenido:
             nombres=tuple(datos["nombres"]),
             hcp_de_juego=datos["hcp_de_juego"],
             con_puntos=datos["con_puntos"],
-            hoyos=tuple(HoyoDeLaTarjeta(*h) for h in datos["hoyos"]),
+            hoyos=tuple(
+                HoyoDeLaTarjeta(
+                    numero=h["numero"],
+                    par=h["par"],
+                    golpes=h["golpes"],
+                    raya=h["raya"],
+                    recibidos=h["recibidos"],
+                    puntos=h["puntos"],
+                )
+                for h in datos["hoyos"]
+            ),
         )
     if clase == _ESTADISTICAS:
         return EstadisticasDelPerfil(
@@ -185,5 +205,6 @@ def _contenido_de_json(datos: dict[str, Any]) -> Contenido:
             mejor_vuelta=datos["mejor_vuelta"],
             birdies=datos["birdies"],
             vueltas=datos["vueltas"],
+            vueltas_con_tope=bool(datos.get("vueltas_con_tope", False)),
         )
     raise InstantaneaInvalidaError("Unknown snapshot content.")

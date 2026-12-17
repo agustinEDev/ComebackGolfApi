@@ -48,7 +48,12 @@ class GetShareImageUseCase:
         share, destino = await compartido_de(
             self._uow, self._destinos, self._referencias, request.referencia
         )
-        if destino is None or share.instantanea is None:
+        if (
+            destino is None
+            or share.instantanea is None
+            or share.kind is None
+            or share.scope is None
+        ):
             raise ShareNotFoundError("Share not found")
         # Con la revisión de la instantánea de ahora: tras anonimizarla, la pintada antes
         # (o una que acabe de pintar otra petición con la vieja) no vale

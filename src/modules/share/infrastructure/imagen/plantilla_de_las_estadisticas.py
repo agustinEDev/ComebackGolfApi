@@ -4,6 +4,8 @@ columnas (hándicap, que es la más ancha y lleva su tendencia en lima; mejor vu
 vueltas). Sin gráfico (Agustín, 16 dic 2026).
 """
 
+from dataclasses import dataclass
+
 from src.modules.share.application.textos_del_compartido import texto
 from src.modules.share.domain.value_objects.instantanea import EstadisticasDelPerfil
 from src.modules.share.infrastructure.imagen.base import (
@@ -17,7 +19,59 @@ from src.modules.user.domain.value_objects.language import Language
 
 # Las columnas, como en el canvas (1.55fr 1fr 1fr 1fr sobre 1072 px)
 _X = (64, 429, 665, 900)
+# Hasta dónde puede llegar la cifra de cada columna: la raya de la siguiente con aire, o el
+# borde del contenido del papel (1136)
+_HASTA = (413, 649, 884, 1136)
 _MENOS = "\u2212"
+_TAMANO, _ESPACIADO = 150, -6
+# Por debajo de este cuerpo no se baja (no hace falta con las cifras que caben)
+_TAMANO_MINIMO = 10
+
+
+@dataclass(frozen=True)
+class Cifra:
+    """Una cifra colocada: su rótulo, su valor, dónde empieza, hasta dónde puede y su cuerpo."""
+
+    clave: str
+    valor: str
+    x: float
+    hasta: float
+    tamano: int
+    espaciado: float
+
+
+def _hcp(valor: float, idioma: Language) -> str:
+    """El hándicap: un índice negativo es «más» («+2,1»), como se dice en golf."""
+    cifra = _decimal(abs(valor), idioma)
+    return f"+{cifra}" if valor < 0 else cifra
+
+
+def _que_quepa(valor: str, x: float, hasta: float) -> tuple[int, float]:
+    """El cuerpo más grande (hasta 150) con el que la cifra cabe entre `x` y `hasta`."""
+    tamano = _TAMANO
+    while tamano > _TAMANO_MINIMO:
+        espaciado = _ESPACIADO * tamano / _TAMANO
+        if x + ancho(valor, 900, tamano, espaciado) <= hasta:
+            return tamano, espaciado
+        tamano -= 2
+    return tamano, _ESPACIADO * tamano / _TAMANO
+
+
+def columnas_de_las_cifras(datos: EstadisticasDelPerfil, idioma: Language) -> list[Cifra]:
+    """Las cuatro cifras, cada una con el cuerpo que le deja su columna."""
+    vueltas = f"{datos.vueltas}+" if datos.vueltas_con_tope else str(datos.vueltas)
+    valores = (
+        ("handicap", _hcp(datos.handicap, idioma) if datos.handicap is not None else "—"),
+        ("mejor_vuelta", str(datos.mejor_vuelta) if datos.mejor_vuelta is not None else "—"),
+        ("birdies", str(datos.birdies)),
+        ("vueltas", vueltas),
+    )
+    cifras = []
+    for i, (clave, valor) in enumerate(valores):
+        x = (_X[i] if i == 0 else _X[i] + 24) - 6
+        tamano, espaciado = _que_quepa(valor, x, _HASTA[i])
+        cifras.append(Cifra(clave, valor, x, _HASTA[i], tamano, espaciado))
+    return cifras
 
 
 def _decimal(valor: float, idioma: Language) -> str:
@@ -42,20 +96,21 @@ def _flecha(x: float, y: float, baja: bool) -> str:
 
 def estadisticas(c: Colores, datos: EstadisticasDelPerfil, idioma: Language) -> str:
     """El cuerpo de la imagen de unas estadísticas."""
-    cifras = (
-        ("handicap", _decimal(datos.handicap, idioma) if datos.handicap is not None else "—"),
-        ("mejor_vuelta", str(datos.mejor_vuelta) if datos.mejor_vuelta is not None else "—"),
-        ("birdies", str(datos.birdies)),
-        ("vueltas", str(datos.vueltas)),
-    )
     partes = []
-    for i, (clave, valor) in enumerate(cifras):
-        x = _X[i] if i == 0 else _X[i] + 24
+    for i, cifra in enumerate(columnas_de_las_cifras(datos, idioma)):
         if i:
             partes.append(f'<rect x="{_X[i]}" y="250" width="1" height="200" fill="{c.linea}"/>')
         partes += [
-            t(x, 266, texto(idioma, clave).upper(), 15, 800, c.suave, espaciado=1.5),
-            t(x - 6, 400, valor, 150, 900, c.texto, espaciado=-6),
+            t(
+                cifra.x + 6,
+                266,
+                texto(idioma, cifra.clave).upper(),
+                15,
+                800,
+                c.suave,
+                espaciado=1.5,
+            ),
+            t(cifra.x, 400, cifra.valor, cifra.tamano, 900, c.texto, espaciado=cifra.espaciado),
         ]
     if datos.tendencia is not None and datos.tendencia != 0:
         rotulo = texto(idioma, "tendencia", valor=_decimal(datos.tendencia, idioma))

@@ -120,11 +120,11 @@ async def test_a19_share_own_and_guest_cards_of_a_quick_match(client: AsyncClien
     assert (suya.status_code, del_invitado.status_code) == (201, 201), del_invitado.text
     imagen = await client.get(suya.json()["image_paths"]["dark"])
     assert Image.open(io.BytesIO(imagen.content)).size == (1200, 630)
-    fila = await sql_en_la_bd_de_test(
-        "SELECT player_ids, subject_id FROM shares WHERE subject_id = CAST(:p AS uuid)",
-        p=montaje["pepe"],
+    filas = await sql_en_la_bd_de_test(
+        # La del invitado, la segunda que se creó
+        "SELECT player_ids FROM shares WHERE kind = 'SCORECARD' ORDER BY created_at DESC LIMIT 1"
     )
-    (guardado,) = fila.all()
+    (guardado,) = filas.all()
     assert guardado.player_ids == [""]
 
 

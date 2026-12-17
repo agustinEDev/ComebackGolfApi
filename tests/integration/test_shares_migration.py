@@ -181,8 +181,8 @@ def test_m5_cards_and_stats_migration_round_trip(base_desechable):  # noqa: F811
     """
     Given: la base con la segunda migración (tarjetas y estadísticas)
     When: se guarda una tarjeta con su jugador y una clasificación, y se baja a la anterior
-    Then: arriba entran las dos; al bajar, la tarjeta se borra, la clasificación se queda y
-        la columna `subject_id` desaparece; subir otra vez, sin error
+    Then: arriba entran las dos; al bajar, la tarjeta se borra y la clasificación se queda;
+        subir otra vez, sin error
     """
     _alembic(base_desechable, "upgrade", TARJETAS)
     engine = create_engine(base_desechable)
@@ -194,22 +194,11 @@ def test_m5_cards_and_stats_migration_round_trip(base_desechable):  # noqa: F811
                 text(_INSERTA.replace("'STANDINGS'", "'SCORECARD'")),
                 _datos(usuario, scope="QUICK_MATCH"),
             )
-            conn.execute(text("UPDATE shares SET subject_id = gen_random_uuid()"))
         with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.execute(text(_INSERTA.replace("'STANDINGS'", "'PHOTO'")), _datos(usuario))
         _alembic(base_desechable, "downgrade", COMPARTIDOS)
         with engine.connect() as conn:
             assert conn.execute(text("SELECT kind FROM shares")).scalars().all() == ["STANDINGS"]
-            columnas = (
-                conn.execute(
-                    text(
-                        "SELECT column_name FROM information_schema.columns WHERE table_name = 'shares'"
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            assert "subject_id" not in columnas
         _alembic(base_desechable, "upgrade", TARJETAS)
     finally:
         engine.dispose()

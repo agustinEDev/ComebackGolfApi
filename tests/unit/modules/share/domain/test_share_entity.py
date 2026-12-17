@@ -12,7 +12,7 @@ Un compartido (ADR-068): una instantánea inmutable con su huella, su tema y su 
 """
 
 from datetime import date, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -242,3 +242,32 @@ def test_g2_anonymize_someone_who_is_not_there_changes_nothing():
     compartido.marcar_sin_destino(AHORA)
     compartido.anonimiza(cuentas[0], "Jugador")
     assert compartido.instantanea is None
+
+
+@pytest.mark.parametrize("que", ["kind", "scope"])
+def test_m3_share_of_an_unknown_kind_or_scope_has_no_target_and_can_be_anonymized(que):
+    """
+    Given: un compartido leído con un tipo o un alcance que esta versión no conoce (None)
+    When: se mira si tiene destino y se anonimiza a uno de sus jugadores
+    Then: sin destino (página genérica), y anonimizar no falla
+    """
+    compartido = _compartido()
+    setattr(compartido, que, None)
+
+    compartido.anonimiza(compartido.player_ids[0], "Jugador")
+
+    assert compartido.sin_destino
+
+
+def test_g1_share_ids_sort_by_their_uuid():
+    """
+    Given: dos ids de compartido
+    When: se ordenan (SQLAlchemy ordena por clave primaria al guardar varios a la vez, p. ej.
+        al anonimizar a quien borra su cuenta en dos compartidos)
+    Then: por su UUID, sin error; con otra cosa, no se comparan
+    """
+    menor = ShareId(UUID("00000000-0000-4000-8000-000000000001"))
+    mayor = ShareId(UUID("00000000-0000-4000-8000-000000000002"))
+
+    assert sorted([mayor, menor]) == [menor, mayor]
+    assert ShareId.__lt__(menor, "x") is NotImplemented

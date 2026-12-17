@@ -8,6 +8,7 @@ lleva clave ajena: puede ser un torneo, una franja o un partido, tablas distinta
 """
 
 import logging
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
@@ -24,6 +25,7 @@ from sqlalchemy import (
     inspect,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.engine import Dialect
 
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.value_objects.instantanea import (
@@ -87,6 +89,30 @@ class CuentasType(TypeDecorator):
         return tuple(UserId(u) if u else None for u in value or ())
 
 
+class EnumTolerante(TypeDecorator[StrEnum]):
+    """
+    Un tipo o un alcance como texto. Al leer, uno que esta versión no conoce (lo guardó una
+    más nueva, antes de volver atrás sin `downgrade`) sale None: el compartido se trata como
+    sin destino (página genérica) y el borrado de una cuenta no falla por él.
+    """
+
+    impl = String
+    cache_ok = True
+
+    def __init__(self, clase: type[StrEnum], largo: int) -> None:
+        super().__init__(largo)
+        self._clase = clase
+
+    def process_bind_param(self, value: StrEnum | str | None, dialect: Dialect) -> str | None:
+        return None if value is None else str(value)
+
+    def process_result_value(self, value: str | None, dialect: Dialect) -> StrEnum | None:
+        try:
+            return self._clase(value) if value is not None else None
+        except ValueError:
+            return None
+
+
 def _enum(clase: type, nombre: str, largo: int) -> Enum:
     return Enum(
         clase,
@@ -104,11 +130,9 @@ shares_table = Table(
     metadata,
     Column("id", ShareIdType, primary_key=True),
     Column("fingerprint", CHAR(64), nullable=False, unique=True),
-    Column("kind", _enum(ShareKind, "share_kind", 20), nullable=False),
-    Column("scope", _enum(ShareScope, "share_scope", 20), nullable=False),
+    Column("kind", EnumTolerante(ShareKind, 20), nullable=False),
+    Column("scope", EnumTolerante(ShareScope, 20), nullable=False),
     Column("target_id", Uuid(as_uuid=True), nullable=False),
-    # De quién es la tarjeta: su cuenta, o su participante en una partida rápida
-    Column("subject_id", Uuid(as_uuid=True), nullable=True),
     Column(
         "shared_by",
         ShareUserIdType,

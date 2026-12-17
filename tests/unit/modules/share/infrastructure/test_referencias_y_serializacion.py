@@ -27,6 +27,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     TablaDeStrokePlay,
     TipoDeTabla,
 )
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.share.infrastructure.adapters.referencias_de_los_compartidos import (
     ReferenciasDeLosCompartidos,
 )
@@ -323,3 +324,29 @@ async def test_g3_in_memory_rollback_restores_the_state_of_existing_shares():
     leido = await uow.shares.find_by_huella("a" * 64)
     assert leido is primero
     assert primero.instantanea == _instantanea(CONTENIDOS[0]) and primero.gone_at is None
+
+
+@pytest.mark.parametrize(
+    ("clase", "guardado", "leido"),
+    [
+        (ShareKind, "SCORECARD", ShareKind.SCORECARD),
+        (ShareKind, "PHOTO", None),
+        (ShareScope, "PROFILE", ShareScope.PROFILE),
+        (ShareScope, "TEAM", None),
+        (ShareKind, None, None),
+    ],
+)
+def test_m3_unknown_kind_or_scope_reads_as_none(clase, guardado, leido):
+    """
+    Given: una fila con un tipo o un alcance que esta versión no conoce (o conocido)
+    When: se lee con el tipo de la columna
+    Then: el valor conocido, o None sin error (lo compartido sale sin destino)
+    """
+    from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import (
+        EnumTolerante,
+    )
+
+    tipo = EnumTolerante(clase, 20)
+
+    assert tipo.process_result_value(guardado, None) == leido
+    assert tipo.process_bind_param(leido, None) == (None if leido is None else guardado)

@@ -35,7 +35,7 @@ from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.share.application.exceptions import ShareTargetNotFoundError
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
 )
 from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
@@ -44,7 +44,6 @@ from src.modules.share.domain.value_objects.instantanea import (
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.services.stroke_play_scoring import StrokePlayScoring
 
 _NO_LA_VE = (
     NoPuedeVerloError,
@@ -61,15 +60,6 @@ _SIN_EMPEZAR, _EN_JUEGO = "SCHEDULED", "IN_PROGRESS"
 _JUGANDO = "JUGANDO"
 
 
-def hoyo(numero: int, par: int, golpes: int | None, raya: bool, recibidos: int) -> HoyoDeLaTarjeta:
-    """Un hoyo de la tarjeta con sus puntos Stableford (la raya, cero; sin jugar, None)."""
-    jugado = golpes is not None or raya
-    puntos = None
-    if jugado:
-        puntos = 0 if raya else StrokePlayScoring.hole_points(golpes, par, recibidos)
-    return HoyoDeLaTarjeta(numero, par, golpes, raya, recibidos, puntos)
-
-
 def subtitulo(campo: str | None, hoyos: Iterable[HoyoDeLaTarjeta]) -> str | None:
     """«La Reserva · Par 72»."""
     if not campo:
@@ -77,7 +67,7 @@ def subtitulo(campo: str | None, hoyos: Iterable[HoyoDeLaTarjeta]) -> str | None
     return f"{campo} · Par {sum(h.par for h in hoyos)}"
 
 
-class LectorDeTarjetasDeTorneoAdapter(ILectorDeClasificaciones):
+class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
     """La tarjeta de un jugador de un partido de la Ryder o de una partida de stroke play."""
 
     def __init__(
@@ -97,7 +87,7 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeClasificaciones):
         quien: UserId,
         es_admin: bool,
         *,
-        kind: ShareKind = ShareKind.SCORECARD,
+        kind: ShareKind,
         subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
         try:
@@ -127,7 +117,7 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeClasificaciones):
             if golpe.user_id == dueno.user_id and golpe.validation_status == _VALIDADO
         }
         hoyos = tuple(
-            hoyo(
+            HoyoDeLaTarjeta.de(
                 n,
                 pares.get(n, 4),
                 golpes[n].own_score if n in golpes else None,
@@ -163,7 +153,7 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeClasificaciones):
         if jugador is None:
             raise PartidaNotFoundError("Player not in the group")
         hoyos = tuple(
-            hoyo(
+            HoyoDeLaTarjeta.de(
                 h.hole,
                 h.par,
                 h.own_score if h.status == _VALIDADO else None,
@@ -174,6 +164,9 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeClasificaciones):
         )
         async with self._uow:
             partida = await self._uow.partidas.find_by_id(PartidaId(partida_id))
+            franja = (
+                await self._uow.rounds.find_by_id(partida.round_id) if partida is not None else None
+            )
         if partida is None:
             raise PartidaNotFoundError("Group not found")
         # Mientras juega, en juego; entregada, retirado o no presentado, ya no
@@ -181,7 +174,8 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeClasificaciones):
         return ClasificacionLeida(
             titulo=await self._nombre_del_torneo(partida.competition_id.value),
             subtitulo=subtitulo(vista.golf_course_name, hoyos),
-            dia=None,
+            # El día de su franja
+            dia=franja.round_date if franja is not None else None,
             estado=estado,
             contenido=TarjetaDelJugador(
                 nombres=(jugador.name,),

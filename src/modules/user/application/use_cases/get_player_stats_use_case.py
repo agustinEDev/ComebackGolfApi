@@ -197,7 +197,21 @@ class GetPlayerStatsUseCase:
         rounds = await self._collect_rounds(
             user_id, golf_course_id, await self._profile_handicap(user_id)
         )
+        return self._desglose(rounds)
 
+    async def execute_with_breakdown(
+        self, user_id: UserId
+    ) -> tuple[PlayerStatsResponseDTO, ScoringBreakdownResponseDTO]:
+        """
+        El resumen y el desglose de una sola recolección de vueltas (compartir las
+        estadísticas, ADR-068): las mismas cifras que por separado, la mitad de lecturas.
+        """
+        handicap = await self._profile_handicap(user_id)
+        rounds = await self._collect_rounds(user_id, None, handicap)
+        return await self._resumen(user_id, None, handicap, rounds), self._desglose(rounds)
+
+    def _desglose(self, rounds: list[_ComputableRound]) -> ScoringBreakdownResponseDTO:
+        """El desglose de golpes de esas vueltas."""
         breakdown = self._breakdown.compute(
             [
                 RoundOutcome(
@@ -311,6 +325,16 @@ class GetPlayerStatsUseCase:
         """
         handicap = await self._profile_handicap(user_id)
         computable_rounds = await self._collect_rounds(user_id, golf_course_id, handicap)
+        return await self._resumen(user_id, golf_course_id, handicap, computable_rounds)
+
+    async def _resumen(
+        self,
+        user_id: UserId,
+        golf_course_id: GolfCourseId | None,
+        handicap: float | None,
+        computable_rounds: list[_ComputableRound],
+    ) -> PlayerStatsResponseDTO:
+        """El resumen de esas vueltas, con los contadores de torneos del jugador."""
         tournaments_total, tournaments_active = await self._tournament_counters(
             user_id, golf_course_id
         )

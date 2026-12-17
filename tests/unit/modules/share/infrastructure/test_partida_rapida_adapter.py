@@ -9,13 +9,14 @@ La tarjeta y la clasificación de una partida rápida, vistas desde compartir (A
 | B19  | Foursomes: la bola del bando                         | La pareja, sin puntos               |
 | A20  | Participante que no está / partida que no se ve      | ShareTargetNotFoundError            |
 | A16  | Clasificación de una en juego o pendiente            | ShareNotAvailableError NOT_FINISHED |
-| B12  | Clasificación Stableford terminada                   | Por puntos, con HCP de juego        |
-| B12  | Clasificación Medal terminada                        | Por neto respecto al par            |
-| B12  | Match play terminado                                 | Jugadores y resultado               |
-| A14  | Match play terminado sin resultado                   | NO_RESULT                           |
 | A17  | Partida cancelada                                    | ShareTargetNotFoundError            |
+| B23  | Tarjeta de una partida con fecha                     | El instante, sin día (lo pone crear)|
+
+La clasificación y el match play terminados, con el cálculo de Actividad, en
+`test_partida_rapida_coincide_con_actividad.py`.
 """
 
+from datetime import datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -33,12 +34,9 @@ from src.modules.share.application.exceptions import (
     ShareNotAvailableError,
     ShareTargetNotFoundError,
 )
-from src.modules.share.application.ports.lectura_port import TablaLeida
 from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
-    PartidoRyder,
     TarjetaDelJugador,
-    TipoDeTabla,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.share.infrastructure.adapters.partida_rapida_adapter import (
@@ -120,7 +118,16 @@ async def _escena(
         standing=standing,
         played_at=None,
     )
-    return LectorDePartidaRapidaAdapter(compartida=_Compartida(vista), campos=campos)
+    return LectorDePartidaRapidaAdapter(
+        compartida=_Compartida(vista), campos=campos, como_acabo=_SinCalculo()
+    )
+
+
+class _SinCalculo:
+    """La tarjeta y lo que no está terminado no llegan al cálculo de cómo acabó."""
+
+    async def de(self, quick_match_id):
+        raise AssertionError("No debía calcular cómo acabó la partida")
 
 
 async def _lee(lector, kind, subject=None):
@@ -225,79 +232,16 @@ async def test_a16_standings_of_an_unfinished_match_are_not_finished(estado):
     assert error.value.reason is MotivoNoDisponible.NOT_FINISHED
 
 
-async def test_b12_stableford_standings_by_points_with_playing_handicap():
+async def test_b23_card_keeps_the_moment_and_leaves_the_day_to_create():
     """
-    Given: un Stableford de tres terminado (18 hoyos): Ana a 4, Luis a 5, Eva a 6
-    When: se lee su clasificación
-    Then: Ana 1.ª (54 puntos), Luis 2.º, Eva 3.ª; cada fila con su HCP de juego y golpes
+    Given: una partida jugada el 20 dic a las 23:30 UTC
+    When: se lee la tarjeta de un participante
+    Then: lleva el instante y no el día: el día lo saca crear en la zona de quien comparte
     """
-    ana, luis, eva = _participante("Ana G."), _participante("Luis P."), _participante("Eva R.")
-    golpes = [dict.fromkeys(range(1, 19), g) for g in (4, 5, 6)]
-    lector = await _escena(
-        [eva, ana, luis], [golpes[2], golpes[0], golpes[1]], hcp={0: 20, 1: 12, 2: 16}
-    )
+    ana = _participante("Ana G.")
+    lector = await _escena([ana], [{1: 4}])
+    lector._compartida.respuesta.played_at = datetime(2026, 12, 20, 23, 30)
 
-    leida = await _lee(lector, ShareKind.STANDINGS)
+    leida = await _lee(lector, ShareKind.SCORECARD, ana.participant_id)
 
-    tabla = leida.contenido
-    assert isinstance(tabla, TablaLeida) and tabla.tipo is TipoDeTabla.STABLEFORD
-    assert [(f.puesto, f.nombre, f.valor) for f in tabla.filas] == [
-        (1, "Ana G.", 54),
-        (2, "Luis P.", 36),
-        (3, "Eva R.", 18),
-    ]
-    assert [f.hcp for f in tabla.filas] == [12, 16, 20]
-    assert tabla.filas[0].golpes_brutos == 72
-    assert tabla.filas[0].user_id == ana.user_id
-    assert leida.estado is EstadoDelJuego.FINAL
-
-
-async def test_b12_medal_standings_by_net_to_par():
-    """
-    Given: un Medal de dos terminado: Ana a 5 (neto par), Luis a 4 (neto -18)
-    When: se lee su clasificación
-    Then: Luis 1.º con -18, Ana 2.ª con 0
-    """
-    ana, luis = _participante("Ana G."), _participante("Luis P.")
-    lector = await _escena(
-        [ana, luis],
-        [dict.fromkeys(range(1, 19), 5), dict.fromkeys(range(1, 19), 4)],
-        puntos="MEDAL",
-    )
-
-    tabla = (await _lee(lector, ShareKind.STANDINGS)).contenido
-
-    assert tabla.tipo is TipoDeTabla.MEDAL
-    assert [(f.puesto, f.nombre, f.valor) for f in tabla.filas] == [
-        (1, "Luis P.", -18),
-        (2, "Ana G.", 0),
-    ]
-
-
-async def test_b12_match_play_standings_are_the_result():
-    """
-    Given: un individual de match play terminado 2&1 para Ana
-    When: se lee su clasificación
-    Then: sus jugadores y el resultado, sin nombres de equipo
-    """
-    ana, luis = _participante("Ana G."), _participante("Luis P.")
-    standing = SimpleNamespace(status="2&1", leading_team="A", holes_played=17, is_decided=True)
-    lector = await _escena([ana, luis], [{1: 4}, {1: 5}], formato="SINGLES", standing=standing)
-
-    leida = await _lee(lector, ShareKind.STANDINGS)
-
-    assert leida.contenido == PartidoRyder(
-        "SINGLES", "", "", ("Ana G.",), ("Luis P.",), "2&1", "A", None
-    )
-    assert leida.player_ids == (ana.user_id, luis.user_id)
-
-
-async def test_a14_finished_match_play_without_result_cannot_be_shared():
-    """Given: un match play terminado sin resultado When: su clasificación Then: NO_RESULT."""
-    ana, luis = _participante("Ana G."), _participante("Luis P.")
-    lector = await _escena([ana, luis], [{}, {}], formato="SINGLES", standing=None)
-
-    with pytest.raises(ShareNotAvailableError) as error:
-        await _lee(lector, ShareKind.STANDINGS)
-
-    assert error.value.reason is MotivoNoDisponible.NO_RESULT
+    assert (leida.dia, leida.jugada_en) == (None, datetime(2026, 12, 20, 23, 30))

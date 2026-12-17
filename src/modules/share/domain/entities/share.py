@@ -42,8 +42,8 @@ class Share:
         self,
         id: ShareId,
         huella: str,
-        kind: ShareKind,
-        scope: ShareScope,
+        kind: ShareKind | None,
+        scope: ShareScope | None,
         target_id: UUID,
         shared_by: UserId,
         theme: Theme,
@@ -53,7 +53,6 @@ class Share:
         player_ids: tuple[UserId | None, ...],
         created_at: datetime,
         gone_at: datetime | None = None,
-        subject_id: UUID | None = None,
     ):
         if not _HUELLA.fullmatch(huella):
             raise InvalidShareError("The fingerprint must be a lowercase hex SHA-256.")
@@ -70,8 +69,6 @@ class Share:
         self.player_ids = tuple(player_ids)
         self.created_at = created_at
         self.gone_at = gone_at
-        # De quién es la tarjeta (su cuenta, o su participante en una partida rápida)
-        self.subject_id = subject_id
 
     @classmethod
     def crear(
@@ -88,7 +85,6 @@ class Share:
         instantanea: Instantanea,
         player_ids: tuple[UserId | None, ...],
         ahora: datetime,
-        subject_id: UUID | None = None,
     ) -> "Share":
         """Uno nuevo, con destino."""
         return cls(
@@ -104,13 +100,15 @@ class Share:
             instantanea,
             player_ids,
             ahora,
-            subject_id=subject_id,
         )
 
     @property
     def sin_destino(self) -> bool:
-        """Si lo compartido ya no existe."""
-        return self.gone_at is not None
+        """
+        Si lo compartido ya no existe, o es de un tipo o un alcance que esta versión no sabe
+        leer (lo guardó una más nueva): se trata igual, con la página genérica.
+        """
+        return self.gone_at is not None or self.kind is None or self.scope is None
 
     def marcar_sin_destino(self, ahora: datetime) -> None:
         """Vacía la instantánea (los nombres, los puntos) y guarda cuándo; una vez."""
@@ -130,8 +128,9 @@ class Share:
             return
         contenido = self.instantanea.contenido
         if isinstance(contenido, TablaDeStrokePlay):
+            # Ni su nombre ni su hándicap de juego
             filas = tuple(
-                replace(f, nombre=nombre) if i in sitios else f
+                replace(f, nombre=nombre, hcp=None) if i in sitios else f
                 for i, f in enumerate(contenido.filas)
             )
             contenido = replace(contenido, filas=filas)

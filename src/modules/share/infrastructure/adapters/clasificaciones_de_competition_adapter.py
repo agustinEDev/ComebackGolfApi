@@ -44,7 +44,7 @@ from src.modules.share.application.exceptions import (
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
     FilaLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
     TablaLeida,
 )
 from src.modules.share.domain.value_objects.instantanea import (
@@ -62,7 +62,7 @@ _NO_LA_VE = (NoPuedeVerloError, CompetitionNotFoundError, PartidasError)
 _NO_EXISTE = {CompetitionStatus.CANCELLED, CompetitionStatus.DRAFT}
 
 
-class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
+class LectorDeClasificacionesAdapter(ILectorDeLoCompartido):
     """La general (Ryder o stroke play), la de una franja y un enfrentamiento de la Ryder."""
 
     def __init__(
@@ -84,7 +84,7 @@ class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
         quien: UserId,
         es_admin: bool,
         *,
-        kind: ShareKind = ShareKind.STANDINGS,
+        kind: ShareKind,
         subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
         try:

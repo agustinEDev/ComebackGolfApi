@@ -8,9 +8,10 @@ cada uno son los de la propia partida; el par, el de su barra. Una raya (hoyo an
 número) vale cero puntos y su doble bogey neto. En foursomes la bola es del bando, a nombre de
 su primer jugador: la tarjeta es la de la pareja, sin puntos.
 
-La clasificación, solo terminada: en Stableford por puntos, en Medal por el neto respecto al
-par, con el desempate de siempre (menos hándicap delante, `rank`); puesto para quienes tienen
-todos los hoyos de la partida, y al menos nueve. Un match play, sus jugadores y su resultado.
+La clasificación y el resultado del match play, solo terminada y con EL MISMO cálculo que lo
+que se publica en Actividad (`clasificacion_de_la_partida_rapida` de social): quién cuenta,
+el puesto, el desempate por el índice con el que jugó cada uno y el tanteo («3&2»). De la
+vista solo salen los nombres, como los ve quien comparte.
 """
 
 from uuid import UUID
@@ -32,6 +33,14 @@ from src.modules.quick_match.application.services.course_context import course_c
 from src.modules.quick_match.application.use_cases.get_shared_quick_match_use_case import (
     GetSharedQuickMatchUseCase,
 )
+from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
+    QuickMatchUnitOfWorkInterface,
+)
+from src.modules.quick_match.domain.services.stroke_allocation_service import (
+    StrokeAllocationService,
+)
+from src.modules.quick_match.domain.value_objects.quick_match_id import QuickMatchId
+from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.share.application.exceptions import (
     MotivoNoDisponible,
     ShareNotAvailableError,
@@ -40,42 +49,73 @@ from src.modules.share.application.exceptions import (
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
     FilaLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
     TablaLeida,
 )
 from src.modules.share.domain.value_objects.instantanea import (
     EstadoDelJuego,
+    HoyoDeLaTarjeta,
     PartidoRyder,
     TarjetaDelJugador,
     TipoDeTabla,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
-from src.modules.share.infrastructure.adapters.tarjetas_de_competition_adapter import (
-    hoyo,
-    subtitulo,
+from src.modules.share.infrastructure.adapters.tarjetas_de_competition_adapter import subtitulo
+from src.modules.social.application.clasificacion_de_la_partida_rapida import (
+    Lectura,
+    clasificacion,
+    lectura_de,
+    match_play,
 )
-from src.modules.social.domain.services.ranking import rank
+from src.modules.user.domain.repositories.user_unit_of_work_interface import (
+    UserUnitOfWorkInterface,
+)
 from src.modules.user.domain.value_objects.user_id import UserId
+from src.shared.domain.services.match_play_scoring import MatchPlayScoring
 from src.shared.domain.value_objects.gender import Gender
+from src.shared.domain.value_objects.match_format import MatchFormat
 
 _HOYOS = 18
-_FOURSOMES = "FOURSOMES"
-_PENDIENTE, _EN_JUEGO, _TERMINADA, _CANCELADA = "PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"
-_EMPATE = "AS"
-# Con menos hoyos la vuelta no cuenta para la clasificación (la regla de lo social)
-_MINIMO_DE_HOYOS = 9
 # Quien mira no puede ver ese nombre (un bloqueo, una cuenta desactivada)
 SIN_NOMBRE = "Jugador"
 
 
-class LectorDePartidaRapidaAdapter(ILectorDeClasificaciones):
+class ComoAcaboLaPartidaRapida:
+    """Lee lo que necesita el cálculo compartido con Actividad, en su propia transacción."""
+
+    def __init__(
+        self,
+        partidas: QuickMatchUnitOfWorkInterface,
+        campos: GolfCourseUnitOfWorkInterface,
+        usuarios: UserUnitOfWorkInterface,
+    ):
+        self._partidas = partidas
+        self._campos = campos
+        self._usuarios = usuarios
+
+    async def de(self, quick_match_id: UUID) -> Lectura | None:
+        """La lectura de una partida terminada; None si no existe o no está terminada."""
+        async with self._partidas, self._campos, self._usuarios:
+            partida = await self._partidas.quick_matches.find_by_id(QuickMatchId(quick_match_id))
+            if partida is None or partida.status != QuickMatchStatus.COMPLETED:
+                return None
+            return await lectura_de(
+                partida, self._partidas, self._campos, self._usuarios, StrokeAllocationService()
+            )
+
+
+class LectorDePartidaRapidaAdapter(ILectorDeLoCompartido):
     """La tarjeta de un participante y la clasificación de la partida."""
 
     def __init__(
-        self, compartida: GetSharedQuickMatchUseCase, campos: GolfCourseUnitOfWorkInterface
+        self,
+        compartida: GetSharedQuickMatchUseCase,
+        campos: GolfCourseUnitOfWorkInterface,
+        como_acabo: ComoAcaboLaPartidaRapida,
     ):
         self._compartida = compartida
         self._campos = campos
+        self._como_acabo = como_acabo
 
     async def lee(
         self,
@@ -84,35 +124,43 @@ class LectorDePartidaRapidaAdapter(ILectorDeClasificaciones):
         quien: UserId,
         es_admin: bool,
         *,
-        kind: ShareKind = ShareKind.STANDINGS,
+        kind: ShareKind,
         subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
         try:
             vista = await self._compartida.execute(str(target_id), str(quien.value))
         except (QuickMatchNotFoundError, QuickMatchNotSharedError) as error:
             raise ShareTargetNotFoundError("Share target not found") from error
-        if vista.status == _CANCELADA:
+        if vista.status == QuickMatchStatus.CANCELLED.value:
             raise ShareTargetNotFoundError("Cancelled")
         async with self._campos:
             campo = await self._campos.golf_courses.find_by_id(GolfCourseId(vista.golf_course_id))
         if campo is None:
             raise ShareTargetNotFoundError("Golf course not found")
         contexto = course_context_for(campo)
-        tarjetas = {p.participant_id: _tarjeta(vista, p, [p], contexto) for p in vista.participants}
         nombre_del_campo = str(campo.name)
         # Sin nombre propio, la partida se llama como su campo
         titulo = vista.name or nombre_del_campo
         if kind is ShareKind.SCORECARD:
             return self._de_un_participante(vista, contexto, subject_id, titulo, nombre_del_campo)
-        return self._clasificacion(vista, tarjetas, titulo, nombre_del_campo)
+        if vista.status != QuickMatchStatus.COMPLETED.value:
+            raise ShareNotAvailableError(MotivoNoDisponible.NOT_FINISHED)
+        lectura = await self._como_acabo.de(target_id)
+        if lectura is None:
+            raise ShareTargetNotFoundError("Share target not found")
+        if vista.match_format:
+            return self._match_play(vista, lectura, titulo, nombre_del_campo)
+        return self._clasificacion(vista, lectura, titulo, nombre_del_campo)
 
     def _de_un_participante(
         self, vista, contexto, subject_id, titulo: str, campo: str
     ) -> ClasificacionLeida:
         jugador = next((p for p in vista.participants if p.participant_id == subject_id), None)
-        if jugador is None:
+        # La tarjeta de quien no puede ver (un bloqueo, una cuenta desactivada, el invitado
+        # de la partida de un amigo): el mismo 404 que si no estuviera
+        if jugador is None or not _visible(jugador):
             raise ShareTargetNotFoundError("Participant not in the match")
-        foursomes = vista.match_format == _FOURSOMES
+        foursomes = vista.match_format == MatchFormat.FOURSOMES.value
         bando = (
             [p for p in vista.participants if p.team == jugador.team] if foursomes else [jugador]
         )
@@ -120,47 +168,41 @@ class LectorDePartidaRapidaAdapter(ILectorDeClasificaciones):
         return ClasificacionLeida(
             titulo=titulo,
             subtitulo=subtitulo(campo, tarjeta.hoyos),
-            dia=vista.played_at.date() if vista.played_at else None,
+            # El día, en la zona de quien comparte
+            dia=None,
+            jugada_en=vista.played_at,
             estado=_estado(vista.status),
             contenido=tarjeta,
             player_ids=tuple(p.user_id for p in bando),
         )
 
-    def _clasificacion(self, vista, tarjetas, titulo, campo) -> ClasificacionLeida:
-        if vista.status != _TERMINADA:
-            raise ShareNotAvailableError(MotivoNoDisponible.NOT_FINISHED)
-        if vista.match_format:
-            return self._match_play(vista, titulo, campo)
-        medal = vista.scoring_format == TipoDeTabla.MEDAL.value
-        jugados = max((t.jugados for t in tarjetas.values()), default=0)
-        cuentan = [
-            p
-            for p in vista.participants
-            if jugados >= _MINIMO_DE_HOYOS and tarjetas[p.participant_id].jugados == jugados
-        ]
-        valores = [_valor(tarjetas[p.participant_id], medal) for p in cuentan]
-        puestos = dict(
-            zip(
-                (p.participant_id for p in cuentan),
-                rank(valores, [p.handicap for p in cuentan], higher_is_better=not medal),
-                strict=True,
-            )
-        )
+    @staticmethod
+    def _clasificacion(vista, lectura: Lectura, titulo: str, campo: str) -> ClasificacionLeida:
+        calculada = clasificacion(lectura)
+        # Nadie llega a los nueve hoyos (o a los de la referencia): no hay vuelta que cuente
+        if not calculada.cuentan:
+            raise ShareNotAvailableError(MotivoNoDisponible.NO_SCORES)
+        por_id = {p.participant_id: p for p in vista.participants}
+        golpes = {s.participant_id: s.playing_handicap for s in vista.participant_strokes}
+        medal = calculada.es_medal
         filas = []
-        for p in vista.participants:
-            tarjeta = tarjetas[p.participant_id]
-            puesto = puestos.get(p.participant_id)
+        for vuelta in calculada.vueltas:
+            pid = vuelta.participant.participant_id.value
+            puesto = calculada.puestos.get(vuelta.participant.participant_id)
+            # Uno solo que cuenta es como quien juega solo: sin puesto (lo de Actividad)
+            if not calculada.hay_puesto:
+                puesto = None
             filas.append(
                 FilaLeida(
-                    user_id=p.user_id,
+                    user_id=por_id[pid].user_id if pid in por_id else None,
                     puesto=puesto.position if puesto else None,
                     empatado=puesto.tied if puesto else False,
-                    nombre=_nombre(p),
-                    valor=_valor(tarjeta, medal),
-                    golpes_brutos=tarjeta.bruto,
-                    golpes_netos=tarjeta.neto,
-                    tras=tarjeta.jugados,
-                    hcp=tarjeta.hcp_de_juego,
+                    nombre=_nombre(por_id[pid]) if pid in por_id else SIN_NOMBRE,
+                    valor=vuelta.to_par if medal else vuelta.points,
+                    golpes_brutos=vuelta.gross,
+                    golpes_netos=vuelta.net,
+                    # De quien no puede ver, ni el nombre ni su hándicap de juego
+                    hcp=golpes.get(pid) if pid in por_id and _visible(por_id[pid]) else None,
                 )
             )
         filas.sort(key=lambda f: (f.puesto is None, f.puesto or 0))
@@ -169,43 +211,55 @@ class LectorDePartidaRapidaAdapter(ILectorDeClasificaciones):
             titulo=titulo,
             # Sin nombre propio el título ya es el campo: no se repite
             subtitulo=campo if campo != titulo else None,
-            dia=vista.played_at.date() if vista.played_at else None,
+            dia=None,
+            jugada_en=vista.played_at,
             estado=EstadoDelJuego.FINAL,
             contenido=TablaLeida(tipo, tuple(filas)),
             player_ids=(),
         )
 
     @staticmethod
-    def _match_play(vista, titulo, campo) -> ClasificacionLeida:
-        if vista.standing is None or not vista.standing.status:
+    def _match_play(vista, lectura: Lectura, titulo: str, campo: str) -> ClasificacionLeida:
+        calculado = match_play(lectura, MatchPlayScoring())
+        # Sin hoyos que adjudicar o sin terminar (lo que Actividad cuenta como sin terminar)
+        if calculado is None or not calculado.cuenta or calculado.resultado.score is None:
             raise ShareNotAvailableError(MotivoNoDisponible.NO_RESULT)
-        lados = _lados(vista.participants)
-        resultado = vista.standing.status
-        ganador = "HALVED" if resultado == _EMPATE else vista.standing.leading_team
+        por_id = {p.participant_id: p for p in vista.participants}
+        lado_a = [por_id[p.value] for p in calculado.bando_a if p.value in por_id]
+        lado_b = [por_id[p.value] for p in calculado.bando_b if p.value in por_id]
         return ClasificacionLeida(
             titulo=titulo,
             # Sin nombre propio el título ya es el campo: no se repite
             subtitulo=campo if campo != titulo else None,
-            dia=vista.played_at.date() if vista.played_at else None,
+            dia=None,
+            jugada_en=vista.played_at,
             estado=EstadoDelJuego.FINAL,
             contenido=PartidoRyder(
                 formato=vista.match_format,
                 equipo_a="",
                 equipo_b="",
-                jugadores_a=tuple(_nombre(p) for p in lados[0]),
-                jugadores_b=tuple(_nombre(p) for p in lados[1]),
-                resultado=resultado,
-                ganador=ganador,
+                jugadores_a=tuple(_nombre(p) for p in lado_a),
+                jugadores_b=tuple(_nombre(p) for p in lado_b),
+                # «3&2» si se decidió antes del 18; «2UP» o «AS» si no
+                resultado=calculado.resultado.score,
+                ganador=calculado.resultado.winner,
                 hoyos=None,
             ),
-            player_ids=tuple(p.user_id for p in (*lados[0], *lados[1])),
+            player_ids=tuple(p.user_id for p in (*lado_a, *lado_b)),
         )
 
 
 def _estado(status: str) -> EstadoDelJuego | None:
-    if status == _PENDIENTE:
+    if status == QuickMatchStatus.PENDING.value:
         return None
-    return EstadoDelJuego.LIVE if status == _EN_JUEGO else EstadoDelJuego.FINAL
+    if status == QuickMatchStatus.IN_PROGRESS.value:
+        return EstadoDelJuego.LIVE
+    return EstadoDelJuego.FINAL
+
+
+def _visible(p: SharedQuickMatchParticipantDTO) -> bool:
+    """Si quien mira puede ver su nombre (la vista se lo quita si no)."""
+    return bool(p.name or p.first_name or p.last_name)
 
 
 def _nombre(p: SharedQuickMatchParticipantDTO) -> str:
@@ -213,19 +267,6 @@ def _nombre(p: SharedQuickMatchParticipantDTO) -> str:
         return p.name
     partes = [x for x in (p.first_name, p.last_name) if x]
     return " ".join(partes) if partes else SIN_NOMBRE
-
-
-def _valor(tarjeta: TarjetaDelJugador, medal: bool) -> int:
-    return tarjeta.neto_al_par if medal else tarjeta.puntos or 0
-
-
-def _lados(participantes) -> tuple[list, list]:
-    """Los dos bandos por su equipo; en un individual sin equipos, el primero y el segundo."""
-    a = [p for p in participantes if p.team == "A"]
-    b = [p for p in participantes if p.team == "B"]
-    if a and b:
-        return a, b
-    return list(participantes[:1]), list(participantes[1:2])
 
 
 def _tarjeta(
@@ -248,7 +289,7 @@ def _tarjeta(
         if s.participant_id == dueno.participant_id
     }
     hoyos = tuple(
-        hoyo(
+        HoyoDeLaTarjeta.de(
             n,
             pares.get(n, 4),
             anotados.get(n),
@@ -260,6 +301,7 @@ def _tarjeta(
     return TarjetaDelJugador(
         nombres=tuple(_nombre(p) for p in bando),
         hcp_de_juego=golpes.playing_handicap if golpes else None,
-        con_puntos=vista.match_format != _FOURSOMES,
+        # DECISIÓN (ADR-068): en foursomes la tarjeta es de la pareja, sin puntos
+        con_puntos=vista.match_format != MatchFormat.FOURSOMES.value,
         hoyos=hoyos,
     )

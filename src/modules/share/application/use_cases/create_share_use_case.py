@@ -1,8 +1,9 @@
 """Caso de uso: compartir una clasificación (ADR-068)."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from src.modules.share.application.dto.share_dto import (
     CreateShareRequestDTO,
@@ -13,11 +14,12 @@ from src.modules.share.application.exceptions import (
     ShareLimitReachedError,
     ShareNotAvailableError,
     ShareNotSupportedError,
+    ShareTargetNotFoundError,
     ShareTooBigError,
 )
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
     TablaLeida,
 )
 from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
@@ -38,6 +40,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     FilaDeLaTabla,
     Instantanea,
     InstantaneaInvalidaError,
+    PartidoRyder,
     TablaDeStrokePlay,
     TarjetaDelJugador,
 )
@@ -49,7 +52,7 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 from src.modules.user.domain.value_objects.language import Language
 from src.modules.user.domain.value_objects.time_zone import InvalidTimeZoneError, TimeZone
 from src.modules.user.domain.value_objects.user_id import UserId
-from src.shared.domain.services.instante_utc import ahora_utc_sin_zona
+from src.shared.domain.services.instante_utc import ahora_utc_sin_zona, en_utc
 
 # Cada uno es una fila que se queda: un tope por cuenta en 24 h (ADR-068)
 COMPARTIDOS_AL_DIA = 200
@@ -73,7 +76,7 @@ class CreateShareUseCase:
         self,
         uow: ShareUnitOfWorkInterface,
         user_uow: UserUnitOfWorkInterface,
-        lector: ILectorDeClasificaciones,
+        lector: ILectorDeLoCompartido,
         referencias: IReferenciasDeLosCompartidos,
         sitio: str,
     ):
@@ -95,10 +98,8 @@ class CreateShareUseCase:
         quien = UserId(request.user_id)
         if not peticion_valida(request.kind, request.scope, request.target_id, request.subject_id):
             raise ShareNotSupportedError("Kind and scope do not go together")
-        # Unas estadísticas son las de quien comparte: su cuenta es el destino
-        destino = request.target_id if request.kind is not ShareKind.STATS else quien.value
-        if destino is None:
-            raise ShareNotSupportedError("No target")
+        # Unas estadísticas no llevan destino (lo dice la validación): el suyo es su cuenta
+        destino = request.target_id if request.target_id is not None else quien.value
         # Antes de abrir la transacción propia: la lectura confirma la suya
         leida = await self._lector.lee(
             request.scope,
@@ -108,11 +109,15 @@ class CreateShareUseCase:
             kind=request.kind,
             subject_id=request.subject_id,
         )
+        # Primero si ha empezado; luego si hay golpes; luego si alguien tiene puesto
+        if leida.estado is None:
+            raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
         if _sin_golpes(leida):
             raise ShareNotAvailableError(MotivoNoDisponible.NO_SCORES)
-        if leida.estado is None or _nadie_con_puesto(leida):
+        if _nadie_con_puesto(leida):
             raise ShareNotAvailableError(MotivoNoDisponible.NOT_STARTED)
         ahora = ahora_utc_sin_zona()
+        zona = _zona(request.time_zone) or _zona(request.account_time_zone) or ZONA_POR_DEFECTO
         idioma = (
             Language.from_web(request.language)
             or Language.from_web(request.account_language)
@@ -123,7 +128,7 @@ class CreateShareUseCase:
             # Sin título (unas estadísticas), el de quien comparte
             titulo=(leida.titulo or request.sharer_name.strip())[:LARGO_DEL_TITULO],
             subtitulo=leida.subtitulo[:LARGO_DEL_NOMBRE] if leida.subtitulo else None,
-            dia=leida.dia,
+            dia=leida.dia or _dia_local(leida.jugada_en, zona),
             estado=leida.estado,
             momento=ahora,
             quien_comparte=request.sharer_name.strip()[:LARGO_DEL_NOMBRE],
@@ -136,11 +141,10 @@ class CreateShareUseCase:
             kind=request.kind,
             scope=request.scope,
             target_id=destino,
-            subject_id=request.subject_id,
             shared_by=quien,
             theme=request.theme,
             idioma=idioma,
-            zona=_zona(request.time_zone) or _zona(request.account_time_zone) or ZONA_POR_DEFECTO,
+            zona=zona,
             instantanea=instantanea,
             player_ids=tuple(UserId(j) if j is not None else None for j in jugadores),
             ahora=ahora,
@@ -149,7 +153,7 @@ class CreateShareUseCase:
             # El orden de los bloqueos, el del borrado de cuentas (la cuenta y luego lo que
             # cuelga de ella): quien comparte, las cuentas que salen (por id) y su cuota
             await bloquea_la_cuenta_activa(self._user_uow.users, quien)
-            await self._anonimiza_las_borradas(share, quien)
+            await self._anonimiza_las_que_no_se_ven(share, quien)
             await self._uow.shares.bloquea_la_cuota(quien)
             creados = await self._uow.shares.count_created_by_since(quien, ahora - _VENTANA)
             if creados >= COMPARTIDOS_AL_DIA:
@@ -165,16 +169,34 @@ class CreateShareUseCase:
             text=para_enviar(instantanea, request.kind, request.scope, idioma, url),
         )
 
-    async def _anonimiza_las_borradas(self, share: Share, quien: UserId) -> None:
+    async def _anonimiza_las_que_no_se_ven(self, share: Share, quien: UserId) -> None:
         """
         Bloquea las cuentas que salen (FOR KEY SHARE, en orden estable de id): un borrado a
-        la vez espera, o ya ganó y su nombre se guarda como «Jugador» (ADR-059).
+        la vez espera, o ya ganó y su nombre se guarda como «Jugador» (ADR-059). Quien no
+        comparte su actividad tampoco sale con su nombre (ni su hándicap) en lo que comparten
+        otros, y su tarjeta solo la comparte él: a otro, el mismo 404 que si no la viera.
+
+        Raises:
+            ShareTargetNotFoundError: Si es la tarjeta de quien no comparte su actividad
         """
         cuentas = {c for c in share.player_ids if c is not None and c != quien}
         # Una sola lectura, ordenada por id (la de los emparejamientos, ADR-059)
         activas = await self._user_uow.users.lock_for_pairing(cuentas)
-        for cuenta in cuentas - activas:
+        privadas = {
+            u.id
+            for u in await self._user_uow.users.find_by_ids(list(activas))
+            if not u.share_activity
+        }
+        if privadas and share.kind is ShareKind.SCORECARD:
+            raise ShareTargetNotFoundError("The player does not share their activity")
+        for cuenta in (cuentas - activas) | privadas:
             share.anonimiza(cuenta, texto(share.idioma, "jugador_borrado"))
+
+
+def _dia_local(instante: datetime | None, zona: str) -> date | None:
+    """El día de un instante en la zona de quien comparte."""
+    en_su_zona = en_utc(instante)
+    return en_su_zona.astimezone(ZoneInfo(zona)).date() if en_su_zona is not None else None
 
 
 def _zona(nombre: str | None) -> str | None:
@@ -216,6 +238,13 @@ def _contenido(leida: ClasificacionLeida, quien: UUID) -> tuple[Contenido, tuple
     if isinstance(leida.contenido, TarjetaDelJugador):
         nombres = tuple(n[:LARGO_DEL_NOMBRE] for n in leida.contenido.nombres)
         return replace(leida.contenido, nombres=nombres), leida.player_ids
+    if isinstance(leida.contenido, PartidoRyder):
+        partido = leida.contenido
+        return replace(
+            partido,
+            jugadores_a=tuple(n[:LARGO_DEL_NOMBRE] for n in partido.jugadores_a),
+            jugadores_b=tuple(n[:LARGO_DEL_NOMBRE] for n in partido.jugadores_b),
+        ), leida.player_ids
     if not isinstance(leida.contenido, TablaLeida):
         return leida.contenido, leida.player_ids
     estado = leida.estado or EstadoDelJuego.FINAL

@@ -37,7 +37,12 @@ from src.modules.share.domain.value_objects.instantanea import (
     TipoDeTabla,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
+from src.modules.share.infrastructure.imagen.base import COLORES, ancho
 from src.modules.share.infrastructure.imagen.pintor_svg import FUENTES, PintorSvg
+from src.modules.share.infrastructure.imagen.plantilla_de_las_estadisticas import (
+    columnas_de_las_cifras,
+    estadisticas,
+)
 from src.modules.share.infrastructure.imagen.plantillas import svg_de
 from src.modules.user.domain.value_objects.language import Language
 
@@ -605,3 +610,78 @@ def test_b12_quick_standings_show_the_playing_handicap():
     )
 
     assert ">HCP<" in svg and ">22<" in svg and ">CLASIFICACIÓN<" in svg
+
+
+@pytest.mark.parametrize(
+    "datos",
+    [
+        EstadisticasDelPerfil(-12.4, 2.0, 108, 123, 100, vueltas_con_tope=True),
+        EstadisticasDelPerfil(54.0, -12.4, 123, 1088, 99),
+        EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41),
+    ],
+    ids=["mas_12_4_y_100_mas", "cifras_largas", "las_de_siempre"],
+)
+def test_b22_stats_figures_never_overflow_their_column(datos):
+    """
+    Given: unas estadísticas con cifras largas (108, 123, «100+», un más 12,4)
+    When: se colocan las cuatro cifras
+    Then: cada una cabe en su columna y dentro del papel; ninguna pasa de 150 px
+    """
+    for cifra in columnas_de_las_cifras(datos, Language.ES):
+        assert cifra.tamano <= 150
+        ocupa = ancho(cifra.valor, 900, cifra.tamano, cifra.espaciado)
+        assert cifra.x + ocupa <= cifra.hasta, cifra
+        assert cifra.hasta <= 1136
+
+
+def test_b22_stats_paint_plus_handicap_and_rounds_cap():
+    """
+    Given: un hándicap negativo (más) de 2,1, tendencia de menos 0,4 y vueltas en el tope
+    When: se pintan las cifras
+    Then: «+2,1», «100+» y la tendencia con su signo
+    """
+    datos = EstadisticasDelPerfil(-2.1, -0.4, 70, 3, 100, vueltas_con_tope=True)
+
+    valores = [c.valor for c in columnas_de_las_cifras(datos, Language.ES)]
+    svg = estadisticas(COLORES[Theme.LIGHT], datos, Language.ES)
+
+    assert valores == ["+2,1", "70", "3", "100+"]
+    assert f"{MENOS}0,4" in svg
+
+
+def test_b18_live_card_started_at_the_10th_says_the_last_hole_number():
+    """
+    Given: una tarjeta en juego que empezó en el 10 y lleva del 10 al 13 (cuatro hoyos)
+    When: se compone
+    Then: «Tras el 13» (el número del último), no «Tras el 4»
+    """
+    base = _tarjeta(jugados=18)
+    hoyos = tuple(
+        h if 10 <= h.numero <= 13 else HoyoDeLaTarjeta(h.numero, h.par, None, False, 1, None)
+        for h in base.hoyos
+    )
+
+    svg = _svg_tarjeta(TarjetaDelJugador(base.nombres, 14, True, hoyos), EstadoDelJuego.LIVE)
+
+    assert "Tras el 13" in svg and "Tras el 4" not in svg
+
+
+def test_b24_quick_match_play_is_labelled_partido():
+    """
+    Given: un match play de una partida rápida (alcance de partida rápida)
+    When: se compone
+    Then: la etiqueta es «Partido», como un partido de la Ryder
+    """
+    partido = PartidoRyder("SINGLES", "", "", ("Ana",), ("Eva",), "3&2", "A", None)
+
+    svg = svg_de(
+        _instantanea(partido, EstadoDelJuego.FINAL),
+        ShareKind.STANDINGS,
+        ShareScope.QUICK_MATCH,
+        Theme.LIGHT,
+        ES,
+        "Europe/Madrid",
+    )
+
+    assert "PARTIDO" in svg.upper()
+    assert "CLASIFICACIÓN" not in svg.upper()

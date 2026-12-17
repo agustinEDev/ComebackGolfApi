@@ -133,7 +133,6 @@ def _compartido(contenido, player_ids) -> Share:
         kind=ShareKind.SCORECARD,
         scope=ShareScope.QUICK_MATCH,
         target_id=DESTINO,
-        subject_id=SUJETO,
         shared_by=UserId.generate(),
         theme=Theme.LIGHT,
         idioma=Language.ES,
@@ -167,7 +166,6 @@ def test_g2_anonymize_a_card_replaces_that_name_only():
 
     assert compartido.instantanea.contenido.nombre == "Ana / Jugador"
     assert compartido.player_ids == (ana, None)
-    assert compartido.subject_id == SUJETO
 
 
 def test_g2_stats_snapshot_has_no_one_to_anonymize():
@@ -194,3 +192,27 @@ def test_b17_the_ninth_hole_belongs_to_the_front_nine():
 
     assert (solo_el_nueve.con_ida, solo_el_nueve.con_vuelta) == (True, False)
     assert (solo_el_diez.con_ida, solo_el_diez.con_vuelta) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("golpes", "raya", "puntos"),
+    [(5, False, 2), (3, False, 4), (9, False, 0), (None, True, 0), (None, False, None)],
+)
+def test_b13_b16_hole_factory_computes_its_stableford_points(golpes, raya, puntos):
+    """
+    Given: un par 4 en el que recibe un golpe
+    When: se crea el hoyo con 5, 3, 9, raya o sin jugar
+    Then: 2, 4, 0, 0 (la raya) y None (sin jugar) puntos
+    """
+    assert HoyoDeLaTarjeta.de(1, 4, golpes, raya, 1).puntos == puntos
+
+
+def test_b18_last_hole_played_is_its_number_not_the_count():
+    """
+    Given: una tarjeta empezada en el 10 que lleva del 10 al 13 (cuatro hoyos)
+    Then: el último jugado es el 13, y el par, el de lo que hay en la tarjeta
+    """
+    tarjeta = TarjetaDelJugador(("Ana",), 0, True, _hoyos([None] * 9 + [4] * 4 + [None] * 5))
+
+    assert (tarjeta.jugados, tarjeta.ultimo_jugado) == (4, 13)
+    assert tarjeta.par == 72

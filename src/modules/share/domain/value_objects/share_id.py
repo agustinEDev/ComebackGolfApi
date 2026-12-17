@@ -36,3 +36,9 @@ class ShareId:
 
     def __hash__(self) -> int:
         return hash(self.value)
+
+    def __lt__(self, other: object) -> bool:
+        """Por su UUID: SQLAlchemy ordena por la clave al guardar varios a la vez."""
+        if not isinstance(other, ShareId):
+            return NotImplemented
+        return self.value < other.value

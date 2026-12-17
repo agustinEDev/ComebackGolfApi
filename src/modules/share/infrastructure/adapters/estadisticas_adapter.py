@@ -10,7 +10,7 @@ from uuid import UUID
 
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
 )
 from src.modules.share.domain.value_objects.instantanea import (
     EstadisticasDelPerfil,
@@ -18,12 +18,13 @@ from src.modules.share.domain.value_objects.instantanea import (
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.user.application.use_cases.get_player_stats_use_case import (
+    MAX_ROUNDS_AGGREGATED,
     GetPlayerStatsUseCase,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
-class LectorDeEstadisticasAdapter(ILectorDeClasificaciones):
+class LectorDeEstadisticasAdapter(ILectorDeLoCompartido):
     """Las estadísticas de quien comparte."""
 
     def __init__(self, estadisticas: GetPlayerStatsUseCase):
@@ -36,11 +37,11 @@ class LectorDeEstadisticasAdapter(ILectorDeClasificaciones):
         quien: UserId,
         es_admin: bool,
         *,
-        kind: ShareKind = ShareKind.STATS,
+        kind: ShareKind,
         subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
-        resumen = await self._estadisticas.execute(quien)
-        desglose = await self._estadisticas.execute_breakdown(quien)
+        # Las dos cosas de las mismas vueltas, recogidas una sola vez
+        resumen, desglose = await self._estadisticas.execute_with_breakdown(quien)
         return ClasificacionLeida(
             # El título es quien comparte: lo pone el caso de uso con su nombre visible
             titulo="",
@@ -53,6 +54,8 @@ class LectorDeEstadisticasAdapter(ILectorDeClasificaciones):
                 mejor_vuelta=resumen.best_round,
                 birdies=desglose.gross_distribution.birdie_or_better,
                 vueltas=resumen.rounds_played,
+                # Las estadísticas miran hasta el tope por origen: llegar a él es «100+»
+                vueltas_con_tope=resumen.rounds_played >= MAX_ROUNDS_AGGREGATED,
             ),
             player_ids=(),
         )

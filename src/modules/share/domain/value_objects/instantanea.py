@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 
+from src.shared.domain.services.countable_round import HALF_ROUND_HOLES
+from src.shared.domain.services.stroke_play_scoring import StrokePlayScoring
+
 # Se sube al cambiar la forma de lo que se guarda; las de antes se siguen leyendo
 VERSION_DE_LA_INSTANTANEA = 1
 # Las filas de una clasificación de stroke play que caben en la imagen (B5-B9)
@@ -94,11 +97,6 @@ class PartidoRyder:
     hoyos: int | None
 
 
-# Lo que se suma a un hoyo con raya sobre su par y sus golpes recibidos: doble bogey neto
-_RAYA_SOBRE_EL_PAR = 2
-_HOYOS_DE_IDA = 9
-
-
 @dataclass(frozen=True)
 class HoyoDeLaTarjeta:
     """
@@ -113,15 +111,27 @@ class HoyoDeLaTarjeta:
     recibidos: int
     puntos: int | None
 
+    @classmethod
+    def de(
+        cls, numero: int, par: int, golpes: int | None, raya: bool, recibidos: int
+    ) -> "HoyoDeLaTarjeta":
+        """Un hoyo con sus puntos Stableford: la raya, cero; sin jugar, None."""
+        puntos = None
+        if raya:
+            puntos = 0
+        elif golpes is not None:
+            puntos = StrokePlayScoring.hole_points(golpes, par, recibidos)
+        return cls(numero, par, None if raya else golpes, raya, recibidos, puntos)
+
     @property
     def jugado(self) -> bool:
         return self.golpes is not None or self.raya
 
     @property
     def bruto(self) -> int | None:
-        """Los golpes; la raya vale su doble bogey neto (par + 2 + recibidos)."""
+        """Los golpes; la raya vale su doble bogey neto (par + 2 + recibidos, WHS)."""
         if self.raya:
-            return self.par + _RAYA_SOBRE_EL_PAR + self.recibidos
+            return StrokePlayScoring.net_double_bogey(self.par, self.recibidos)
         return self.golpes
 
 
@@ -165,12 +175,22 @@ class TarjetaDelJugador:
         return sum(h.puntos or 0 for h in self.hoyos if h.jugado)
 
     @property
+    def par(self) -> int:
+        """El par de la tarjeta (el de su barra)."""
+        return sum(h.par for h in self.hoyos)
+
+    @property
+    def ultimo_jugado(self) -> int:
+        """El número del último hoyo jugado («tras el 13»), no cuántos lleva."""
+        return max((h.numero for h in self.hoyos if h.jugado), default=0)
+
+    @property
     def con_ida(self) -> bool:
-        return any(h.jugado for h in self.hoyos if h.numero <= _HOYOS_DE_IDA)
+        return any(h.jugado for h in self.hoyos if h.numero <= HALF_ROUND_HOLES)
 
     @property
     def con_vuelta(self) -> bool:
-        return any(h.jugado for h in self.hoyos if h.numero > _HOYOS_DE_IDA)
+        return any(h.jugado for h in self.hoyos if h.numero > HALF_ROUND_HOLES)
 
 
 @dataclass(frozen=True)
@@ -185,6 +205,8 @@ class EstadisticasDelPerfil:
     mejor_vuelta: int | None
     birdies: int
     vueltas: int
+    # Si las vueltas llegan al tope que miran las estadísticas: la imagen dice «100+»
+    vueltas_con_tope: bool = False
 
 
 Contenido = (

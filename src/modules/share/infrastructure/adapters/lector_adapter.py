@@ -4,13 +4,13 @@ from uuid import UUID
 
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
-class LectorAdapter(ILectorDeClasificaciones):
+class LectorAdapter(ILectorDeLoCompartido):
     """
     Las estadísticas, las suyas; todo lo de una partida rápida, el de la partida rápida;
     una tarjeta de un torneo, el de las tarjetas; el resto, el de las clasificaciones.
@@ -18,10 +18,10 @@ class LectorAdapter(ILectorDeClasificaciones):
 
     def __init__(
         self,
-        clasificaciones: ILectorDeClasificaciones,
-        tarjetas: ILectorDeClasificaciones,
-        rapida: ILectorDeClasificaciones,
-        estadisticas: ILectorDeClasificaciones,
+        clasificaciones: ILectorDeLoCompartido,
+        tarjetas: ILectorDeLoCompartido,
+        rapida: ILectorDeLoCompartido,
+        estadisticas: ILectorDeLoCompartido,
     ):
         self._clasificaciones = clasificaciones
         self._tarjetas = tarjetas
@@ -35,7 +35,7 @@ class LectorAdapter(ILectorDeClasificaciones):
         quien: UserId,
         es_admin: bool,
         *,
-        kind: ShareKind = ShareKind.STANDINGS,
+        kind: ShareKind,
         subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
         if kind is ShareKind.STATS:

@@ -303,7 +303,9 @@ def svg_de(
         cuerpo = _partido(c, contenido, instantanea.estado, idioma)
     else:
         cuerpo = _destacado(c, contenido, idioma) + _tabla(c, contenido, idioma)
-    cabecera = papel(c, instantanea, idioma, zona, etiqueta(kind, scope, idioma), titulo, subtitulo)
+    cabecera = papel(
+        c, instantanea, idioma, zona, etiqueta(kind, scope, idioma, contenido), titulo, subtitulo
+    )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{ANCHO}" height="{ALTO}" '
         f'viewBox="0 0 {ANCHO} {ALTO}" font-family="Montserrat">{cabecera}{cuerpo}</svg>'

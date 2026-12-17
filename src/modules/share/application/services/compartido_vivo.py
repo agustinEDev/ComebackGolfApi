@@ -34,7 +34,8 @@ async def compartido_de(
         share = await uow.shares.find_by_huella(huella)
     if share is None:
         raise ShareNotFoundError("Share not found")
-    if share.sin_destino:
+    # Sin destino ya (o de un tipo que esta versión no sabe leer): ni se pregunta
+    if share.sin_destino or share.scope is None:
         return share, None
     # Fuera de la transacción propia: la lectura del destino confirma la suya
     destino = await destinos.pantalla_de(share.scope, share.target_id)

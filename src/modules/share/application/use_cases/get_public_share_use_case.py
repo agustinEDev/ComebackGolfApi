@@ -41,7 +41,7 @@ class GetPublicShareUseCase:
             self._uow, self._destinos, self._referencias, request.referencia
         )
         instantanea = share.instantanea
-        if destino is None or instantanea is None:
+        if destino is None or instantanea is None or share.kind is None or share.scope is None:
             return PublicShareResponseDTO(state=EstadoDelCompartido.GONE)
         return PublicShareResponseDTO(
             state=EstadoDelCompartido.OK,
@@ -49,7 +49,7 @@ class GetPublicShareUseCase:
             scope=share.scope,
             theme=share.theme,
             language=share.idioma.value,
-            label=etiqueta(share.kind, share.scope, share.idioma),
+            label=etiqueta(share.kind, share.scope, share.idioma, instantanea.contenido),
             chip=chip(instantanea, share.idioma, share.zona),
             title=instantanea.titulo,
             subtitle=instantanea.subtitulo,
