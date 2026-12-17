@@ -25,7 +25,7 @@ from PIL import Image
 from src.modules.share.application.exceptions import PintorOcupadoError
 from src.modules.share.application.ports.servicios_port import IPintorDeImagenes
 from src.modules.share.domain.value_objects.instantanea import Instantanea
-from src.modules.share.domain.value_objects.share_kind import ShareScope, Theme
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
 from src.modules.share.infrastructure.imagen.plantillas import DIRECTORIO_DE_FUENTES, svg_de
 from src.modules.user.domain.value_objects.language import Language
 
@@ -80,12 +80,13 @@ class PintorSvg(IPintorDeImagenes):
     async def pinta(
         self,
         instantanea: Instantanea,
+        kind: ShareKind,
         scope: ShareScope,
         tema: Theme,
         idioma: Language,
         zona: str,
     ) -> bytes:
-        svg = svg_de(instantanea, scope, tema, idioma, zona)
+        svg = svg_de(instantanea, kind, scope, tema, idioma, zona)
         try:
             await asyncio.wait_for(self._huecos.acquire(), self._tope_s)
         except TimeoutError as error:

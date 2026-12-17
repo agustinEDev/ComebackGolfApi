@@ -44,8 +44,7 @@ from src.modules.share.application.exceptions import (
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
     FilaLeida,
-    IDestinosDeLosCompartidos,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
     TablaLeida,
 )
 from src.modules.share.domain.value_objects.instantanea import (
@@ -54,7 +53,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     PartidoRyder,
     TipoDeTabla,
 )
-from src.modules.share.domain.value_objects.share_kind import ShareScope
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.user.domain.value_objects.user_id import UserId
 
 # Lo que el dueño no deja ver o no existe: un solo error
@@ -63,7 +62,7 @@ _NO_LA_VE = (NoPuedeVerloError, CompetitionNotFoundError, PartidasError)
 _NO_EXISTE = {CompetitionStatus.CANCELLED, CompetitionStatus.DRAFT}
 
 
-class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
+class LectorDeClasificacionesAdapter(ILectorDeLoCompartido):
     """La general (Ryder o stroke play), la de una franja y un enfrentamiento de la Ryder."""
 
     def __init__(
@@ -79,7 +78,14 @@ class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
         self._franja = franja
 
     async def lee(
-        self, scope: ShareScope, target_id: UUID, quien: UserId, es_admin: bool
+        self,
+        scope: ShareScope,
+        target_id: UUID,
+        quien: UserId,
+        es_admin: bool,
+        *,
+        kind: ShareKind,
+        subject_id: UUID | None = None,
     ) -> ClasificacionLeida:
         try:
             if scope is ShareScope.OVERALL:
@@ -157,27 +163,6 @@ class LectorDeClasificacionesAdapter(ILectorDeClasificaciones):
         if ronda is None:
             raise CompetitionNotFoundError("Round not found")
         return ronda
-
-
-class DestinosDeCompetitionAdapter(IDestinosDeLosCompartidos):
-    """El torneo de un destino, mientras exista (el partido regenerado ya no)."""
-
-    def __init__(self, uow: CompetitionUnitOfWorkInterface):
-        self._uow = uow
-
-    async def competicion_de(self, scope: ShareScope, target_id: UUID) -> UUID | None:
-        async with self._uow:
-            if scope is ShareScope.OVERALL:
-                competicion = await self._uow.competitions.find_by_id(CompetitionId(target_id))
-                return competicion.id.value if competicion is not None else None
-            ronda_id = target_id
-            if scope is ShareScope.RYDER_MATCH:
-                partido = await self._uow.matches.find_by_id(MatchId(target_id))
-                if partido is None:
-                    return None
-                ronda_id = partido.round_id.value
-            ronda = await self._uow.rounds.find_by_id(RoundId(ronda_id))
-            return ronda.competition_id.value if ronda is not None else None
 
 
 def _estado_del_torneo(competicion: Competition) -> EstadoDelJuego | None:

@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 
+from src.shared.domain.services.countable_round import HALF_ROUND_HOLES
+from src.shared.domain.services.stroke_play_scoring import StrokePlayScoring
+
 # Se sube al cambiar la forma de lo que se guarda; las de antes se siguen leyendo
 VERSION_DE_LA_INSTANTANEA = 1
 # Las filas de una clasificación de stroke play que caben en la imagen (B5-B9)
@@ -53,6 +56,8 @@ class FilaDeLaTabla:
     resaltada: bool
     # Los hoyos jugados mientras va en juego (sin acabar la vuelta); si no, None
     tras: int | None = None
+    # El hándicap de juego (la clasificación de una partida rápida lo enseña)
+    hcp: int | None = None
 
 
 @dataclass(frozen=True)
@@ -92,7 +97,121 @@ class PartidoRyder:
     hoyos: int | None
 
 
-Contenido = TablaDeStrokePlay | MarcadorRyder | PartidoRyder
+@dataclass(frozen=True)
+class HoyoDeLaTarjeta:
+    """
+    Un hoyo de la tarjeta: sin jugar, `golpes` None y `raya` falso; con raya (recogió),
+    `golpes` None y `raya` cierto. `puntos`, los Stableford (None sin jugar).
+    """
+
+    numero: int
+    par: int
+    golpes: int | None
+    raya: bool
+    recibidos: int
+    puntos: int | None
+
+    @classmethod
+    def de(
+        cls, numero: int, par: int, golpes: int | None, raya: bool, recibidos: int
+    ) -> "HoyoDeLaTarjeta":
+        """Un hoyo con sus puntos Stableford: la raya, cero; sin jugar, None."""
+        puntos = None
+        if raya:
+            puntos = 0
+        elif golpes is not None:
+            puntos = StrokePlayScoring.hole_points(golpes, par, recibidos)
+        return cls(numero, par, None if raya else golpes, raya, recibidos, puntos)
+
+    @property
+    def jugado(self) -> bool:
+        return self.golpes is not None or self.raya
+
+    @property
+    def bruto(self) -> int | None:
+        """Los golpes; la raya vale su doble bogey neto (par + 2 + recibidos, WHS)."""
+        if self.raya:
+            return StrokePlayScoring.net_double_bogey(self.par, self.recibidos)
+        return self.golpes
+
+
+@dataclass(frozen=True)
+class TarjetaDelJugador:
+    """
+    La tarjeta de un jugador (o de la pareja de un foursomes, dos nombres y sin puntos: no
+    es vuelta propia), hoyo a hoyo, con su hándicap de juego (None en scratch).
+    """
+
+    nombres: tuple[str, ...]
+    hcp_de_juego: int | None
+    con_puntos: bool
+    hoyos: tuple[HoyoDeLaTarjeta, ...]
+
+    @property
+    def nombre(self) -> str:
+        return " / ".join(self.nombres)
+
+    @property
+    def jugados(self) -> int:
+        return sum(1 for h in self.hoyos if h.jugado)
+
+    @property
+    def bruto(self) -> int:
+        return sum(h.bruto or 0 for h in self.hoyos if h.jugado)
+
+    @property
+    def neto(self) -> int:
+        """Los golpes netos de lo jugado (una raya, par + 2)."""
+        return sum((h.bruto or 0) - h.recibidos for h in self.hoyos if h.jugado)
+
+    @property
+    def neto_al_par(self) -> int:
+        return self.neto - sum(h.par for h in self.hoyos if h.jugado)
+
+    @property
+    def puntos(self) -> int | None:
+        if not self.con_puntos:
+            return None
+        return sum(h.puntos or 0 for h in self.hoyos if h.jugado)
+
+    @property
+    def par(self) -> int:
+        """El par de la tarjeta (el de su barra)."""
+        return sum(h.par for h in self.hoyos)
+
+    @property
+    def ultimo_jugado(self) -> int:
+        """El número del último hoyo jugado («tras el 13»), no cuántos lleva."""
+        return max((h.numero for h in self.hoyos if h.jugado), default=0)
+
+    @property
+    def con_ida(self) -> bool:
+        return any(h.jugado for h in self.hoyos if h.numero <= HALF_ROUND_HOLES)
+
+    @property
+    def con_vuelta(self) -> bool:
+        return any(h.jugado for h in self.hoyos if h.numero > HALF_ROUND_HOLES)
+
+
+@dataclass(frozen=True)
+class EstadisticasDelPerfil:
+    """
+    Las de quien comparte: su hándicap y su tendencia (negativa es mejorar), su mejor
+    vuelta (golpes de la mejor de 18 hoyos), sus birdies o mejor y sus vueltas.
+    """
+
+    handicap: float | None
+    tendencia: float | None
+    mejor_vuelta: int | None
+    birdies: int
+    vueltas: int
+    # Si las vueltas llegan al tope que miran las estadísticas: la imagen dice «100+»
+    vueltas_con_tope: bool = False
+
+
+Contenido = (
+    TablaDeStrokePlay | MarcadorRyder | PartidoRyder | TarjetaDelJugador | EstadisticasDelPerfil
+)
 
 
 class InstantaneaInvalidaError(ValueError):

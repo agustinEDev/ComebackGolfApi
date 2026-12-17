@@ -21,6 +21,10 @@ class MotivoNoDisponible(StrEnum):
     NOT_STARTED = "NOT_STARTED"
     # Un partido terminado sin resultado que enseñar: nunca un «AS» inventado
     NO_RESULT = "NO_RESULT"
+    # Una partida rápida aún sin terminar (su clasificación sale al acabar)
+    NOT_FINISHED = "NOT_FINISHED"
+    # Una tarjeta sin ningún hoyo, unas estadísticas sin ninguna vuelta
+    NO_SCORES = "NO_SCORES"
 
 
 class ShareNotAvailableError(ShareError):
@@ -43,6 +47,12 @@ class ShareNotFoundError(ShareError):
     """La referencia no es de ningún compartido (o tiene mala forma)."""
 
     error_code = "SHARE_NOT_FOUND"
+
+
+class ShareNotSupportedError(ShareError):
+    """Ese tipo no va con ese alcance, o le falta (o sobra) el destino o el jugador."""
+
+    error_code = "SHARE_NOT_SUPPORTED"
 
 
 class ShareTooBigError(ShareError):

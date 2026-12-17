@@ -27,7 +27,7 @@ Crear un compartido (ADR-068, bloque A de CASOS.md, PR API-1: clasificaciones).
 
 import hashlib
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -38,12 +38,13 @@ from src.modules.share.application.exceptions import (
     MotivoNoDisponible,
     ShareLimitReachedError,
     ShareNotAvailableError,
+    ShareNotSupportedError,
     ShareTargetNotFoundError,
 )
 from src.modules.share.application.ports.lectura_port import (
     ClasificacionLeida,
     FilaLeida,
-    ILectorDeClasificaciones,
+    ILectorDeLoCompartido,
     TablaLeida,
 )
 from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
@@ -53,11 +54,14 @@ from src.modules.share.application.use_cases.create_share_use_case import (
 )
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
     EstadoDelJuego,
+    HoyoDeLaTarjeta,
     MarcadorRyder,
     ModoDeLaTabla,
     PartidoRyder,
     TablaDeStrokePlay,
+    TarjetaDelJugador,
     TipoDeTabla,
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
@@ -86,13 +90,15 @@ class _Referencias(IReferenciasDeLosCompartidos):
         return hashlib.sha256(referencia.encode()).hexdigest() if len(referencia) == 32 else None
 
 
-class _Lector(ILectorDeClasificaciones):
+class _Lector(ILectorDeLoCompartido):
     def __init__(self, leida: ClasificacionLeida | None):
         self.leida = leida
         self.pedidas: list[tuple] = []
+        self.tipos: list[tuple] = []
 
-    async def lee(self, scope, target_id, quien, es_admin):
+    async def lee(self, scope, target_id, quien, es_admin, *, kind=None, subject_id=None):
         self.pedidas.append((scope, target_id, quien, es_admin))
+        self.tipos.append((kind, subject_id))
         if self.leida is None:
             raise ShareTargetNotFoundError("Not found")
         return self.leida
@@ -150,6 +156,7 @@ class _Escena:
         escena = self
 
         self.borradas: set[UserId] = set()
+        self.privadas: set[UserId] = set()
 
         class _Repo:
             async def lock_active(self, user_id):
@@ -161,6 +168,12 @@ class _Escena:
                 ordenadas = sorted(user_ids, key=lambda u: str(u.value))
                 escena.bloqueadas.extend(ordenadas)
                 return {u for u in ordenadas if u not in escena.borradas}
+
+            async def find_by_ids(self, user_ids):
+                """Si comparte su actividad: no, las de `privadas`."""
+                return [
+                    SimpleNamespace(id=u, share_activity=u not in escena.privadas) for u in user_ids
+                ]
 
         self.usuarios = _Usuarios(users=_Repo())
 
@@ -593,3 +606,257 @@ async def test_g3_create_locks_the_players_in_order_and_names_a_deleted_one_juga
     assert borrada not in guardado.player_ids
     assert [f.nombre for f in guardado.instantanea.contenido.filas].count("Jugador") == 1
     assert nombres[escena.yo].nombre != "Jugador"
+
+
+def _tarjeta(jugados: int) -> TarjetaDelJugador:
+    hoyos = tuple(
+        HoyoDeLaTarjeta(n, 4, 5 if n <= jugados else None, False, 1, 2 if n <= jugados else None)
+        for n in range(1, 19)
+    )
+    return TarjetaDelJugador(("Luis P.",), 14, True, hoyos)
+
+
+@pytest.mark.parametrize(
+    ("kind", "scope", "target", "subject"),
+    [
+        (ShareKind.SCORECARD, ShareScope.QUICK_MATCH, uuid4(), None),
+        (ShareKind.STATS, ShareScope.PROFILE, uuid4(), None),
+        (ShareKind.STANDINGS, ShareScope.STROKE_GROUP, uuid4(), None),
+    ],
+)
+async def test_a24_create_with_a_pair_that_does_not_go_together_is_not_supported(
+    kind, scope, target, subject
+):
+    """
+    Given: tipo y alcance que no van juntos, o sin lo que necesitan
+    When: se comparte
+    Then: ShareNotSupportedError (un 422) sin leer nada
+    """
+    escena = _Escena(_leida(MarcadorRyder("A", "B", 1, 0)))
+
+    with pytest.raises(ShareNotSupportedError):
+        await escena.crear(kind=kind, scope=scope, target_id=target, subject_id=subject)
+
+    assert escena.lector.pedidas == []
+
+
+async def test_a18_create_scorecard_keeps_its_player_and_reads_with_kind_and_subject():
+    """
+    Given: la tarjeta de un jugador de una partida rápida
+    When: se comparte
+    Then: se lee como tarjeta de ese jugador (de quién es no se guarda: basta su instantánea)
+    """
+    luis = uuid4()
+    escena = _Escena(_leida(_tarjeta(18), estado=EstadoDelJuego.FINAL))
+
+    await escena.crear(kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=luis)
+
+    assert escena.lector.tipos == [(ShareKind.SCORECARD, luis)]
+    guardado = escena.guardados()[0]
+    assert not hasattr(guardado, "subject_id")
+    assert isinstance(guardado.instantanea.contenido, TarjetaDelJugador)
+
+
+async def test_a21_create_scorecard_without_any_hole_is_no_scores():
+    """
+    Given: una tarjeta sin ningún hoyo jugado
+    When: se comparte
+    Then: ShareNotAvailableError NO_SCORES
+    """
+    escena = _Escena(_leida(_tarjeta(0)))
+
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear(
+            kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=uuid4()
+        )
+
+    assert error.value.reason is MotivoNoDisponible.NO_SCORES
+
+
+async def test_a22_a23_create_stats_reads_the_sharers_own_and_needs_rounds():
+    """
+    Given: estadísticas con 41 vueltas, y otras sin ninguna
+    When: se comparten (sin destino)
+    Then: se leen las de quien comparte (su cuenta como destino); sin vueltas, NO_SCORES
+    """
+    # Como las lee su lector: sin título
+    escena = _Escena(replace(_leida(EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41)), titulo=""))
+
+    await escena.crear(kind=ShareKind.STATS, scope=ShareScope.PROFILE, target_id=None)
+
+    assert escena.lector.pedidas[0][1] == escena.yo.value
+    assert escena.guardados()[0].target_id == escena.yo.value
+    # El título de unas estadísticas es quien comparte
+    assert escena.guardados()[0].instantanea.titulo == "Agustín"
+    escena.lector.leida = _leida(EstadisticasDelPerfil(None, None, None, 0, 0))
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear(kind=ShareKind.STATS, scope=ShareScope.PROFILE, target_id=None)
+    assert error.value.reason is MotivoNoDisponible.NO_SCORES
+
+
+# ---- Revisión de API-2: privacidad, motivos, nombres del partido y día local ----
+
+
+async def test_m2_player_not_sharing_activity_appears_as_jugador_without_hcp():
+    """
+    Given: una clasificación con un jugador que no comparte su actividad
+    When: otro la comparte
+    Then: ese sale como «Jugador», sin su HCP de juego y sin su cuenta; los demás, igual
+    """
+    escena = _Escena(None)
+    tabla = _tabla(4, escena.yo.value, 2)
+    tabla = TablaLeida(tabla.tipo, tuple(replace(f, hcp=10) for f in tabla.filas))
+    escena.lector.leida = _leida(tabla)
+    privada = next(UserId(f.user_id) for f in tabla.filas if f.user_id != escena.yo.value)
+    escena.privadas.add(privada)
+
+    await escena.crear(scope=ShareScope.ROUND)
+
+    guardado = escena.guardados()[0]
+    filas = guardado.instantanea.contenido.filas
+    assert privada not in guardado.player_ids
+    assert [(f.nombre, f.hcp) for f in filas].count(("Jugador", None)) == 1
+    assert sum(1 for f in filas if f.hcp == 10) == 3
+
+
+async def test_m2_only_the_player_shares_the_card_of_someone_not_sharing_activity():
+    """
+    Given: la tarjeta de Luis, que no comparte su actividad
+    When: la comparte otro / la comparte él
+    Then: a otro, ShareTargetNotFoundError (el 404 de no verla), sin guardar; a él, sí
+    """
+    luis = UserId.generate()
+    escena = _Escena(_leida(_tarjeta(18), estado=EstadoDelJuego.FINAL, player_ids=[luis.value]))
+    escena.privadas.add(luis)
+
+    with pytest.raises(ShareTargetNotFoundError):
+        await escena.crear(
+            kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=uuid4()
+        )
+    assert escena.guardados() == []
+
+    escena.yo = luis
+    await escena.crear(kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=uuid4())
+    assert escena.guardados()[0].instantanea.contenido.nombres == ("Luis P.",)
+
+
+async def test_b11_not_started_comes_before_no_scores():
+    """
+    Given: algo sin empezar y sin golpes
+    When: se comparte
+    Then: NOT_STARTED (primero si ha empezado; luego si hay golpes)
+    """
+    escena = _Escena(_leida(_tarjeta(0), estado=None))
+
+    with pytest.raises(ShareNotAvailableError) as error:
+        await escena.crear(
+            kind=ShareKind.SCORECARD, scope=ShareScope.QUICK_MATCH, subject_id=uuid4()
+        )
+
+    assert error.value.reason is MotivoNoDisponible.NOT_STARTED
+
+
+async def test_b21_create_cuts_match_play_names():
+    """
+    Given: un match play con un nombre de 80 letras
+    When: se comparte
+    Then: el nombre se corta a 60 (como los de las tablas)
+    """
+    largo = "N" * 80
+    partido = PartidoRyder("SINGLES", "", "", (largo,), ("Eva",), "3&2", "A", None)
+    escena = _Escena(_leida(partido, estado=EstadoDelJuego.FINAL))
+
+    await escena.crear(scope=ShareScope.QUICK_MATCH)
+
+    assert escena.guardados()[0].instantanea.contenido.jugadores_a == ("N" * 60,)
+
+
+async def test_b23_quick_match_day_is_the_local_one_of_the_sharer():
+    """
+    Given: una partida jugada el 20 dic a las 23:30 UTC, sin día puesto
+    When: la comparte alguien en Madrid
+    Then: el día es el 21 (el de Madrid)
+    """
+    leida = replace(
+        _leida(_tarjeta(18), estado=EstadoDelJuego.FINAL),
+        dia=None,
+        jugada_en=datetime(2026, 12, 20, 23, 30),
+    )
+    escena = _Escena(leida)
+
+    await escena.crear(
+        kind=ShareKind.SCORECARD,
+        scope=ShareScope.QUICK_MATCH,
+        subject_id=uuid4(),
+        time_zone="Europe/Madrid",
+    )
+
+    assert escena.guardados()[0].instantanea.dia == date(2026, 12, 21)
+
+
+async def test_b24_quick_match_play_text_is_a_match_one():
+    """
+    Given: el match play de una partida rápida
+    When: se comparte
+    Then: el texto para enviar es el de un partido (por su contenido, no por su alcance)
+    """
+    partido = PartidoRyder("SINGLES", "", "", ("Ana",), ("Eva",), "3&2", "A", None)
+    escena = _Escena(_leida(partido, estado=EstadoDelJuego.FINAL))
+    ryder = _Escena(_leida(partido, estado=EstadoDelJuego.FINAL))
+
+    rapida = await escena.crear(scope=ShareScope.QUICK_MATCH)
+    de_la_ryder = await ryder.crear(scope=ShareScope.RYDER_MATCH)
+
+    assert rapida.text.split("http")[0] == de_la_ryder.text.split("http")[0]
+
+
+async def test_b25_final_table_with_nobody_ranked_can_be_shared_live_cannot():
+    """
+    Given: una tabla sin ningún puesto (uno solo que cuenta), terminada o en juego
+    When: se comparte
+    Then: terminada, 201; en juego, NOT_STARTED
+    """
+    sin_puestos = TablaLeida(
+        TipoDeTabla.STABLEFORD,
+        tuple(replace(f, puesto=None) for f in _tabla(3).filas),
+    )
+    final = _Escena(_leida(sin_puestos, estado=EstadoDelJuego.FINAL))
+    en_juego = _Escena(_leida(sin_puestos, estado=EstadoDelJuego.LIVE))
+
+    await final.crear(scope=ShareScope.QUICK_MATCH)
+    with pytest.raises(ShareNotAvailableError) as error:
+        await en_juego.crear(scope=ShareScope.ROUND)
+
+    assert len(final.guardados()) == 1
+    assert error.value.reason is MotivoNoDisponible.NOT_STARTED
+
+
+async def test_g2_text_to_send_comes_from_the_anonymized_snapshot():
+    """
+    Given: un match play de una rápida cuyo rival acaba de borrar su cuenta
+    When: se comparte
+    Then: el texto para enviar sale de la instantánea guardada (anonimizada), no de lo leído
+    """
+    escena = _Escena(None)
+    borrada = UserId.generate()
+    partido = PartidoRyder("SINGLES", "", "", ("Agustín",), ("Rival Borrado",), "3&2", "A", None)
+    escena.lector.leida = _leida(
+        partido, estado=EstadoDelJuego.FINAL, player_ids=[escena.yo.value, borrada.value]
+    )
+    escena.borradas.add(borrada)
+    usados = []
+    import src.modules.share.application.use_cases.create_share_use_case as modulo
+
+    original = modulo.para_enviar
+
+    def espia(instantanea, *args):
+        usados.append(instantanea)
+        return original(instantanea, *args)
+
+    modulo.para_enviar = espia
+    try:
+        await escena.crear(scope=ShareScope.QUICK_MATCH)
+    finally:
+        modulo.para_enviar = original
+
+    assert usados[0].contenido.jugadores_b == ("Jugador",)

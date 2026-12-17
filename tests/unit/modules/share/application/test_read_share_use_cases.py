@@ -30,7 +30,10 @@ from src.modules.share.application.dto.share_dto import (
     ShareImageRequestDTO,
 )
 from src.modules.share.application.exceptions import ShareNotFoundError
-from src.modules.share.application.ports.lectura_port import IDestinosDeLosCompartidos
+from src.modules.share.application.ports.lectura_port import (
+    Destino,
+    IDestinosDeLosCompartidos,
+)
 from src.modules.share.application.ports.servicios_port import (
     IPintorDeImagenes,
     IReferenciasDeLosCompartidos,
@@ -74,16 +77,16 @@ class _Destinos(IDestinosDeLosCompartidos):
         self.existe = existe
         self.preguntas = 0
 
-    async def competicion_de(self, scope: ShareScope, target_id: UUID) -> UUID | None:
+    async def pantalla_de(self, scope: ShareScope, target_id: UUID) -> Destino | None:
         self.preguntas += 1
-        return TORNEO if self.existe else None
+        return Destino(f"/competitions/{TORNEO}") if self.existe else None
 
 
 class _Pintor(IPintorDeImagenes):
     def __init__(self):
         self.pintadas: list[tuple] = []
 
-    async def pinta(self, instantanea, scope, tema, idioma, zona) -> bytes:
+    async def pinta(self, instantanea, kind, scope, tema, idioma, zona) -> bytes:
         self.pintadas.append((instantanea, scope, tema, idioma, zona))
         return f"PNG-{tema.value}".encode()
 
@@ -367,3 +370,22 @@ async def test_d31_cache_does_not_serve_an_image_of_an_older_snapshot():
         "Copa de Invierno",
         "Copa de Primavera",
     ]
+
+
+async def test_c2_target_without_a_screen_gives_no_open_path():
+    """
+    Given: un compartido cuyo destino existe pero no tiene pantalla que abrir (unas
+        estadísticas: son de otro)
+    When: lo abre alguien con sesión
+    Then: OK, sin `open_path`
+    """
+    escena = _Escena()
+
+    async def sin_pantalla(scope, target_id):
+        return Destino(None)
+
+    escena.destinos.pantalla_de = sin_pantalla
+
+    ficha = await escena.ficha(viewer=uuid4())
+
+    assert ficha.state is EstadoDelCompartido.OK and ficha.open_path is None

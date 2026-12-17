@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 
 from src.modules.share.domain.value_objects.instantanea import Instantanea
-from src.modules.share.domain.value_objects.share_kind import ShareScope, Theme
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
 from src.modules.user.domain.value_objects.language import Language
 
 
@@ -26,6 +26,7 @@ class IPintorDeImagenes(ABC):
     async def pinta(
         self,
         instantanea: Instantanea,
+        kind: ShareKind,
         scope: ShareScope,
         tema: Theme,
         idioma: Language,

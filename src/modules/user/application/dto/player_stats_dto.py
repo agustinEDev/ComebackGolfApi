@@ -50,6 +50,14 @@ class PlayerStatsResponseDTO(BaseModel):
     )
     scoring_avg: float | None = None
     rounds_played: int = 0
+    best_round: int | None = Field(
+        default=None,
+        description=(
+            "Los golpes de la mejor vuelta entera (18 hoyos) de las que cuentan las "
+            "estadísticas (las mismas que `rounds_played`, con su tope por origen); None sin "
+            "ninguna. Las de nueve hoyos no entran: no se comparan con una de dieciocho."
+        ),
+    )
     tournaments_total: int = 0
     tournaments_active: int = 0
     estimated_index: float | None = Field(

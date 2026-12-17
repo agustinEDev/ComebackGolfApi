@@ -27,6 +27,7 @@ from src.modules.share.domain.value_objects.instantanea import (
     TablaDeStrokePlay,
     TipoDeTabla,
 )
+from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope
 from src.modules.share.infrastructure.adapters.referencias_de_los_compartidos import (
     ReferenciasDeLosCompartidos,
 )
@@ -92,6 +93,16 @@ def _instantanea(contenido) -> Instantanea:
 
 
 _FILA = FilaDeLaTabla(14, True, "Agustín E.", 34, 87, 73, True)
+from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
+    HoyoDeLaTarjeta,
+    TarjetaDelJugador,
+)
+
+_HOYOS = tuple(
+    HoyoDeLaTarjeta(n, 4, None if n == 3 else 5, n == 3, 1, 0 if n == 3 else 2)
+    for n in range(1, 19)
+)
 CONTENIDOS = [
     MarcadorRyder("Norte", "Sur", 8.5, 5.5),
     PartidoRyder("FOURBALL", "Norte", "Sur", ("A", "B"), ("C", "D"), "2&1", "A", None),
@@ -103,6 +114,16 @@ CONTENIDOS = [
         ModoDeLaTabla.TOP,
         (FilaDeLaTabla(None, False, "X", None, None, None, False),),
     ),
+    TablaDeStrokePlay(
+        TipoDeTabla.MEDAL,
+        4,
+        ModoDeLaTabla.WINDOW,
+        (FilaDeLaTabla(1, False, "Ana", -2, 80, 70, True, None, 12),),
+    ),
+    TarjetaDelJugador(("Ana",), 14, True, _HOYOS),
+    TarjetaDelJugador(("Ana", "Luis"), None, False, _HOYOS),
+    EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41),
+    EstadisticasDelPerfil(None, None, None, 0, 0),
 ]
 
 
@@ -303,3 +324,29 @@ async def test_g3_in_memory_rollback_restores_the_state_of_existing_shares():
     leido = await uow.shares.find_by_huella("a" * 64)
     assert leido is primero
     assert primero.instantanea == _instantanea(CONTENIDOS[0]) and primero.gone_at is None
+
+
+@pytest.mark.parametrize(
+    ("clase", "guardado", "leido"),
+    [
+        (ShareKind, "SCORECARD", ShareKind.SCORECARD),
+        (ShareKind, "PHOTO", None),
+        (ShareScope, "PROFILE", ShareScope.PROFILE),
+        (ShareScope, "TEAM", None),
+        (ShareKind, None, None),
+    ],
+)
+def test_m3_unknown_kind_or_scope_reads_as_none(clase, guardado, leido):
+    """
+    Given: una fila con un tipo o un alcance que esta versión no conoce (o conocido)
+    When: se lee con el tipo de la columna
+    Then: el valor conocido, o None sin error (lo compartido sale sin destino)
+    """
+    from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import (
+        EnumTolerante,
+    )
+
+    tipo = EnumTolerante(clase, 20)
+
+    assert tipo.process_result_value(guardado, None) == leido
+    assert tipo.process_bind_param(leido, None) == (None if leido is None else guardado)

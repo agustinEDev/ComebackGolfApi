@@ -1,23 +1,17 @@
 """Caso de Uso: Publicar como acabo cada uno una partida rapida (BE-2, bloque D)."""
 
 from collections.abc import Collection
-from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from typing import Any
 
-from src.modules.golf_course.domain.entities.golf_course import GolfCourse
 from src.modules.golf_course.domain.repositories.golf_course_unit_of_work_interface import (
     GolfCourseUnitOfWorkInterface,
 )
-from src.modules.golf_course.domain.services.stroke_context import StrokeContextBuilder
-from src.modules.quick_match.application.services.match_play_result import match_play_reading
 from src.modules.quick_match.domain.entities.quick_match import QuickMatch
 from src.modules.quick_match.domain.repositories.quick_match_unit_of_work_interface import (
     QuickMatchUnitOfWorkInterface,
 )
 from src.modules.quick_match.domain.services.stroke_allocation_service import (
-    ParticipantStrokes,
     StrokeAllocationService,
 )
 from src.modules.quick_match.domain.value_objects.participant_id import ParticipantId
@@ -27,67 +21,30 @@ from src.modules.quick_match.domain.value_objects.quick_match_participant import
 )
 from src.modules.quick_match.domain.value_objects.quick_match_status import QuickMatchStatus
 from src.modules.social.application.avisos_de_actividad import publica_y_avisa
+from src.modules.social.application.clasificacion_de_la_partida_rapida import (
+    Lectura as _Lectura,
+    Totales as _Totales,
+    clasificacion,
+    lectura_de,
+    match_play,
+)
 from src.modules.social.application.publication import stamp_for_publication
 from src.modules.social.domain.entities.activity_event import ActivityEvent
 from src.modules.social.domain.repositories.social_unit_of_work_interface import (
     SocialUnitOfWorkInterface,
 )
-from src.modules.social.domain.services.counted_round import (
-    counting_units,
-    holes_by_side,
-    match_play_counts,
-)
-from src.modules.social.domain.services.ranking import Puesto, rank
+from src.modules.social.domain.services.ranking import Puesto
 from src.modules.social.domain.value_objects.activity_event_type import ActivityEventType
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
-from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.match_play_scoring import MatchPlayScoring
-from src.shared.domain.services.stroke_play_scoring import (
-    NET_DOUBLE_BOGEY_OVER_PAR,
-    StrokePlayScoring,
-)
-from src.shared.domain.value_objects.scoring_format import ScoringFormat
 
 _EMPATE = "HALVED"
 # El match play que no cuenta por los hoyos anotados (tabla del 22 oct, A)
 _SIN_TERMINAR = "UNFINISHED"
-
-
-@dataclass(frozen=True)
-class _Totales:
-    """La vuelta de uno sobre lo anotado, como la cuenta la clasificacion de la partida."""
-
-    participant: QuickMatchParticipant
-    points: int
-    gross: int
-    net: int
-    par_played: int
-    holes_played: int
-    # Si jugo todos los hoyos de su tarjeta
-    complete: bool
-
-    @property
-    def to_par(self) -> int:
-        return self.net - self.par_played
-
-
-@dataclass(frozen=True)
-class _Lectura:
-    match: QuickMatch
-    course: GolfCourse
-    scores: dict[ParticipantId, dict[int, int | None]]
-    users: dict[UserId, User]
-    strokes: dict[ParticipantId, ParticipantStrokes]
-    # El índice con el que jugó cada uno la partida: el que desempata (H)
-    handicaps: dict[ParticipantId, Decimal | None]
-    # El fin leído, como VALOR: la versión con la que se escribe (API #146). No vale
-    # mirarlo en `match` al escribir: con la sesión compartida, el candado
-    # (populate_existing) refresca ese mismo objeto
-    finished_at: datetime | None = None
 
 
 def _fuera(match: QuickMatch, participant_id: ParticipantId) -> bool:
@@ -286,83 +243,24 @@ class PublishQuickMatchResultUseCase:
             return await self._lectura_de(match)
 
     async def _lectura_de(self, match: QuickMatch) -> _Lectura | None:
-        """
-        Lo que hace falta para calcular cómo acabó cada uno, de esa partida y sin abrir
-        ninguna unidad de trabajo: quien llama decide la transacción (y el bloqueo).
-        """
-        course = await self._golf_course_uow.golf_courses.find_by_id(match.golf_course_id)
-        if course is None:
-            return None
-        anotados = await self._quick_match_uow.quick_match_hole_scores.find_by_match(match.id)
-        registrados = [p.user_id for p in match.participants if p.user_id is not None]
-        users = {u.id: u for u in await self._user_uow.users.find_by_ids(registrados)}
-
-        scores: dict[ParticipantId, dict[int, int | None]] = {}
-        for anotado in anotados:
-            scores.setdefault(anotado.participant_id, {})[anotado.hole_number] = anotado.score
-        handicaps = self._indices(match, users)
-        return _Lectura(
+        """Lo que hace falta para calcular cómo acabó cada uno (el cálculo compartido)."""
+        return await lectura_de(
             match,
-            course,
-            scores,
-            users,
-            self._golpes(match, course, handicaps),
-            handicaps,
-            finished_at=match.finished_at,
-        )
-
-    @staticmethod
-    def _indices(
-        match: QuickMatch, users: dict[UserId, User]
-    ) -> dict[ParticipantId, Decimal | None]:
-        """El índice con el que juega cada uno: el fijado al empezar, o el de siempre."""
-        handicaps: dict[ParticipantId, Decimal | None] = {}
-        for p in match.participants:
-            user: User | None = users.get(p.user_id) if p.user_id else None
-            indice = p.effective_handicap(user.handicap.value if user and user.handicap else None)
-            handicaps[p.participant_id] = None if indice is None else Decimal(str(indice))
-        return handicaps
-
-    def _golpes(
-        self, match: QuickMatch, course: GolfCourse, handicaps: dict[ParticipantId, Decimal | None]
-    ) -> dict[ParticipantId, ParticipantStrokes]:
-        """El reparto de golpes de la partida, el mismo que da su detalle."""
-        contexto = StrokeContextBuilder.build(course)
-        return self._stroke_allocation.allocate(
-            participants=match.participants,
-            handicaps=handicaps,
-            tee_ratings=contexto.tee_ratings,
-            holes_by_stroke_index=contexto.holes_by_stroke_index,
-            holes_by_stroke_index_by_tee=contexto.holes_by_tee,
-            match_format=match.match_format,
-            allowance_percentage=match.get_effective_allowance(),
-            play_mode=match.play_mode,
+            self._quick_match_uow,
+            self._golf_course_uow,
+            self._user_uow,
+            self._stroke_allocation,
         )
 
     # === Stableford y Medal ===
 
     def _clasificacion(self, lectura: _Lectura) -> list[ActivityEvent]:
         match = lectura.match
-        es_medal = match.scoring_format == ScoringFormat.MEDAL
-        # Solo quien anoto algo: sin hoyos no hay vuelta que clasificar
-        vueltas = [
-            totales
-            for p in match.participants
-            if (totales := self._totales(lectura, p)) is not None
-        ]
+        calculada = clasificacion(lectura)
+        vueltas, cuentan, puestos = calculada.vueltas, calculada.cuentan, calculada.puestos
         if not vueltas:
             return []
-
-        # Cuentan los que tienen los hoyos de la referencia, 9 o mas (tabla
-        # del 22 oct, A). Los demas salen «sin terminar»: ni puesto ni mejor
-        # bruto, y no ocupan sitio en la clasificacion de nadie
-        cuentan_ids = counting_units(
-            {pid: hoyos.keys() for pid, hoyos in lectura.scores.items() if hoyos}
-        )
-        cuentan = [v for v in vueltas if v.participant.participant_id in cuentan_ids]
-        puestos = self._puestos(lectura, cuentan, es_medal)
-        # Uno solo que cuenta es como quien juega solo: sin puesto (D18, A5)
-        hay_puesto = len(cuentan) > 1
+        es_medal, hay_puesto = calculada.es_medal, calculada.hay_puesto
         con_mejor_bruto = self._mejor_bruto(cuentan, puestos) if hay_puesto else set()
 
         eventos = []
@@ -383,24 +281,6 @@ class PublishQuickMatchResultUseCase:
             )
             eventos.append(self._evento(match, user_id, payload))
         return eventos
-
-    @staticmethod
-    def _puestos(
-        lectura: _Lectura, cuentan: list[_Totales], es_medal: bool
-    ) -> dict[ParticipantId, Puesto]:
-        """
-        El puesto de cada uno que cuenta. A igual valor, delante el de menos
-        hándicap; solo con el mismo comparten puesto (tabla del 22 oct 2026, H).
-        """
-        valores = [v.to_par if es_medal else v.points for v in cuentan]
-        indices = [lectura.handicaps.get(v.participant.participant_id) for v in cuentan]
-        return dict(
-            zip(
-                (v.participant.participant_id for v in cuentan),
-                rank(valores, indices, higher_is_better=not es_medal),
-                strict=True,
-            )
-        )
 
     @staticmethod
     def _payload_de_clasificacion(
@@ -453,63 +333,15 @@ class PublishQuickMatchResultUseCase:
             return set()
         return {v.participant.participant_id for v in con_el}
 
-    def _totales(self, lectura: _Lectura, p: QuickMatchParticipant) -> _Totales | None:
-        """
-        Puntos, bruto y neto de su vuelta, como `computeParticipantTotals` del
-        cliente: contra la tarjeta de su barra, y la raya (recogio) a doble
-        bogey neto, que no puntua.
-        """
-        anotados = lectura.scores.get(p.participant_id)
-        if not anotados:
-            return None
-        golpes = lectura.strokes.get(p.participant_id)
-        puntos = bruto = neto = par = hoyos = 0
-        tarjeta = lectura.course.hole_card_for(p.tee_color, p.tee_gender)
-        for hoyo in tarjeta:
-            if hoyo.number not in anotados:
-                continue
-            recibe = golpes.strokes_on_hole(hoyo.number) if golpes else 0
-            score = anotados[hoyo.number]
-            hoyos += 1
-            par += hoyo.par
-            if score is None:
-                # La raya: su doble bogey neto, `par + 2 + golpes recibidos`, de
-                # bruto, y `par + 2` de neto (Agustin, 23 oct 2026)
-                bruto += StrokePlayScoring.net_double_bogey(hoyo.par, recibe)
-                neto += hoyo.par + NET_DOUBLE_BOGEY_OVER_PAR
-                continue
-            puntos += StrokePlayScoring.hole_points(score, hoyo.par, recibe)
-            bruto += score
-            neto += score - recibe
-        if hoyos == 0:
-            return None
-        return _Totales(p, puntos, bruto, neto, par, hoyos, complete=hoyos == len(tarjeta))
-
     # === Match play ===
 
     def _match_play_de(self, lectura: _Lectura) -> list[ActivityEvent]:
         match = lectura.match
-        bandos = match.team_rosters()
-        if bandos is None:
+        calculado = match_play(lectura, self._match_play)
+        if calculado is None:
             return []
-        bando_a, bando_b = bandos
-
-        # Sin un solo hoyo de nadie no hay nada que contar. Con hoyos pero
-        # ninguno adjudicable (la ida frente a la vuelta, un rival sin anotar o
-        # un fourball sin las cuatro bolas) si hay aviso: sin terminar, como lo
-        # cuenta «Partidas juntos»
-        if not any(lectura.scores.get(p) for p in (*bando_a, *bando_b)):
-            return []
-        # El mismo calculo que el historial de partidas y el cara a cara
-        resultado = match_play_reading(match, lectura.scores, lectura.strokes, self._match_play)
-        hoyos_a = holes_by_side(lectura.scores, bando_a, match.match_format)
-        hoyos_b = holes_by_side(lectura.scores, bando_b, match.match_format)
-        # Cuenta si se decidio antes de tiempo o si los dos bandos entregaron
-        # los mismos hoyos, 9 o mas (tabla del 22 oct, A). Si no, «sin
-        # terminar» y sin tanteo: un 1UP tras un hoyo no es una victoria
-        cuenta = resultado.winner is not None and match_play_counts(
-            hoyos_a, hoyos_b, resultado.decided_early
-        )
+        bando_a, bando_b = calculado.bando_a, calculado.bando_b
+        resultado, cuenta = calculado.resultado, calculado.cuenta
 
         eventos = []
         for p in match.participants:
