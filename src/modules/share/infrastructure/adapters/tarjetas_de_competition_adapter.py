@@ -140,7 +140,8 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
                 pares.get(n, 4),
                 golpes[n].own_score if n in golpes else None,
                 n in golpes and golpes[n].own_score is None,
-                golpes[n].strokes_received_this_hole if n in golpes else 0,
+                # En los 18, jugados o no: los hoyos donde recibe (repetido, dos golpes)
+                dueno.strokes_received.count(n),
             )
             for n in range(1, _HOYOS + 1)
         )
@@ -157,7 +158,6 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
             estado=estado,
             contenido=TarjetaDelJugador(
                 nombres=tuple(p.user_name for p in bando),
-                hcp_de_juego=dueno.playing_handicap,
                 con_puntos=not foursomes,
                 hoyos=hoyos,
             ),
@@ -197,7 +197,6 @@ class LectorDeTarjetasDeTorneoAdapter(ILectorDeLoCompartido):
             estado=estado,
             contenido=TarjetaDelJugador(
                 nombres=(jugador.name,),
-                hcp_de_juego=jugador.playing_handicap,
                 con_puntos=True,
                 hoyos=hoyos,
             ),

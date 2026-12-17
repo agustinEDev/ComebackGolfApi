@@ -613,7 +613,7 @@ def _tarjeta(jugados: int) -> TarjetaDelJugador:
         HoyoDeLaTarjeta(n, 4, 5 if n <= jugados else None, False, 1, 2 if n <= jugados else None)
         for n in range(1, 19)
     )
-    return TarjetaDelJugador(("Luis P.",), 14, True, hoyos)
+    return TarjetaDelJugador(("Luis P.",), True, hoyos)
 
 
 @pytest.mark.parametrize(

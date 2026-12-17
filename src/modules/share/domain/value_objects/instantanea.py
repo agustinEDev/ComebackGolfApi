@@ -139,11 +139,11 @@ class HoyoDeLaTarjeta:
 class TarjetaDelJugador:
     """
     La tarjeta de un jugador (o de la pareja de un foursomes, dos nombres y sin puntos: no
-    es vuelta propia), hoyo a hoyo, con su hándicap de juego (None en scratch).
+    es vuelta propia), hoyo a hoyo, con los golpes que recibe en cada uno. Sin su hándicap
+    de juego: lo que dice la imagen son los golpes recibidos (B11 del Kind).
     """
 
     nombres: tuple[str, ...]
-    hcp_de_juego: int | None
     con_puntos: bool
     hoyos: tuple[HoyoDeLaTarjeta, ...]
 
@@ -162,10 +162,11 @@ class TarjetaDelJugador:
     @property
     def golpes_recibidos(self) -> int:
         """
-        Los que recibe en esa partida: la suma de los de cada hoyo (en match play, sobre la
-        diferencia; en foursomes, los de la pareja). Negativo, los que devuelve un «plus».
+        Los que recibe en lo jugado, como el neto (bruto - recibidos): la suma de los de
+        cada hoyo jugado (en match play, sobre la diferencia; en foursomes, los de la
+        pareja). Negativo, los que da un «plus» (Agustín, 17 dic 2026).
         """
-        return sum(h.recibidos for h in self.hoyos)
+        return sum(h.recibidos for h in self.hoyos if h.jugado)
 
     @property
     def neto(self) -> int:

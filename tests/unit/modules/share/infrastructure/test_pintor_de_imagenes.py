@@ -464,7 +464,7 @@ def _tarjeta(jugados=18, raya=(), con_puntos=True, nombres=("Agustín E.",)) -> 
         golpes = None if (not jugado or es_raya) else g
         puntos = None if not jugado else (0 if es_raya else max(0, 2 + par - (g - 1)))
         hoyos.append(HoyoDeLaTarjeta(n, par, golpes, es_raya and jugado, 1, puntos))
-    return TarjetaDelJugador(nombres, 14, con_puntos, tuple(hoyos))
+    return TarjetaDelJugador(nombres, con_puntos, tuple(hoyos))
 
 
 def _svg_tarjeta(tarjeta, estado=EstadoDelJuego.FINAL, idioma=ES):
@@ -661,7 +661,7 @@ def test_b18_live_card_started_at_the_10th_says_the_last_hole_number():
         for h in base.hoyos
     )
 
-    svg = _svg_tarjeta(TarjetaDelJugador(base.nombres, 14, True, hoyos), EstadoDelJuego.LIVE)
+    svg = _svg_tarjeta(TarjetaDelJugador(base.nombres, True, hoyos), EstadoDelJuego.LIVE)
 
     assert "Tras el 13" in svg and "Tras el 4" not in svg
 

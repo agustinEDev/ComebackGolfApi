@@ -99,7 +99,7 @@ def test_p4_stroke_play_footer_agrees_with_the_players(jugadores, idioma, espera
 def _tarjeta_de_un_hoyo(golpes: int, par: int) -> TarjetaDelJugador:
     hoyos = [HoyoDeLaTarjeta.de(1, par, golpes, False, 0)]
     hoyos += [HoyoDeLaTarjeta.de(n, 4, None, False, 0) for n in range(2, 19)]
-    return TarjetaDelJugador(("Ana",), None, True, tuple(hoyos))
+    return TarjetaDelJugador(("Ana",), True, tuple(hoyos))
 
 
 def _svg(contenido, kind: ShareKind, idioma: Language) -> str:
@@ -230,7 +230,7 @@ def test_p12_window_without_gross_strokes_is_plural_with_a_dash(valor, medal):
 def test_p12_card_with_no_strokes_says_strokes():
     """Given: una tarjeta sin golpes (0) When: se compone Then: «GOLPES», en plural."""
     hoyos = tuple(HoyoDeLaTarjeta.de(n, 4, None, False, 0) for n in range(1, 19))
-    tarjeta = TarjetaDelJugador(("Ana",), None, True, hoyos)
+    tarjeta = TarjetaDelJugador(("Ana",), True, hoyos)
 
     assert ">GOLPES<" in _svg(tarjeta, ShareKind.SCORECARD, ES)
 

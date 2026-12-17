@@ -3,7 +3,8 @@ La tarjeta de un jugador en miniatura (ADR-068, artboard S-tarjeta): a la izquie
 enorme con el neto respecto al par y los puntos; a la derecha, la ida y la vuelta hoyo a
 hoyo con su par, sus golpes (eagle, birdie, bogey y doble bogey con su símbolo) y sus puntos
 Stableford, y la leyenda. Una raya, «—» y cero puntos. Terminada con solo nueve hoyos, una
-sola fila. En foursomes (la pareja), sin puntos.
+sola fila. En foursomes (la pareja), sin puntos. En la fila del par, un punto por cada golpe
+que recibe en ese hoyo, jugado o no (hueco, el que da un «plus»).
 """
 
 from src.modules.share.application.textos_del_compartido import al_par, con_numero, texto
@@ -25,6 +26,8 @@ _X, _ETIQUETA, _CELDA, _TOTAL = 420, 72, 60, 84
 _CABEZA, _PAR, _GOLPES, _PUNTOS = 26, 26, 52, 24
 _ANCHO_DE_LA_TABLA = _ETIQUETA + 9 * _CELDA + _TOTAL
 _HOYOS_DE_IDA = 9
+# Los puntos de los golpes recibidos: a la derecha de la celda, en la fila del par
+_RADIO_DEL_PUNTO, _ENTRE_PUNTOS, _MARGEN_DEL_PUNTO = 3, 7, 8
 
 
 def _simbolo(c: Colores, x: float, y: float, hoyo: HoyoDeLaTarjeta) -> str:
@@ -49,6 +52,26 @@ def _simbolo(c: Colores, x: float, y: float, hoyo: HoyoDeLaTarjeta) -> str:
             f'<rect x="{cx - 18}" y="{cy - 18}" width="36" height="36" rx="4" {trazo}/>'
         )
     return ""
+
+
+def _recibidos(c: Colores, x: float, y: float, hoyo: HoyoDeLaTarjeta) -> str:
+    """
+    Un punto por golpe recibido en el hoyo, de derecha a izquierda; hueco, el que da un
+    «plus». Nada si no recibe.
+    """
+    if not hoyo.recibidos:
+        return ""
+    if hoyo.recibidos > 0:
+        pinta = f'fill="{c.tinta}"'
+    else:
+        pinta = f'fill="none" stroke="{c.tinta}" stroke-width="1.5"'
+    cy = y + _CABEZA + _PAR / 2
+    puntos = "".join(
+        f'<circle cx="{x + _CELDA - _MARGEN_DEL_PUNTO - i * _ENTRE_PUNTOS}" cy="{cy}" '
+        f'r="{_RADIO_DEL_PUNTO}" {pinta}/>'
+        for i in range(abs(hoyo.recibidos))
+    )
+    return f'<g id="recibidos-{hoyo.numero}">{puntos}</g>'
 
 
 def _nueve(
@@ -81,6 +104,7 @@ def _nueve(
             t(medio, y + 18, str(hoyo.numero), 15, 800, c.texto_cabeza, "middle"),
             t(medio, y + _CABEZA + 18, str(hoyo.par), 15, 700, c.suave, "middle"),
             _simbolo(c, x, y + _CABEZA + _PAR, hoyo),
+            _recibidos(c, x, y, hoyo),
         ]
         if hoyo.jugado:
             golpes = "—" if hoyo.raya else str(hoyo.golpes)

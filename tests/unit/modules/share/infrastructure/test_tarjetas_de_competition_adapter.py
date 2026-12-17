@@ -11,6 +11,13 @@ La tarjeta de un jugador de un torneo, con los casos de uso de competition (ADR-
 | A18  | Stroke play: un compañero de partida                 | Su tarjeta, en juego mientras juega |
 | A18  | Stroke play: tarjeta entregada                       | FINAL                               |
 | A14  | Ryder sin empezar                                    | Estado None                         |
+| R1   | Ryder en juego: golpes recibidos de cada hoyo        | De `strokes_received`, en los 18    |
+|      |                                                      | (dos en un hoyo, si los recibe)     |
+| R2   | Ryder acabado 5&4                                    | También en los hoyos sin jugar; la  |
+|      |                                                      | cuenta, solo los jugados            |
+| R3   | Foursomes de verdad                                  | Los de la bola del bando            |
+| R4   | Stroke play a medias                                 | Los de la vista en los 18; la       |
+|      |                                                      | cuenta, solo los jugados            |
 """
 
 from datetime import date
@@ -84,8 +91,10 @@ def _uow():
     )
 
 
-def _jugador(user_id, team, hcp=14):
+def _jugador(user_id, team, hcp=14, recibe=None):
     return SimpleNamespace(
+        # Los hoyos donde recibe (uno repetido: dos golpes en ese hoyo)
+        strokes_received=list(range(1, hcp + 1)) if recibe is None else recibe,
         user_id=user_id,
         user_name={ANA: "Ana G.", LUIS: "Luis P.", EVA: "Eva R.", PAU: "Pau T."}[user_id],
         team=team,
@@ -163,7 +172,7 @@ async def test_a17_b13_ryder_card_of_a_visible_player():
 
     tarjeta = leida.contenido
     assert isinstance(tarjeta, TarjetaDelJugador)
-    assert (tarjeta.nombres, tarjeta.hcp_de_juego, tarjeta.con_puntos) == (("Ana G.",), 14, True)
+    assert (tarjeta.nombres, tarjeta.con_puntos) == (("Ana G.",), True)
     assert len(tarjeta.hoyos) == 18
     uno, dos, tres, cuatro = tarjeta.hoyos[:4]
     assert (uno.golpes, uno.par, uno.recibidos, uno.puntos) == (5, 4, 1, 2)
@@ -330,3 +339,79 @@ async def test_m2_card_of_someone_with_a_block_is_not_found(scope):
 
     with pytest.raises(ShareTargetNotFoundError):
         await _lee(lector, scope, destino, sujeto)
+
+
+async def test_read_ryder_card_in_play_takes_strokes_from_every_hole_where_he_receives():
+    """
+    Given: un individual en juego donde Ana recibe en los hoyos 1, 2, 3 y dos veces en el 5
+        (la vista de cada golpe dice otra cosa: no cuenta), y ha jugado del 1 al 3
+    When: se lee su tarjeta (R1)
+    Then: los golpes de cada hoyo salen de `strokes_received` en los 18 (dos en el 5, 0 en el
+        4 y en el 18); la cuenta de la tarjeta, solo los de lo jugado (3)
+    """
+    jugadores = [_jugador(ANA, "A", recibe=[1, 2, 3, 5, 5]), _jugador(LUIS, "B", recibe=[])]
+    vista = _vista_ryder(estado="IN_PROGRESS", jugadores=jugadores)
+    for entrada in vista.scores:
+        for golpe in entrada.player_scores:
+            golpe.strokes_received_this_hole = 9
+
+    leida = await _lee(_lector(ryder=vista), ShareScope.RYDER_MATCH, PARTIDO, ANA)
+
+    recibidos = [h.recibidos for h in leida.contenido.hoyos]
+    assert recibidos == [1, 1, 1, 0, 2] + [0] * 13
+    assert leida.contenido.golpes_recibidos == 3
+    assert leida.estado is EstadoDelJuego.LIVE
+
+
+async def test_read_ryder_card_finished_early_marks_strokes_on_the_holes_not_played():
+    """
+    Given: un individual acabado 5&4 (jugados del 1 al 14) donde Ana recibe en el 2, el 14,
+        el 15 y el 16
+    When: se lee su tarjeta (R2)
+    Then: los del 15 y el 16 están en sus hoyos, sin jugar; la cuenta, 2 (el 2 y el 14)
+    """
+    jugadores = [_jugador(ANA, "A", recibe=[2, 14, 15, 16]), _jugador(LUIS, "B", recibe=[])]
+    vista = _vista_ryder(jugadores=jugadores, golpes=dict.fromkeys(range(1, 15), 5))
+
+    leida = await _lee(_lector(ryder=vista), ShareScope.RYDER_MATCH, PARTIDO, ANA)
+
+    hoyos = leida.contenido.hoyos
+    assert [h.numero for h in hoyos if h.recibidos] == [2, 14, 15, 16]
+    assert not hoyos[14].jugado and hoyos[14].recibidos == 1
+    assert leida.contenido.golpes_recibidos == 2
+
+
+async def test_read_foursomes_card_takes_strokes_of_the_sides_ball():
+    """
+    Given: un foursomes donde la bola de Ana y Eva recibe en el 1 y el 3 (en la de Ana, su
+        primer jugador)
+    When: Eva lee la tarjeta (R3)
+    Then: los golpes de la bola del bando, en sus hoyos
+    """
+    jugadores = [
+        _jugador(ANA, "A", recibe=[1, 3]),
+        _jugador(EVA, "A", recibe=[7]),
+        _jugador(LUIS, "B", recibe=[]),
+        _jugador(PAU, "B", recibe=[]),
+    ]
+    vista = _vista_ryder("FOURSOMES", jugadores=jugadores)
+
+    leida = await _lee(_lector(ryder=vista), ShareScope.RYDER_MATCH, PARTIDO, EVA)
+
+    assert [h.numero for h in leida.contenido.hoyos if h.recibidos] == [1, 3]
+    assert leida.contenido.golpes_recibidos == 2
+
+
+async def test_read_stroke_play_card_half_played_keeps_strokes_on_every_hole():
+    """
+    Given: la partida de stroke play de Luis, que recibe en los hoyos 1 a 14 y lleva el 1 y
+        el 2 validados
+    When: se lee su tarjeta (R4)
+    Then: los golpes de cada hoyo, tal cual en los 18; la cuenta, solo los de lo jugado (2)
+    """
+    leida = await _lee(
+        _lector(partida=_vista_partida()), ShareScope.STROKE_GROUP, PARTIDA, uuid_de(LUIS)
+    )
+
+    assert [h.recibidos for h in leida.contenido.hoyos] == [1] * 14 + [0] * 4
+    assert leida.contenido.golpes_recibidos == 2

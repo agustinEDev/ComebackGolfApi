@@ -87,7 +87,7 @@ def test_b13_totals_of_a_full_card():
     Given: 18 hoyos de par 4 a 5 golpes, recibiendo uno en cada uno
     Then: bruto 90, neto respecto al par 0 (90 - 18 - 72), 36 puntos, 18 jugados
     """
-    tarjeta = TarjetaDelJugador(("Ana",), 18, True, _hoyos([5] * 18))
+    tarjeta = TarjetaDelJugador(("Ana",), True, _hoyos([5] * 18))
 
     assert (tarjeta.bruto, tarjeta.neto, tarjeta.neto_al_par) == (90, 72, 0)
     assert (tarjeta.puntos, tarjeta.jugados) == (36, 18)
@@ -98,7 +98,7 @@ def test_b16_a_pickup_counts_as_net_double_bogey_and_zero_points():
     Given: un hoyo con raya (par 4, recibe 1) y otro a 4
     Then: la raya suma 7 de bruto (par + 2 + 1) y 0 puntos; neto respecto al par +2 en ella
     """
-    tarjeta = TarjetaDelJugador(("Ana",), 1, True, _hoyos([None, 4], raya={1}))
+    tarjeta = TarjetaDelJugador(("Ana",), True, _hoyos([None, 4], raya={1}))
 
     assert (tarjeta.bruto, tarjeta.puntos, tarjeta.jugados) == (11, 3, 2)
     assert tarjeta.neto_al_par == 2 + (-1)
@@ -109,8 +109,8 @@ def test_b17_b18_holes_played_and_nines():
     Given: solo los nueve primeros jugados, y luego una a medias (12 de 18)
     Then: cuenta los jugados, y sabe qué nueves tienen hoyos
     """
-    nueve = TarjetaDelJugador(("Ana",), 0, True, _hoyos([4] * 9 + [None] * 9))
-    a_medias = TarjetaDelJugador(("Ana",), 0, True, _hoyos([4] * 12 + [None] * 6))
+    nueve = TarjetaDelJugador(("Ana",), True, _hoyos([4] * 9 + [None] * 9))
+    a_medias = TarjetaDelJugador(("Ana",), True, _hoyos([4] * 12 + [None] * 6))
 
     assert (nueve.jugados, nueve.con_ida, nueve.con_vuelta) == (9, True, False)
     assert (a_medias.jugados, a_medias.con_ida, a_medias.con_vuelta) == (12, True, True)
@@ -121,7 +121,7 @@ def test_b19_foursomes_card_has_the_pair_and_no_points():
     Given: la tarjeta de la pareja de un foursomes
     Then: lleva los dos nombres y no suma puntos (no es vuelta propia)
     """
-    tarjeta = TarjetaDelJugador(("Ana", "Luis"), 9, False, _hoyos([5] * 18))
+    tarjeta = TarjetaDelJugador(("Ana", "Luis"), False, _hoyos([5] * 18))
 
     assert tarjeta.nombre == "Ana / Luis"
     assert tarjeta.puntos is None
@@ -159,7 +159,7 @@ def test_g2_anonymize_a_card_replaces_that_name_only():
     """
     ana, luis = UserId.generate(), UserId.generate()
     compartido = _compartido(
-        TarjetaDelJugador(("Ana", "Luis"), 9, False, _hoyos([5] * 18)), (ana, luis)
+        TarjetaDelJugador(("Ana", "Luis"), False, _hoyos([5] * 18)), (ana, luis)
     )
 
     compartido.anonimiza(luis, "Jugador")
@@ -187,8 +187,8 @@ def test_b17_the_ninth_hole_belongs_to_the_front_nine():
     Given: una tarjeta con solo el 9 jugado, y otra con solo el 10
     Then: la primera tiene ida y no vuelta; la segunda, al revés
     """
-    solo_el_nueve = TarjetaDelJugador(("Ana",), 0, True, _hoyos([None] * 8 + [4] + [None] * 9))
-    solo_el_diez = TarjetaDelJugador(("Ana",), 0, True, _hoyos([None] * 9 + [4] + [None] * 8))
+    solo_el_nueve = TarjetaDelJugador(("Ana",), True, _hoyos([None] * 8 + [4] + [None] * 9))
+    solo_el_diez = TarjetaDelJugador(("Ana",), True, _hoyos([None] * 9 + [4] + [None] * 8))
 
     assert (solo_el_nueve.con_ida, solo_el_nueve.con_vuelta) == (True, False)
     assert (solo_el_diez.con_ida, solo_el_diez.con_vuelta) == (False, True)
@@ -212,7 +212,7 @@ def test_b18_last_hole_played_is_its_number_not_the_count():
     Given: una tarjeta empezada en el 10 que lleva del 10 al 13 (cuatro hoyos)
     Then: el último jugado es el 13, y el par, el de lo que hay en la tarjeta
     """
-    tarjeta = TarjetaDelJugador(("Ana",), 0, True, _hoyos([None] * 9 + [4] * 4 + [None] * 5))
+    tarjeta = TarjetaDelJugador(("Ana",), True, _hoyos([None] * 9 + [4] * 4 + [None] * 5))
 
     assert (tarjeta.jugados, tarjeta.ultimo_jugado) == (4, 13)
     assert tarjeta.par == 72
