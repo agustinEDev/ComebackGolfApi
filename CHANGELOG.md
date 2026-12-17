@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.91.1] - 2026-12-17
+
 ### Fixed
 
 - La imagen de una tarjeta no repite el par cuando el nombre del campo ya dice el de la
