@@ -25,6 +25,9 @@ from src.modules.invite_link.infrastructure.persistence.mappers.invite_link_mapp
 from src.modules.quick_match.infrastructure.persistence.mappers.quick_match_mapper import (
     start_quick_match_mappers,
 )
+from src.modules.share.infrastructure.persistence.sqlalchemy.share_mapper import (
+    start_share_mappers,
+)
 from src.modules.social.infrastructure.persistence.mappers.activity_event_mapper import (
     start_activity_event_mappers,
 )
@@ -57,3 +60,4 @@ def start_all_mappers() -> None:
     start_player_report_mappers()
     start_quick_match_mappers()
     start_invite_link_mappers()  # los enlaces de invitación (ADR-066)
+    start_share_mappers()  # lo compartido por WhatsApp (ADR-068)

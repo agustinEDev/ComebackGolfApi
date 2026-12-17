@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.91.0] - 2026-12-17
+
+**La web 2.107.0 sale justo después** (la página `/c/<ref>` y el botón «Compartir»). La ruta
+`www.comebackgolf.com/c/*` del Worker `comebackgolf-invite-card` se añade a mano en
+Cloudflare.
+
+Compartir por WhatsApp (ADR-068): las clasificaciones, las tarjetas y las estadísticas.
+Migraciones `f6a8c0e2b4d7` (tabla nueva `shares`, sin datos; la versión anterior no la lee) y
+`a7c9e1f3b5d8` (los tipos y alcances nuevos en sus CHECK; volver atrás EXIGE su `downgrade`,
+que borra las tarjetas, las estadísticas y las clasificaciones de partidas rápidas
+compartidas: la versión anterior no sabe leerlas). Dependencia nueva: `resvg-py` 0.5.0 (MIT),
+y las fuentes Montserrat empaquetadas (SIL OFL 1.1).
+
+### Added
+
+- `POST /api/v1/shares {kind: STANDINGS, scope, target_id, theme, language?, time_zone?}`:
+  compartir la general de un torneo (`OVERALL`: la Ryder, su marcador por equipos; un
+  Stableford o un Medal, su tabla), la de una franja de stroke play (`ROUND`) o un
+  enfrentamiento de la Ryder (`RYDER_MATCH`). Se lee con las reglas del torneo, como lo ve
+  quien comparte: lo que no ve, el mismo 404 `SHARE_TARGET_NOT_FOUND` que lo que no existe
+  (también un torneo cancelado o en borrador); sin empezar o sin nadie con puesto, 409
+  `SHARE_NOT_AVAILABLE` (`reason: NOT_STARTED`), y un partido terminado sin resultado,
+  `NO_RESULT`. Guarda una instantánea (cinco filas centradas en quien comparte; sin puesto,
+  las cinco primeras; en el Medal, golpes brutos y neto respecto al par; en juego, los hoyos
+  de cada fila) con el nombre que enseña la app de quien comparte (su alias) y, del enlace,
+  solo su huella. Devuelve `url` (`<web>/c/<ref>`, no caduca), `image_paths` (claro y
+  oscuro) y `text`. Sesión y CSRF, sin correo verificado; 20/minuto y 200 al día por cuenta
+  (429 `SHARE_LIMIT_REACHED`). Un cuerpo que no vale (tema, tipo o alcance desconocidos, un
+  campo de más), 422 `SHARE_NOT_SUPPORTED` con su texto fijo, sin repetir lo enviado (al log,
+  solo qué campos fallaron y de qué tipo; en OpenAPI, ese 422); el resto de la API sigue con
+  el 422 de FastAPI.
+- Compartir la tarjeta de un jugador (`kind: SCORECARD`, con `subject_id`): de un partido de la
+  Ryder (`RYDER_MATCH`), de una partida de stroke play (`STROKE_GROUP`) o de una partida rápida
+  (`QUICK_MATCH`, también la de un invitado sin cuenta, por su `participant_id`). Los 18 hoyos
+  (una sola fila si acabó con nueve), solo lo validado, con golpes y puntos Stableford por
+  hoyo (la raya, «—» y 0); un punto por cada golpe que recibe en cada hoyo, jugado o no
+  (hueco, el que da un «plus»); los golpes que recibe en lo jugado («Recibe 3 golpes», «Sin
+  golpes», «Devuelve 2 golpes»; en match play, sobre la diferencia), bruto, neto respecto al
+  par y total; en juego, «tras el N» (el último hoyo jugado). En foursomes, la de la pareja,
+  sin puntos. Sin hoyos, 409 `NO_SCORES`. Quien no comparte su actividad sale como «Jugador»
+  (sin hándicap) en lo que comparten otros, y su tarjeta solo la comparte él (a otro, el
+  mismo 404).
+- Compartir la clasificación de una partida rápida terminada (`STANDINGS` / `QUICK_MATCH`), con
+  el mismo cálculo que lo publicado en Actividad (quién cuenta, puestos y desempate por el
+  índice con el que jugó cada uno); un match play, sus jugadores y su resultado («3&2» si se
+  decidió antes). Sin terminar, 409 `NOT_FINISHED`; nadie con nueve hoyos, `NO_SCORES`.
+- Compartir las estadísticas propias (`kind: STATS`, `scope: PROFILE`, sin destino): hándicap y
+  tendencia («+2,1» si es más), mejor vuelta, birdies y vueltas («100+» en el tope), sin
+  gráfico. Sin vueltas, 409 `NO_SCORES`. Un tipo y un alcance que no van juntos (o con destino
+  de más o de menos), 422 `SHARE_NOT_SUPPORTED`.
+- Las imágenes concuerdan con el número: «1 punto repartido» (y «½»), «1 jugador», «1 punto»,
+  «1 golpe», «1 punto stableford», «1 birdie», «1 vuelta», también en inglés.
+- `GET /api/v1/shares/{ref}`: la ficha mínima de la página `/c/` (sin sesión; con ella,
+  además `open_path`). Lo compartido ya borrado, solo `state: GONE`; una referencia mala, 404
+  `SHARE_NOT_FOUND`.
+- `GET /api/v1/shares/{ref}/card`: la tarjeta Open Graph para WhatsApp (siempre 200; sin un
+  compartido vivo, la genérica).
+- `GET|HEAD /api/v1/shares/{ref}/image/v1/{light|dark}.png`: la imagen de 1200 x 630,
+  pintada desde la instantánea, inmutable en el navegador y un día en Cloudflare. Con query
+  string, 404; el HEAD no pinta; las últimas, en memoria del proceso.
+- Borrar la cuenta (ADR-059) borra sus compartidos y, en los de otros donde sale, cambia su
+  nombre por «Jugador».
+- Las estadísticas del jugador dan `best_round`: los golpes de la mejor vuelta entera (18
+  hoyos) de las que ya cuentan (las mismas que `rounds_played`, con su tope por origen).
+- La general de stroke play da en cada fila `gross_strokes` y `net_strokes` (los golpes de
+  lo que cuenta).
+
+### Security
+
+- La referencia de un compartido no sale en los logs ni en Sentry (`/shares/[token]`,
+  `/c/[token]`), como el token de los enlaces de invitación.
+
+### Changed
+
+- El vínculo nuevo de Google o Apple que hace el propio usuario
+  (`GoogleAccountLinkedAuditEvent`, `AppleAccountLinkedAuditEvent` con `automatic` false)
+  queda solo en el registro de auditoría, todavía HIGH: ya no va a Sentry, donde saltaba con
+  cada vínculo nuevo. El automático por correo y desvincular siguen yendo, con su tope.
+
 ## [2.90.0] - 2026-12-16
 
 **La API y la web salen juntas** (la web deja de usar `reserved_slots` y `/claim`).

@@ -44,6 +44,12 @@ from src.config.dependencies.campos import (
     get_submit_hole_sample_use_case,
     get_update_golf_course_use_case,
 )
+from src.config.dependencies.compartir import (
+    get_create_share_use_case,
+    get_public_share_use_case,
+    get_share_image_use_case,
+    get_sitio_de_los_compartidos,
+)
 from src.config.dependencies.competicion import (
     get_activate_competition_use_case,
     get_actualizar_handicaps_use_case,
@@ -451,6 +457,7 @@ __all__ = [
     "get_create_direct_golf_course_use_case",
     "get_create_quick_match_use_case",
     "get_create_round_use_case",
+    "get_create_share_use_case",
     "get_current_user",
     "get_current_user_optional",
     "get_current_user_si_vale",
@@ -559,6 +566,7 @@ __all__ = [
     "get_profile_gallery_use_case",
     "get_profile_photo_image_use_case",
     "get_programar_actualizacion_use_case",
+    "get_public_share_use_case",
     "get_publish_competition_notices_use_case",
     "get_publish_quick_match_result_use_case",
     "get_publish_round_achievements_use_case",
@@ -635,7 +643,9 @@ __all__ = [
     "get_set_name_preference_use_case",
     "get_set_quick_match_participant_handicap_use_case",
     "get_set_quick_match_participant_team_use_case",
+    "get_share_image_use_case",
     "get_shared_games",
+    "get_sitio_de_los_compartidos",
     "get_sitio_de_los_enlaces",
     "get_social_email_service",
     "get_social_uow",

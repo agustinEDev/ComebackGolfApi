@@ -281,6 +281,8 @@ def _fila(fila: Fila, personas: _Personas, visitante: bool = False) -> StandingR
         thru=fila.tras,
         status=fila.estado.value,
         retired=fila.retirado,
+        gross_strokes=fila.golpes_brutos,
+        net_strokes=fila.golpes_netos,
         tee_gender=None if visitante else personas.generos.get(fila.user_id),
     )
 

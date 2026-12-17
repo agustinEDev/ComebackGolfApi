@@ -170,6 +170,19 @@ async def test_the_overall_adds_both_cards():
     assert (suya.cards, tabla.rule) == (2, "ACCUMULATED")
 
 
+async def test_b4_each_row_carries_its_gross_and_net_strokes():
+    # ADR-068: la imagen del Medal enseña «golpes · neto»; la general los da en cada fila
+    escenario, a, _, _ = await _dos_franjas()
+    manana = await _partida_de(escenario, escenario.manana, a)
+    await _validar(escenario, manana, a, hoyos=range(1, 3), golpes=5)
+
+    tabla = await _general(escenario).execute(escenario.competicion.id.value)
+
+    suya = next(f for f in tabla.rows if f.user_id == a.value)
+    assert suya.gross_strokes == 10
+    assert suya.net_strokes is not None and suya.net_strokes <= 10
+
+
 @pytest.mark.parametrize("al_reves", [False, True])
 async def test_the_handicap_of_the_last_window(al_reves, monkeypatch):
     # El de desempatar (P5): antes salía el de la partida leída la última, y
@@ -458,3 +471,26 @@ async def test_sin_sesion_sin_id_ni_genero_de_barras(cual):
     assert tabla.rows
     assert all(r.user_id is None and r.tee_gender is None for r in tabla.rows)
     assert all(r.name for r in tabla.rows)
+
+
+async def test_b4_medal_accumulated_adds_the_strokes_of_both_cards():
+    """
+    Given: un Medal acumulado donde A juega dos franjas (2 hoyos a 5 golpes en cada una)
+    When: se pide la general
+    Then: su fila suma los golpes brutos de las dos tarjetas (20) y su neto, por debajo
+    """
+    from src.modules.competition.domain.value_objects.tournament_type import TournamentType
+
+    escenario, a, _, _ = await _dos_franjas()
+    # El mismo escenario, como Medal (lo que se ordena es el neto respecto al par)
+    escenario.competicion._tournament_type = TournamentType.MEDAL
+    manana = await _partida_de(escenario, escenario.manana, a)
+    tarde = await _partida_de(escenario, escenario.tarde, a)
+    await _validar(escenario, manana, a, hoyos=range(1, 3), golpes=5)
+    await _validar(escenario, tarde, a, hoyos=range(1, 3), golpes=5)
+
+    tabla = await _general(escenario).execute(escenario.competicion.id.value)
+
+    suya = next(f for f in tabla.rows if f.user_id == a.value)
+    assert (tabla.tournament_type, suya.cards, suya.gross_strokes) == ("MEDAL", 2, 20)
+    assert suya.net_strokes is not None and suya.net_strokes <= 20
