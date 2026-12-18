@@ -97,3 +97,14 @@ class IDestinosDeLosCompartidos(ABC):
     @abstractmethod
     async def pantalla_de(self, scope: ShareScope, target_id: UUID) -> Destino | None:
         """El destino vivo; None si ya no existe."""
+
+
+class IPerfilesALaVista(ABC):
+    """Si quien mira llega al perfil de una cuenta desde lo que compartió (unas estadísticas)."""
+
+    @abstractmethod
+    async def se_ve(self, quien_mira: UUID, cuenta: UUID) -> bool:
+        """
+        Sí con la cuenta activa, compartiendo su actividad (si no, sale como «Jugador») y sin
+        un bloqueo entre los dos, lo pusiera quien lo pusiera.
+        """

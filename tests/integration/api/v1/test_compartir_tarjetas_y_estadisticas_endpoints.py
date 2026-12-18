@@ -11,6 +11,8 @@ sobre PostgreSQL (ADR-068, API-2).
 | A22  | Estadísticas con destino                               | 422 SHARE_NOT_SUPPORTED                |
 | A23  | Estadísticas sin vueltas / con una vuelta              | 409 NO_SCORES / 201                    |
 | C2   | Ficha de una rápida con sesión                         | `open_path` a su vista de solo lectura |
+| R1-3 | Ficha de unas estadísticas: el dueño / otro / con un   | `/stats` / `/players/{dueño}` / nada;  |
+|      | bloqueo, o tras apagar su actividad; sin sesión        | sin sesión, nada                       |
 | A17  | Tarjeta de un partido de una Ryder privada ajena       | 404                                    |
 | A21  | Tarjeta de un jugador de la Ryder sin hoyos            | 409 NO_SCORES                          |
 | G2   | Un invitado no tiene cuenta que anonimizar             | Su sitio, vacío en `player_ids`        |
@@ -199,8 +201,47 @@ async def test_a22_a23_stats_are_only_the_sharers_own(client: AsyncClient):
     assert con_una.status_code == 201, con_una.text
     referencia = con_una.json()["url"].rsplit("/c/", 1)[1]
     ficha = await client.get(f"{SHARES}/{referencia}")
-    assert ficha.json()["open_path"] is None
+    # La lee quien las compartió (su sesión, la última puesta)
+    assert ficha.json()["open_path"] == "/stats"
     assert ficha.json()["label"] == "Estadísticas"
+
+
+def _csrf(persona: dict) -> dict:
+    return {"X-CSRF-Token": persona["cookies"].get("csrf_token", "")}
+
+
+async def test_r1_r3_shared_stats_open_the_stats_or_the_profile(client: AsyncClient):
+    """
+    Given: unas estadísticas compartidas por Ana
+    When: las abren Ana, Bea, Carla (que la ha bloqueado) y nadie con sesión; y Bea otra vez
+        cuando Ana deja de compartir su actividad
+    Then: `/stats` a Ana; `/players/{Ana}` a Bea; nada a Carla ni sin sesión; nada a Bea después
+    """
+    montaje = await _rapida(client)
+    ana = montaje["ana"]
+    bea, carla = await _persona(client, "Bea"), await _persona(client, "Carla")
+    compartida = await _comparte(client, ana, kind="STATS", scope="PROFILE")
+    assert compartida.status_code == 201, compartida.text
+    ficha = f"{SHARES}/{compartida.json()['url'].rsplit('/c/', 1)[1]}"
+    set_auth_cookies(client, carla["cookies"])
+    bloqueo = await client.post(f"/api/v1/friends/{ana['user']['id']}/block", headers=_csrf(carla))
+    assert bloqueo.status_code in (200, 201), bloqueo.text
+
+    async def abre(persona):
+        client.cookies.clear()
+        if persona is not None:
+            set_auth_cookies(client, persona["cookies"])
+        return (await client.get(ficha)).json().get("open_path")
+
+    vistas = [await abre(p) for p in (ana, bea, carla, None)]
+    set_auth_cookies(client, ana["cookies"])
+    apagada = await client.put(
+        "/api/v1/social/activity-sharing", json={"enabled": False}, headers=_csrf(ana)
+    )
+    assert apagada.status_code == 200, apagada.text
+
+    assert vistas == ["/stats", f"/players/{ana['user']['id']}", None, None]
+    assert await abre(bea) is None
 
 
 async def test_a17_a21_ryder_cards_private_and_without_holes(client: AsyncClient):

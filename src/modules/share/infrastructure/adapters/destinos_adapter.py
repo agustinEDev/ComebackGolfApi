@@ -4,7 +4,8 @@ Adaptador: si lo compartido sigue existiendo, y qué pantalla de la web lo ense�
 La general de un torneo abre su clasificación (#189); una franja, un partido o una partida
 de stroke play, su torneo; una partida rápida, su vista de solo lectura (que lleva a quien la
 juega a su anotación). Las estadísticas siempre existen mientras exista quien las compartió
-(al borrar su cuenta se borran sus compartidos) y no abren nada: son las de otro.
+(al borrar su cuenta se borran sus compartidos); qué abren (las suyas o su perfil) depende de
+quien mira, y eso lo decide la ficha.
 """
 
 from uuid import UUID

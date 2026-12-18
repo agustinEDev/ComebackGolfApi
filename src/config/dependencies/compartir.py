@@ -62,6 +62,7 @@ from src.modules.quick_match.domain.services.scoring_coverage_service import (
 from src.modules.share.application.ports.lectura_port import (
     IDestinosDeLosCompartidos,
     ILectorDeLoCompartido,
+    IPerfilesALaVista,
 )
 from src.modules.share.application.ports.servicios_port import (
     IPintorDeImagenes,
@@ -90,6 +91,7 @@ from src.modules.share.infrastructure.adapters.partida_rapida_adapter import (
     ComoAcaboLaPartidaRapida,
     LectorDePartidaRapidaAdapter,
 )
+from src.modules.share.infrastructure.adapters.perfiles_adapter import PerfilesALaVistaAdapter
 from src.modules.share.infrastructure.adapters.referencias_de_los_compartidos import (
     ReferenciasDeLosCompartidos,
 )
@@ -202,6 +204,14 @@ def get_destinos_de_los_compartidos(
     return DestinosAdapter(uow, quick_match_uow)
 
 
+def get_perfiles_a_la_vista(
+    user_uow: UserUnitOfWorkInterface = Depends(get_uow),
+    social_uow: SocialUnitOfWorkInterface = Depends(get_social_uow),
+) -> IPerfilesALaVista:
+    """Si quien mira llega al perfil de quien compartió unas estadísticas."""
+    return PerfilesALaVistaAdapter(user_uow, social_uow)
+
+
 def get_create_share_use_case(
     uow: ShareUnitOfWorkInterface = Depends(get_share_uow),
     user_uow: UserUnitOfWorkInterface = Depends(get_uow),
@@ -217,9 +227,10 @@ def get_public_share_use_case(
     uow: ShareUnitOfWorkInterface = Depends(get_share_uow),
     destinos: IDestinosDeLosCompartidos = Depends(get_destinos_de_los_compartidos),
     referencias: IReferenciasDeLosCompartidos = Depends(get_referencias_de_los_compartidos),
+    perfiles: IPerfilesALaVista = Depends(get_perfiles_a_la_vista),
 ) -> GetPublicShareUseCase:
     """La ficha pública (y la tarjeta)."""
-    return GetPublicShareUseCase(uow, destinos, referencias)
+    return GetPublicShareUseCase(uow, destinos, referencias, perfiles)
 
 
 def get_share_image_use_case(

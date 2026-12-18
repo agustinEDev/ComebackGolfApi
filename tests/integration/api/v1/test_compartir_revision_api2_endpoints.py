@@ -7,8 +7,8 @@ punta a punta sobre PostgreSQL (ADR-068).
 | A18  | Tarjeta de una partida de stroke play, validada        | 201; el día, el de su franja           |
 | A17  | Tarjeta de la Ryder con un hoyo validado               | 201 con ese hoyo (la vista, minúsculas)|
 | A19  | `subject_id` en mayúsculas                             | 201, el mismo participante             |
-| C4   | Ficha e imagen de tarjeta, estadísticas y rápida       | Con sesión `open_path` (no en          |
-|      |                                                        | estadísticas); sin sesión, ninguno     |
+| C4   | Ficha e imagen de tarjeta, estadísticas y rápida       | Con sesión `open_path` (en las         |
+|      |                                                        | estadísticas, `/stats`); sin, ninguno  |
 | G1   | Borra su cuenta un jugador de una tarjeta compartida   | «Jugador» y fuera de `player_ids`      |
 | M2   | Un amigo comparte la clasificación de una rápida       | El invitado, «Jugador» sin HCP         |
 | M2   | Un amigo, la tarjeta del invitado; un ajeno, la rápida | 404 / 404                              |
@@ -170,8 +170,8 @@ async def test_a19_c4_uppercase_subject_and_public_reads_of_card_stats_and_quick
     Given: una rápida terminada de Ana
     When: comparte la tarjeta del invitado (`subject_id` en mayúsculas), sus estadísticas y la
         clasificación; y se leen ficha e imagen con y sin sesión
-    Then: 201 las tres; con sesión, `open_path` de la rápida en tarjeta y clasificación, ninguno
-        en estadísticas; sin sesión, ninguno; las imágenes, PNG de 1200 x 630
+    Then: 201 las tres; con sesión, `open_path` de la rápida en tarjeta y clasificación, y las
+        suyas (`/stats`) en estadísticas; sin sesión, ninguno; las imágenes, PNG de 1200 x 630
     """
     montaje = await _rapida_con_luis(client)
     ana, partida = montaje["ana"], montaje["partida"]
@@ -198,7 +198,7 @@ async def test_a19_c4_uppercase_subject_and_public_reads_of_card_stats_and_quick
     sin_sesion = [(await client.get(f"{SHARES}/{r}")).json().get("open_path") for r in referencias]
 
     rapida = f"/quick-matches/{partida}/shared"
-    assert con_sesion == [rapida, None, rapida]
+    assert con_sesion == [rapida, "/stats", rapida]
     assert sin_sesion == [None, None, None]
     for imagen in imagenes:
         assert imagen.status_code == 200

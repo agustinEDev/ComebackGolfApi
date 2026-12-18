@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Shared stats open the stats or the sharer's profile**: with a session, the `open_path` of a
+  `STATS` share (`PROFILE` scope) is `/stats` for whoever shared them and `/players/{id}` for
+  anyone else, where the web applies what a friend and a non-friend see. None (the web falls
+  back to the dashboard) when the sharer no longer shares their activity, their account is not
+  active, or there is a block between the two in either direction, checked when the page is
+  read through a new `IPerfilesALaVista` port.
+
 ## [2.92.0] - 2026-12-18
 
 ### Changed
