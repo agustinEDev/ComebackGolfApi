@@ -4,8 +4,8 @@
 |---|---|
 | **Production base URL** | `https://api.comebackgolf.com` |
 | **Local base URL** | `http://localhost:8000` |
-| **Version** | 2.82.2 (`src/config/version.py`, also returned by `GET /health`) |
-| **Operations** | 213 in the OpenAPI schema (`app.openapi()`) |
+| **Version** | 2.93.0 (`src/config/version.py`, also returned by `GET /health`) |
+| **Operations** | 248 in the OpenAPI schema (`app.openapi()`) |
 | **Prefix** | every business route lives under `/api/v1` |
 
 This page is a map of the API: method, path and one line per operation, grouped by
@@ -61,7 +61,8 @@ The session lives only in cookies (`src/shared/infrastructure/security/cookie_ha
 
 `src/shared/infrastructure/middleware/csrf_middleware.py` checks every `POST`, `PUT`,
 `PATCH` and `DELETE` (`GET`, `HEAD` and `OPTIONS` are exempt), except on the routes in
-`EXEMPT_PATHS` (`src/config/csrf_config.py`): login, register, Google sign-in, refresh,
+`EXEMPT_PATHS` (`src/config/csrf_config.py`): login, register, Google and Apple sign-in
+(including Apple's callbacks and server notifications), refresh,
 logout, forgot/reset password, email verification and its link, the reset-token check,
 the contact form, plus `/health` and the docs.
 
@@ -449,6 +450,9 @@ its time zone, since they were set by whoever created it.
 |--------|------|-------------|---------|
 | `GET` | `/api/v1/users/me/devices` | List active devices | ✅ |
 | `DELETE` | `/api/v1/users/me/devices/{device_id}` | Revoke a device | ✅ |
+| `PUT` | `/api/v1/users/me/push-token` | Register this device's push token, APNs or FCM (ADR-063) | ✅ |
+| `DELETE` | `/api/v1/users/me/push-token` | Stop push notifications on this device (204; 404 while push is not configured) | ✅ |
+| `GET` | `/api/v1/users/me/badge` | The number on the app icon: what is new in Activity plus what is waiting for you (ADR-063) | ✅ |
 
 ### Avatars
 
@@ -566,6 +570,7 @@ domain reserved for deleted accounts (`deleted.example` and its subdomains) are 
 | `GET` | `/api/v1/competitions/{competition_id}/invitations` | List a competition's invitations | ✅ |
 | `POST` | `/api/v1/competitions/{competition_id}/invitations` | Invite by user ID | ✅ |
 | `POST` | `/api/v1/competitions/{competition_id}/invitations/by-email` | Invite by email | ✅ |
+| `POST` | `/api/v1/competitions/{competition_id}/invitations/personal` | Invite someone by WhatsApp with just a name: a personal invitation sent as a personal link (ADR-067) | ✅ |
 | `GET` | `/api/v1/invitations/me` | My invitations | ✅ |
 | `POST` | `/api/v1/invitations/{invitation_id}/respond` | Accept or decline an invitation | ✅ |
 | `POST` | `/api/v1/invitations/{invitation_id}/cancel` | Cancel an invitation | ✅ |
@@ -717,8 +722,13 @@ every path (manual, automatic, envelopes, after the draft).
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/reopen` | Reopen a finished quick match, creator only, up to 7 days and 3 times (ADR-065) | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/cancel` | Cancel a quick match (not a reopened one: 409, ADR-065) | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/hide` | Hide it from my history | ✅ |
+| `DELETE` | `/api/v1/quick-matches/{quick_match_id}` | Delete a quick match that has not started, creator only; its personal links stop working (ADR-067) | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants` | Add a friend | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/participants/guest` | Add a guest | ✅ |
+| `POST` | `/api/v1/quick-matches/{quick_match_id}/participants/slot` | Prepare a WhatsApp slot, creator only, before the start (ADR-067) | ✅ |
+| `PATCH` | `/api/v1/quick-matches/{quick_match_id}/participants/{participant_id}/slot` | Confirm a WhatsApp slot: name and tee; its link works from then on (ADR-067) | ✅ |
+| `POST` | `/api/v1/quick-matches/{quick_match_id}/participants/{target_participant_id}/release` | Release a claimed reserved slot back to the guest, creator only (ADR-066) | ✅ |
+| `PUT` | `/api/v1/quick-matches/{quick_match_id}/participants/{target_participant_id}/team` | Put a participant in team A or B (Fourball, Foursomes), while pending | ✅ |
 | `DELETE` | `/api/v1/quick-matches/{quick_match_id}/participants/{target_participant_id}` | Remove a participant | ✅ |
 | `PATCH` | `/api/v1/quick-matches/{quick_match_id}/participants/{target_participant_id}/handicap` | Set a participant's handicap | ✅ |
 | `POST` | `/api/v1/quick-matches/{quick_match_id}/holes/{hole_number}/score` | Score my own hole | ✅ |
@@ -786,6 +796,27 @@ details too long, 429 `REPORT_LIMIT_REACHED` (10 reports per 24 hours).
 | Method | Path | Description | Session |
 |--------|------|-------------|---------|
 | `POST` | `/api/v1/support/contact` | Contact form (emailed to the app's mailbox) | — |
+
+### Invite links (ADR-066, ADR-067)
+
+| Method | Path | Description | Session |
+|--------|------|-------------|---------|
+| `POST` | `/api/v1/invite-links` | My invite link: the group link of my tournament, or with `personal_for` the personal link of a free slot of my quick match; created if missing | ✅ |
+| `POST` | `/api/v1/invite-links/{link_id}/rotate` | Get a new link; the old one stops working (creator only) | ✅ |
+| `POST` | `/api/v1/invite-links/{link_id}/revoke` | Revoke the link (creator only) | ✅ |
+| `POST` | `/api/v1/invite-links/{link_id}/approval` | Turn approval of every entry on or off (private tournament, creator only) | ✅ |
+| `GET` | `/api/v1/invite-links/{token}` | Preview of a link: who invites and the essentials of the tournament or match | 🌐 |
+| `POST` | `/api/v1/invite-links/{token}/join` | Join with a link; a personal link takes its slot and is spent | ✅ |
+| `GET` | `/api/v1/invite-links/{token}/card` | WhatsApp card: minimal Open Graph HTML for crawlers, always 200 | — |
+
+### Shares (ADR-069)
+
+| Method | Path | Description | Session |
+|--------|------|-------------|---------|
+| `POST` | `/api/v1/shares` | Share standings, a scorecard or the stats: stores a snapshot and returns its `/c/<ref>` link | ✅ |
+| `GET` | `/api/v1/shares/{ref}` | Public view of a share; with a session it also returns `open_path`; `state: GONE` if the source no longer exists | 🌐 |
+| `GET` | `/api/v1/shares/{ref}/card` | WhatsApp card: minimal Open Graph HTML for crawlers, always 200 | — |
+| `GET`, `HEAD` | `/api/v1/shares/{ref}/image/v{version}/{theme}.png` | The share's 1200 x 630 PNG, immutable; theme `light` or `dark` | — |
 
 ---
 

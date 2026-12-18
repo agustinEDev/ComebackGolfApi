@@ -31,9 +31,12 @@ complete list, commented, is in [`.env.example`](../.env.example).
 | `CONTACT_EMAIL` | Mailbox that receives the contact form |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Sign in with Google |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`, `APPLE_REDIRECT_URI`, `APPLE_TOKEN_KEY` | Sign in with Apple (ADR-060). On only with all seven; outside development a partial or malformed set refuses to start. Production: team `K3ZB78KK3A`, key id `QC6WS3TGJV`, services id `com.comebackgolf.signin`, bundle id `com.comebackgolf.app`, redirect `https://api.comebackgolf.com/api/v1/auth/apple/callback,https://api.<dominio viejo>/api/v1/auth/apple/callback`. The `.p8` key and `APPLE_TOKEN_KEY` (base64 of 32 bytes, newest first for rotation) are secrets: Render only. **Never remove an old `APPLE_TOKEN_KEY` entry**: a stored token is only re-encrypted with the new key when its owner signs in with Apple again, so removing a key leaves what it encrypted unrevocable (those queue rows give up at once with an error in Sentry) |
+| `APNS_KEY_ID`, `APNS_PRIVATE_KEY` (+ `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`) | Push notifications to iOS through APNs (ADR-063). Without `APNS_KEY_ID` and `APNS_PRIVATE_KEY` there is no APNs (the two Apple ones may be there for Sign in with Apple); with any of them, all four and well formed. `APNS_PRIVATE_KEY` is a `.p8` EC P-256 key of its own, not the Sign in with Apple one: secret, Render only |
+| `FCM_SERVICE_ACCOUNT_JSON` | Push notifications to Android through FCM (ADR-063): the JSON of a Google service account. Secret, Render only. With neither APNs nor FCM the push-token routes answer 404; outside development a partial or malformed set refuses to start |
 | `TRUST_CLOUDFLARE_HEADERS`, `CLOUDFLARE_ORIGIN_SECRET`, `TRUSTED_PROXIES` | How the real client IP is taken behind the proxy (ADR-038, ADR-041) |
 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILES_SAMPLE_RATE` | Error tracking and performance |
 | `HANDICAP_REFRESH_ENABLED` | Turns on the scheduled RFEG handicap refresh (set only in production) |
+| `DB_SSLMODE` | Only `require` is accepted: demands TLS to PostgreSQL without verifying the certificate; meant for production on Render. Any other value refuses to start. Unset, the driver tries TLS and falls back to plain text |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | Connection pool and database timeouts |
 
 ### Email: who sends what

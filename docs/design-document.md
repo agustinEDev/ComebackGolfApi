@@ -1,6 +1,6 @@
 # Design Document - Comeback Golf
 
-> **Version:** 2.82.2 · **Last updated:** 28 November 2026
+> **Version:** 2.93.0 · **Last updated:** 18 December 2026
 
 ---
 
@@ -49,10 +49,12 @@ flowchart TB
 
 | Module | Responsibility | Doc |
 |--------|----------------|-----|
-| `user` | Accounts, authentication (password and Google), sessions per device, handicaps, avatars, admin | [user-management.md](modules/user-management.md) |
+| `user` | Accounts, authentication (password, Google and Apple; emailed code for accounts without a password), sessions per device, push notifications and the app icon badge, account language and time zone, self-service deletion, handicaps, avatars, admin | [user-management.md](modules/user-management.md) |
 | `competition` | Tournaments (Ryder format, Stableford, Medal): enrollment, teams, draft, envelopes, schedule, scoring, standings | [competition-management.md](modules/competition-management.md) |
 | `golf_course` | Course catalogue with approval workflow, tees and holes, hole maps from OpenStreetMap, RFEG course import | [RFEG_COURSE_IMPORT.md](RFEG_COURSE_IMPORT.md) |
-| `quick_match` | Quick matches between friends (match play or stroke play, Medal or Stableford), with guests | — |
+| `quick_match` | Quick matches between friends (match play or stroke play, Medal or Stableford), with guests; reopening a finished one (ADR-065) | — |
+| `invite_link` | Invite links shared by WhatsApp: group link per tournament, personal link per quick-match slot (ADR-066, ADR-067) | — |
+| `share` | Sharing standings, scorecards and stats by WhatsApp: snapshot, generated image and `/c/<ref>` link (ADR-069) | — |
 | `social` | Friendships and blocking, public profiles, profile photos, activity feed and achievements | — |
 | `support` | Contact form, delivered by email | — |
 | `shared` | Countries, shared value objects (match format, modality, play mode, scoring format), handicap and scoring calculators, HTTP middleware, email sending, logging | — |
@@ -100,6 +102,8 @@ Scoring opens by itself at the hour of the session (06:00, 12:00 or 18:00 local 
 |---------|----------|------|
 | RFEG | Player handicaps; course dataset import | `user/infrastructure/external/rfeg_handicap_service.py`, `golf_course/infrastructure/importers/` |
 | Google OAuth | Sign in with Google, link and unlink | `user/infrastructure/external/google_oauth_service.py` |
+| Sign in with Apple | Sign in with Apple, link and unlink, token revocation and Apple's server-to-server notifications (ADR-060, ADR-062) | `user/infrastructure/external/apple_sign_in_service.py`, `avisos_de_apple.py` |
+| APNs · FCM | Push notifications and the app icon badge on iOS and Android (ADR-063) | `user/infrastructure/external/apns_push_sender.py`, `fcm_push_sender.py` |
 | OpenStreetMap (Overpass, or a local extract) | Hole maps of golf courses (ODbL data) | `golf_course/infrastructure/osm/` |
 | Mailgun → Resend → Brevo | Transactional email: Mailgun (EU) first; Resend as backup; Brevo only for emails without tokens or security notices, when the other two fail. Mailpit locally | `shared/infrastructure/email/envio_de_correo.py` |
 | Sentry | Errors and performance | `src/config/sentry_config.py` |
@@ -116,6 +120,9 @@ Tasks of the API process itself, started in the application lifespan (`main.py`)
 | `CierreDePartidasRapidas` | Every hour, closes quick matches nobody finished. Production and Kind |
 | `LimpiezaDeSesiones` | Every hour, deletes old devices and refresh tokens. Production and Kind |
 | `VigilanteDeActualizaciones` | Every minute, launches scheduled RFEG handicap refreshes and resumes interrupted ones. Production |
+| `EnvioDeAvisos` | Every 10 seconds, sends the queued push notifications. Only with APNs or FCM configured |
+| `AperturasDeLaAnotacion` | Every minute, sends a silent push so the badge of the players whose scoring opens by itself at its hour is up to date. Only with APNs or FCM configured |
+| `ReintentoDeRevocaciones` | Every minute, retries pending Apple token revocations (ADR-060). Only with Sign in with Apple configured |
 | `VigiaDeLaClaveDeBrevo` | Once a day, a small call that keeps the Brevo backup key alive (Brevo expires unused keys) and reports to a Sentry cron monitor. Production |
 
 ---
@@ -137,11 +144,11 @@ Summary of what exists in code; the detail is in [security/THREAT_MODEL.md](secu
 
 ## Testing
 
-| Suite | Folder | Collected (28 Nov 2026) |
+| Suite | Folder | Collected (18 Dec 2026) |
 |-------|--------|------------------------:|
-| Unit | `tests/unit/` | 11,258 |
-| Integration (PostgreSQL) | `tests/integration/` | 1,737 |
-| Security | `tests/security/` | 67 |
+| Unit | `tests/unit/` | 14,356 |
+| Integration (PostgreSQL) | `tests/integration/` | 2,351 |
+| Security | `tests/security/` | 98 |
 
 Counted with `pytest --collect-only -q` per folder. CI runs each suite on Python 3.12 and 3.14; the unit job enforces a minimum coverage of 88 % on 3.12. See [tests/README.md](../tests/README.md) and ADR-003.
 
