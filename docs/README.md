@@ -29,6 +29,7 @@
 | Documento | Para qué |
 |-----------|----------|
 | [API.md](API.md) | Referencia de endpoints, autenticación, CSRF y límites de peticiones |
+| [PUSH_NOTIFICATIONS.md](PUSH_NOTIFICATIONS.md) | Avisos push y número del icono: qué lo mueve y qué leen las apps (ADR-063) |
 | `/docs`, `/redoc`, `/openapi.json` | Documentación interactiva generada por la app (tras HTTP Basic) |
 
 ## 🚀 Operación

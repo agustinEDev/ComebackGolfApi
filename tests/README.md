@@ -36,8 +36,8 @@ tests/
 └── fixtures/        # Datos de prueba (extracto de OpenStreetMap)
 ```
 
-Recuento con `pytest --collect-only -q` (28 nov 2026, v2.82.0): **11.258** unitarios,
-**1.737** de integración y **67** de seguridad.
+Recuento con `pytest --collect-only -q` (18 dic 2026, v2.93.0): **14.356** unitarios,
+**2.351** de integración y **98** de seguridad.
 
 ## 🚀 Cómo ejecutarlos
 
