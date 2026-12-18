@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.93.0] - 2026-12-18
+
 ### Changed
 
 - **Shared stats open the stats or the sharer's profile**: with a session, the `open_path` of a
