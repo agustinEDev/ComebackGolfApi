@@ -1,4 +1,4 @@
-"""DTOs de compartir (ADR-068)."""
+"""DTOs de compartir (ADR-069)."""
 
 from enum import StrEnum
 from uuid import UUID

@@ -1,4 +1,4 @@
-"""ShareId: el identificador de un compartido (ADR-068)."""
+"""ShareId: el identificador de un compartido (ADR-069)."""
 
 import uuid
 from dataclasses import dataclass

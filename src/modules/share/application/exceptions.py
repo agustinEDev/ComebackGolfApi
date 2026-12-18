@@ -1,4 +1,4 @@
-"""Los errores de compartir (ADR-068), cada uno con su `error_code` de la API."""
+"""Los errores de compartir (ADR-069), cada uno con su `error_code` de la API."""
 
 from enum import StrEnum
 

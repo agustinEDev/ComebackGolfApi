@@ -60,4 +60,4 @@ def start_all_mappers() -> None:
     start_player_report_mappers()
     start_quick_match_mappers()
     start_invite_link_mappers()  # los enlaces de invitación (ADR-066)
-    start_share_mappers()  # lo compartido por WhatsApp (ADR-068)
+    start_share_mappers()  # lo compartido por WhatsApp (ADR-069)

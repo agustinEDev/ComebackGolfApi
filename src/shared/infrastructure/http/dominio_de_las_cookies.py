@@ -63,7 +63,7 @@ def dominio_para(host: str | None, permitidos: list[str]) -> str | None:
 
 
 def es_de_un_dominio_permitido(host: str | None, permitidos: list[str]) -> bool:
-    """Si ese `Host` es uno de los dominios de la lista o un subdominio suyo (ADR-068)."""
+    """Si ese `Host` es uno de los dominios de la lista o un subdominio suyo (ADR-069)."""
     return any(_es_del_dominio(host, d) for d in permitidos)
 
 

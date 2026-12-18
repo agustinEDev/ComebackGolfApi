@@ -1,5 +1,5 @@
 """
-La instantánea de lo compartido (ADR-068): lo que se veía al compartirlo, y nada más.
+La instantánea de lo compartido (ADR-069): lo que se veía al compartirlo, y nada más.
 
 Sin ids ni datos de nadie que no salgan en la imagen: los nombres cortos tal como los veía
 quien compartió, los puntos y el resultado. Inmutable: el enlace no caduca y enseña siempre

@@ -4,7 +4,7 @@ El token de un enlace de invitación (ADR-066) va en la ruta: `/invite-links/{to
 tiene entra, así que no se queda en los logs ni sale a Sentry: se tapa la parte de la
 ruta que lo lleva. Lo demás (el sufijo, la query) sigue, para poder depurar.
 
-Igual la referencia de un compartido (ADR-068): `/shares/{ref}` (ficha, tarjeta e imagen)
+Igual la referencia de un compartido (ADR-069): `/shares/{ref}` (ficha, tarjeta e imagen)
 en la API y `/c/{ref}` en el front. Quien la tiene ve lo compartido. También con las letras
 en porcentaje (`/%73hares/`), que el servidor entiende igual.
 """

@@ -1,6 +1,6 @@
 """
 Adaptador: la tarjeta y la clasificación de una partida rápida, vistas desde compartir
-(ADR-068).
+(ADR-069).
 
 Con la vista de solo lectura de quick_match y quien comparte como quien mira (participante,
 o amigo con la partida terminada: sus reglas y sus nombres, tal cual). Los golpes que recibe
@@ -303,7 +303,7 @@ def _tarjeta(
     )
     return TarjetaDelJugador(
         nombres=tuple(_nombre(p) for p in bando),
-        # DECISIÓN (ADR-068): en foursomes la tarjeta es de la pareja, sin puntos
+        # DECISIÓN (ADR-069): en foursomes la tarjeta es de la pareja, sin puntos
         con_puntos=vista.match_format != MatchFormat.FOURSOMES.value,
         hoyos=hoyos,
     )

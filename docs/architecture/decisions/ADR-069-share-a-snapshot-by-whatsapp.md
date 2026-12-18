@@ -1,6 +1,7 @@
-# ADR-068: Sharing a Snapshot by WhatsApp (Image + Link)
+# ADR-069: Sharing a Snapshot by WhatsApp (Image + Link)
 
-**Status:** Proposed · **Date:** December 16, 2026 · **Version:** Unreleased
+**Status:** Accepted · **Date:** December 18, 2026 · **Version:** 2.91.0 (screens: 2.92.0, next)
+**Supersedes:** ADR-068 (released in 2.91.0), whole: same decision, with what each share opens
 **Context:** WhatsApp integration, phase 2 (share); OWASP A01, A02, A04, A05, A09
 **Related:** ADR-066/067 (card, Worker), ADR-059 (deletion), ADR-064 (language, zone), ADR-038/041
 
@@ -37,7 +38,7 @@ juego · 13:40» (the moment of sharing, in the sharer's zone).
   gross, net to par, total; live, thru N (last hole). Foursomes: the pair's ball, no points.
   Someone with `share_activity` off is «Jugador» (no handicap) in what others share, and only
   he shares his card (others: the same 404); also a quick-match player the viewer can't see.
-- `STATS` / `PROFILE` (no target: the sharer's own): handicap («+2,1» if plus) and trend, best
+- `STATS` / `PROFILE` (the target is the sharer's account: their own stats): handicap («+2,1» if plus) and trend, best
   round (lowest gross of the 18-hole rounds the stats count, capped per origin by
   `MAX_ROUNDS_AGGREGATED`: new `best_round`), gross birdies, rounds («100+» at the cap).
 Stroke play keeps 5 rows centred on the sharer; without a position, the top 5. No holes or
@@ -60,8 +61,13 @@ checked before saving (422 `SHARE_TOO_BIG`); unreadable shows as gone; account i
 
 **Public reads** (`ref` not 32 base64url chars: 404 before the DB):
 - `GET /shares/{ref}`: `state` `OK`/`GONE`, `kind`, `scope`, `theme`, `label`, `chip`, `title`,
-  `headline`, `sharer_name`, `image_path`; with a session, `open_path` (the target's
-  screen, whose rules decide). Unknown: 404 `SHARE_NOT_FOUND`.
+  `headline`, `sharer_name`, `image_path`; with a session, `open_path`, a web screen whose
+  rules decide on entering: `OVERALL`, `/competitions/{id}/leaderboard`; `ROUND`,
+  `RYDER_MATCH`, `STROKE_GROUP`, `/competitions/{id}`; `QUICK_MATCH`,
+  `/quick-matches/{id}/shared`; `PROFILE`, `/stats` to the sharer and `/players/{sharer}` to
+  anyone else, by THE profile's rule (`me_bloqueo`): none if the account is not active or its
+  owner blocked the viewer (a viewer who blocked him, or both, does get it; `share_activity`
+  off does not matter). None: the web goes to the dashboard. Unknown: 404 `SHARE_NOT_FOUND`.
 - `GET /shares/{ref}/card`: Open Graph HTML like ADR-066's; not live, the generic one. The
   image URL is absolute only for a plain `Host` of the web's cookie domains (or local).
 - `GET|HEAD /shares/{ref}/image/v{n}/{light|dark}.png` (`v{n}`: template version): painted
@@ -90,9 +96,8 @@ A05 CSP, `noindex`; A07 session + CSRF; A08 hashes in `requirements.lock`; A09 `
 **Architecture.** `src/modules/share`, ports in application, adapters calling the owners' use
 cases; import-linter: `share-no-foreign-infra`, `nadie-importa-share`, `resvg_py` only in infra.
 
-**Worker and web** (next PRs): the Worker also takes `www…/c/*` (bots get the card); a
-«Compartir» sheet with Claro|Oscuro preloads the PNG for `navigator.share({files})`; the page
-`/c/:token` shows the big logo, the image and the stores.
+**Worker and web** (web ADR-021): the Worker also takes `www…/c/*` (bots get the card); the
+page `/c/:token` shows the big logo, the image, the stores and, with a session, the button.
 
 ## Consequences
 

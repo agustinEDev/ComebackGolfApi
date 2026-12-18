@@ -1,4 +1,4 @@
-"""Repositorio SQLAlchemy de los compartidos (ADR-068)."""
+"""Repositorio SQLAlchemy de los compartidos (ADR-069)."""
 
 from datetime import datetime
 

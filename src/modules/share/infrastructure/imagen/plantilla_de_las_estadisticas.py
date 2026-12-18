@@ -1,5 +1,5 @@
 """
-Las estadísticas del perfil (ADR-068, artboard S-estadisticas): cuatro cifras enormes en
+Las estadísticas del perfil (ADR-069, artboard S-estadisticas): cuatro cifras enormes en
 columnas (hándicap, que es la más ancha y lleva su tendencia en lima; mejor vuelta; birdies;
 vueltas). Sin gráfico (Agustín, 16 dic 2026).
 """

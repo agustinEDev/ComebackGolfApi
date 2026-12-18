@@ -440,7 +440,7 @@ class TestCorte:
 
 
 class TestGolpesDeLaFila:
-    """ADR-068, caso B4: la imagen del Medal lleva golpes brutos y netos, no solo «al par»."""
+    """ADR-069, caso B4: la imagen del Medal lleva golpes brutos y netos, no solo «al par»."""
 
     def test_b4_accumulated_adds_gross_and_net_strokes_of_every_card(self):
         a = _jugador(_tarjeta(al_par=2, al_par_bruto=14), _tarjeta(al_par=-1, al_par_bruto=11))

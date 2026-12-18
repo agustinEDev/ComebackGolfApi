@@ -2253,7 +2253,7 @@ FOTO_DEL_RESUMEN = {
     "handicap_trend": None,
     "scoring_avg": -1.5,
     "rounds_played": 8,
-    # Campo nuevo (ADR-068): la mejor de las vueltas enteras de esta foto
+    # Campo nuevo (ADR-069): la mejor de las vueltas enteras de esta foto
     "best_round": 72,
     "tournaments_total": 0,
     "tournaments_active": 0,
@@ -2314,7 +2314,7 @@ FOTO_DEL_DESGLOSE = {
 
 @pytest.mark.asyncio
 class TestMejorVuelta:
-    """La mejor vuelta para compartir las estadísticas (ADR-068, caso B20)."""
+    """La mejor vuelta para compartir las estadísticas (ADR-069, caso B20)."""
 
     async def test_b20_best_round_is_the_lowest_gross_of_the_full_rounds(
         self, user_uow, competition_uow, qm_uow, golf_course_uow
@@ -2353,7 +2353,7 @@ class TestMejorVuelta:
 
 @pytest.mark.asyncio
 class TestResumenYDesgloseDeUnaVez:
-    """Para compartir las estadísticas (ADR-068): las dos cosas de una sola recolección."""
+    """Para compartir las estadísticas (ADR-069): las dos cosas de una sola recolección."""
 
     async def test_b20_stats_and_breakdown_in_one_pass_match_the_separate_ones(
         self, user_uow, competition_uow, qm_uow, golf_course_uow, monkeypatch

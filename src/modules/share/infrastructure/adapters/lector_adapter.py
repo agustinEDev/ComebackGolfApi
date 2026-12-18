@@ -1,4 +1,4 @@
-"""Adaptador: cada cosa que se comparte, al lector que la sabe leer (ADR-068)."""
+"""Adaptador: cada cosa que se comparte, al lector que la sabe leer (ADR-069)."""
 
 from uuid import UUID
 

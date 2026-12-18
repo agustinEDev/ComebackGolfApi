@@ -1,5 +1,5 @@
 """
-La tarjeta que pintan WhatsApp y los demás robots con el enlace /c/ (ADR-068, bloque E).
+La tarjeta que pintan WhatsApp y los demás robots con el enlace /c/ (ADR-069, bloque E).
 
 | Caso | Situación                                         | Resultado                             |
 |------|---------------------------------------------------|---------------------------------------|

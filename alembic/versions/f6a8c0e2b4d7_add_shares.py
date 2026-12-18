@@ -1,6 +1,6 @@
 """shares: the snapshots shared by WhatsApp, with their image and /c/ link
 
-ADR-068: compartir una clasificacion guarda una instantanea inmutable (JSONB, con su
+ADR-069: compartir una clasificacion guarda una instantanea inmutable (JSONB, con su
 version dentro) y, del enlace, solo su huella SHA-256 (`fingerprint`, unica): quien lee la
 base no saca ningun enlace. `player_ids` guarda las cuentas que salen en la imagen, en el
 orden de sus nombres ('' sin cuenta), con su indice GIN. El destino no lleva clave ajena:

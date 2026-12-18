@@ -1,5 +1,5 @@
 """
-SQLAlchemy Mapper de los compartidos (ADR-068).
+SQLAlchemy Mapper de los compartidos (ADR-069).
 
 Tabla `shares`: del enlace solo la huella (`fingerprint`, única); la instantánea en JSONB
 con su versión dentro (vacía cuando el destino desaparece); las cuentas que salen en ella

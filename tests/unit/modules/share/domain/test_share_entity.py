@@ -1,5 +1,5 @@
 """
-Un compartido (ADR-068): una instantánea inmutable con su huella, su tema y su idioma.
+Un compartido (ADR-069): una instantánea inmutable con su huella, su tema y su idioma.
 
 | Caso | Situación                                        | Resultado                           |
 |------|--------------------------------------------------|-------------------------------------|

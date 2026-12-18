@@ -1,5 +1,5 @@
 """
-La tarjeta de un jugador de un torneo, con los casos de uso de competition (ADR-068, API-2).
+La tarjeta de un jugador de un torneo, con los casos de uso de competition (ADR-069, API-2).
 
 | Caso | Situación                                            | Resultado                           |
 |------|------------------------------------------------------|-------------------------------------|

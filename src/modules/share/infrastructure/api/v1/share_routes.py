@@ -1,5 +1,5 @@
 """
-Rutas de compartir por WhatsApp (ADR-068).
+Rutas de compartir por WhatsApp (ADR-069).
 
 - `POST /shares`: compartir una clasificación, una tarjeta o las estadísticas propias
   (sesión y CSRF; sin correo verificado). Se lee con las reglas del dueño, como quien
@@ -148,7 +148,7 @@ Referencia = Annotated[str, Path(min_length=1)]
 # tope de 200 al día lo cuenta la base (COMPARTIDOS_AL_DIA): aquí, solo el del minuto
 _CREAR, _LEER, _TARJETA, _IMAGEN = "share-create", "share-read", "share-card", "share-image"
 
-# Inmutable en el navegador y en WhatsApp; un día en Cloudflare (ADR-068)
+# Inmutable en el navegador y en WhatsApp; un día en Cloudflare (ADR-069)
 CACHE_DE_LA_IMAGEN = "public, max-age=31536000, s-maxage=86400, immutable"
 _SIN_CACHE = {"Cache-Control": "no-store"}
 

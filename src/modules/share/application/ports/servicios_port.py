@@ -1,4 +1,4 @@
-"""Puertos de servicios de compartir (ADR-068): las referencias y el pintor de imágenes."""
+"""Puertos de servicios de compartir (ADR-069): las referencias y el pintor de imágenes."""
 
 from abc import ABC, abstractmethod
 

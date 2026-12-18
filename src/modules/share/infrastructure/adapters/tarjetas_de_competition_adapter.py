@@ -1,5 +1,5 @@
 """
-Adaptador: la tarjeta de un jugador de un torneo, vista desde compartir (ADR-068).
+Adaptador: la tarjeta de un jugador de un torneo, vista desde compartir (ADR-069).
 
 Con las vistas de anotar de competition y quien comparte como quien mira: la del partido de
 la Ryder y la de la partida de stroke play. Solo cuenta lo VALIDADO (jugador y marcador

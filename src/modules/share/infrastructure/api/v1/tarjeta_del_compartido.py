@@ -1,5 +1,5 @@
 """
-La tarjeta que pintan WhatsApp y los demás robots con el enlace /c/ (ADR-068).
+La tarjeta que pintan WhatsApp y los demás robots con el enlace /c/ (ADR-069).
 
 Como la de los enlaces de invitación (ADR-066): un Worker de Cloudflare manda aquí a los
 robots, que reciben una página mínima con sus etiquetas Open Graph y ningún script, todo

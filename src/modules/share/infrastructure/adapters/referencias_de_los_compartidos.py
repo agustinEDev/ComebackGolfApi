@@ -1,5 +1,5 @@
 """
-Las referencias de los enlaces /c/ (ADR-068): 24 bytes aleatorios en base64url (32
+Las referencias de los enlaces /c/ (ADR-069): 24 bytes aleatorios en base64url (32
 caracteres, 192 bits) y su huella SHA-256, lo único que se guarda.
 
 No es el token firmado de los enlaces de invitación (ADR-066): ese depende de

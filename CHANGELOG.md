@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.93.0] - 2026-12-18
+
+### Changed
+
+- **Shared stats open the stats or the sharer's profile**: with a session, the `open_path` of a
+  `STATS` share (`PROFILE` scope) is `/stats` for whoever shared them and `/players/{id}` for
+  anyone else, where the web applies what a friend and a non-friend see. It follows the
+  profile's own rule (`me_bloqueo`): none (the web falls back to the dashboard) when the
+  sharer's account is not active or the sharer blocked the viewer; a viewer who blocked the
+  sharer, or a sharer with activity sharing off, still gets the profile.
+
+### Documentation
+
+- ADR-068 was released and is now obsolete: removed, and ADR-069 replaces it whole, with the
+  screen each share opens. References point at ADR-069; released entries are untouched.
+
 ## [2.92.0] - 2026-12-18
 
 ### Changed

@@ -1,6 +1,6 @@
 """
 Lo compartido de una cuenta que se borra (anonimiza), en la misma transacción del borrado
-(ADR-068, ADR-059). Cumple `IBorradorDeDatosPersonales` del módulo de usuarios sin
+(ADR-069, ADR-059). Cumple `IBorradorDeDatosPersonales` del módulo de usuarios sin
 importarlo: lo inyecta la composition root.
 
 - Sus compartidos se borran: su enlace pasa a la página genérica.

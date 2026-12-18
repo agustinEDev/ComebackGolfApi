@@ -1,5 +1,5 @@
 """
-Leer un compartido sin sesión: la ficha pública y la imagen (ADR-068, bloques C y D).
+Leer un compartido sin sesión: la ficha pública y la imagen (ADR-069, bloques C y D).
 
 | Caso | Situación                                         | Resultado                           |
 |------|---------------------------------------------------|-------------------------------------|
@@ -15,6 +15,12 @@ Leer un compartido sin sesión: la ficha pública y la imagen (ADR-068, bloques 
 | D31  | La misma imagen otra vez                          | De la caché del proceso, sin pintar |
 | D8   | HEAD (sin pintar) de una no pintada / pintada     | Nada, sin pintar / la de la caché   |
 | D9   | En la caché pero su destino ya no existe          | ShareNotFoundError                  |
+| R1   | Estadísticas: las abre quien las compartió        | `/stats`, sin preguntar al perfil   |
+| R2   | Estadísticas: las abre otro que ve su perfil      | `/players/{quien las compartió}`    |
+| R3   | Estadísticas: otro que no llega (inactiva, el     | Sin `open_path`                     |
+|      | dueño le bloqueó)                                 |                                     |
+| R4   | Estadísticas sin sesión                           | Sin `open_path`, sin preguntar      |
+| R5   | Otro alcance                                      | Su ruta, sin preguntar al perfil    |
 """
 
 import hashlib
@@ -33,6 +39,7 @@ from src.modules.share.application.exceptions import ShareNotFoundError
 from src.modules.share.application.ports.lectura_port import (
     Destino,
     IDestinosDeLosCompartidos,
+    IPerfilesALaVista,
 )
 from src.modules.share.application.ports.servicios_port import (
     IPintorDeImagenes,
@@ -47,6 +54,7 @@ from src.modules.share.application.use_cases.get_share_image_use_case import (
 )
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.value_objects.instantanea import (
+    EstadisticasDelPerfil,
     EstadoDelJuego,
     Instantanea,
     MarcadorRyder,
@@ -82,6 +90,16 @@ class _Destinos(IDestinosDeLosCompartidos):
         return Destino(f"/competitions/{TORNEO}") if self.existe else None
 
 
+class _Perfiles(IPerfilesALaVista):
+    def __init__(self, se_ve: bool = True):
+        self.lo_ve = se_ve
+        self.preguntas: list[tuple[UUID, UUID]] = []
+
+    async def se_ve(self, quien_mira: UUID, cuenta: UUID) -> bool:
+        self.preguntas.append((quien_mira, cuenta))
+        return self.lo_ve
+
+
 class _Pintor(IPintorDeImagenes):
     def __init__(self):
         self.pintadas: list[tuple] = []
@@ -91,13 +109,15 @@ class _Pintor(IPintorDeImagenes):
         return f"PNG-{tema.value}".encode()
 
 
-def _compartido(idioma: Language = Language.ES) -> Share:
+def _compartido(idioma: Language = Language.ES, estadisticas: bool = False) -> Share:
+    dueno = UserId.generate()
     return Share.crear(
         huella=hashlib.sha256(REFERENCIA.encode()).hexdigest(),
-        kind=ShareKind.STANDINGS,
-        scope=ShareScope.OVERALL,
-        target_id=TORNEO,
-        shared_by=UserId.generate(),
+        kind=ShareKind.STATS if estadisticas else ShareKind.STANDINGS,
+        scope=ShareScope.PROFILE if estadisticas else ShareScope.OVERALL,
+        # Unas estadísticas tienen por destino la cuenta de quien las comparte
+        target_id=dueno.value if estadisticas else TORNEO,
+        shared_by=dueno,
         theme=Theme.DARK,
         idioma=idioma,
         zona="Europe/Madrid",
@@ -108,7 +128,11 @@ def _compartido(idioma: Language = Language.ES) -> Share:
             estado=EstadoDelJuego.LIVE,
             momento=datetime(2026, 12, 13, 12, 40),
             quien_comparte="Agustín",
-            contenido=MarcadorRyder("Norte", "Sur", 8.5, 5.5),
+            contenido=(
+                EstadisticasDelPerfil(14.2, -1.3, 76, 23, 41)
+                if estadisticas
+                else MarcadorRyder("Norte", "Sur", 8.5, 5.5)
+            ),
         ),
         player_ids=(),
         ahora=datetime(2026, 12, 13, 12, 40),
@@ -116,19 +140,26 @@ def _compartido(idioma: Language = Language.ES) -> Share:
 
 
 class _Escena:
-    def __init__(self, existe: bool = True, idioma: Language = Language.ES):
+    def __init__(
+        self,
+        existe: bool = True,
+        idioma: Language = Language.ES,
+        estadisticas: bool = False,
+        se_ve: bool = True,
+    ):
         self.uow = InMemoryShareUnitOfWork()
-        self.compartido = _compartido(idioma)
+        self.compartido = _compartido(idioma, estadisticas)
         self.uow.shares._por_huella[self.compartido.huella] = self.compartido
         self.destinos = _Destinos(existe)
         self.referencias = _Referencias()
+        self.perfiles = _Perfiles(se_ve)
         self.pintor = _Pintor()
         self.cache = CacheDeImagenes(tope=2)
 
     async def ficha(self, referencia=REFERENCIA, viewer=None):
-        return await GetPublicShareUseCase(self.uow, self.destinos, self.referencias).execute(
-            PublicShareRequestDTO(referencia=referencia, viewer_id=viewer)
-        )
+        return await GetPublicShareUseCase(
+            self.uow, self.destinos, self.referencias, self.perfiles
+        ).execute(PublicShareRequestDTO(referencia=referencia, viewer_id=viewer))
 
     async def imagen(self, tema=Theme.LIGHT, referencia=REFERENCIA, pintar=True):
         respuesta = await GetShareImageUseCase(
@@ -389,3 +420,82 @@ async def test_c2_target_without_a_screen_gives_no_open_path():
     ficha = await escena.ficha(viewer=uuid4())
 
     assert ficha.state is EstadoDelCompartido.OK and ficha.open_path is None
+
+
+def _estadisticas_sin_pantalla(**kwargs) -> _Escena:
+    """Unas estadísticas: su destino existe y no tiene pantalla (lo de `DestinosAdapter`)."""
+    escena = _Escena(estadisticas=True, **kwargs)
+
+    async def sin_pantalla(scope, target_id):
+        return Destino(None)
+
+    escena.destinos.pantalla_de = sin_pantalla
+    return escena
+
+
+async def test_r1_stats_opened_by_their_sharer_open_his_stats():
+    """
+    Given: unas estadísticas compartidas
+    When: las abre, con sesión, quien las compartió
+    Then: `/stats`, sin preguntar si su perfil se ve
+    """
+    escena = _estadisticas_sin_pantalla(se_ve=False)
+
+    ficha = await escena.ficha(viewer=escena.compartido.shared_by.value)
+
+    assert ficha.open_path == "/stats"
+    assert escena.perfiles.preguntas == []
+
+
+async def test_r2_stats_opened_by_someone_else_open_the_sharers_profile():
+    """
+    Given: unas estadísticas compartidas por alguien cuyo perfil se ve
+    When: las abre otro con sesión
+    Then: el perfil de quien las compartió; se pregunta por esa pareja
+    """
+    escena = _estadisticas_sin_pantalla()
+    otro, dueno = uuid4(), escena.compartido.shared_by.value
+
+    ficha = await escena.ficha(viewer=otro)
+
+    assert ficha.open_path == f"/players/{dueno}"
+    assert escena.perfiles.preguntas == [(otro, dueno)]
+
+
+async def test_r3_stats_of_someone_whose_profile_is_not_seen_open_nothing():
+    """
+    Given: unas estadísticas de una cuenta no activa, o cuyo dueño bloqueó a quien mira
+    When: las abre otro con sesión
+    Then: OK, sin `open_path`
+    """
+    ficha = await _estadisticas_sin_pantalla(se_ve=False).ficha(viewer=uuid4())
+
+    assert ficha.state is EstadoDelCompartido.OK and ficha.open_path is None
+
+
+async def test_r4_stats_without_session_open_nothing_and_ask_nothing():
+    """
+    Given: unas estadísticas compartidas
+    When: las abre alguien sin sesión
+    Then: sin `open_path`, sin preguntar por el perfil
+    """
+    escena = _estadisticas_sin_pantalla()
+
+    ficha = await escena.ficha()
+
+    assert ficha.state is EstadoDelCompartido.OK and ficha.open_path is None
+    assert escena.perfiles.preguntas == []
+
+
+async def test_r5_other_scopes_keep_their_route_without_asking_for_a_profile():
+    """
+    Given: una clasificación de un torneo, que comparte su dueño
+    When: la abre él mismo con sesión
+    Then: la ruta de su destino (no `/stats`), sin preguntar por el perfil
+    """
+    escena = _Escena()
+
+    ficha = await escena.ficha(viewer=escena.compartido.shared_by.value)
+
+    assert ficha.open_path == f"/competitions/{TORNEO}"
+    assert escena.perfiles.preguntas == []

@@ -1,5 +1,5 @@
 """
-La tarjeta de un jugador y las estadísticas del perfil en la instantánea (ADR-068, API-2).
+La tarjeta de un jugador y las estadísticas del perfil en la instantánea (ADR-069, API-2).
 
 | Caso | Situación                                            | Resultado                           |
 |------|------------------------------------------------------|-------------------------------------|

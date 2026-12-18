@@ -1,4 +1,4 @@
-"""Caso de uso: la imagen de un compartido, con el tema pedido (ADR-068)."""
+"""Caso de uso: la imagen de un compartido, con el tema pedido (ADR-069)."""
 
 from src.modules.share.application.dto.share_dto import (
     ShareImageRequestDTO,

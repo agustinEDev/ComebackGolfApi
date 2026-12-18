@@ -1,5 +1,5 @@
 """
-Las últimas imágenes pintadas, en memoria del proceso (ADR-068): un robot o un navegador
+Las últimas imágenes pintadas, en memoria del proceso (ADR-069): un robot o un navegador
 que repite antes de que Cloudflare la tenga no hace pintar otra vez. Pocas y de las más
 recientes (LRU); se pierden al reiniciar, y no pasa nada.
 """

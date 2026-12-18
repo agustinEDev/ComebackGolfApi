@@ -1,5 +1,5 @@
 """
-El repositorio de compartidos sobre PostgreSQL (ADR-068).
+El repositorio de compartidos sobre PostgreSQL (ADR-069).
 
 | Caso | Situación                                            | Resultado                          |
 |------|------------------------------------------------------|------------------------------------|

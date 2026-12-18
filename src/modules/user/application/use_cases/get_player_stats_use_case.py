@@ -204,7 +204,7 @@ class GetPlayerStatsUseCase:
     ) -> tuple[PlayerStatsResponseDTO, ScoringBreakdownResponseDTO]:
         """
         El resumen y el desglose de una sola recolección de vueltas (compartir las
-        estadísticas, ADR-068): las mismas cifras que por separado, la mitad de lecturas.
+        estadísticas, ADR-069): las mismas cifras que por separado, la mitad de lecturas.
         """
         handicap = await self._profile_handicap(user_id)
         rounds = await self._collect_rounds(user_id, None, handicap)
@@ -366,7 +366,7 @@ class GetPlayerStatsUseCase:
     @staticmethod
     def _best_round(rounds: list[_ComputableRound]) -> int | None:
         """
-        Los golpes brutos de la mejor vuelta de 18 hoyos (ADR-068): de las mismas que
+        Los golpes brutos de la mejor vuelta de 18 hoyos (ADR-069): de las mismas que
         cuentan para la media, solo las enteras, con la raya como doble bogey neto.
         """
         enteras = [sum(h.gross for h in r.holes) for r in rounds if len(r.holes) == _ROUND_HOLES]
