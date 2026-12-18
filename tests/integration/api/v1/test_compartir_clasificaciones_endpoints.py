@@ -256,7 +256,8 @@ async def test_c1_c2_public_share_with_and_without_session(client: AsyncClient):
     assert sin.json()["title"] == "Copa de Invierno"
     assert sin.json()["sharer_name"] == "Ana Prueba"
     assert sin.json()["open_path"] is None
-    assert con.json()["open_path"] == f"/competitions/{torneo['id']}"
+    # La general abre la clasificación del torneo (#189)
+    assert con.json()["open_path"] == f"/competitions/{torneo['id']}/leaderboard"
 
 
 async def test_c3_share_of_a_deleted_competition_is_gone(client: AsyncClient):
