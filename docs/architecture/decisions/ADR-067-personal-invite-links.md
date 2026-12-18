@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** December 14, 2026
-**Version:** Unreleased
+**Version:** 2.90.0
 **Context:** WhatsApp integration redesigned after trying it on an iPhone; OWASP A01, A04, A07
 **Supersedes:** the quick-match part of ADR-066 (its group link, the `reserved_slots` list
 of the preview, «¿Eres Juan?» and `POST /invite-links/{token}/claim`). The rest of ADR-066

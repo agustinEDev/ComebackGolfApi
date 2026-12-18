@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** December 10, 2026
-**Version:** Unreleased
+**Version:** 2.89.0
 **Context:** WhatsApp integration, phase 1 (tournaments and quick matches); OWASP A01, A04, A07
 **Related:** ADR-053 (email invites), ADR-045/048, ADR-059, ADR-063, ADR-055, ADR-038 / BE #466
 
