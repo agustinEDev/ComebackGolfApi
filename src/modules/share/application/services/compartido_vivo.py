@@ -1,5 +1,5 @@
 """
-El compartido de una referencia, comprobando que su destino sigue existiendo (ADR-068).
+El compartido de una referencia, comprobando que su destino sigue existiendo (ADR-069).
 Lo comparten la ficha pública y la imagen.
 """
 

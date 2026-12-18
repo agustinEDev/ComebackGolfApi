@@ -1,5 +1,5 @@
 """
-Lo común de las plantillas SVG de las imágenes compartidas (ADR-068): los colores de cada
+Lo común de las plantillas SVG de las imágenes compartidas (ADR-069): los colores de cada
 tema, las fuentes y cómo se mide y se escribe un texto (sin lo que XML no admite, escapado y
 cortado con «…» si no cabe), y el papel con troquel y muescas del canvas «Sistema elegido».
 """

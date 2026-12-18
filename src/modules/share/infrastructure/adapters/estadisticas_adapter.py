@@ -1,5 +1,5 @@
 """
-Adaptador: las estadísticas del perfil, vistas desde compartir (ADR-068).
+Adaptador: las estadísticas del perfil, vistas desde compartir (ADR-069).
 
 Siempre las de quien comparte (con su cuenta, nunca la del destino que llegue), con el
 caso de uso de las estadísticas: su hándicap y su tendencia, su mejor vuelta entera, sus

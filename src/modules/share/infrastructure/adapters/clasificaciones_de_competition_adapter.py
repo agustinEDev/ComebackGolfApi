@@ -1,5 +1,5 @@
 """
-Adaptadores: las clasificaciones de los torneos, vistas desde compartir (ADR-068).
+Adaptadores: las clasificaciones de los torneos, vistas desde compartir (ADR-069).
 
 Se leen con los casos de uso de competition y quien comparte como quien mira, así que sus
 reglas (privadas, la llave de los amigos, admin) se aplican tal cual; aquí solo se traducen

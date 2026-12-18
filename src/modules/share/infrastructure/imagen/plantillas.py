@@ -1,5 +1,5 @@
 """
-Las plantillas SVG de las imágenes compartidas (ADR-068), las del canvas «Sistema elegido»:
+Las plantillas SVG de las imágenes compartidas (ADR-069), las del canvas «Sistema elegido»:
 el papel con troquel y muescas (claro sobre Deep Forest, oscuro sobre Sand), el wordmark
 original arriba, Montserrat y cifras enormes. 1200 x 630, lo que pinta WhatsApp. Aquí, las
 clasificaciones y el reparto; la tarjeta y las estadísticas tienen la suya.

@@ -1,6 +1,6 @@
 """
 Compartir tarjetas, la clasificación de una partida rápida y las estadísticas, de punta a punta
-sobre PostgreSQL (ADR-068, API-2).
+sobre PostgreSQL (ADR-069, API-2).
 
 | Caso | Situación                                              | Resultado                              |
 |------|--------------------------------------------------------|----------------------------------------|
@@ -11,6 +11,9 @@ sobre PostgreSQL (ADR-068, API-2).
 | A22  | Estadísticas con destino                               | 422 SHARE_NOT_SUPPORTED                |
 | A23  | Estadísticas sin vueltas / con una vuelta              | 409 NO_SCORES / 201                    |
 | C2   | Ficha de una rápida con sesión                         | `open_path` a su vista de solo lectura |
+| R1-3 | Ficha de unas estadísticas: el dueño / otro (también   | `/stats` / `/players/{dueño}` / nada / |
+|      | bloqueándole, o con la actividad apagada) / al que el  | nada; sin sesión, nada                 |
+|      | dueño bloqueó / con la cuenta desactivada              |                                        |
 | A17  | Tarjeta de un partido de una Ryder privada ajena       | 404                                    |
 | A21  | Tarjeta de un jugador de la Ryder sin hoyos            | 409 NO_SCORES                          |
 | G2   | Un invitado no tiene cuenta que anonimizar             | Su sitio, vacío en `player_ids`        |
@@ -199,8 +202,69 @@ async def test_a22_a23_stats_are_only_the_sharers_own(client: AsyncClient):
     assert con_una.status_code == 201, con_una.text
     referencia = con_una.json()["url"].rsplit("/c/", 1)[1]
     ficha = await client.get(f"{SHARES}/{referencia}")
-    assert ficha.json()["open_path"] is None
+    # La lee quien las compartió (su sesión, la última puesta)
+    assert ficha.json()["open_path"] == "/stats"
     assert ficha.json()["label"] == "Estadísticas"
+
+
+def _csrf(persona: dict) -> dict:
+    return {"X-CSRF-Token": persona["cookies"].get("csrf_token", "")}
+
+
+async def test_r1_r3_shared_stats_open_the_stats_or_the_profile(client: AsyncClient):
+    """
+    Given: unas estadísticas compartidas por Ana, que bloqueó a Carla; Bea bloqueó a Ana
+    When: las abren Ana, Bea, Carla y nadie con sesión; Bea otra vez cuando Ana deja de
+        compartir su actividad, y cuando un admin desactiva su cuenta
+    Then: `/stats` a Ana; `/players/{Ana}` a Bea (también con la actividad apagada); nada a
+        Carla ni sin sesión; nada a Bea con la cuenta desactivada
+    """
+    montaje = await _rapida(client)
+    ana = montaje["ana"]
+    bea, carla = await _persona(client, "Bea"), await _persona(client, "Carla")
+    admin = await create_admin_user(
+        client, f"tarj_adm2_{uuid.uuid4().hex[:6]}@test.com", CLAVE, "Admin", "Prueba"
+    )
+    compartida = await _comparte(client, ana, kind="STATS", scope="PROFILE")
+    assert compartida.status_code == 201, compartida.text
+    ficha = f"{SHARES}/{compartida.json()['url'].rsplit('/c/', 1)[1]}"
+    perfil = f"/players/{ana['user']['id']}"
+    for quien, a_quien in ((ana, carla), (bea, ana)):
+        set_auth_cookies(client, quien["cookies"])
+        bloqueo = await client.post(
+            f"/api/v1/friends/{a_quien['user']['id']}/block", headers=_csrf(quien)
+        )
+        assert bloqueo.status_code in (200, 201), bloqueo.text
+
+    async def abre(persona):
+        client.cookies.clear()
+        if persona is not None:
+            set_auth_cookies(client, persona["cookies"])
+        # La ficha se sigue viendo entera: solo cambia a dónde lleva (revisión)
+        leida = await client.get(ficha)
+        assert leida.status_code == 200, leida.text
+        assert leida.json()["state"] == "OK", leida.text
+        return leida.json()["open_path"]
+
+    vistas = [await abre(p) for p in (ana, bea, carla, None)]
+    set_auth_cookies(client, ana["cookies"])
+    apagada = await client.put(
+        "/api/v1/social/activity-sharing", json={"enabled": False}, headers=_csrf(ana)
+    )
+    assert apagada.status_code == 200, apagada.text
+    con_la_actividad_apagada = await abre(bea)
+    client.cookies.clear()
+    desactivada = await client.put(
+        f"/api/v1/admin/users/{ana['user']['id']}/active",
+        json={"is_active": False},
+        cookies=admin["cookies"],
+        headers=_csrf(admin),
+    )
+    assert desactivada.status_code == 204, desactivada.text
+
+    assert vistas == ["/stats", perfil, None, None]
+    assert con_la_actividad_apagada == perfil
+    assert await abre(bea) is None
 
 
 async def test_a17_a21_ryder_cards_private_and_without_holes(client: AsyncClient):

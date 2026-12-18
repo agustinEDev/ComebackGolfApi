@@ -1,5 +1,5 @@
 """
-La tarjeta y la clasificación de una partida rápida, vistas desde compartir (ADR-068, API-2).
+La tarjeta y la clasificación de una partida rápida, vistas desde compartir (ADR-069, API-2).
 
 | Caso | Situación                                            | Resultado                           |
 |------|------------------------------------------------------|-------------------------------------|

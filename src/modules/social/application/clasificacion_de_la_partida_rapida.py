@@ -1,7 +1,7 @@
 """
 Cómo acabó una partida rápida terminada: la clasificación de Stableford o Medal y el
 resultado del match play (BE-2, bloque D). Un solo cálculo para lo que se publica en
-Actividad y para la imagen que se comparte por WhatsApp (ADR-068): quién cuenta, el puesto
+Actividad y para la imagen que se comparte por WhatsApp (ADR-069): quién cuenta, el puesto
 de cada uno y el desempate por el índice con el que jugó, iguales en los dos sitios.
 
 **El puesto no lo guarda nadie**: la clasificación de la partida rápida la pinta el cliente

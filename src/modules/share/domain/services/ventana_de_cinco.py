@@ -1,4 +1,4 @@
-"""La ventana de una clasificación compartida (ADR-068, casos B5-B9)."""
+"""La ventana de una clasificación compartida (ADR-069, casos B5-B9)."""
 
 from src.modules.share.domain.value_objects.instantanea import FILAS_DE_LA_IMAGEN, ModoDeLaTabla
 

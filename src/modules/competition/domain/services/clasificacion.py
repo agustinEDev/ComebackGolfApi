@@ -84,7 +84,7 @@ class Fila:
     # pero no sigue en el campo (QA del 11 oct 2026)
     retirado: bool = False
     # Los golpes de lo que cuenta (la suma o la mejor tarjeta), para enseñar «87 golpes ·
-    # neto 73» al compartirla (ADR-068). Sin puesto, nada
+    # neto 73» al compartirla (ADR-069). Sin puesto, nada
     golpes_brutos: int | None = None
     golpes_netos: int | None = None
 

@@ -1,6 +1,6 @@
 """
 La clasificación y el match play de una partida rápida terminada que se comparten son los
-que se publican en Actividad: el mismo cálculo (ADR-068, revisión de API-2, punto 5).
+que se publican en Actividad: el mismo cálculo (ADR-069, revisión de API-2, punto 5).
 
 Con las partidas, los usuarios y el campo en memoria, la vista de verdad de quick_match y el
 caso de uso de Actividad de verdad.

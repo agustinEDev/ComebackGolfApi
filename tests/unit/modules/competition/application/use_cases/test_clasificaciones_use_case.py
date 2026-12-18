@@ -171,7 +171,7 @@ async def test_the_overall_adds_both_cards():
 
 
 async def test_b4_each_row_carries_its_gross_and_net_strokes():
-    # ADR-068: la imagen del Medal enseña «golpes · neto»; la general los da en cada fila
+    # ADR-069: la imagen del Medal enseña «golpes · neto»; la general los da en cada fila
     escenario, a, _, _ = await _dos_franjas()
     manana = await _partida_de(escenario, escenario.manana, a)
     await _validar(escenario, manana, a, hoyos=range(1, 3), golpes=5)

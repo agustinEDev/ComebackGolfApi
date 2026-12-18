@@ -1,5 +1,5 @@
 """
-Compartir una clasificación por WhatsApp, de punta a punta sobre PostgreSQL (ADR-068).
+Compartir una clasificación por WhatsApp, de punta a punta sobre PostgreSQL (ADR-069).
 
 | Caso | Situación                                              | Resultado                              |
 |------|--------------------------------------------------------|----------------------------------------|

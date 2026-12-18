@@ -1,5 +1,5 @@
 """
-Las referencias de los enlaces y la instantánea guardada en JSON (ADR-068).
+Las referencias de los enlaces y la instantánea guardada en JSON (ADR-069).
 
 | Caso | Situación                                         | Resultado                            |
 |------|---------------------------------------------------|--------------------------------------|

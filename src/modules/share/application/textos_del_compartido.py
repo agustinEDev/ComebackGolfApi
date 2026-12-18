@@ -1,5 +1,5 @@
 """
-Los textos de un compartido en el idioma de quien lo compartió (ADR-068): los de la ficha,
+Los textos de un compartido en el idioma de quien lo compartió (ADR-069): los de la ficha,
 la tarjeta de WhatsApp, el mensaje para el ordenador y la imagen.
 """
 

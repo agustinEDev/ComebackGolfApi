@@ -1,5 +1,5 @@
 """
-La migración de los compartidos (f6a8c0e2b4d7, ADR-068), ida y vuelta.
+La migración de los compartidos (f6a8c0e2b4d7, ADR-069), ida y vuelta.
 
 | Caso | Situación                                         | Resultado                             |
 |------|---------------------------------------------------|---------------------------------------|
