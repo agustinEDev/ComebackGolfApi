@@ -441,7 +441,7 @@ def _destinos(hay: bool = True) -> DestinosAdapter:
 @pytest.mark.parametrize(
     ("scope", "destino", "ruta"),
     [
-        (ShareScope.OVERALL, TORNEO, f"/competitions/{TORNEO}"),
+        (ShareScope.OVERALL, TORNEO, f"/competitions/{TORNEO}/leaderboard"),
         (ShareScope.ROUND, FRANJA, f"/competitions/{TORNEO}"),
         (ShareScope.RYDER_MATCH, PARTIDO, f"/competitions/{TORNEO}"),
         (ShareScope.STROKE_GROUP, PARTIDA, f"/competitions/{TORNEO}"),
@@ -455,7 +455,8 @@ async def test_c3_target_that_exists_gives_its_screen(scope, destino, ruta):
     Given: un torneo, una franja, un partido, una partida de stroke play, una partida rápida
         que existen, o unas estadísticas
     When: se pregunta por su destino
-    Then: la pantalla de su torneo o de la partida rápida; las estadísticas, ninguna
+    Then: la general, la clasificación de su torneo (#189); lo demás, la pantalla de su
+        torneo o de la partida rápida; las estadísticas, ninguna
     """
     vivo = await _destinos().pantalla_de(scope, destino)
 

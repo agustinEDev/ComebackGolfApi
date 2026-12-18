@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The overall standings of a tournament open its standings** (#189): with a session, the
+  `open_path` of an `OVERALL` share is `/competitions/{id}/leaderboard`, the web's standings
+  page (Ryder, Stableford or Medal), instead of the competition page. Rounds, Ryder matches and
+  stroke play groups still open the competition page; quick matches and stats are unchanged.
+
 ## [2.91.1] - 2026-12-17
 
 ### Fixed
