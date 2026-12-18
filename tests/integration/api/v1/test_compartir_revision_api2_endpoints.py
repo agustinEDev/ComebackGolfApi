@@ -1,6 +1,6 @@
 """
 Compartir tarjetas, partidas rápidas y estadísticas: lo que añadió la revisión de API-2, de
-punta a punta sobre PostgreSQL (ADR-068).
+punta a punta sobre PostgreSQL (ADR-069).
 
 | Caso | Situación                                              | Resultado                              |
 |------|--------------------------------------------------------|----------------------------------------|

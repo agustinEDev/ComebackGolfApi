@@ -1,5 +1,5 @@
 """
-Quién lee cada cosa que se comparte (ADR-068, API-2).
+Quién lee cada cosa que se comparte (ADR-069, API-2).
 
 | Caso | Tipo / alcance                       | Lo lee                            |
 |------|--------------------------------------|-----------------------------------|

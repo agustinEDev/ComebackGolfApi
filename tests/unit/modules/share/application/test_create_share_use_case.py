@@ -1,5 +1,5 @@
 """
-Crear un compartido (ADR-068, bloque A de CASOS.md, PR API-1: clasificaciones).
+Crear un compartido (ADR-069, bloque A de CASOS.md, PR API-1: clasificaciones).
 
 | Caso | Situación                                              | Resultado                          |
 |------|--------------------------------------------------------|------------------------------------|

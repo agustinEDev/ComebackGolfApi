@@ -1,5 +1,5 @@
 """
-Leer un compartido sin sesión: la ficha pública y la imagen (ADR-068, bloques C y D).
+Leer un compartido sin sesión: la ficha pública y la imagen (ADR-069, bloques C y D).
 
 | Caso | Situación                                         | Resultado                           |
 |------|---------------------------------------------------|-------------------------------------|
@@ -17,7 +17,8 @@ Leer un compartido sin sesión: la ficha pública y la imagen (ADR-068, bloques 
 | D9   | En la caché pero su destino ya no existe          | ShareNotFoundError                  |
 | R1   | Estadísticas: las abre quien las compartió        | `/stats`, sin preguntar al perfil   |
 | R2   | Estadísticas: las abre otro que ve su perfil      | `/players/{quien las compartió}`    |
-| R3   | Estadísticas: otro que no lo ve (privado, bloqueo)| Sin `open_path`                     |
+| R3   | Estadísticas: otro que no llega (inactiva, el     | Sin `open_path`                     |
+|      | dueño le bloqueó)                                 |                                     |
 | R4   | Estadísticas sin sesión                           | Sin `open_path`, sin preguntar      |
 | R5   | Otro alcance                                      | Su ruta, sin preguntar al perfil    |
 """
@@ -463,7 +464,7 @@ async def test_r2_stats_opened_by_someone_else_open_the_sharers_profile():
 
 async def test_r3_stats_of_someone_whose_profile_is_not_seen_open_nothing():
     """
-    Given: unas estadísticas de quien no comparte su actividad o tiene un bloqueo con quien mira
+    Given: unas estadísticas de una cuenta no activa, o cuyo dueño bloqueó a quien mira
     When: las abre otro con sesión
     Then: OK, sin `open_path`
     """

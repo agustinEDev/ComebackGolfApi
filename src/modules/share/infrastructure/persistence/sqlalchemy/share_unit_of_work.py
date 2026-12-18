@@ -1,4 +1,4 @@
-"""Unidad de trabajo SQLAlchemy de los compartidos (ADR-068)."""
+"""Unidad de trabajo SQLAlchemy de los compartidos (ADR-069)."""
 
 from sqlalchemy.ext.asyncio import AsyncSession
 

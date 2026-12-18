@@ -1,5 +1,5 @@
 """
-Qué se comparte, de dónde y con qué tema (ADR-068).
+Qué se comparte, de dónde y con qué tema (ADR-069).
 
 Solo dos cosas (Agustín, 16 dic 2026): una clasificación o una tarjeta, más las
 estadísticas del perfil.
@@ -28,7 +28,7 @@ class ShareScope(StrEnum):
       resultado, o la tarjeta de uno de ellos.
     - QUICK_MATCH: una partida rápida (su id): su clasificación, o la tarjeta de uno.
     - STROKE_GROUP: la partida de una franja de stroke play (su id): la tarjeta de uno.
-    - PROFILE: las estadísticas de quien comparte (sin destino: son las suyas).
+    - PROFILE: las estadísticas de quien comparte (su cuenta es el destino).
     """
 
     OVERALL = "OVERALL"
@@ -46,7 +46,7 @@ class Theme(StrEnum):
     DARK = "dark"
 
 
-# Lo que se puede compartir de cada sitio (ADR-068)
+# Lo que se puede compartir de cada sitio (ADR-069)
 ALCANCES: dict[ShareKind, frozenset[ShareScope]] = {
     ShareKind.STANDINGS: frozenset(
         {ShareScope.OVERALL, ShareScope.ROUND, ShareScope.RYDER_MATCH, ShareScope.QUICK_MATCH}

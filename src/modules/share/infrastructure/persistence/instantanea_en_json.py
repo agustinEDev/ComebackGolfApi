@@ -1,5 +1,5 @@
 """
-La instantánea de un compartido en JSON, con su versión (ADR-068).
+La instantánea de un compartido en JSON, con su versión (ADR-069).
 
 Lo de dentro es solo lo que sale en la imagen; aquí se traduce a diccionarios y vuelta.
 Una versión que este código no conoce no se lee a ciegas: falla.

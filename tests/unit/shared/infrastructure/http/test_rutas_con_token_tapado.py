@@ -47,7 +47,7 @@ def _registro(ruta: str) -> logging.LogRecord:
         (f"/api/v1/invite-links/{TOKEN}?x=1", "/api/v1/invite-links/[token]?x=1"),
         ("/api/v1/users/me", "/api/v1/users/me"),
         ("/api/v1/invite-links", "/api/v1/invite-links"),
-        # A29: la referencia de un compartido (ADR-068), en la ficha, la tarjeta y la imagen
+        # A29: la referencia de un compartido (ADR-069), en la ficha, la tarjeta y la imagen
         (f"/api/v1/shares/{REF}", "/api/v1/shares/[token]"),
         (f"/api/v1/shares/{REF}/card", "/api/v1/shares/[token]/card"),
         (f"/api/v1/shares/{REF}/image/v1/dark.png", "/api/v1/shares/[token]/image/v1/dark.png"),
@@ -90,7 +90,7 @@ def test_a29_front_pages_with_percent_encoded_letters_are_hidden():
 
 
 def test_a29_front_share_page_with_reference_is_hidden():
-    """Given: La página del front /c/{ref} (ADR-068) When: Se tapa Then: Sin la referencia."""
+    """Given: La página del front /c/{ref} (ADR-069) When: Se tapa Then: Sin la referencia."""
     assert tapa_los_tokens(f"https://www.comebackgolf.com/c/{REF}") == (
         "https://www.comebackgolf.com/c/[token]"
     )

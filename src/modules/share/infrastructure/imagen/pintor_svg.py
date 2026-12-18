@@ -1,5 +1,5 @@
 """
-El pintor de las imágenes compartidas (ADR-068): la plantilla SVG pintada a PNG con resvg,
+El pintor de las imágenes compartidas (ADR-069): la plantilla SVG pintada a PNG con resvg,
 sin navegador. Solo con las fuentes empaquetadas (Montserrat, SIL OFL 1.1, con su licencia
 al lado) y sin las del sistema: la misma imagen en el CI, en local y en Render.
 

@@ -1,5 +1,5 @@
 """
-Adaptador: si lo compartido sigue existiendo, y qué pantalla de la web lo enseña (ADR-068).
+Adaptador: si lo compartido sigue existiendo, y qué pantalla de la web lo enseña (ADR-069).
 
 La general de un torneo abre su clasificación (#189); una franja, un partido o una partida
 de stroke play, su torneo; una partida rápida, su vista de solo lectura (que lleva a quien la

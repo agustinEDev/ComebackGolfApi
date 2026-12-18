@@ -1,5 +1,5 @@
 """
-La tarjeta de un jugador en miniatura (ADR-068, artboard S-tarjeta): a la izquierda, el bruto
+La tarjeta de un jugador en miniatura (ADR-069, artboard S-tarjeta): a la izquierda, el bruto
 enorme con el neto respecto al par y los puntos; a la derecha, la ida y la vuelta hoyo a
 hoyo con su par, sus golpes (eagle, birdie, bogey y doble bogey con su símbolo) y sus puntos
 Stableford, y la leyenda. Una raya, «—» y cero puntos. Terminada con solo nueve hoyos, una

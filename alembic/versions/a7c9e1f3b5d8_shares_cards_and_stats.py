@@ -1,6 +1,6 @@
 """shares: scorecards and profile stats (new kinds and scopes)
 
-ADR-068, segunda parte: ademas de las clasificaciones se comparten la tarjeta de un jugador
+ADR-069, segunda parte: ademas de las clasificaciones se comparten la tarjeta de un jugador
 (de un partido de la Ryder, de una partida de stroke play o de una partida rapida) y las
 estadisticas del perfil. Las CHECK de `kind` y `scope` admiten los valores nuevos. De quien
 es la tarjeta no se guarda en una columna: lo dicen la instantanea y sus `player_ids`.

@@ -1,5 +1,5 @@
 """
-El wordmark original de Comeback Golf en una línea (ADR-068), sus trazos tal cual del SVG de
+El wordmark original de Comeback Golf en una línea (ADR-069), sus trazos tal cual del SVG de
 la marca (`wordmark-linea-deep.svg`, viewBox 533.67 x 135.45): sin fuentes, el color lo pone
 la plantilla.
 """

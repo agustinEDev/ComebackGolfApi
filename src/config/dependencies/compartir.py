@@ -1,5 +1,5 @@
 """
-Proveedores de compartir por WhatsApp (ADR-068).
+Proveedores de compartir por WhatsApp (ADR-069).
 
 Todo sobre la sesión de la petición. Las clasificaciones se leen con los casos de uso de
 competition, construidos aquí (los proveedores de cada contexto solo comparten `comun`).

@@ -1,4 +1,4 @@
-"""Caso de uso: compartir una clasificación (ADR-068)."""
+"""Caso de uso: compartir una clasificación (ADR-069)."""
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -54,7 +54,7 @@ from src.modules.user.domain.value_objects.time_zone import InvalidTimeZoneError
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_utc_sin_zona, en_utc
 
-# Cada uno es una fila que se queda: un tope por cuenta en 24 h (ADR-068)
+# Cada uno es una fila que se queda: un tope por cuenta en 24 h (ADR-069)
 COMPARTIDOS_AL_DIA = 200
 _VENTANA = timedelta(hours=24)
 ZONA_POR_DEFECTO = "Europe/Madrid"

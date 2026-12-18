@@ -1,11 +1,13 @@
 """
-Si quien mira llega al perfil de quien compartió unas estadísticas (ADR-068).
+Si quien mira llega al perfil de quien compartió unas estadísticas: la regla del perfil
+(`me_bloqueo`, ADR-069).
 
 | Caso | Situación                                               | Resultado |
 |------|---------------------------------------------------------|-----------|
-| R7   | Activa, comparte su actividad, sin bloqueo (o amigos)   | Sí        |
-| R8   | No comparte su actividad                                | No        |
-| R9   | Bloqueo puesto por el dueño / por quien mira            | No / No   |
+| R7   | Activa, sin bloqueo (o amigos)                          | Sí        |
+| R8   | No comparte su actividad (su perfil se ve igual)        | Sí        |
+| R9   | El dueño bloqueó a quien mira                           | No        |
+| R9   | Quien mira bloqueó al dueño / se bloquearon los dos     | Sí / Sí   |
 | R10  | Cuenta desactivada / que no existe                      | No / No   |
 | R11  | Un bloqueo del dueño con un tercero                     | Sí        |
 """
@@ -76,20 +78,38 @@ async def test_r7_active_account_sharing_its_activity_is_seen_also_by_a_friend()
     assert await escena.se_ve(luis, ana) is True
 
 
-async def test_r8_account_not_sharing_its_activity_is_not_seen():
+async def test_r8_account_not_sharing_its_activity_is_still_seen():
     escena = _Escena()
     ana, bea = await escena.cuenta("Ana", comparte=False), await escena.cuenta("Bea")
 
-    assert await escena.se_ve(bea, ana) is False
+    assert await escena.se_ve(bea, ana) is True
 
 
-@pytest.mark.parametrize("bloquea_el_dueno", [True, False])
-async def test_r9_a_block_either_way_hides_the_profile(bloquea_el_dueno):
+async def test_r9_the_sharer_blocked_the_viewer_hides_the_profile():
     escena = _Escena()
     ana, bea = await escena.cuenta("Ana"), await escena.cuenta("Bea")
-    await (escena.bloquea(ana, bea) if bloquea_el_dueno else escena.bloquea(bea, ana))
+    await escena.bloquea(ana, bea)
 
     assert await escena.se_ve(bea, ana) is False
+
+
+async def test_r9_the_viewer_blocked_the_sharer_still_sees_the_profile():
+    escena = _Escena()
+    ana, bea = await escena.cuenta("Ana"), await escena.cuenta("Bea")
+    await escena.bloquea(bea, ana)
+
+    assert await escena.se_ve(bea, ana) is True
+
+
+async def test_r9_both_blocked_each_other_still_sees_the_profile():
+    escena = _Escena()
+    ana, bea = await escena.cuenta("Ana"), await escena.cuenta("Bea")
+    amistad = Friendship.create_blocked(FriendshipId.generate(), ana, bea)
+    amistad.block(bea)
+    async with escena.social:
+        await escena.social.friendships.add(amistad)
+
+    assert await escena.se_ve(bea, ana) is True
 
 
 async def test_r10_deactivated_or_unknown_account_is_not_seen():

@@ -1,5 +1,5 @@
 """
-La imagen de un compartido: SVG con la marca, pintado a PNG con resvg (ADR-068, bloque D).
+La imagen de un compartido: SVG con la marca, pintado a PNG con resvg (ADR-069, bloque D).
 
 | Caso | Situación                                            | Resultado                          |
 |------|------------------------------------------------------|------------------------------------|

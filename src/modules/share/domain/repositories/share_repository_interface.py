@@ -1,4 +1,4 @@
-"""El repositorio de los compartidos (ADR-068)."""
+"""El repositorio de los compartidos (ADR-069)."""
 
 from abc import ABC, abstractmethod
 from datetime import datetime

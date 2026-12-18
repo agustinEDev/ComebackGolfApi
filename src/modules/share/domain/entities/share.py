@@ -1,5 +1,5 @@
 """
-Un compartido (ADR-068): la instantánea de una clasificación, con su tema y su idioma.
+Un compartido (ADR-069): la instantánea de una clasificación, con su tema y su idioma.
 
 Del enlace solo se guarda la huella (SHA-256 en hexadecimal): quien lee la base no saca
 ningún enlace. No se edita: si el destino desaparece, se vacía la instantánea y queda la

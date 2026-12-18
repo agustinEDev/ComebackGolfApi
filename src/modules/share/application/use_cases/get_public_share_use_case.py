@@ -1,4 +1,4 @@
-"""Caso de uso: la ficha pública de un compartido, la de la página /c/ (ADR-068)."""
+"""Caso de uso: la ficha pública de un compartido, la de la página /c/ (ADR-069)."""
 
 from uuid import UUID
 
@@ -14,7 +14,11 @@ from src.modules.share.application.ports.lectura_port import (
 )
 from src.modules.share.application.ports.servicios_port import IReferenciasDeLosCompartidos
 from src.modules.share.application.services.compartido_vivo import compartido_de
-from src.modules.share.application.services.rutas_del_compartido import ruta_de_la_imagen
+from src.modules.share.application.services.rutas_del_compartido import (
+    ruta_de_la_imagen,
+    ruta_de_las_estadisticas,
+    ruta_del_perfil,
+)
 from src.modules.share.application.textos_del_compartido import chip, etiqueta, titular
 from src.modules.share.domain.entities.share import Share
 from src.modules.share.domain.repositories.share_unit_of_work_interface import (
@@ -28,7 +32,7 @@ class GetPublicShareUseCase:
     Sin sesión: lo que ya dice la imagen (etiqueta, chip, título, quién) y su ruta. Con
     sesión, además la pantalla del destino, que aplica su propia regla al entrar. Si el
     destino ya no existe, solo GONE. Unas estadísticas abren las suyas a quien las compartió,
-    y a otro su perfil si lo ve (la web aplica allí lo que ve un amigo y lo que ve otro).
+    y a otro su perfil si llega a él (allí la web aplica lo que ve un amigo y lo que ve otro).
     """
 
     def __init__(
@@ -80,6 +84,6 @@ class GetPublicShareUseCase:
             return destino.ruta
         dueno = share.shared_by.value
         if quien_mira == dueno:
-            return "/stats"
-        # Anónimo (no comparte su actividad) o con un bloqueo entre los dos: ninguna
-        return f"/players/{dueno}" if await self._perfiles.se_ve(quien_mira, dueno) else None
+            return ruta_de_las_estadisticas()
+        # Una cuenta no activa, o cuyo dueño bloqueó a quien mira: ninguna
+        return ruta_del_perfil(dueno) if await self._perfiles.se_ve(quien_mira, dueno) else None

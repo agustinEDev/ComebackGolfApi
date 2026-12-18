@@ -1,5 +1,5 @@
 """
-Las estadísticas del perfil, vistas desde compartir (ADR-068, API-2; casos A22, B20).
+Las estadísticas del perfil, vistas desde compartir (ADR-069, API-2; casos A22, B20).
 
 | Caso | Situación                                         | Resultado                            |
 |------|---------------------------------------------------|--------------------------------------|

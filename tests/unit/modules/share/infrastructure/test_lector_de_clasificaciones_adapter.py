@@ -1,5 +1,5 @@
 """
-Leer lo compartido con los casos de uso de competition (ADR-068, bloques A y B).
+Leer lo compartido con los casos de uso de competition (ADR-069, bloques A y B).
 
 | Caso | Situación                                         | Resultado                            |
 |------|---------------------------------------------------|--------------------------------------|

@@ -1,5 +1,5 @@
 """
-Puertos de lectura de compartir (ADR-068): lo compartido se lee con los casos de uso del
+Puertos de lectura de compartir (ADR-069): lo compartido se lee con los casos de uso del
 módulo dueño, con quien comparte como quien mira, para que se apliquen sus reglas.
 """
 
@@ -86,7 +86,10 @@ class ILectorDeLoCompartido(ABC):
 
 @dataclass(frozen=True)
 class Destino:
-    """Un destino que sigue existiendo, y su pantalla en la web (None si no tiene)."""
+    """
+    Un destino que sigue existiendo, y su pantalla en la web. None en unas estadísticas: la
+    suya depende de quien mira (las suyas, o el perfil de quien las compartió).
+    """
 
     ruta: str | None
 
@@ -105,6 +108,6 @@ class IPerfilesALaVista(ABC):
     @abstractmethod
     async def se_ve(self, quien_mira: UUID, cuenta: UUID) -> bool:
         """
-        Sí con la cuenta activa, compartiendo su actividad (si no, sale como «Jugador») y sin
-        un bloqueo entre los dos, lo pusiera quien lo pusiera.
+        La regla del perfil: sí con la cuenta activa y si su dueño no bloqueó a quien mira (si
+        quien mira le bloqueó a él, o se bloquearon los dos, sí: lo ve).
         """
