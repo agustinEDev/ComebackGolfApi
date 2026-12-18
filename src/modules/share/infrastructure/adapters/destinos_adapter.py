@@ -1,8 +1,9 @@
 """
 Adaptador: si lo compartido sigue existiendo, y qué pantalla de la web lo enseña (ADR-068).
 
-Un torneo, una franja, un partido o una partida de stroke play abren su torneo; una partida
-rápida, su vista de solo lectura (que lleva a quien la juega a su anotación). Las
+La general de un torneo abre su clasificación (#189); una franja, un partido o una partida
+de stroke play, su torneo; una partida rápida, su vista de solo lectura (que lleva a quien la
+juega a su anotación). Las
 estadísticas siempre existen mientras exista quien las compartió (al borrar su cuenta se
 borran sus compartidos) y no abren nada: son las de otro.
 """
@@ -43,7 +44,13 @@ class DestinosAdapter(IDestinosDeLosCompartidos):
                 rapida = await self._rapidas.quick_matches.find_by_id(QuickMatchId(target_id))
             return Destino(f"/quick-matches/{target_id}/shared") if rapida is not None else None
         torneo = await self._torneo_de(scope, target_id)
-        return Destino(f"/competitions/{torneo}") if torneo is not None else None
+        if torneo is None:
+            return None
+        # La general abre la clasificación del torneo (#189); lo demás, su ficha, hasta
+        # tener una pantalla propia
+        if scope is ShareScope.OVERALL:
+            return Destino(f"/competitions/{torneo}/leaderboard")
+        return Destino(f"/competitions/{torneo}")
 
     async def _torneo_de(self, scope: ShareScope, target_id: UUID) -> UUID | None:
         async with self._uow:
