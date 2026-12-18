@@ -240,7 +240,11 @@ async def test_r1_r3_shared_stats_open_the_stats_or_the_profile(client: AsyncCli
         client.cookies.clear()
         if persona is not None:
             set_auth_cookies(client, persona["cookies"])
-        return (await client.get(ficha)).json().get("open_path")
+        # La ficha se sigue viendo entera: solo cambia a dónde lleva (revisión)
+        leida = await client.get(ficha)
+        assert leida.status_code == 200, leida.text
+        assert leida.json()["state"] == "OK", leida.text
+        return leida.json()["open_path"]
 
     vistas = [await abre(p) for p in (ana, bea, carla, None)]
     set_auth_cookies(client, ana["cookies"])
