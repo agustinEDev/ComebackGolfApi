@@ -3,9 +3,8 @@ Adaptador: si lo compartido sigue existiendo, y qué pantalla de la web lo ense�
 
 La general de un torneo abre su clasificación (#189); una franja, un partido o una partida
 de stroke play, su torneo; una partida rápida, su vista de solo lectura (que lleva a quien la
-juega a su anotación). Las
-estadísticas siempre existen mientras exista quien las compartió (al borrar su cuenta se
-borran sus compartidos) y no abren nada: son las de otro.
+juega a su anotación). Las estadísticas siempre existen mientras exista quien las compartió
+(al borrar su cuenta se borran sus compartidos) y no abren nada: son las de otro.
 """
 
 from uuid import UUID
@@ -47,7 +46,7 @@ class DestinosAdapter(IDestinosDeLosCompartidos):
         if torneo is None:
             return None
         # La general abre la clasificación del torneo (#189); lo demás, su ficha, hasta
-        # tener una pantalla propia
+        # tener una pantalla propia.
         if scope is ShareScope.OVERALL:
             return Destino(f"/competitions/{torneo}/leaderboard")
         return Destino(f"/competitions/{torneo}")
