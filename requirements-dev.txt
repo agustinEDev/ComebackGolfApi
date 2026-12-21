@@ -25,7 +25,7 @@ ruff==0.17.6
 import-linter==2.17
 # grimp - el grafo de importaciones que usa import-linter; lo importa también la prueba de ciclos
 # del dominio de usuarios (tests/unit/modules/user/domain/test_capas_del_dominio_de_usuarios.py)
-grimp==3.20
+grimp==3.21
 
 # ================================
 # TYPE CHECKING
@@ -96,7 +96,7 @@ pytest-json-report==1.5.0
 
 # pytest-xdist - Plugin para pytest que permite ejecutar tests en paralelo
 # Acelera significativamente la suite de tests distribuyendo el trabajo
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 
 # respx - Simula respuestas de httpx en los tests (BE #532)
 # El cliente de Overpass (OpenStreetMap) se prueba sin red: sus caídas, límites
