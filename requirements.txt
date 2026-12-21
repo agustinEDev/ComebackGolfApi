@@ -34,7 +34,7 @@ python-dotenv==1.2.4
 
 # SQLAlchemy - El ORM (Object-Relational Mapper) más potente de Python
 # Permite interactuar con la base de datos usando objetos Python en lugar de SQL
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
 
 # psycopg2-binary - Adaptador (driver) para conectar SQLAlchemy con PostgreSQL
 # Es la librería puente entre nuestra aplicación y la base de datos
@@ -97,7 +97,7 @@ jinja2==3.1.6
 # urllib3 - Cliente HTTP de bajo nivel (dependencia transitiva de sentry-sdk)
 # Actualizado a 2.7.0 para resolver:
 # - PYSEC-2026-141, PYSEC-2026-142 (decompression bomb y unlimited decompression chain)
-urllib3==2.8.0
+urllib3==2.8.1
 
 # cryptography - Primitivas criptográficas de bajo nivel (directa desde ADR-060: AES-GCM y la clave .p8 de Apple)
 # Actualizado a 48.0.1 para resolver:
@@ -108,7 +108,7 @@ urllib3==2.8.0
 # - CVE-2026-69247 (fixed in 50.0.0)
 # - CVE-2026-69248 (fixed in 49.0.0)
 # - CVE-2026-69249 (fixed in 49.0.0)
-cryptography==51.0.0
+cryptography==51.0.1
 
 # setuptools - Build system y package installer
 # Nadie lo declara como dependencia en producción: los paquetes que lo piden lo hacen desde
