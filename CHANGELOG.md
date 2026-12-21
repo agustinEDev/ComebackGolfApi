@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.93.1] - 2026-12-22
+
 ### Documentation
 
 - Documentation brought up to date with v2.93.0: README (versions, counts, the `invite_link`
