@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **urllib3 2.8.1** (dependencia de sentry-sdk): corrige CVE-2026-141412 (cabeceras del proxy
+  filtradas en redirecciones por túnel), CVE-2026-141413 (gzip multimiembro que repite datos y
+  agota la memoria), CVE-2026-141414 (DoS con tamaños de chunk negativos) y CVE-2026-141415
+  (bucle infinito con Brotli por chunks).
+- **`codeql-action/upload-sarif` 4.39.7** en el CI: corrige GHSA-r4rr-x8p7-qv2x.
+
+### Changed
+
+- **Dependencias** (Dependabot de diciembre, segunda tanda, sustituye a #166–#168 y
+  #199–#202): fastapi 0.168.0, uvicorn 0.56.0, sqlalchemy 2.1.10, cryptography 51.0.1, idna
+  3.22 y pip 26.3.1 en la imagen; en desarrollo, ruff 0.17.7, grimp 3.21 y pytest-xdist 3.9.0.
+  Se han regenerado `requirements.lock`, `requirements-bootstrap.lock` y
+  `requirements-mutacion.lock` (en este solo cambian idna y sqlalchemy).
+
 ## [2.93.1] - 2026-12-22
 
 ### Documentation
