@@ -1,6 +1,6 @@
 # Module: Competition Management
 
-> **Version:** 2.82.2 · **Last updated:** 28 November 2026
+> **Version:** 2.93.0 · **Last updated:** 18 December 2026
 > **Code:** `src/modules/competition/`
 
 ## 📋 Description
@@ -13,7 +13,7 @@ The competition module runs tournaments from creation to the final standings. Ea
 | `STABLEFORD` | Stroke play | Individual Stableford, played in tee groups, with categories and an overall standing |
 | `MEDAL` | Stroke play | Individual Medal (stroke play), same structure as Stableford |
 
-It covers enrollment (requests, invitations, waiting lists), teams (automatic, manual or a captains' draft), the schedule (rounds/sessions, matches, tee groups and tee windows), handicaps (RFEG refresh, custom handicaps, WHS playing handicap), hole-by-hole scoring with marker validation, and the leaderboards. It follows the same Clean Architecture + DDD layout as the other modules.
+It covers enrollment (requests, invitations, personal invitations and invite links by WhatsApp, waiting lists), teams (automatic, manual or a captains' draft), the schedule (rounds/sessions, matches, tee groups and tee windows), handicaps (RFEG refresh, custom handicaps, WHS playing handicap), hole-by-hole scoring with marker validation, and the leaderboards. It follows the same Clean Architecture + DDD layout as the other modules.
 
 **Full endpoint list:** [`docs/API.md`](../API.md) and the OpenAPI schema served at `/docs` (protected with HTTP Basic).
 
@@ -55,7 +55,7 @@ Routers registered in `main.py`: `competition_crud_routes`, `competition_state_r
 | `Competition` | Aggregate root: name, dates, location (up to 3 countries), creator, status, play mode, max players, visibility, tournament type, Ryder setup (teams, captains, vice-captains) or stroke-play setup (categories, overall standing), enrollment opening schedule |
 | `CompetitionGolfCourse` | Ordered link between a competition and its golf courses |
 | `Enrollment` | A player in a competition: status, team, custom handicap, tees per course, name preference, handicap fixed at closing |
-| `Invitation` | Invitation by user or by email, with its status and expiry |
+| `Invitation` | Invitation by user, by email, or personal (just a name, no email: it travels as a personal invite link, ADR-067), with its status and expiry |
 | `TeamAssignment` | Team A / team B players and the assignment mode |
 | `Draft` | The captains' draft room (snake order, turn, picks) |
 | `Envelope` | A captain's envelope with the pairings for a session; both are revealed together |
@@ -133,15 +133,16 @@ stateDiagram-v2
 
 ## 🎯 Use cases
 
-There are 86 use-case files in `application/use_cases/`. By area:
+There are 95 use-case files in `application/use_cases/`. By area:
 
 | Area | Use cases |
 |------|-----------|
-| Competition | create, get, list, update, delete, summary, competition view |
+| Competition | create, get, list, update, delete, summary, competition view, who can see a private competition, enrollment or round, count my pending actions (for the app icon badge, ADR-063) |
 | Life cycle | activate, close enrollments (by hand or past the deadline), reopen, start, complete, cancel, revert status, revert to in progress |
 | Golf courses and tees | add, remove and reorder courses; tees per course and gender; enrollment tees |
 | Enrollment | request, handle (approve/reject), cancel, withdraw, remove a player, custom handicap (set/remove), name preference |
-| Invitations | send by user id or by email, respond, cancel, list mine, list a competition's |
+| Invitations | send by user id, by email or personal (ADR-067), respond, cancel, list mine, list a competition's |
+| Invite links | join a competition with an invite link, claim a personal invitation, approve link requests, the WhatsApp card of a competition (ADR-066, ADR-067; the links themselves live in the `invite_link` module) |
 | Teams and captains | assign teams, undo teams, name captains and vice-captains, fill a captain |
 | Draft and envelopes | start the draft, make a pick, get the draft; submit, get, reveal and reset envelopes |
 | Schedule (match play) | configure the schedule, create/update/delete a round, generate matches, reassign players, walkover, withdraw a player, update match status |
@@ -161,7 +162,7 @@ Routes live under `/api/v1/competitions`, `/api/v1/enrollments` and `/api/v1/inv
 | Competitions - State Transitions | 13 |
 | Competitions - Golf Courses | 6 |
 | Enrollments | 13 |
-| Invitations | 6 |
+| Invitations | 7 |
 | Competitions - Teams | 4 |
 | Competitions - Draft | 3 |
 | Competitions - Envelopes | 6 |
@@ -194,8 +195,8 @@ pytest tests/unit/modules/competition/    # unit tests, no database
 pytest tests/integration/                 # endpoint tests (need PostgreSQL)
 ```
 
-- Unit tests: `tests/unit/modules/competition/` (4,893 collected with `pytest --collect-only` on 28 Nov 2026).
-- Endpoint tests: `tests/integration/api/v1/`, one file per area (for example `test_competition_endpoints.py`, `test_enrollment_endpoints.py`, `test_draft_endpoints.py`, `test_envelope_endpoints.py`, `test_franjas_endpoints.py`).
+- Unit tests: `tests/unit/modules/competition/` (5,297 collected with `pytest --collect-only` on 18 Dec 2026).
+- Endpoint tests: `tests/integration/api/v1/`, one file per area (for example `test_competition_endpoints.py`, `test_enrollment_endpoints.py`, `test_draft_endpoints.py`, `test_envelope_endpoints.py`, `test_franjas_endpoints.py`, `test_invitaciones_personales_endpoints.py`).
 - In-memory repositories for unit tests: `src/modules/competition/infrastructure/persistence/in_memory/`.
 
 ---
@@ -208,3 +209,5 @@ pytest tests/integration/                 # endpoint tests (need PostgreSQL)
 - [ADR-031: Match play scoring calculation](../architecture/decisions/ADR-031-match-play-scoring-calculation.md)
 - [ADR-037: Two-tier handicap architecture and session-based round model](../architecture/decisions/ADR-037-two-tier-handicap-session-round-model.md)
 - [ADR-053: Invitations are answered from the signed-in player's inbox](../architecture/decisions/ADR-053-invitations-from-the-signed-in-inbox.md)
+- [ADR-066: Invite links shared by WhatsApp](../architecture/decisions/ADR-066-invite-links-by-whatsapp.md)
+- [ADR-067: Personal invite links](../architecture/decisions/ADR-067-personal-invite-links.md)

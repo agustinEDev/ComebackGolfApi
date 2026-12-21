@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.93.1] - 2026-12-22
+
+### Documentation
+
+- Documentation brought up to date with v2.93.0: README (versions, counts, the `invite_link`
+  and `share` modules), ROADMAP, API reference (the invite-link, share, push-token, badge and
+  WhatsApp-slot routes), data model, environment variables (push, `DB_SSLMODE`), design
+  document, project structure, module guides and test counts.
+
 ## [2.93.0] - 2026-12-18
 
 ### Changed

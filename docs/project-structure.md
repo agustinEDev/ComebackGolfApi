@@ -1,6 +1,6 @@
 # 📂 Estructura del proyecto
 
-> Versión 2.82.0 · actualizado el 28 de noviembre de 2026
+> Versión 2.93.0 · actualizado el 18 de diciembre de 2026
 
 ## Convenciones
 
@@ -16,8 +16,9 @@
 src/
 ├── config/                 # Raíz de composición y configuración global
 │   ├── dependencies/       # Inyección de dependencias: un fichero por contexto
-│   │                       # (usuarios, competicion, competicion_juego, campos,
-│   │                       #  partida_rapida, social, soporte, comun)
+│   │                       # (usuarios, identidad_externa, competicion,
+│   │                       #  competicion_agenda, competicion_juego, campos,
+│   │                       #  partida_rapida, enlaces, compartir, social, soporte, comun)
 │   ├── settings.py         # Variables de entorno
 │   ├── database.py         # Motor y sesiones de SQLAlchemy
 │   ├── mappers.py          # Arranca todos los mappers imperativos en un solo sitio
@@ -25,14 +26,19 @@ src/
 │   ├── rate_limit.py  cors_config.py  csrf_config.py  sentry_config.py
 │   ├── cierre_de_inscripciones.py  cierre_de_partidas_rapidas.py
 │   ├── limpieza_de_sesiones.py  refresco_de_handicaps.py  clave_de_brevo_viva.py
+│   ├── envio_de_avisos.py  aperturas_de_la_anotacion.py  reintento_de_revocaciones.py
 │   │                       # Tareas en segundo plano del proceso de la API
+│   ├── configuracion_de_apple.py  configuracion_de_push.py  tls_de_la_bd.py
+│   │                       # Apple, avisos push (APNs/FCM) y TLS hacia PostgreSQL
 │   └── version.py          # APP_VERSION, la que expone GET /health
 │
 ├── modules/                # Un contexto acotado por módulo, con la misma forma salvo `support`, que es mínimo
-│   ├── user/               # Cuentas, acceso, sesiones por dispositivo, hándicaps, avatares, admin
+│   ├── user/               # Cuentas, acceso (Google, Apple), sesiones por dispositivo, avisos push, hándicaps, avatares, admin
 │   ├── competition/        # Torneos (formato Ryder, Stableford, Medal)
 │   ├── golf_course/        # Campos, barras, hoyos, mapas de hoyos (OSM), importación RFEG
 │   ├── quick_match/        # Partidas rápidas
+│   ├── invite_link/        # Enlaces de invitación por WhatsApp (ADR-066, ADR-067)
+│   ├── share/              # Compartir por WhatsApp: instantánea, imagen y enlace (ADR-069)
 │   ├── social/             # Amistades, perfiles, fotos, actividad y logros
 │   └── support/            # Formulario de contacto
 │

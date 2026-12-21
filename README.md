@@ -12,13 +12,13 @@
 
 Ryder-style team tournaments, quick rounds and hole-by-hole scoring for amateur golfers.
 
-[![Version](https://img.shields.io/badge/version-2.82.2-ddf478?style=flat-square&labelColor=222d24)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.93.0-ddf478?style=flat-square&labelColor=222d24)](CHANGELOG.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/agustinEDev/ComebackGolfApi/ci_cd_pipeline.yml?branch=develop&style=flat-square&label=CI&labelColor=222d24&logo=githubactions&logoColor=ddf478)](https://github.com/agustinEDev/ComebackGolfApi/actions/workflows/ci_cd_pipeline.yml)
-[![Tests](https://img.shields.io/badge/tests-13k%2B-ddf478?style=flat-square&labelColor=222d24&logo=pytest&logoColor=ddf478)](tests/README.md)
+[![Tests](https://img.shields.io/badge/tests-16k%2B-ddf478?style=flat-square&labelColor=222d24&logo=pytest&logoColor=ddf478)](tests/README.md)
 [![Coverage gate](https://img.shields.io/badge/coverage%20gate-%E2%89%A588%25-ddf478?style=flat-square&labelColor=222d24)](docs/ci-cd/PIPELINE_GUIDE.md)
 
 [![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.14-e8ddce?style=flat-square&labelColor=222d24&logo=python&logoColor=e8ddce)](requirements.txt)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.162-e8ddce?style=flat-square&labelColor=222d24&logo=fastapi&logoColor=e8ddce)](requirements.txt)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.165-e8ddce?style=flat-square&labelColor=222d24&logo=fastapi&logoColor=e8ddce)](requirements.txt)
 [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.1-e8ddce?style=flat-square&labelColor=222d24&logo=sqlalchemy&logoColor=e8ddce)](requirements.txt)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-e8ddce?style=flat-square&labelColor=222d24&logo=postgresql&logoColor=e8ddce)](docker/docker-compose.yml)
 [![License](https://img.shields.io/badge/license-all%20rights%20reserved-e8ddce?style=flat-square&labelColor=222d24)](LICENSE)
@@ -46,8 +46,8 @@ Domain-Driven Design, that serves the web app at
 
 | | |
 |---|---|
-| 🔌 **213** operations in the OpenAPI schema | 🧪 **13,000+** tests (unit, integration, security) |
-| 🧱 **6** bounded contexts + a shared kernel | 📜 **50** Architecture Decision Records |
+| 🔌 **248** operations in the OpenAPI schema | 🧪 **16,000+** tests (unit, integration, security) |
+| 🧱 **8** bounded contexts + a shared kernel | 📜 **61** Architecture Decision Records |
 
 > **History.** This project had another name until November 2026. Issue and PR numbers
 > written before the new repositories (`BE #N`, `FE #N`) refer to the archived
@@ -59,10 +59,12 @@ Domain-Driven Design, that serves the web app at
 
 | | Module | What it does |
 |---|---|---|
-| 👤 | **`user`** | Sign-up with email verification, sign-in with httpOnly cookies, Google sign-in, password reset, email change, devices, handicap (RFEG lookup or manual), avatars and photo uploads (HEIC included), player stats, terms acceptance, admin panel |
+| 👤 | **`user`** | Sign-up with email verification, sign-in with httpOnly cookies, Google and Apple sign-in, emailed code for accounts without a password, password reset, email change, devices, push notifications (APNs/FCM) and the app icon badge, account language and time zone, handicap (RFEG lookup or manual), avatars and photo uploads (HEIC included), player stats, terms acceptance, self-service account deletion, admin panel |
 | 🏆 | **`competition`** | Tournaments in Ryder-style team format (`RYDER_CUP`), Stableford and Medal · lifecycle `DRAFT → ACTIVE → CLOSED → IN_PROGRESS → COMPLETED` with backward steps · enrollments, invitations, waiting lists, automatic enrollment closing · teams, captains, draft and envelopes · rounds and matches (Singles, Fourball, Foursomes) · stroke-play tee groups · hole-by-hole scoring, standings and leaderboard |
 | ⛳ | **`golf_course`** | Courses with tees and holes, requests reviewed by an admin, import of the Spanish federation's courses, hole maps matched from OpenStreetMap |
-| ⚡ | **`quick_match`** | Rounds outside a tournament: friends and guests without an account, delegated scorers, auto-close of abandoned rounds, hide and delete, stats exclusion |
+| ⚡ | **`quick_match`** | Rounds outside a tournament: friends and guests without an account, delegated scorers, auto-close of abandoned rounds, reopening a finished round (ADR-065), hide and delete, stats exclusion |
+| 🔗 | **`invite_link`** | Invite links shared by WhatsApp: a group link per tournament and a personal link per quick-match slot, with approval, rotation, revocation and a preview card (ADR-066, ADR-067) |
+| 📤 | **`share`** | Share a snapshot by WhatsApp: standings, scorecards (tournaments and quick matches) and stats as a generated image plus a `/c/<ref>` link (ADR-069) |
 | 🤝 | **`social`** | Friends and blocking, public profiles, photo gallery, friends' activity feed and achievements |
 | ✉️ | **`support`** | Contact form delivered to the app's mailbox |
 | 🧱 | **`shared`** | The kernel every module uses: playing-handicap and match-play rules, email delivery, HTTP middleware, security, persistence |
@@ -74,7 +76,7 @@ Domain-Driven Design, that serves the web app at
 
 Each module is split into three layers, and the dependency rule only points inwards:
 **infrastructure → application → domain**. The domain imports no framework. The rules
-are not a convention: 19 [`import-linter`](.importlinter) contracts and the tests in
+are not a convention: 24 [`import-linter`](.importlinter) contracts and the tests in
 `tests/unit/architecture/` break the build if a layer or a module reaches where it
 should not.
 
@@ -88,7 +90,7 @@ flowchart TB
 
     MAIN --> INFRA
 
-    subgraph MOD["src/modules/ — user · competition · golf_course · quick_match · social · support"]
+    subgraph MOD["src/modules/ — user · competition · golf_course · quick_match · invite_link · share · social · support"]
         INFRA["infrastructure<br/>routers · SQLAlchemy repositories · external clients"]
         APP["application<br/>use cases · DTOs · ports"]
         DOM["domain<br/>entities · value objects · domain services"]
@@ -101,7 +103,7 @@ flowchart TB
     MOD --> SHARED
     CONFIG -. wires .-> MOD
     INFRA --> PG[("PostgreSQL 15")]
-    INFRA --> EXT["RFEG · Google · OpenStreetMap"]
+    INFRA --> EXT["RFEG · Google · Apple · APNs · FCM · OpenStreetMap"]
     SHARED --> MAIL["Mailgun · Resend · Brevo"]
     API --> SENTRY["Sentry"]
 
@@ -149,11 +151,11 @@ inbox.
 | Area | Technology |
 |---|---|
 | Language | Python 3.12 · 3.14 (production image `python:3.14-slim`) |
-| Web | FastAPI 0.162 · Starlette 1.10 · Uvicorn 0.54 · Pydantic 2 |
+| Web | FastAPI 0.165 · Starlette 1.10 · Uvicorn 0.55 · Pydantic 2 |
 | Data | PostgreSQL 15 · SQLAlchemy 2.1 (async, imperative mapping) · asyncpg · Alembic |
 | Security | PyJWT (HS256) · bcrypt · slowapi · secure (security headers) |
 | Geo | Shapely · geojson-pydantic · tzfpy (course time zones) |
-| Images | Pillow · pillow-heif |
+| Images | Pillow · pillow-heif · resvg-py (share images) |
 | Observability | Sentry · structured security audit log · correlation IDs |
 | Quality | pytest · pytest-xdist · Ruff · mypy · import-linter |
 | Delivery | Docker · GitHub Actions · Render |
@@ -209,12 +211,12 @@ See [k8s/README.md](k8s/README.md), [docker/README.md](docker/README.md) and
 ## 🧪 Tests
 
 ```bash
-pytest tests/unit/                 # 11,258 tests, no database
-pytest tests/integration/          #  1,737 tests, needs PostgreSQL
-pytest tests/security -n 2         #     67 tests: CSRF, XSS, SQLi, auth bypass, rate limits
+pytest tests/unit/                 # 14,356 tests, no database
+pytest tests/integration/          #  2,351 tests, needs PostgreSQL
+pytest tests/security -n 2         #     98 tests: CSRF, XSS, SQLi, auth bypass, rate limits
 ```
 
-Counts from `pytest --collect-only` on v2.82.0. Tests run in parallel by default
+Counts from `pytest --collect-only` on v2.93.0. Tests run in parallel by default
 (`-n auto`), and every integration test gets its own throw-away database. Details in
 [tests/README.md](tests/README.md).
 
@@ -245,7 +247,7 @@ Counts from `pytest --collect-only` on v2.82.0. Tests run in parallel by default
 | Check | Tool |
 |---|---|
 | Lint, format, types | Ruff · mypy |
-| Architecture | import-linter (19 contracts) |
+| Architecture | import-linter (24 contracts) |
 | API contract | oasdiff against the base branch |
 | OWASP Top 10 | Semgrep (`p/owasp-top-ten`, `p/python`) |
 | Code and dependencies | Bandit · pip-audit · Dependency Review · weekly Snyk |

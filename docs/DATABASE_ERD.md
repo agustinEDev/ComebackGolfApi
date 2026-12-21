@@ -1,7 +1,7 @@
 # 🗄️ Database Entity Relationship Diagram (ERD)
 
-> **Version:** 2.82.2
-> **Last updated:** 28 November 2026
+> **Version:** 2.93.0
+> **Last updated:** 18 December 2026
 > **Database:** PostgreSQL 15 (the image used by `docker/docker-compose.yml`, the Kind cluster and the CI integration job)
 
 ---
@@ -14,7 +14,7 @@ This document is a **snapshot**. The schema lives in code:
 - **Alembic migrations** (`alembic/versions/`), which build the production schema. `alembic/env.py` uses the same `MetaData` as `target_metadata`.
 - `tests/integration/test_schema_parity.py` checks that the schema built by the mappers and the one built by the migrations match.
 
-The diagrams below were generated from that `MetaData` (**44 tables**). Column types are the PostgreSQL types SQLAlchemy compiles (`char` = fixed-length string ids, `timestamp_tz` = `timestamp with time zone`, `*_enum` = PostgreSQL enum types). Foreign keys are drawn as one-to-many; uniqueness, check constraints and indexes are not shown: read the mappers and migrations for those.
+The diagrams below were generated from that `MetaData` (**52 tables**). Column types are the PostgreSQL types SQLAlchemy compiles (`char` = fixed-length string ids, `timestamp_tz` = `timestamp with time zone`, `*_enum`, `invite_target_kind`, `share_theme` and `share_language` = PostgreSQL enum types). Foreign keys are drawn as one-to-many; uniqueness, check constraints and indexes are not shown: read the mappers and migrations for those.
 
 To regenerate a table list from the code:
 
@@ -28,11 +28,12 @@ ENVIRONMENT=development python -c "import main; from src.shared.infrastructure.p
 
 | Area | Tables |
 |------|--------|
-| Users, sessions and accounts (user module, shared countries) | `users`, `user_devices`, `refresh_tokens`, `password_history`, `user_oauth_accounts`, `terms_acceptances`, `user_avatar_uploads`, `countries`, `country_adjacencies` |
-| Competitions: setup, enrollment and teams | `competitions`, `competition_golf_courses`, `competition_course_tees`, `enrollments`, `enrollment_course_tees`, `invitations`, `team_assignments`, `drafts`, `envelopes`, `handicap_updates`, `handicap_refreshes`, `handicap_update_schedules`, `handicap_update_emails` |
-| Competitions: rounds, matches and scoring | `rounds`, `matches`, `hole_scores`, `tee_groups`, `tee_group_players`, `tee_group_hole_scores`, `tee_window_places`, `tee_window_waits`, `withdrawn_tee_time_notices` |
+| Users, sessions and accounts (user module, shared countries) | `users`, `user_devices`, `refresh_tokens`, `password_history`, `user_oauth_accounts`, `terms_acceptances`, `user_avatar_uploads`, `push_tokens`, `push_outbox`, `player_reports`, `apple_revocations_pending`, `countries`, `country_adjacencies` |
+| Competitions: setup, enrollment and teams | `competitions`, `competition_golf_courses`, `competition_course_tees`, `enrollments`, `enrollment_course_tees`, `invitations`, `invitation_expiry_notices`, `team_assignments`, `drafts`, `envelopes`, `handicap_updates`, `handicap_refreshes`, `handicap_update_schedules`, `handicap_update_emails` |
+| Competitions: rounds, matches and scoring | `rounds`, `matches`, `hole_scores`, `tee_groups`, `tee_group_players`, `tee_group_hole_scores`, `tee_window_places`, `tee_window_waits`, `withdrawn_tee_time_notices`, `round_opening_notices` |
 | Golf courses and hole maps | `golf_courses`, `golf_course_tees`, `golf_course_tee_holes`, `golf_course_hole_maps`, `golf_course_hole_reports`, `golf_course_hole_samples`, `golf_course_saved_holes` |
 | Quick matches and social | `quick_matches`, `quick_match_hole_scores`, `friendships`, `activity_events`, `profile_photos`, `withdrawn_hidden_achievements` |
+| Invite links and shares (invite_link and share modules) | `invite_links`, `shares` |
 
 Notes:
 
@@ -89,6 +90,14 @@ erDiagram
         char active_avatar_upload_id FK
         timestamp_tz terms_accepted_at
         varchar terms_version
+        varchar deletion_code_hash
+        timestamp deletion_code_expires_at
+        integer deletion_code_attempts
+        timestamp anonymized_at
+        varchar reauth_code_hash
+        timestamp reauth_code_expires_at
+        integer reauth_code_attempts
+        timestamp apple_deletion_requested_at
         varchar language
         varchar time_zone
     }
@@ -133,6 +142,13 @@ erDiagram
         varchar provider_user_id
         varchar provider_email
         timestamp created_at
+        text refresh_token_cifrado
+        varchar client_id
+        boolean is_private_email
+        text otro_refresh_token_cifrado
+        varchar otro_client_id
+        timestamp email_relay_disabled_at
+        timestamp email_relay_event_at
     }
     terms_acceptances {
         char id PK
@@ -161,12 +177,64 @@ erDiagram
         char country_code_1 PK, FK
         char country_code_2 PK, FK
     }
+    push_tokens {
+        char device_id PK, FK
+        varchar platform
+        varchar token
+        varchar apns_environment
+        integer last_badge
+        timestamp created_at
+        timestamp updated_at
+    }
+    push_outbox {
+        uuid id PK
+        char user_id
+        varchar kind
+        varchar reason
+        jsonb params
+        varchar actor_id
+        varchar group_key
+        varchar status
+        integer attempts
+        timestamp due_at
+        uuid lease_id
+        timestamp leased_until
+        timestamp created_at
+        timestamp finished_at
+        varchar source_kind
+        varchar source_id
+        boolean quiet_held
+    }
+    player_reports {
+        uuid id PK
+        char reporter_id FK
+        char reported_id FK
+        varchar reason
+        varchar details
+        timestamp created_at
+        boolean notified
+        timestamp notice_failed_at
+        boolean notice_skipped
+    }
+    apple_revocations_pending {
+        uuid id PK
+        text token_cifrado
+        varchar client_id
+        integer attempts
+        timestamp last_error_at
+        timestamp created_at
+        timestamp next_attempt_at
+        varchar provider_user_id
+    }
     countries ||--o{ country_adjacencies : "country_code_1"
     countries ||--o{ country_adjacencies : "country_code_2"
     countries ||--o{ users : "country_code"
     user_avatar_uploads ||--o{ users : "active_avatar_upload_id"
+    user_devices ||--o{ push_tokens : "device_id"
     user_devices ||--o{ refresh_tokens : "device_id"
     users ||--o{ password_history : "user_id"
+    users ||--o{ player_reports : "reported_id"
+    users ||--o{ player_reports : "reporter_id"
     users ||--o{ refresh_tokens : "user_id"
     users ||--o{ terms_acceptances : "user_id"
     users ||--o{ user_avatar_uploads : "user_id"
@@ -240,6 +308,9 @@ erDiagram
         boolean entered_waiting
         timestamp created_at
         timestamp updated_at
+        uuid joined_via_link_id FK
+        boolean removed_by_organizer
+        timestamp removed_at
     }
     enrollment_course_tees {
         char enrollment_id PK, FK
@@ -252,6 +323,7 @@ erDiagram
         char competition_id FK
         char inviter_id FK
         varchar invitee_email
+        varchar invitee_name
         char invitee_user_id FK
         varchar status
         text personal_message
@@ -322,6 +394,11 @@ erDiagram
         varchar fingerprint
         timestamp_tz sent_at
     }
+    invitation_expiry_notices {
+        char invitation_id PK, FK
+        timestamp expires_at PK
+        timestamp notified_at
+    }
     competitions ||--o{ competition_course_tees : "competition_id"
     competitions ||--o{ competition_golf_courses : "competition_id"
     competitions ||--o{ drafts : "competition_id"
@@ -340,6 +417,8 @@ erDiagram
     golf_courses ||--o{ competition_golf_courses : "golf_course_id"
     golf_courses ||--o{ enrollment_course_tees : "golf_course_id"
     handicap_updates ||--o{ handicap_refreshes : "update_id"
+    invitations ||--o{ invitation_expiry_notices : "invitation_id"
+    invite_links ||--o{ enrollments : "joined_via_link_id"
     rounds ||--o{ envelopes : "round_id"
     users ||--o{ competitions : "creator_id"
     users ||--o{ competitions : "team_a_captain_id"
@@ -472,6 +551,11 @@ erDiagram
         varchar competition_id
         timestamp withdrawn_at
     }
+    round_opening_notices {
+        char round_id PK, FK
+        timestamp opens_at PK
+        timestamp notified_at
+    }
     competitions ||--o{ rounds : "competition_id"
     competitions ||--o{ tee_groups : "competition_id"
     competitions ||--o{ tee_window_places : "competition_id"
@@ -479,6 +563,7 @@ erDiagram
     golf_courses ||--o{ rounds : "golf_course_id"
     matches ||--o{ hole_scores : "match_id"
     rounds ||--o{ matches : "round_id"
+    rounds ||--o{ round_opening_notices : "round_id"
     rounds ||--o{ tee_groups : "round_id"
     rounds ||--o{ tee_window_places : "round_id"
     rounds ||--o{ tee_window_waits : "round_id"
@@ -619,9 +704,14 @@ erDiagram
         jsonb scorer_ids
         jsonb hidden_by_participant_ids
         jsonb stats_excluded_by_participant_ids
+        jsonb removed_by_creator_ids
         timestamp created_at
         timestamp updated_at
         timestamp started_at
+        timestamp finished_at
+        timestamp reopened_at
+        integer reopen_count
+        boolean from_wizard
     }
     quick_match_hole_scores {
         uuid id PK
@@ -682,6 +772,42 @@ erDiagram
     users ||--o{ profile_photos : "user_id"
     users ||--o{ quick_matches : "creator_id"
     users ||--o{ withdrawn_hidden_achievements : "user_id"
+```
+
+### Invite links and shares
+
+```mermaid
+erDiagram
+    invite_links {
+        uuid id PK
+        invite_target_kind target_kind
+        uuid target_id
+        char created_by FK
+        timestamp created_at
+        timestamp revoked_at
+        boolean requires_approval
+        uuid parent_target_id
+        timestamp used_at
+        char used_by FK
+    }
+    shares {
+        uuid id PK
+        char fingerprint
+        varchar kind
+        varchar scope
+        uuid target_id
+        char shared_by FK
+        share_theme theme
+        share_language language
+        varchar time_zone
+        jsonb snapshot
+        varchar_array player_ids
+        timestamp created_at
+        timestamp gone_at
+    }
+    users ||--o{ invite_links : "created_by"
+    users ||--o{ invite_links : "used_by"
+    users ||--o{ shares : "shared_by"
 ```
 
 ---
