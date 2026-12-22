@@ -23,8 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   más al mismo número, como en la web. Los ficheros de fuente pasan de 1,4 MB a 308 KB. Los
   textos se miden a cuerpo grande y con el motor básico de Pillow, el de la imagen de
   producción: a cuerpos pequeños medía hasta un 14 % de más y las etiquetas quedaban
-  descuadradas. Gabarito no tiene cirílico ni griego: un título en esos alfabetos sale con el
-  glifo de «falta» de la fuente, sin descolocar la imagen.
+  descuadradas; ahora se queda a menos de un 4 % de lo que se pinta (hasta un 9 % en textos
+  cargados de parejas de letras que se acercan, siempre de más). Gabarito no tiene cirílico
+  ni griego, ni las letras propias del vietnamita: un título en esos alfabetos sale con el
+  glifo de «falta» de la fuente (el vietnamita, con la letra y su acento), sin descolocar la
+  imagen. ADR-069 sigue nombrando Montserrat: la tipografía no es su decisión.
 - **Dependencias** (Dependabot de diciembre, segunda tanda, sustituye a #166–#168 y
   #199–#202): fastapi 0.168.0, uvicorn 0.56.0, sqlalchemy 2.1.10, cryptography 51.0.1, idna
   3.22 y pip 26.3.1 en la imagen; en desarrollo, ruff 0.17.7, grimp 3.21 y pytest-xdist 3.9.0.

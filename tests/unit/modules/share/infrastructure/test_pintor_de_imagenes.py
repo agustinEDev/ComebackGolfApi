@@ -14,6 +14,8 @@ La imagen de un compartido: SVG con la marca, pintado a PNG con resvg (ADR-069, 
 | D11  | Más que el tope                                      | PintorOcupadoError                 |
 | H6   | Cada fuente                                          | Con su licencia OFL al lado        |
 | H7   | La tipografía de la marca (22 dic 2026)              | Gabarito, en sus tres pesos        |
+| H8   | Un nombre en un alfabeto que Gabarito no tiene       | Se pinta; la tabla no se descoloca |
+| H9   | Lo que se mide frente a lo que se pinta              | Menos de un 4 % (9 % con parejas)  |
 """
 
 import asyncio
@@ -421,6 +423,17 @@ def test_h7_the_brand_typeface_is_gabarito_in_its_three_weights():
     # Más gruesa cuanto mayor el peso: los tres ficheros no son el mismo
     anchos = [base.ancho("Clasificación 42", peso, 40) for peso in (700, 800, 900)]
     assert anchos == sorted(anchos) and len(set(anchos)) == 3
+    # Y resvg, que elige el fichero por el peso que declara (OS/2), pinta tres cosas
+    # distintas: si los tres declarasen el mismo, saldría la misma imagen (/code-review)
+    pintadas = {
+        pinta_con_resvg(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="80" '
+            f'font-family="{base.FAMILIA}"><text x="10" y="55" font-size="40" '
+            f'font-weight="{peso}">Clasificación 42</text></svg>'
+        )
+        for peso in (700, 800, 900)
+    }
+    assert len(pintadas) == 3
     tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas())
     svg = svg_de(
         _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
@@ -430,21 +443,66 @@ def test_h7_the_brand_typeface_is_gabarito_in_its_three_weights():
     assert "Gabarito" in (FUENTES[0].parent / "OFL.txt").read_text(encoding="utf-8")
 
 
+def test_h8_a_name_in_an_alphabet_gabarito_lacks_keeps_the_layout():
+    """
+    Given: un nombre en cirílico, que Gabarito no tiene (Montserrat sí lo tenía)
+    When: se compone y se pinta la imagen
+    Then: sale un PNG de su tamaño, sin fallar; el nombre va con el glifo de «falta» de la
+          fuente y la tabla no se descoloca (un título libre o un nombre que venga de
+          Google o Apple pueden traerlo; también le faltan las letras del vietnamita)
+    """
+    tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas("Иван Петров"))
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
+
+    ElementTree.fromstring(svg)
+    pintada = Image.open(io.BytesIO(pinta_con_resvg(svg))).convert("RGB")
+    assert pintada.size == (1200, 630)
+    # El nombre se dibuja (no queda en blanco) y lo demás no se mueve: fuera de las
+    # columnas del nombre, la imagen es la misma que con un nombre latino igual de ancho
+    sin_nombre = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas(" "))
+    vacia = Image.open(
+        io.BytesIO(
+            pinta_con_resvg(
+                svg_de(
+                    _instantanea(sin_nombre),
+                    ShareKind.STANDINGS,
+                    ShareScope.OVERALL,
+                    Theme.LIGHT,
+                    ES,
+                    ZONA,
+                )
+            )
+        )
+    ).convert("RGB")
+    assert pintada.tobytes() != vacia.tobytes()
+    puntos = (1000, 1140, 630)
+    assert (
+        pintada.crop((puntos[0], 0, puntos[1], puntos[2])).tobytes()
+        == vacia.crop((puntos[0], 0, puntos[1], puntos[2])).tobytes()
+    )
+
+
 @pytest.mark.parametrize(
-    ("texto", "peso", "tamano"),
+    ("texto", "peso", "tamano", "tope"),
     [
-        ("EN JUEGO · 13:40", 800, 15),
-        ("Stableford · 8 jugadores", 700, 16),
-        ("Lucía Varela Tavares", 800, 20),
-        ("Liga Invierno · Jornada 3", 900, 44),
+        ("EN JUEGO · 13:40", 800, 15, 0.04),
+        ("Stableford · 8 jugadores", 700, 16, 0.04),
+        ("Lucía Varela Tavares", 800, 20, 0.04),
+        ("Liga Invierno · Jornada 3", 900, 44, 0.04),
+        # Cargados de parejas que se acercan: resvg las aprieta y el motor básico no
+        ("AVATAR TAVARES", 800, 16, 0.09),
+        ("P.A.T. Yáñez To.", 800, 20, 0.09),
     ],
 )
-def test_h9_what_is_measured_matches_what_is_painted(texto, peso, tamano):
+def test_h9_what_is_measured_matches_what_is_painted(texto, peso, tamano, tope):
     """
     Given: un texto de las plantillas, a su cuerpo
     When: se mide (con el motor básico, el de la imagen de producción) y se pinta con resvg
-    Then: la medida no se separa más de un 4 % de la tinta: las etiquetas no quedan
-          descuadradas ni se corta un nombre que cabía (a cuerpos pequeños se iba un 14 %)
+    Then: la medida no se separa más de un 4 % de la tinta (9 % si el texto va cargado de
+          parejas que se acercan), y nunca se queda corta por más de un 1 %: las etiquetas
+          no quedan descuadradas ni se pisa nada (a cuerpos pequeños se iba un 14 %)
     """
     from src.modules.share.infrastructure.imagen import base
 
@@ -457,24 +515,8 @@ def test_h9_what_is_measured_matches_what_is_painted(texto, peso, tamano):
     caja = pintado.point(lambda v: 255 if v < 200 else 0).getbbox()
     tinta = caja[2] - caja[0]
 
-    assert abs(base.ancho(texto, peso, tamano) - tinta) / tinta < 0.04
-
-
-def test_h8_a_name_in_an_alphabet_gabarito_lacks_keeps_the_layout():
-    """
-    Given: un nombre en cirílico, que Gabarito no tiene (Montserrat sí lo tenía)
-    When: se compone y se pinta la imagen
-    Then: sale un PNG de su tamaño, sin fallar; el nombre va con el glifo de «falta» de la
-          fuente y la tabla no se descoloca (el registro solo admite nombres en alfabeto
-          latino; un título libre sí puede traerlo)
-    """
-    tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas("Иван Петров"))
-    svg = svg_de(
-        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
-    )
-
-    ElementTree.fromstring(svg)
-    assert Image.open(io.BytesIO(pinta_con_resvg(svg))).size == (1200, 630)
+    desvio = (base.ancho(texto, peso, tamano) - tinta) / tinta
+    assert -0.01 < desvio < tope
 
 
 def test_d5_characters_outside_xml_are_removed():
