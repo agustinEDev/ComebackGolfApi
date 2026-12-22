@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- **starlette 1.11.2** (antes 1.10.0): corrige dos consumos de recursos sin límite
+  (SNYK-PYTHON-STARLETTE-24583851 y SNYK-PYTHON-STARLETTE-24633707).
+- **python-multipart 0.0.36** (antes 0.0.34): corrige un recorrido de directorios
+  (SNYK-PYTHON-PYTHONMULTIPART-24526747). Se usa en la subida de la foto de perfil.
+  `requirements.lock` regenerado: solo cambian esas dos.
 - **urllib3 2.8.1** (dependencia de sentry-sdk): corrige CVE-2026-141412 (cabeceras del proxy
   filtradas en redirecciones por túnel), CVE-2026-141413 (gzip multimiembro que repite datos y
   agota la memoria), CVE-2026-141414 (DoS con tamaños de chunk negativos) y CVE-2026-141415
