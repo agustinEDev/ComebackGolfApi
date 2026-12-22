@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **El hándicap de cada hoyo en la vista de una partida de stroke play**
   (`GET /competitions/groups/{id}/scoring-view`, `holes[].stroke_index`): el de la barra del
-  jugador, leído del campo como los metros; `null` si el campo no está. Lo enseña la tarjeta
-  única de la web, igual que en la partida rápida.
+  jugador, leído del campo como los metros; `null` si el campo o su tarjeta no están. Es
+  informativo: los golpes que recibe siguen siendo los fijados al cerrar las inscripciones. Lo
+  enseñará la tarjeta única de la web, igual que en la partida rápida.
 
 ### Changed
 

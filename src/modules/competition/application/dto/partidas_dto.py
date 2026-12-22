@@ -163,7 +163,7 @@ class TeeGroupHoleDTO(BaseModel):
         le=18,
         description=(
             "Hándicap del hoyo (1-18) desde la barra del jugador, para la tarjeta; "
-            "null si el campo no está. Informativo: los golpes que recibe "
+            "null si el campo o su tarjeta no están. Informativo: los golpes que recibe "
             "(`strokes_received`) son los fijados al cerrar las inscripciones."
         ),
     )
