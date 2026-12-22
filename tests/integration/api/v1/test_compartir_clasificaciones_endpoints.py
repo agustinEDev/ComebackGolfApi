@@ -348,7 +348,8 @@ async def test_d9_image_with_a_query_string_is_404(client: AsyncClient):
     assert respuesta.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("ruta", ["v1/sepia.png", "v2/dark.png", "v1/dark.jpg"])
+# La versión de ahora es la 2: ni la anterior ni una que aún no existe
+@pytest.mark.parametrize("ruta", ["v2/sepia.png", "v1/dark.png", "v3/dark.png", "v2/dark.jpg"])
 async def test_d9_unknown_theme_or_version_is_404(client: AsyncClient, ruta):
     """Given: un tema, una versión o un formato que no existen When: se pide Then: 404."""
     _, _, referencia = await _compartido(client)
