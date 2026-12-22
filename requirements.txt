@@ -5,7 +5,7 @@
 # FastAPI - Framework web moderno para crear APIs REST
 # Características: validación automática, documentación auto-generada, type hints
 # Compatible con starlette 1.x
-fastapi==0.165.0
+fastapi==0.168.0
 
 # starlette - ASGI framework (dependencia transitiva de fastapi)
 # Pinado explícitamente (>= 1.3.1) para resolver:
@@ -16,7 +16,7 @@ starlette==1.10.0
 
 # Uvicorn - Servidor ASGI de alto rendimiento para ejecutar aplicaciones FastAPI
 # [standard] incluye extras: watchfiles (auto-reload), websockets, colorama (logs coloridos)
-uvicorn[standard]==0.55.0
+uvicorn[standard]==0.56.0
 
 
 # ================================
@@ -34,7 +34,7 @@ python-dotenv==1.2.4
 
 # SQLAlchemy - El ORM (Object-Relational Mapper) más potente de Python
 # Permite interactuar con la base de datos usando objetos Python en lugar de SQL
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
 
 # psycopg2-binary - Adaptador (driver) para conectar SQLAlchemy con PostgreSQL
 # Es la librería puente entre nuestra aplicación y la base de datos
@@ -97,7 +97,12 @@ jinja2==3.1.6
 # urllib3 - Cliente HTTP de bajo nivel (dependencia transitiva de sentry-sdk)
 # Actualizado a 2.7.0 para resolver:
 # - PYSEC-2026-141, PYSEC-2026-142 (decompression bomb y unlimited decompression chain)
-urllib3==2.8.0
+# Actualizado a 2.8.1 para resolver:
+# - CVE-2026-141412 (cabeceras del proxy filtradas en redirecciones por túnel)
+# - CVE-2026-141413 (gzip multimiembro: datos repetidos y memoria agotada)
+# - CVE-2026-141414 (DoS con tamaños de chunk negativos)
+# - CVE-2026-141415 (bucle infinito con Brotli por chunks y brotlicffi)
+urllib3==2.8.1
 
 # cryptography - Primitivas criptográficas de bajo nivel (directa desde ADR-060: AES-GCM y la clave .p8 de Apple)
 # Actualizado a 48.0.1 para resolver:
@@ -108,7 +113,7 @@ urllib3==2.8.0
 # - CVE-2026-69247 (fixed in 50.0.0)
 # - CVE-2026-69248 (fixed in 49.0.0)
 # - CVE-2026-69249 (fixed in 49.0.0)
-cryptography==51.0.0
+cryptography==51.0.1
 
 # setuptools - Build system y package installer
 # Nadie lo declara como dependencia en producción: los paquetes que lo piden lo hacen desde
@@ -125,7 +130,7 @@ setuptools==84.2.1
 
 # idna - Internationalized Domain Names in Applications (dependencia transitiva de httpx)
 # Fijada explícitamente para resolver CVE-2026-45409
-idna==3.20
+idna==3.22
 
 # mako - Template library (dependencia transitiva de alembic)
 # Fijada explícitamente para resolver CVE-2026-44307
@@ -155,7 +160,7 @@ Pillow==13.0.0
 pillow-heif==1.9.0
 
 # resvg-py - Pinta a PNG las imágenes que se comparten por WhatsApp (ADR-069): plantillas
-# SVG con las fuentes empaquetadas (Montserrat, OFL), sin navegador. MIT; resvg, Apache-2.0
+# SVG con las fuentes empaquetadas (Gabarito, OFL), sin navegador. MIT; resvg, Apache-2.0
 # o MIT. Ruedas abi3 para Linux x86_64 (Render) y macOS
 resvg-py==0.5.0
 

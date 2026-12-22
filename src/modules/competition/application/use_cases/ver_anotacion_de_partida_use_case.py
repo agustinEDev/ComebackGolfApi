@@ -43,6 +43,7 @@ from src.modules.competition.domain.value_objects.jugador_de_partida import (
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.competition.domain.value_objects.tournament_type import TournamentType
 from src.modules.golf_course.domain.entities.golf_course import GolfCourse
+from src.modules.golf_course.domain.entities.hole import Hole
 from src.modules.golf_course.domain.repositories.golf_course_repository import (
     IGolfCourseRepository,
 )
@@ -70,7 +71,8 @@ class VerAnotacionDePartidaUseCase:
         self._usuarios = user_repository
         # La llave de quien está fuera de una privada (27 oct 2026)
         self._eventos = eventos
-        # El nombre del campo bajo el título y los metros de cada hoyo (BE #532)
+        # El nombre del campo bajo el título y los metros de cada hoyo (BE #532), y su
+        # hándicap, para la tarjeta (22 dic 2026)
         self._campos = golf_courses
 
     async def execute(
@@ -117,20 +119,21 @@ class VerAnotacionDePartidaUseCase:
                 quienes, partida.competition_id, self._usuarios, self._uow
             )
             # Su nombre, bajo el título, y los metros de cada hoyo desde la barra
-            # de cada uno (BE #532, 16 oct): una sola lectura del campo
+            # de cada uno (BE #532, 16 oct), con su hándicap (22 dic): una sola
+            # lectura del campo
             campo = await self._campos.find_by_id(franja.golf_course_id) if self._campos else None
         de_quien = {(g.user_id, g.hoyo): g for g in golpes}
         jugaron = partida.quienes_jugaron(golpes)
         marcado_por = {marcado: marcador for marcador, marcado in partida.marcadores.items()}
         marca = partida.marcadores.get(quien)
         # Una vez por barra: quienes salen de la misma comparten tarjeta
-        por_barra: dict[tuple[TeeColor, Gender | None], dict[int, int | None]] = {}
-        metros = {
-            foto.user_id: por_barra.setdefault(
-                (foto.tee_color, foto.tee_gender), _metros(campo, foto)
-            )
-            for foto in partida.jugadores
-        }
+        por_barra: dict[tuple[TeeColor, Gender | None], dict[int, Hole]] = {}
+        del_campo: dict[UserId, dict[int, Hole]] = {}
+        for foto in partida.jugadores:
+            barra = (foto.tee_color, foto.tee_gender)
+            if barra not in por_barra:
+                por_barra[barra] = _hoyos_del_campo(campo, foto)
+            del_campo[foto.user_id] = por_barra[barra]
         return TeeGroupScoringViewDTO(
             group_id=partida.id.value,
             round_id=partida.round_id.value,
@@ -146,26 +149,31 @@ class VerAnotacionDePartidaUseCase:
             i_mark_user_id=marca.value if marca else None,
             players=[
                 _jugador(
-                    partida, foto, de_quien, nombres, marcado_por, jugaron, metros[foto.user_id]
+                    partida, foto, de_quien, nombres, marcado_por, jugaron, del_campo[foto.user_id]
                 )
                 for foto in partida.jugadores
             ],
         )
 
 
-def _metros(campo: GolfCourse | None, foto: JugadorDePartida) -> dict[int, int | None]:
+def _hoyos_del_campo(campo: GolfCourse | None, foto: JugadorDePartida) -> dict[int, Hole]:
     """
-    Los metros de cada hoyo desde la barra del jugador, con `hole_card_for`,
-    como la Ryder: con sus reservas (la barra sin género de ese color, y la
-    tarjeta del campo). Un campo dado de alta a mano con una sola tarjeta la
-    copia a todas sus barras, así que todas llevan esos metros (aceptado por
-    Agustín, 16 oct). Sin campo, ninguno.
+    Los hoyos del campo desde la barra del jugador, con `hole_card_for`, como la
+    Ryder: con sus reservas (la barra sin género de ese color, y la tarjeta del
+    campo). De ahí salen los metros de cada hoyo, para el mapa, y su hándicap,
+    para la tarjeta (22 dic 2026). Un campo dado de alta a mano con una sola
+    tarjeta la copia a todas sus barras, así que todas llevan lo mismo (aceptado
+    por Agustín, 16 oct). Sin campo, ninguno.
+
+    El par y los golpes que recibe NO salen de aquí: son los que se fijaron al
+    cerrar las inscripciones (`par_por_hoyo`, `golpes_por_hoyo`). El hándicap del
+    hoyo es informativo y se lee del campo de hoy, como en la Ryder: si el campo
+    cambia su orden de dificultad después del cierre, puede no explicar los golpes
+    fijados (no cambia golpes, netos ni clasificación).
     """
     if campo is None:
         return {}
-    return {
-        hoyo.number: hoyo.meters for hoyo in campo.hole_card_for(foto.tee_color, foto.tee_gender)
-    }
+    return {hoyo.number: hoyo for hoyo in campo.hole_card_for(foto.tee_color, foto.tee_gender)}
 
 
 def _jugador(
@@ -175,7 +183,7 @@ def _jugador(
     nombres: dict[UserId, str],
     marcado_por: dict[UserId, UserId],
     jugaron: set[UserId],
-    metros: dict[int, int | None],
+    del_campo: dict[int, Hole],
 ) -> TeeGroupScoringPlayerDTO:
     suyos = {hoyo: de_quien.get((foto.user_id, hoyo)) for hoyo in range(1, HOYOS + 1)}
     validados = {h: g.golpes_validados for h, g in suyos.items() if g is not None and g.validado}
@@ -194,7 +202,7 @@ def _jugador(
         brought_in=foto.user_id in partida.traidos,
         played=foto.user_id in jugaron,
         holes=[
-            _hoyo(foto, hoyo, golpe, nombres, metros.get(hoyo)) for hoyo, golpe in suyos.items()
+            _hoyo(foto, hoyo, golpe, nombres, del_campo.get(hoyo)) for hoyo, golpe in suyos.items()
         ],
         totals=TeeGroupTotalsDTO(
             thru=tarjeta.tras,
@@ -214,13 +222,14 @@ def _hoyo(
     hoyo: int,
     golpe: GolpeDePartida | None,
     nombres: dict[UserId, str],
-    metros: int | None,
+    del_campo: Hole | None,
 ) -> TeeGroupHoleDTO:
     por = golpe.marcador_por if golpe else None
     return TeeGroupHoleDTO(
         hole=hoyo,
         par=foto.par_por_hoyo[hoyo - 1],
-        meters=metros,
+        meters=del_campo.meters if del_campo else None,
+        stroke_index=del_campo.stroke_index if del_campo else None,
         strokes_received=foto.golpes_por_hoyo[hoyo - 1],
         own_score=golpe.propio if golpe else None,
         own_submitted=golpe.propio_enviado if golpe else False,

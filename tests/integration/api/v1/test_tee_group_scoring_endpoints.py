@@ -238,6 +238,10 @@ async def test_the_view(client: AsyncClient):
     hoyos = [h for p in vista.json()["players"] for h in p["holes"]]
     assert len(hoyos) == 4 * 18
     assert all("meters" in h and h["meters"] is None for h in hoyos)
+    # El hándicap de cada hoyo, desde la barra de cada uno, para la tarjeta (22 dic):
+    # los 18 de su barra, cada uno una vez
+    for jugador in vista.json()["players"]:
+        assert sorted(h["stroke_index"] for h in jugador["holes"]) == list(range(1, 19))
 
 
 async def test_the_view_carries_the_meters_of_each_tee(client: AsyncClient):

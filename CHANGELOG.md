@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.94.0] - 2026-12-22
+
+### Security
+
+- **urllib3 2.8.1** (dependencia de sentry-sdk): corrige CVE-2026-141412 (cabeceras del proxy
+  filtradas en redirecciones por túnel), CVE-2026-141413 (gzip multimiembro que repite datos y
+  agota la memoria), CVE-2026-141414 (DoS con tamaños de chunk negativos) y CVE-2026-141415
+  (bucle infinito con Brotli por chunks).
+- **`codeql-action/upload-sarif` 4.39.7** en el CI: corrige GHSA-r4rr-x8p7-qv2x.
+
+### Added
+
+- **El hándicap de cada hoyo en la vista de una partida de stroke play**
+  (`GET /competitions/groups/{id}/scoring-view`, `holes[].stroke_index`): el de la barra del
+  jugador, leído del campo como los metros; `null` si el campo o su tarjeta no están. Es
+  informativo: los golpes que recibe siguen siendo los fijados al cerrar las inscripciones. Lo
+  enseñará la tarjeta única de la web, igual que en la partida rápida.
+
+### Changed
+
+- **Las imágenes de compartir van en Gabarito**, la tipografía nueva de la marca, en vez de
+  Montserrat: tres instancias fijas (negrita, extranegrita y negra) sacadas de la variable
+  oficial de Google Fonts (OFL 1.1), un punto más finas (650, 750 y 850) porque Gabarito pesa
+  más al mismo número, como en la web. Los ficheros de fuente pasan de 1,4 MB a 308 KB. Los
+  textos se miden a cuerpo grande y con el motor básico de Pillow, el de la imagen de
+  producción: a cuerpos pequeños medía hasta un 14 % de más y las etiquetas quedaban
+  descuadradas; ahora se queda a menos de un 4 % de lo que se pinta (hasta un 9 % de más en
+  textos cargados de parejas de letras que se acercan, y un par de píxeles de menos por cada
+  pareja que la fuente separa, como «Tï»). La versión de la imagen pasa a 2, para que nadie
+  sirva de su caché la de la tipografía anterior. Gabarito no tiene cirílico
+  ni griego, ni las letras propias del vietnamita: un título en esos alfabetos sale con el
+  glifo de «falta» de la fuente (el vietnamita, con la letra y su acento), sin descolocar la
+  imagen. ADR-069 sigue nombrando Montserrat: la tipografía no es su decisión.
+- **Dependencias** (Dependabot de diciembre, segunda tanda, sustituye a #166–#168 y
+  #199–#202): fastapi 0.168.0, uvicorn 0.56.0, sqlalchemy 2.1.10, cryptography 51.0.1, idna
+  3.22 y pip 26.3.1 en la imagen; en desarrollo, ruff 0.17.7, grimp 3.21 y pytest-xdist 3.9.0.
+  Se han regenerado `requirements.lock`, `requirements-bootstrap.lock` y
+  `requirements-mutacion.lock` (en este solo cambian idna y sqlalchemy).
+
+### Fixed
+
+- **Las cifras grandes de la imagen de estadísticas** ya no cuentan el espaciado tras la
+  última cifra al ajustarse a su hueco: con el espaciado negativo podían salirse un par de
+  píxeles.
+- **La vista de la partida lee la tarjeta del campo una vez por barra**, no una por jugador.
+
 ## [2.93.1] - 2026-12-22
 
 ### Documentation

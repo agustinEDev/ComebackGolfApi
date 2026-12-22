@@ -137,7 +137,7 @@ async def test_a5_share_live_ryder_overall_returns_link_images_and_text(client: 
     cuerpo = respuesta.json()
     referencia = cuerpo["url"].rsplit("/c/", 1)[1]
     assert len(referencia) == 32
-    assert cuerpo["image_paths"]["dark"] == f"{SHARES}/{referencia}/image/v1/dark.png"
+    assert cuerpo["image_paths"]["dark"] == f"{SHARES}/{referencia}/image/v2/dark.png"
     assert "Copa de Invierno" in cuerpo["text"]
     guardado = await sql_en_la_bd_de_test(
         "SELECT fingerprint, theme, language FROM shares WHERE shared_by = :u",
@@ -271,7 +271,7 @@ async def test_c3_share_of_a_deleted_competition_is_gone(client: AsyncClient):
     client.cookies.clear()
 
     ficha = await client.get(f"{SHARES}/{referencia}")
-    imagen = await client.get(f"{SHARES}/{referencia}/image/v1/light.png")
+    imagen = await client.get(f"{SHARES}/{referencia}/image/v2/light.png")
 
     assert ficha.json() == {**dict.fromkeys(ficha.json()), "state": "GONE"}
     assert imagen.status_code == 404
@@ -299,7 +299,7 @@ async def test_d1_image_is_an_immutable_png(client: AsyncClient, tema):
     _, _, referencia = await _compartido(client)
     client.cookies.clear()
 
-    respuesta = await client.get(f"{SHARES}/{referencia}/image/v1/{tema}.png")
+    respuesta = await client.get(f"{SHARES}/{referencia}/image/v2/{tema}.png")
 
     assert respuesta.status_code == 200
     assert respuesta.headers["content-type"] == "image/png"
@@ -309,6 +309,9 @@ async def test_d1_image_is_an_immutable_png(client: AsyncClient, tema):
     assert respuesta.headers["cross-origin-resource-policy"] == "cross-origin"
     assert respuesta.headers["x-robots-tag"] == "noindex"
     assert Image.open(io.BytesIO(respuesta.content)).size == (1200, 630)
+    # La de la versión anterior (otra tipografía) ya no existe: nadie sirve la vieja
+    vieja = await client.get(f"{SHARES}/{referencia}/image/v1/{tema}.png")
+    assert vieja.status_code == 404
 
 
 async def test_d8_head_of_the_image_is_200_and_never_paints(client: AsyncClient):
@@ -318,7 +321,7 @@ async def test_d8_head_of_the_image_is_200_and_never_paints(client: AsyncClient)
     Then: 200 con su tipo y sin cuerpo; después, con su largo (sin pintar en el HEAD)
     """
     _, _, referencia = await _compartido(client)
-    ruta = f"{SHARES}/{referencia}/image/v1/dark.png"
+    ruta = f"{SHARES}/{referencia}/image/v2/dark.png"
 
     antes = await client.head(ruta)
     imagen = await client.get(ruta)
@@ -339,13 +342,14 @@ async def test_d9_image_with_a_query_string_is_404(client: AsyncClient):
     """
     _, _, referencia = await _compartido(client)
 
-    respuesta = await client.get(f"{SHARES}/{referencia}/image/v1/dark.png?x=1")
+    respuesta = await client.get(f"{SHARES}/{referencia}/image/v2/dark.png?x=1")
 
     assert respuesta.status_code == 404
     assert respuesta.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("ruta", ["v1/sepia.png", "v2/dark.png", "v1/dark.jpg"])
+# La versión de ahora es la 2: ni la anterior ni una que aún no existe
+@pytest.mark.parametrize("ruta", ["v2/sepia.png", "v1/dark.png", "v3/dark.png", "v2/dark.jpg"])
 async def test_d9_unknown_theme_or_version_is_404(client: AsyncClient, ruta):
     """Given: un tema, una versión o un formato que no existen When: se pide Then: 404."""
     _, _, referencia = await _compartido(client)
@@ -370,7 +374,7 @@ async def test_e1_card_of_a_live_share_points_to_the_api_image(client: AsyncClie
     assert respuesta.headers["cache-control"] == "no-store"
     html = respuesta.text
     assert "<script" not in html
-    assert f"http://localhost{SHARES}/{referencia}/image/v1/dark.png" in html
+    assert f"http://localhost{SHARES}/{referencia}/image/v2/dark.png" in html
     assert f"/c/{referencia}" in html
     assert "Copa de Invierno" in html
 

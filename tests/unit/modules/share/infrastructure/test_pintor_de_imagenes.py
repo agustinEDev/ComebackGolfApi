@@ -13,6 +13,9 @@ La imagen de un compartido: SVG con la marca, pintado a PNG con resvg (ADR-069, 
 | D11  | Tres a la vez con dos huecos                         | La tercera espera                  |
 | D11  | Más que el tope                                      | PintorOcupadoError                 |
 | H6   | Cada fuente                                          | Con su licencia OFL al lado        |
+| H7   | La tipografía de la marca (22 dic 2026)              | Gabarito, en sus tres pesos        |
+| H8   | Un nombre en un alfabeto que Gabarito no tiene       | Se pinta; la tabla no se descoloca |
+| H9   | Lo que se mide frente a lo que se pinta              | Menos de un 4 % (9 % con parejas)  |
 """
 
 import asyncio
@@ -23,7 +26,7 @@ from datetime import date, datetime
 from xml.etree import ElementTree
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from src.modules.share.application.exceptions import PintorOcupadoError
 from src.modules.share.domain.value_objects.instantanea import (
@@ -38,7 +41,11 @@ from src.modules.share.domain.value_objects.instantanea import (
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
 from src.modules.share.infrastructure.imagen.base import COLORES, ancho
-from src.modules.share.infrastructure.imagen.pintor_svg import FUENTES, PintorSvg
+from src.modules.share.infrastructure.imagen.pintor_svg import (
+    FUENTES,
+    PintorSvg,
+    pinta_con_resvg,
+)
 from src.modules.share.infrastructure.imagen.plantilla_de_las_estadisticas import (
     columnas_de_las_cifras,
     estadisticas,
@@ -369,6 +376,149 @@ def test_h6_every_font_has_its_ofl_license_beside_it():
     assert all(f.suffix == ".ttf" for f in FUENTES)
     licencia = FUENTES[0].parent / "OFL.txt"
     assert "SIL Open Font License, Version 1.1" in licencia.read_text(encoding="utf-8")
+
+
+def test_h7_the_brand_typeface_is_gabarito_in_its_three_weights():
+    """
+    Given: las fuentes empaquetadas y el SVG de una imagen
+    Then: son tres ficheros de Gabarito (negrita, extranegrita y negra), cada uno declara
+          el peso con el que las plantillas lo piden, tienen los caracteres de los nombres
+          europeos, y ni los ficheros ni el SVG nombran ya a Montserrat
+    """
+    from PIL import ImageFont
+
+    from src.modules.share.infrastructure.imagen import base
+
+    assert [f.name for f in FUENTES] == [
+        "Gabarito-Black.ttf",
+        "Gabarito-Bold.ttf",
+        "Gabarito-ExtraBold.ttf",
+    ]
+    assert base._PESOS == {
+        700: "Gabarito-Bold.ttf",
+        800: "Gabarito-ExtraBold.ttf",
+        900: "Gabarito-Black.ttf",
+    }
+    for peso, nombre in base._PESOS.items():
+        fuente = ImageFont.truetype(str(base.DIRECTORIO_DE_FUENTES / nombre), 40)
+        assert fuente.getname() == (
+            base.FAMILIA,
+            {700: "Bold", 800: "ExtraBold", 900: "Black"}[peso],
+        )
+        # Cada fichero es una instancia fija: sin ejes de variación que resvg ignore
+        with pytest.raises(OSError):
+            fuente.get_variation_axes()
+
+        # Un carácter que la fuente no tiene se pinta con su glifo de «falta»: se compara
+        # con él, que una caja cualquiera también tiene dibujo (revisión del 22 dic)
+        def dibujo(caracter: str, fuente=fuente) -> bytes:
+            lienzo = Image.new("L", (80, 80))
+            ImageDraw.Draw(lienzo).text((10, 10), caracter, font=fuente, fill=255)
+            return lienzo.tobytes()
+
+        falta = dibujo("\uffff")
+        for caracter in "ñÑáéíóúüçłőșč€…·—½º\u2212":
+            assert dibujo(caracter) != falta, (nombre, caracter)
+        assert dibujo("Ж") == falta
+    # Más gruesa cuanto mayor el peso: los tres ficheros no son el mismo
+    anchos = [base.ancho("Clasificación 42", peso, 40) for peso in (700, 800, 900)]
+    assert anchos == sorted(anchos) and len(set(anchos)) == 3
+    # Y resvg, que elige el fichero por el peso que declara (OS/2), pinta tres cosas
+    # distintas: si los tres declarasen el mismo, saldría la misma imagen (/code-review)
+    pintadas = {
+        pinta_con_resvg(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="80" '
+            f'font-family="{base.FAMILIA}"><text x="10" y="55" font-size="40" '
+            f'font-weight="{peso}">Clasificación 42</text></svg>'
+        )
+        for peso in (700, 800, 900)
+    }
+    assert len(pintadas) == 3
+    tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas())
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
+    assert 'font-family="Gabarito"' in svg
+    assert "Montserrat" not in svg
+    assert "Gabarito" in (FUENTES[0].parent / "OFL.txt").read_text(encoding="utf-8")
+
+
+def test_h8_a_name_in_an_alphabet_gabarito_lacks_keeps_the_layout():
+    """
+    Given: un nombre en cirílico, que Gabarito no tiene (Montserrat sí lo tenía)
+    When: se compone y se pinta la imagen
+    Then: sale un PNG de su tamaño, sin fallar; el nombre va con el glifo de «falta» de la
+          fuente y la tabla no se descoloca (un título libre o un nombre que venga de
+          Google o Apple pueden traerlo; también le faltan las letras del vietnamita)
+    """
+    tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas("Иван Петров"))
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
+
+    ElementTree.fromstring(svg)
+    pintada = Image.open(io.BytesIO(pinta_con_resvg(svg))).convert("RGB")
+    assert pintada.size == (1200, 630)
+    # El nombre se dibuja (no queda en blanco) y lo demás no se mueve: fuera de las
+    # columnas del nombre, la imagen es la misma que con un nombre latino igual de ancho
+    sin_nombre = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas(" "))
+    vacia = Image.open(
+        io.BytesIO(
+            pinta_con_resvg(
+                svg_de(
+                    _instantanea(sin_nombre),
+                    ShareKind.STANDINGS,
+                    ShareScope.OVERALL,
+                    Theme.LIGHT,
+                    ES,
+                    ZONA,
+                )
+            )
+        )
+    ).convert("RGB")
+    assert pintada.tobytes() != vacia.tobytes()
+    puntos = (1000, 1140, 630)
+    assert (
+        pintada.crop((puntos[0], 0, puntos[1], puntos[2])).tobytes()
+        == vacia.crop((puntos[0], 0, puntos[1], puntos[2])).tobytes()
+    )
+
+
+@pytest.mark.parametrize(
+    ("texto", "peso", "tamano", "tope"),
+    [
+        ("EN JUEGO · 13:40", 800, 15, 0.04),
+        ("Stableford · 8 jugadores", 700, 16, 0.04),
+        ("Lucía Varela Tavares", 800, 20, 0.04),
+        ("Liga Invierno · Jornada 3", 900, 44, 0.04),
+        # Cargados de parejas que se acercan: resvg las aprieta y el motor básico no
+        ("AVATAR TAVARES", 800, 16, 0.09),
+        ("P.A.T. Yáñez To.", 800, 20, 0.09),
+        # Con parejas que la fuente separa (T + ï): se mide de menos, pero casi nada
+        ("Taïs Loïc Tïa", 800, 20, 0.04),
+    ],
+)
+def test_h9_what_is_measured_matches_what_is_painted(texto, peso, tamano, tope):
+    """
+    Given: un texto de las plantillas, a su cuerpo
+    When: se mide (con el motor básico, el de la imagen de producción) y se pinta con resvg
+    Then: la medida no se separa más de un 4 % de la tinta (9 % si el texto va cargado de
+          parejas que se acercan), y no se queda corta por más de un 2 %: las etiquetas
+          no quedan descuadradas ni se pisa nada (a cuerpos pequeños se iba un 14 %)
+    """
+    from src.modules.share.infrastructure.imagen import base
+
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="120" '
+        f'font-family="{base.FAMILIA}"><rect width="1200" height="120" fill="#fff"/>'
+        f'<text x="20" y="80" font-size="{tamano}" font-weight="{peso}">{texto}</text></svg>'
+    )
+    pintado = Image.open(io.BytesIO(pinta_con_resvg(svg))).convert("L")
+    caja = pintado.point(lambda v: 255 if v < 200 else 0).getbbox()
+    tinta = caja[2] - caja[0]
+
+    desvio = (base.ancho(texto, peso, tamano) - tinta) / tinta
+    assert -0.02 < desvio < tope
 
 
 def test_d5_characters_outside_xml_are_removed():
