@@ -938,6 +938,19 @@ jobs:
           #   su LICENSE; el paquete declara PSF-2.0 (License-Expression de la 4.16.0) y
           #   deps.dev también. Salió al enviar el SBOM desde main (2.70.0). 16 nov 2026.
           allow-dependencies-licenses: pkg:pypi/secure, pkg:pypi/typing-extensions
+          # Avisos exceptuados, uno a uno y con su motivo. Se quitan en cuanto haya versión
+          # corregida:
+          # - GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940, media, publicado el 22 dic 2026):
+          #   Pillow <= 13.0.0, una división o un módulo enteros en `ImageMath` pueden dar
+          #   una excepción de hardware. Sin versión corregida todavía, así que no hay a
+          #   qué subir, y este código no usa `ImageMath`: Pillow valida, recorta y
+          #   convierte las fotos de perfil (`ImageOps`, `ImageCms`), mide los textos de
+          #   las imágenes de compartir (`ImageFont`) y reduce su paleta al guardarlas.
+          #   tests/unit/config/test_pillow_sin_imagemath.py lo vigila, avisa de quitarla
+          #   al subir Pillow y le pone fecha de revisión (31 mar 2027). Solo saltaba en
+          #   los merge-back de main a develop, donde GitHub ve todas las dependencias
+          #   como nuevas. Decidido con Agustín el 22 dic 2026; issue #211.
+          allow-ghsas: GHSA-rr9w-vmjp-9cg9
 
       # Tarjeta en el resumen de la ejecución (solo en PRs: en un push el job se salta)
       - name: Summary card
@@ -967,7 +980,7 @@ jobs:
             --what 'On pull requests, checks every dependency the PR adds or changes for known vulnerabilities (moderate or worse) and for licenses outside the allow-list.' \
             --status "${{ job.status }}" \
             --result "$RESULT" \
-            --if-fails 'Use a version without the vulnerability, or another package if the license is not allowed. Exceptions go in allow-dependencies-licenses with the reason.' || true
+            --if-fails 'Use a version without the vulnerability, or another package if the license is not allowed. Exceptions go in allow-dependencies-licenses (a licence) or allow-ghsas (an advisory with no fix that the code does not reach), each with its reason.' || true
 
   # ================================
   # JOB 9: SBOM GENERATION
