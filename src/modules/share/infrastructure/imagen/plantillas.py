@@ -1,7 +1,7 @@
 """
 Las plantillas SVG de las imágenes compartidas (ADR-069), las del canvas «Sistema elegido»:
 el papel con troquel y muescas (claro sobre Deep Forest, oscuro sobre Sand), el wordmark
-original arriba, Montserrat y cifras enormes. 1200 x 630, lo que pinta WhatsApp. Aquí, las
+original arriba, Gabarito y cifras enormes. 1200 x 630, lo que pinta WhatsApp. Aquí, las
 clasificaciones y el reparto; la tarjeta y las estadísticas tienen la suya.
 """
 
@@ -31,6 +31,7 @@ from src.modules.share.infrastructure.imagen.base import (
     ANCHO,
     COLORES,
     DIRECTORIO_DE_FUENTES,
+    FAMILIA,
     FUERA_DE_XML,
     LIMA,
     TINTA_SOBRE_LIMA,
@@ -44,7 +45,7 @@ from src.modules.share.infrastructure.imagen.plantilla_de_la_tarjeta import tarj
 from src.modules.share.infrastructure.imagen.plantilla_de_las_estadisticas import estadisticas
 from src.modules.user.domain.value_objects.language import Language
 
-__all__ = ["DIRECTORIO_DE_FUENTES", "ancho", "recorta", "svg_de"]
+__all__ = ["DIRECTORIO_DE_FUENTES", "FAMILIA", "ancho", "recorta", "svg_de"]
 
 # «11th» a «20th» van con «th» aunque acaben en 1, 2 o 3
 _ONCE_A_VEINTE = (10, 20)
@@ -312,5 +313,5 @@ def svg_de(
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{ANCHO}" height="{ALTO}" '
-        f'viewBox="0 0 {ANCHO} {ALTO}" font-family="Montserrat">{cabecera}{cuerpo}</svg>'
+        f'viewBox="0 0 {ANCHO} {ALTO}" font-family="{FAMILIA}">{cabecera}{cuerpo}</svg>'
     )

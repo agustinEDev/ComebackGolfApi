@@ -189,7 +189,7 @@ async def test_c1_public_share_without_session_gives_texts_and_image_only():
     assert ficha.title == "Copa de Invierno"
     assert ficha.sharer_name == "Agustín"
     assert "Agustín" in ficha.headline and "Copa de Invierno" in ficha.headline
-    assert ficha.image_path == f"/api/v1/shares/{REFERENCIA}/image/v1/dark.png"
+    assert ficha.image_path == f"/api/v1/shares/{REFERENCIA}/image/v2/dark.png"
     assert ficha.open_path is None
 
 

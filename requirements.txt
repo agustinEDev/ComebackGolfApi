@@ -160,7 +160,7 @@ Pillow==13.0.0
 pillow-heif==1.9.0
 
 # resvg-py - Pinta a PNG las imágenes que se comparten por WhatsApp (ADR-069): plantillas
-# SVG con las fuentes empaquetadas (Montserrat, OFL), sin navegador. MIT; resvg, Apache-2.0
+# SVG con las fuentes empaquetadas (Gabarito, OFL), sin navegador. MIT; resvg, Apache-2.0
 # o MIT. Ruedas abi3 para Linux x86_64 (Render) y macOS
 resvg-py==0.5.0
 

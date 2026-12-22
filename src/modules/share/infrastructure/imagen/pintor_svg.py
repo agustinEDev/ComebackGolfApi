@@ -1,6 +1,6 @@
 """
 El pintor de las imágenes compartidas (ADR-069): la plantilla SVG pintada a PNG con resvg,
-sin navegador. Solo con las fuentes empaquetadas (Montserrat, SIL OFL 1.1, con su licencia
+sin navegador. Solo con las fuentes empaquetadas (Gabarito, SIL OFL 1.1, con su licencia
 al lado) y sin las del sistema: la misma imagen en el CI, en local y en Render.
 
 Pintar cuesta CPU: como mucho dos a la vez, en un hilo aparte, con un tope para esperar
@@ -26,7 +26,11 @@ from src.modules.share.application.exceptions import PintorOcupadoError
 from src.modules.share.application.ports.servicios_port import IPintorDeImagenes
 from src.modules.share.domain.value_objects.instantanea import Instantanea
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
-from src.modules.share.infrastructure.imagen.plantillas import DIRECTORIO_DE_FUENTES, svg_de
+from src.modules.share.infrastructure.imagen.plantillas import (
+    DIRECTORIO_DE_FUENTES,
+    FAMILIA,
+    svg_de,
+)
 from src.modules.user.domain.value_objects.language import Language
 
 FUENTES: tuple[Path, ...] = tuple(sorted(DIRECTORIO_DE_FUENTES.glob("*.ttf")))
@@ -42,7 +46,7 @@ def pinta_con_resvg(svg: str) -> bytes:
             svg_string=svg,
             skip_system_fonts=True,
             font_files=[str(f) for f in FUENTES],
-            font_family="Montserrat",
+            font_family=FAMILIA,
         )
     )
     if len(png) <= TAMANO_MAXIMO:

@@ -53,7 +53,9 @@ def _que_quepa(valor: str, x: float, hasta: float) -> tuple[int, float]:
     tamano = _TAMANO
     while tamano > _TAMANO_MINIMO:
         espaciado = _ESPACIADO * tamano / _TAMANO
-        if x + ancho(valor, 900, tamano, espaciado) <= hasta:
+        # Sin el espaciado tras la última cifra: con el negativo, la tinta llega más allá
+        # de lo que mide `ancho` (CodeRabbit, 22 dic)
+        if x + ancho(valor, 900, tamano, espaciado) - espaciado <= hasta:
             return tamano, espaciado
         tamano -= 2
     return tamano, _ESPACIADO * tamano / _TAMANO

@@ -27,7 +27,13 @@ ANCHO, ALTO = 1200, 630
 # Lo más que ocupa el subtítulo de la cabecera: deja al título más de la mitad del papel
 _ANCHO_DEL_SUBTITULO = 440
 DIRECTORIO_DE_FUENTES = Path(__file__).parent / "fuentes"
-_PESOS = {700: "Montserrat-Bold.ttf", 800: "Montserrat-ExtraBold.ttf", 900: "Montserrat-Black.ttf"}
+# La familia que declaran los ficheros: si el SVG pidiera otra, resvg pintaría sin texto
+FAMILIA = "Gabarito"
+# Gabarito (22 dic 2026), en tres instancias fijas sacadas de la variable oficial
+# (google/fonts, ofl/gabarito) con fontTools. Pesa más que la Montserrat de antes al mismo
+# número, así que cada una baja un punto (650, 750 y 850), como en la web, y declara el peso
+# con el que las plantillas la piden
+_PESOS = {700: "Gabarito-Bold.ttf", 800: "Gabarito-ExtraBold.ttf", 900: "Gabarito-Black.ttf"}
 LIMA = "#DDF478"
 # Lo que XML 1.0 no admite (los de control, salvo tabulador y saltos): fuera, o el SVG no vale
 FUERA_DE_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -77,14 +83,34 @@ COLORES = {
 }
 
 
+# Se mide a un cuerpo grande y se escala. A cuerpos pequeños el motor básico de Pillow
+# redondea el avance de cada letra a píxeles enteros (Gabarito trae instrucciones de ajuste)
+# y medía hasta un 14 % de más; con el otro motor (raqm) no, pero solo está donde hay
+# FriBiDi: en el Mac sí y en la imagen de producción no. Con el básico fijado y el cuerpo
+# grande mide igual en todas partes. El básico no aplica el interletraje por parejas (GPOS)
+# y resvg sí: un texto corriente queda a menos de un 4 % de lo que se pinta, y uno cargado
+# de parejas que se acercan (AV, Ta, P.) hasta un 9 % de más. Al revés pasa poco: la fuente
+# separa unas pocas parejas (una T, V, W o f seguida de ï) y ahí se mide de menos, alrededor
+# de 2 px por pareja a cuerpo 24; un nombre con una o dos no lo nota. Lo mismo pasaba con la
+# fuente anterior. Medir con el interletraje de verdad queda pendiente, junto con la fuente
+# de reserva. Una letra que Gabarito no tiene (cirílico) se mide con el ancho del glifo de
+# «falta»
+_CUERPO_DE_MEDIDA = 1000
+
+
 @cache
-def _fuente(peso: int, tamano: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(DIRECTORIO_DE_FUENTES / _PESOS[peso]), tamano)
+def _fuente(peso: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(
+        str(DIRECTORIO_DE_FUENTES / _PESOS[peso]),
+        _CUERPO_DE_MEDIDA,
+        layout_engine=ImageFont.Layout.BASIC,
+    )
 
 
 def ancho(texto_: str, peso: int, tamano: int, espaciado: float = 0) -> float:
     """Lo que ocupa un texto en píxeles, con su espaciado entre letras."""
-    return _fuente(peso, tamano).getlength(texto_) + espaciado * len(texto_)
+    medido = _fuente(peso).getlength(texto_) * tamano / _CUERPO_DE_MEDIDA
+    return medido + espaciado * len(texto_)
 
 
 def recorta(texto_: str, peso: int, tamano: int, maximo: float) -> str:

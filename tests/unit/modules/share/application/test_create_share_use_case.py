@@ -213,8 +213,8 @@ async def test_a5_create_overall_standings_returns_link_images_and_text():
     referencia = respuesta.url.removeprefix(f"{SITIO}/c/")
     assert len(referencia) == 32
     assert respuesta.image_paths == {
-        "light": f"/api/v1/shares/{referencia}/image/v1/light.png",
-        "dark": f"/api/v1/shares/{referencia}/image/v1/dark.png",
+        "light": f"/api/v1/shares/{referencia}/image/v2/light.png",
+        "dark": f"/api/v1/shares/{referencia}/image/v2/dark.png",
     }
     assert "Liga Invierno" in respuesta.text and respuesta.url in respuesta.text
     (guardado,) = escena.guardados()
