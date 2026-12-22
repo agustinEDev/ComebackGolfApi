@@ -157,6 +157,16 @@ class TeeGroupHoleDTO(BaseModel):
             "null si la barra no los trae o el campo no está."
         ),
     )
+    stroke_index: int | None = Field(
+        None,
+        ge=1,
+        le=18,
+        description=(
+            "Hándicap del hoyo (1-18) desde la barra del jugador, para la tarjeta; "
+            "null si el campo o su tarjeta no están. Informativo: los golpes que recibe "
+            "(`strokes_received`) son los fijados al cerrar las inscripciones."
+        ),
+    )
     strokes_received: int = Field(..., description="Con signo: un plus los da.")
     own_score: int | None
     own_submitted: bool

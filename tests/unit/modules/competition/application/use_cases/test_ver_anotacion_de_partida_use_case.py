@@ -19,6 +19,8 @@ La partida para anotar y las tarjetas de los suyos (#251, PR 5; pestañas 1 y 3)
 | B3 Barra que ya no está           | Como la Ryder: la tarjeta del campo                  |
 | B4 Sin campo o sin repositorio    | null, sin error                                      |
 | B5 El campo                       | Se carga una vez por vista                           |
+| B6 El hándicap de cada hoyo       | El de SU barra (22 dic: la tarjeta única lo enseña)  |
+| B7 Sin campo o sin repositorio    | null, sin error                                      |
 """
 
 from dataclasses import replace
@@ -251,10 +253,11 @@ def _con(escenario, campos):
     )
 
 
-def _campo(metros_por_barra, nombre="Golf de Meis - Par 72", pais="ES"):
+def _campo(metros_por_barra, nombre="Golf de Meis - Par 72", pais="ES", indices=None):
     """
     Un campo de verdad. `metros_por_barra`: {(color, género): metros de los 18}.
     Una barra con None no trae tarjeta propia (el campo le copia la primera).
+    `indices`: {(color, género): hándicap de los 18 hoyos}; sin él, el del hoyo es su número.
     """
     from src.modules.golf_course.domain.entities.golf_course import GolfCourse
     from src.modules.golf_course.domain.entities.hole import Hole
@@ -263,8 +266,12 @@ def _campo(metros_por_barra, nombre="Golf de Meis - Par 72", pais="ES"):
     from src.modules.user.domain.value_objects.user_id import UserId
     from src.shared.domain.value_objects.country_code import CountryCode
 
-    def tarjeta(metros):
-        return [Hole(number=n, par=4, stroke_index=n, meters=m) for n, m in enumerate(metros, 1)]
+    def tarjeta(metros, barra):
+        suyos = (indices or {}).get(barra) or list(range(1, 19))
+        return [
+            Hole(number=n, par=4, stroke_index=suyos[n - 1], meters=m)
+            for n, m in enumerate(metros, 1)
+        ]
 
     return GolfCourse.create(
         name=nombre,
@@ -277,7 +284,7 @@ def _campo(metros_por_barra, nombre="Golf de Meis - Par 72", pais="ES"):
                 slope_rating=126,
                 course_rating=71.5,
                 color=color,
-                **({"holes": tarjeta(metros)} if metros is not None else {}),
+                **({"holes": tarjeta(metros, (color, genero))} if metros is not None else {}),
             )
             for (color, genero), metros in metros_por_barra.items()
         ],
@@ -453,17 +460,21 @@ async def test_b3_a_tee_without_its_own_card_carries_the_copied_one():
     escenario, partida = await _partida()
     a = partida.user_ids[0]
     await _barras_de(escenario, partida, {a: (TeeColor.RED, Gender.FEMALE)})
+    del_reves = list(range(18, 0, -1))
     campo = _campo(
         {
             (TeeColor.YELLOW, Gender.MALE): [300 + n for n in range(18)],
             (TeeColor.RED, Gender.FEMALE): None,
-        }
+        },
+        indices={(TeeColor.YELLOW, Gender.MALE): del_reves},
     )
 
     vista = await _con(escenario, _Campos(campo)).execute(partida.id.value, a)
 
     suyos = next(p for p in vista.players if p.user_id == a.value).holes
     assert [h.meters for h in suyos[:2]] == [300, 301]
+    # Y el hándicap de cada hoyo, de esa misma tarjeta (22 dic)
+    assert [h.stroke_index for h in suyos] == del_reves
 
 
 async def test_b3_a_tee_no_longer_on_the_course_falls_back_like_the_ryder():
@@ -478,12 +489,17 @@ async def test_b3_a_tee_no_longer_on_the_course_falls_back_like_the_ryder():
     escenario, partida = await _partida()
     a = partida.user_ids[0]
     await _barras_de(escenario, partida, {a: (TeeColor.WHITE, Gender.MALE)})
-    campo = _campo({(TeeColor.YELLOW, Gender.MALE): [300 + n for n in range(18)]})
+    del_reves = list(range(18, 0, -1))
+    campo = _campo(
+        {(TeeColor.YELLOW, Gender.MALE): [300 + n for n in range(18)]},
+        indices={(TeeColor.YELLOW, Gender.MALE): del_reves},
+    )
 
     vista = await _con(escenario, _Campos(campo)).execute(partida.id.value, a)
 
     suyos = next(p for p in vista.players if p.user_id == a.value).holes
     assert [h.meters for h in suyos[:2]] == [300, 301]
+    assert [h.stroke_index for h in suyos] == del_reves
 
 
 async def test_b4_without_the_course_or_its_repository_meters_are_null():
@@ -513,6 +529,48 @@ async def test_b5_the_course_is_loaded_once_per_view():
     await _con(escenario, campos).execute(partida.id.value, partida.user_ids[0])
 
     assert len(campos.cargados) == 1
+
+
+async def test_b6_each_hole_carries_the_stroke_index_of_the_players_own_tee():
+    """
+    GIVEN: Dos jugadores en barras distintas, cada una con su orden de dificultad
+    WHEN: Se pide la anotación
+    THEN: Cada hoyo de cada uno lleva el hándicap del hoyo de SU barra, no su número
+    """
+    from src.modules.golf_course.domain.value_objects.tee_color import TeeColor
+    from src.shared.domain.value_objects.gender import Gender
+
+    escenario, partida = await _partida()
+    a, b, _ = partida.user_ids
+    amarillas, rojas = (TeeColor.YELLOW, Gender.MALE), (TeeColor.RED, Gender.FEMALE)
+    await _barras_de(escenario, partida, {a: amarillas, b: rojas})
+    del_reves = list(range(18, 0, -1))
+    alternos = [*range(2, 19, 2), *range(1, 18, 2)]
+    campo = _campo(
+        {amarillas: [300] * 18, rojas: [250] * 18},
+        indices={amarillas: del_reves, rojas: alternos},
+    )
+
+    vista = await _con(escenario, _Campos(campo)).execute(partida.id.value, a)
+
+    indices = {p.user_id: [h.stroke_index for h in p.holes] for p in vista.players}
+    assert indices[a.value] == del_reves
+    assert indices[b.value] == alternos
+
+
+async def test_b7_without_the_course_or_its_repository_stroke_indexes_are_null():
+    """
+    GIVEN: Un campo que no se encuentra, o sin repositorio de campos
+    WHEN: Se pide la anotación
+    THEN: El hándicap de cada hoyo va a null, sin error
+    """
+    escenario, partida = await _partida()
+
+    sin_campo = await _con(escenario, _Campos(None)).execute(partida.id.value, partida.user_ids[0])
+    sin_repositorio = await _ver(escenario).execute(partida.id.value, partida.user_ids[0])
+
+    for vista in (sin_campo, sin_repositorio):
+        assert all(h.stroke_index is None for p in vista.players for h in p.holes)
 
 
 # --- Quién la ve, dentro del caso de uso (tabla del 27 oct 2026; PR 2, R7) ---------

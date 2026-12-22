@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (bucle infinito con Brotli por chunks).
 - **`codeql-action/upload-sarif` 4.39.7** en el CI: corrige GHSA-r4rr-x8p7-qv2x.
 
+### Added
+
+- **El hándicap de cada hoyo en la vista de una partida de stroke play**
+  (`GET /competitions/groups/{id}/scoring-view`, `holes[].stroke_index`): el de la barra del
+  jugador, leído del campo como los metros; `null` si el campo o su tarjeta no están. Es
+  informativo: los golpes que recibe siguen siendo los fijados al cerrar las inscripciones. Lo
+  enseñará la tarjeta única de la web, igual que en la partida rápida.
+
 ### Changed
 
 - **Dependencias** (Dependabot de diciembre, segunda tanda, sustituye a #166–#168 y
