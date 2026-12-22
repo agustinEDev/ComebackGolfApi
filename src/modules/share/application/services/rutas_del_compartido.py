@@ -8,8 +8,8 @@ from uuid import UUID
 from src.modules.share.domain.value_objects.share_kind import Theme
 
 # La versión de las plantillas: va en la ruta de la imagen, así que subirla (al corregir
-# una plantilla) da una URL nueva y Cloudflare no sirve la de antes
-VERSION_DE_LA_IMAGEN = 1
+# una plantilla) da una URL nueva y Cloudflare no sirve la de antes. 2: Gabarito (22 dic 2026)
+VERSION_DE_LA_IMAGEN = 2
 
 
 def url_de_la_pagina(sitio: str, referencia: str) -> str:

@@ -89,9 +89,12 @@ COLORES = {
 # FriBiDi: en el Mac sí y en la imagen de producción no. Con el básico fijado y el cuerpo
 # grande mide igual en todas partes. El básico no aplica el interletraje por parejas (GPOS)
 # y resvg sí: un texto corriente queda a menos de un 4 % de lo que se pinta, y uno cargado
-# de parejas que se acercan (AV, Ta, P.) hasta un 9 %, siempre de más: sobra margen, nunca
-# se pisa nada. Lo mismo pasaba con la fuente anterior. Una letra que Gabarito no tiene
-# (vietnamita, cirílico) se mide con el ancho del glifo de «falta»
+# de parejas que se acercan (AV, Ta, P.) hasta un 9 % de más. Al revés pasa poco: la fuente
+# separa unas pocas parejas (una T, V, W o f seguida de ï) y ahí se mide de menos, alrededor
+# de 2 px por pareja a cuerpo 24; un nombre con una o dos no lo nota. Lo mismo pasaba con la
+# fuente anterior. Medir con el interletraje de verdad queda pendiente, junto con la fuente
+# de reserva. Una letra que Gabarito no tiene (cirílico) se mide con el ancho del glifo de
+# «falta»
 _CUERPO_DE_MEDIDA = 1000
 
 

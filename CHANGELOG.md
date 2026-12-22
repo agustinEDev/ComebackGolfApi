@@ -23,8 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   más al mismo número, como en la web. Los ficheros de fuente pasan de 1,4 MB a 308 KB. Los
   textos se miden a cuerpo grande y con el motor básico de Pillow, el de la imagen de
   producción: a cuerpos pequeños medía hasta un 14 % de más y las etiquetas quedaban
-  descuadradas; ahora se queda a menos de un 4 % de lo que se pinta (hasta un 9 % en textos
-  cargados de parejas de letras que se acercan, siempre de más). Gabarito no tiene cirílico
+  descuadradas; ahora se queda a menos de un 4 % de lo que se pinta (hasta un 9 % de más en
+  textos cargados de parejas de letras que se acercan, y un par de píxeles de menos por cada
+  pareja que la fuente separa, como «Tï»). La versión de la imagen pasa a 2, para que nadie
+  sirva de su caché la de la tipografía anterior. Gabarito no tiene cirílico
   ni griego, ni las letras propias del vietnamita: un título en esos alfabetos sale con el
   glifo de «falta» de la fuente (el vietnamita, con la letra y su acento), sin descolocar la
   imagen. ADR-069 sigue nombrando Montserrat: la tipografía no es su decisión.
