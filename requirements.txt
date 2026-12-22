@@ -8,11 +8,12 @@
 fastapi==0.168.0
 
 # starlette - ASGI framework (dependencia transitiva de fastapi)
-# Pinado explícitamente (>= 1.3.1) para resolver:
+# Pinado explícitamente (>= 1.11.2) para resolver:
 # - PYSEC-2026-161 (Host header validation, fixed in 1.0.1)
 # - CVE-2026-54282 (fixed in 1.3.1)
 # - CVE-2026-54283 (fixed in 1.3.1)
-starlette==1.10.0
+# - SNYK-PYTHON-STARLETTE-24583851 y -24633707 (recursos sin límite, arreglados en 1.11.0 y 1.11.2)
+starlette==1.11.2
 
 # Uvicorn - Servidor ASGI de alto rendimiento para ejecutar aplicaciones FastAPI
 # [standard] incluye extras: watchfiles (auto-reload), websockets, colorama (logs coloridos)
@@ -147,7 +148,8 @@ click==8.5.1
 
 # python-multipart - Requerido por FastAPI para parsear multipart/form-data (UploadFile)
 # Usado en el endpoint de subida de foto de avatar
-python-multipart==0.0.34
+# 0.0.36: SNYK-PYTHON-PYTHONMULTIPART-24526747 (recorrido de directorios)
+python-multipart==0.0.36
 
 # Pillow - Procesado de imágenes (validar formato, recortar a cuadrado, redimensionar,
 # comprimir a JPEG) antes de guardar la foto de avatar subida por el usuario en BD
