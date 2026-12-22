@@ -1,7 +1,7 @@
 """
 Las plantillas SVG de las imágenes compartidas (ADR-069), las del canvas «Sistema elegido»:
 el papel con troquel y muescas (claro sobre Deep Forest, oscuro sobre Sand), el wordmark
-original arriba, Montserrat y cifras enormes. 1200 x 630, lo que pinta WhatsApp. Aquí, las
+original arriba, Gabarito y cifras enormes. 1200 x 630, lo que pinta WhatsApp. Aquí, las
 clasificaciones y el reparto; la tarjeta y las estadísticas tienen la suya.
 """
 
@@ -312,5 +312,5 @@ def svg_de(
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{ANCHO}" height="{ALTO}" '
-        f'viewBox="0 0 {ANCHO} {ALTO}" font-family="Montserrat">{cabecera}{cuerpo}</svg>'
+        f'viewBox="0 0 {ANCHO} {ALTO}" font-family="Gabarito">{cabecera}{cuerpo}</svg>'
     )

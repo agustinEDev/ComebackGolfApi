@@ -1,6 +1,6 @@
 """
 El pintor de las imágenes compartidas (ADR-069): la plantilla SVG pintada a PNG con resvg,
-sin navegador. Solo con las fuentes empaquetadas (Montserrat, SIL OFL 1.1, con su licencia
+sin navegador. Solo con las fuentes empaquetadas (Gabarito, SIL OFL 1.1, con su licencia
 al lado) y sin las del sistema: la misma imagen en el CI, en local y en Render.
 
 Pintar cuesta CPU: como mucho dos a la vez, en un hilo aparte, con un tope para esperar
@@ -42,7 +42,7 @@ def pinta_con_resvg(svg: str) -> bytes:
             svg_string=svg,
             skip_system_fonts=True,
             font_files=[str(f) for f in FUENTES],
-            font_family="Montserrat",
+            font_family="Gabarito",
         )
     )
     if len(png) <= TAMANO_MAXIMO:

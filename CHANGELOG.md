@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Las imágenes de compartir van en Gabarito**, la tipografía nueva de la marca, en vez de
+  Montserrat: tres instancias fijas (negrita, extranegrita y negra) sacadas de la variable
+  oficial de Google Fonts (OFL 1.1), un punto más finas (650, 750 y 850) porque Gabarito pesa
+  más al mismo número, como en la web. Los ficheros de fuente pasan de 1,4 MB a 320 KB.
 - **Dependencias** (Dependabot de diciembre, segunda tanda, sustituye a #166–#168 y
   #199–#202): fastapi 0.168.0, uvicorn 0.56.0, sqlalchemy 2.1.10, cryptography 51.0.1, idna
   3.22 y pip 26.3.1 en la imagen; en desarrollo, ruff 0.17.7, grimp 3.21 y pytest-xdist 3.9.0.

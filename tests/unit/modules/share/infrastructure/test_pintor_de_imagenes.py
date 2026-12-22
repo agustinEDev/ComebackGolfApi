@@ -13,6 +13,7 @@ La imagen de un compartido: SVG con la marca, pintado a PNG con resvg (ADR-069, 
 | D11  | Tres a la vez con dos huecos                         | La tercera espera                  |
 | D11  | Más que el tope                                      | PintorOcupadoError                 |
 | H6   | Cada fuente                                          | Con su licencia OFL al lado        |
+| H7   | La tipografía de la marca (22 dic 2026)              | Gabarito, en sus tres pesos        |
 """
 
 import asyncio
@@ -369,6 +370,50 @@ def test_h6_every_font_has_its_ofl_license_beside_it():
     assert all(f.suffix == ".ttf" for f in FUENTES)
     licencia = FUENTES[0].parent / "OFL.txt"
     assert "SIL Open Font License, Version 1.1" in licencia.read_text(encoding="utf-8")
+
+
+def test_h7_the_brand_typeface_is_gabarito_in_its_three_weights():
+    """
+    Given: las fuentes empaquetadas y el SVG de una imagen
+    Then: son tres ficheros de Gabarito (negrita, extranegrita y negra), cada uno declara
+          el peso con el que las plantillas lo piden, tienen los caracteres de los nombres
+          europeos, y ni los ficheros ni el SVG nombran ya a Montserrat
+    """
+    from PIL import ImageFont
+
+    from src.modules.share.infrastructure.imagen import base
+
+    assert [f.name for f in FUENTES] == [
+        "Gabarito-Black.ttf",
+        "Gabarito-Bold.ttf",
+        "Gabarito-ExtraBold.ttf",
+    ]
+    assert base._PESOS == {
+        700: "Gabarito-Bold.ttf",
+        800: "Gabarito-ExtraBold.ttf",
+        900: "Gabarito-Black.ttf",
+    }
+    for peso, nombre in base._PESOS.items():
+        fuente = ImageFont.truetype(str(base.DIRECTORIO_DE_FUENTES / nombre), 40)
+        assert fuente.getname() == (
+            "Gabarito",
+            {700: "Bold", 800: "ExtraBold", 900: "Black"}[peso],
+        )
+        # Cada fichero es una instancia fija: sin ejes de variación que resvg ignore
+        with pytest.raises(OSError):
+            fuente.get_variation_axes()
+        for caracter in "ñÑáéíóúüçłőșč€…·":
+            assert fuente.getmask(caracter).getbbox() is not None, (nombre, caracter)
+    # Más gruesa cuanto mayor el peso: los tres ficheros no son el mismo
+    anchos = [base.ancho("Clasificación 42", peso, 40) for peso in (700, 800, 900)]
+    assert anchos == sorted(anchos) and len(set(anchos)) == 3
+    tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas())
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
+    assert 'font-family="Gabarito"' in svg
+    assert "Montserrat" not in svg
+    assert "Gabarito" in (FUENTES[0].parent / "OFL.txt").read_text(encoding="utf-8")
 
 
 def test_d5_characters_outside_xml_are_removed():
