@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- **starlette 1.11.2** (antes 1.10.0): corrige dos consumos de recursos sin límite
+  (SNYK-PYTHON-STARLETTE-24583851 y SNYK-PYTHON-STARLETTE-24633707).
+- **python-multipart 0.0.36** (antes 0.0.34): corrige un recorrido de directorios
+  (SNYK-PYTHON-PYTHONMULTIPART-24526747). Se usa en las subidas del avatar y de la foto de
+  perfil; el fallo solo afectaba a Windows.
+- `requirements.lock` regenerado para las dos: solo cambian esas dos entradas.
 - **Aviso de Pillow exceptuado en Dependency Review** (GHSA-rr9w-vmjp-9cg9, media, publicado
   el 22 dic 2026): afecta a `ImageMath` en Pillow <= 13.0.0, no tiene versión corregida y este
   código no la usa. Un test lo vigila y avisa de quitar la excepción al subir Pillow.

@@ -151,7 +151,7 @@ inbox.
 | Area | Technology |
 |---|---|
 | Language | Python 3.12 · 3.14 (production image `python:3.14-slim`) |
-| Web | FastAPI 0.165 · Starlette 1.10 · Uvicorn 0.55 · Pydantic 2 |
+| Web | FastAPI 0.168 · Starlette 1.11 · Uvicorn 0.56 · Pydantic 2 |
 | Data | PostgreSQL 15 · SQLAlchemy 2.1 (async, imperative mapping) · asyncpg · Alembic |
 | Security | PyJWT (HS256) · bcrypt · slowapi · secure (security headers) |
 | Geo | Shapely · geojson-pydantic · tzfpy (course time zones) |
