@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.94.1] - 2026-12-22
+
 ### Security
 
 - **starlette 1.11.2** (antes 1.10.0): corrige dos consumos de recursos sin límite
