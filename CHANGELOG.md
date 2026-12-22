@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.94.0] - 2026-12-22
+
 ### Security
 
 - **urllib3 2.8.1** (dependencia de sentry-sdk): corrige CVE-2026-141412 (cabeceras del proxy
@@ -43,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   3.22 y pip 26.3.1 en la imagen; en desarrollo, ruff 0.17.7, grimp 3.21 y pytest-xdist 3.9.0.
   Se han regenerado `requirements.lock`, `requirements-bootstrap.lock` y
   `requirements-mutacion.lock` (en este solo cambian idna y sqlalchemy).
+
+### Fixed
+
+- **Las cifras grandes de la imagen de estadísticas** ya no cuentan el espaciado tras la
+  última cifra al ajustarse a su hueco: con el espaciado negativo podían salirse un par de
+  píxeles.
+- **La vista de la partida lee la tarjeta del campo una vez por barra**, no una por jugador.
 
 ## [2.93.1] - 2026-12-22
 
