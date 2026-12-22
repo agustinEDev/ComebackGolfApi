@@ -176,7 +176,10 @@ jobs:
       matrix:
         python-version: ['3.12', '3.14']
         experimental: [false]
-    timeout-minutes: 20
+    # Tarda entre 9 y 17 minutos según el runner (22 dic 2026: 17,3 min en 3.12).
+    # Con 20 rozaba el tope y una ejecución lenta se podía cancelar sin que fallara
+    # ningún test; 30 deja margen y sigue cortando un cuelgue de verdad
+    timeout-minutes: 30
 
     services:
       postgres:
