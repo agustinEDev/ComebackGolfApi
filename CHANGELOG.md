@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Aviso de Pillow exceptuado en Dependency Review** (GHSA-rr9w-vmjp-9cg9, media, publicado
+  el 22 dic 2026): afecta a `ImageMath` en Pillow <= 13.0.0, no tiene versión corregida y este
+  código no la usa. Un test lo vigila y avisa de quitar la excepción al subir Pillow.
+
 ## [2.94.0] - 2026-12-22
 
 ### Security

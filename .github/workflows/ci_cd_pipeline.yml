@@ -938,6 +938,17 @@ jobs:
           #   su LICENSE; el paquete declara PSF-2.0 (License-Expression de la 4.16.0) y
           #   deps.dev también. Salió al enviar el SBOM desde main (2.70.0). 16 nov 2026.
           allow-dependencies-licenses: pkg:pypi/secure, pkg:pypi/typing-extensions
+          # Avisos exceptuados, uno a uno y con su motivo. Se quitan en cuanto haya versión
+          # corregida:
+          # - GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940, media, publicado el 22 dic 2026):
+          #   Pillow <= 13.0.0, una división o un módulo enteros en `ImageMath` pueden dar
+          #   una excepción de hardware. Sin versión corregida todavía, así que no hay a
+          #   qué subir, y este código no usa `ImageMath` (Pillow solo valida y recorta las
+          #   fotos de perfil y mide los textos de las imágenes de compartir; lo vigila
+          #   tests/unit/config/test_pillow_sin_imagemath.py). Solo saltaba en los
+          #   merge-back de main a develop, donde GitHub ve todas las dependencias como
+          #   nuevas. Decidido con Agustín el 22 dic 2026.
+          allow-ghsas: GHSA-rr9w-vmjp-9cg9
 
       # Tarjeta en el resumen de la ejecución (solo en PRs: en un push el job se salta)
       - name: Summary card
