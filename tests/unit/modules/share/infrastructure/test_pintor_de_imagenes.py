@@ -24,7 +24,7 @@ from datetime import date, datetime
 from xml.etree import ElementTree
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from src.modules.share.application.exceptions import PintorOcupadoError
 from src.modules.share.domain.value_objects.instantanea import (
@@ -39,7 +39,11 @@ from src.modules.share.domain.value_objects.instantanea import (
 )
 from src.modules.share.domain.value_objects.share_kind import ShareKind, ShareScope, Theme
 from src.modules.share.infrastructure.imagen.base import COLORES, ancho
-from src.modules.share.infrastructure.imagen.pintor_svg import FUENTES, PintorSvg
+from src.modules.share.infrastructure.imagen.pintor_svg import (
+    FUENTES,
+    PintorSvg,
+    pinta_con_resvg,
+)
 from src.modules.share.infrastructure.imagen.plantilla_de_las_estadisticas import (
     columnas_de_las_cifras,
     estadisticas,
@@ -396,14 +400,24 @@ def test_h7_the_brand_typeface_is_gabarito_in_its_three_weights():
     for peso, nombre in base._PESOS.items():
         fuente = ImageFont.truetype(str(base.DIRECTORIO_DE_FUENTES / nombre), 40)
         assert fuente.getname() == (
-            "Gabarito",
+            base.FAMILIA,
             {700: "Bold", 800: "ExtraBold", 900: "Black"}[peso],
         )
         # Cada fichero es una instancia fija: sin ejes de variación que resvg ignore
         with pytest.raises(OSError):
             fuente.get_variation_axes()
-        for caracter in "ñÑáéíóúüçłőșč€…·":
-            assert fuente.getmask(caracter).getbbox() is not None, (nombre, caracter)
+
+        # Un carácter que la fuente no tiene se pinta con su glifo de «falta»: se compara
+        # con él, que una caja cualquiera también tiene dibujo (revisión del 22 dic)
+        def dibujo(caracter: str, fuente=fuente) -> bytes:
+            lienzo = Image.new("L", (80, 80))
+            ImageDraw.Draw(lienzo).text((10, 10), caracter, font=fuente, fill=255)
+            return lienzo.tobytes()
+
+        falta = dibujo("\uffff")
+        for caracter in "ñÑáéíóúüçłőșč€…·—½º\u2212":
+            assert dibujo(caracter) != falta, (nombre, caracter)
+        assert dibujo("Ж") == falta
     # Más gruesa cuanto mayor el peso: los tres ficheros no son el mismo
     anchos = [base.ancho("Clasificación 42", peso, 40) for peso in (700, 800, 900)]
     assert anchos == sorted(anchos) and len(set(anchos)) == 3
@@ -414,6 +428,53 @@ def test_h7_the_brand_typeface_is_gabarito_in_its_three_weights():
     assert 'font-family="Gabarito"' in svg
     assert "Montserrat" not in svg
     assert "Gabarito" in (FUENTES[0].parent / "OFL.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("texto", "peso", "tamano"),
+    [
+        ("EN JUEGO · 13:40", 800, 15),
+        ("Stableford · 8 jugadores", 700, 16),
+        ("Lucía Varela Tavares", 800, 20),
+        ("Liga Invierno · Jornada 3", 900, 44),
+    ],
+)
+def test_h9_what_is_measured_matches_what_is_painted(texto, peso, tamano):
+    """
+    Given: un texto de las plantillas, a su cuerpo
+    When: se mide (con el motor básico, el de la imagen de producción) y se pinta con resvg
+    Then: la medida no se separa más de un 4 % de la tinta: las etiquetas no quedan
+          descuadradas ni se corta un nombre que cabía (a cuerpos pequeños se iba un 14 %)
+    """
+    from src.modules.share.infrastructure.imagen import base
+
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="120" '
+        f'font-family="{base.FAMILIA}"><rect width="1200" height="120" fill="#fff"/>'
+        f'<text x="20" y="80" font-size="{tamano}" font-weight="{peso}">{texto}</text></svg>'
+    )
+    pintado = Image.open(io.BytesIO(pinta_con_resvg(svg))).convert("L")
+    caja = pintado.point(lambda v: 255 if v < 200 else 0).getbbox()
+    tinta = caja[2] - caja[0]
+
+    assert abs(base.ancho(texto, peso, tamano) - tinta) / tinta < 0.04
+
+
+def test_h8_a_name_in_an_alphabet_gabarito_lacks_keeps_the_layout():
+    """
+    Given: un nombre en cirílico, que Gabarito no tiene (Montserrat sí lo tenía)
+    When: se compone y se pinta la imagen
+    Then: sale un PNG de su tamaño, sin fallar; el nombre va con el glifo de «falta» de la
+          fuente y la tabla no se descoloca (el registro solo admite nombres en alfabeto
+          latino; un título libre sí puede traerlo)
+    """
+    tabla = TablaDeStrokePlay(TipoDeTabla.STABLEFORD, 5, ModoDeLaTabla.TOP, _filas("Иван Петров"))
+    svg = svg_de(
+        _instantanea(tabla), ShareKind.STANDINGS, ShareScope.OVERALL, Theme.LIGHT, ES, ZONA
+    )
+
+    ElementTree.fromstring(svg)
+    assert Image.open(io.BytesIO(pinta_con_resvg(svg))).size == (1200, 630)
 
 
 def test_d5_characters_outside_xml_are_removed():

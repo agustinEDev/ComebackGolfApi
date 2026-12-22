@@ -31,6 +31,8 @@ DIRECTORIO_DE_FUENTES = Path(__file__).parent / "fuentes"
 # (google/fonts, ofl/gabarito) con fontTools. Pesa más que la Montserrat de antes al mismo
 # número, así que cada una baja un punto (650, 750 y 850), como en la web, y declara el peso
 # con el que las plantillas la piden
+# La familia que declaran los ficheros: si el SVG pidiera otra, resvg pintaría sin texto
+FAMILIA = "Gabarito"
 _PESOS = {700: "Gabarito-Bold.ttf", 800: "Gabarito-ExtraBold.ttf", 900: "Gabarito-Black.ttf"}
 LIMA = "#DDF478"
 # Lo que XML 1.0 no admite (los de control, salvo tabulador y saltos): fuera, o el SVG no vale
@@ -81,14 +83,27 @@ COLORES = {
 }
 
 
+# Se mide a un cuerpo grande y se escala. A cuerpos pequeños el motor básico de Pillow
+# redondea el avance de cada letra a píxeles enteros (Gabarito trae instrucciones de ajuste)
+# y medía hasta un 14 % de más; con el otro motor (raqm) no, pero solo está donde hay
+# FriBiDi: en el Mac sí y en la imagen de producción no. Con el básico fijado y el cuerpo
+# grande, mide igual en todas partes y se queda a menos de un 4 % de lo que pinta resvg
+_CUERPO_DE_MEDIDA = 1000
+
+
 @cache
-def _fuente(peso: int, tamano: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(DIRECTORIO_DE_FUENTES / _PESOS[peso]), tamano)
+def _fuente(peso: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(
+        str(DIRECTORIO_DE_FUENTES / _PESOS[peso]),
+        _CUERPO_DE_MEDIDA,
+        layout_engine=ImageFont.Layout.BASIC,
+    )
 
 
 def ancho(texto_: str, peso: int, tamano: int, espaciado: float = 0) -> float:
     """Lo que ocupa un texto en píxeles, con su espaciado entre letras."""
-    return _fuente(peso, tamano).getlength(texto_) + espaciado * len(texto_)
+    medido = _fuente(peso).getlength(texto_) * tamano / _CUERPO_DE_MEDIDA
+    return medido + espaciado * len(texto_)
 
 
 def recorta(texto_: str, peso: int, tamano: int, maximo: float) -> str:
