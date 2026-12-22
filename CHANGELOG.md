@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (SNYK-PYTHON-PYTHONMULTIPART-24526747). Se usa en las subidas del avatar y de la foto de
   perfil; el fallo solo afectaba a Windows.
 - `requirements.lock` regenerado para las dos: solo cambian esas dos entradas.
+- **Aviso de Pillow exceptuado en Dependency Review** (GHSA-rr9w-vmjp-9cg9, media, publicado
+  el 22 dic 2026): afecta a `ImageMath` en Pillow <= 13.0.0, no tiene versión corregida y este
+  código no la usa. Un test lo vigila y avisa de quitar la excepción al subir Pillow.
+
+## [2.94.0] - 2026-12-22
+
+### Security
+
 - **urllib3 2.8.1** (dependencia de sentry-sdk): corrige CVE-2026-141412 (cabeceras del proxy
   filtradas en redirecciones por túnel), CVE-2026-141413 (gzip multimiembro que repite datos y
   agota la memoria), CVE-2026-141414 (DoS con tamaños de chunk negativos) y CVE-2026-141415
@@ -49,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   3.22 y pip 26.3.1 en la imagen; en desarrollo, ruff 0.17.7, grimp 3.21 y pytest-xdist 3.9.0.
   Se han regenerado `requirements.lock`, `requirements-bootstrap.lock` y
   `requirements-mutacion.lock` (en este solo cambian idna y sqlalchemy).
+
+### Fixed
+
+- **Las cifras grandes de la imagen de estadísticas** ya no cuentan el espaciado tras la
+  última cifra al ajustarse a su hueco: con el espaciado negativo podían salirse un par de
+  píxeles.
+- **La vista de la partida lee la tarjeta del campo una vez por barra**, no una por jugador.
 
 ## [2.93.1] - 2026-12-22
 
