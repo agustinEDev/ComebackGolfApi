@@ -460,17 +460,21 @@ async def test_b3_a_tee_without_its_own_card_carries_the_copied_one():
     escenario, partida = await _partida()
     a = partida.user_ids[0]
     await _barras_de(escenario, partida, {a: (TeeColor.RED, Gender.FEMALE)})
+    del_reves = list(range(18, 0, -1))
     campo = _campo(
         {
             (TeeColor.YELLOW, Gender.MALE): [300 + n for n in range(18)],
             (TeeColor.RED, Gender.FEMALE): None,
-        }
+        },
+        indices={(TeeColor.YELLOW, Gender.MALE): del_reves},
     )
 
     vista = await _con(escenario, _Campos(campo)).execute(partida.id.value, a)
 
     suyos = next(p for p in vista.players if p.user_id == a.value).holes
     assert [h.meters for h in suyos[:2]] == [300, 301]
+    # Y el hándicap de cada hoyo, de esa misma tarjeta (22 dic)
+    assert [h.stroke_index for h in suyos] == del_reves
 
 
 async def test_b3_a_tee_no_longer_on_the_course_falls_back_like_the_ryder():
@@ -485,12 +489,17 @@ async def test_b3_a_tee_no_longer_on_the_course_falls_back_like_the_ryder():
     escenario, partida = await _partida()
     a = partida.user_ids[0]
     await _barras_de(escenario, partida, {a: (TeeColor.WHITE, Gender.MALE)})
-    campo = _campo({(TeeColor.YELLOW, Gender.MALE): [300 + n for n in range(18)]})
+    del_reves = list(range(18, 0, -1))
+    campo = _campo(
+        {(TeeColor.YELLOW, Gender.MALE): [300 + n for n in range(18)]},
+        indices={(TeeColor.YELLOW, Gender.MALE): del_reves},
+    )
 
     vista = await _con(escenario, _Campos(campo)).execute(partida.id.value, a)
 
     suyos = next(p for p in vista.players if p.user_id == a.value).holes
     assert [h.meters for h in suyos[:2]] == [300, 301]
+    assert [h.stroke_index for h in suyos] == del_reves
 
 
 async def test_b4_without_the_course_or_its_repository_meters_are_null():

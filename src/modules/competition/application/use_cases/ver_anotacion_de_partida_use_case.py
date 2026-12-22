@@ -71,7 +71,7 @@ class VerAnotacionDePartidaUseCase:
         self._usuarios = user_repository
         # La llave de quien está fuera de una privada (27 oct 2026)
         self._eventos = eventos
-        # El nombre del campo bajo el título y los metros de cada hoyo (BE #532)
+        # El nombre del campo bajo el título, y los metros y el hándicap de cada hoyo (BE #532)
         self._campos = golf_courses
 
     async def execute(
@@ -117,7 +117,7 @@ class VerAnotacionDePartidaUseCase:
             nombres = await PlayerNames.de_la_competicion(
                 quienes, partida.competition_id, self._usuarios, self._uow
             )
-            # Su nombre, bajo el título, y los metros de cada hoyo desde la barra
+            # Su nombre, bajo el título, y los metros y el hándicap de cada hoyo desde la barra
             # de cada uno (BE #532, 16 oct): una sola lectura del campo
             campo = await self._campos.find_by_id(franja.golf_course_id) if self._campos else None
         de_quien = {(g.user_id, g.hoyo): g for g in golpes}
@@ -164,7 +164,10 @@ def _hoyos_del_campo(campo: GolfCourse | None, foto: JugadorDePartida) -> dict[i
     por Agustín, 16 oct). Sin campo, ninguno.
 
     El par y los golpes que recibe NO salen de aquí: son los que se fijaron al
-    cerrar las inscripciones (`par_por_hoyo`, `golpes_por_hoyo`).
+    cerrar las inscripciones (`par_por_hoyo`, `golpes_por_hoyo`). El hándicap del
+    hoyo es informativo y se lee del campo de hoy, como en la Ryder: si el campo
+    cambia su orden de dificultad después del cierre, puede no explicar los golpes
+    fijados (no cambia golpes, netos ni clasificación).
     """
     if campo is None:
         return {}

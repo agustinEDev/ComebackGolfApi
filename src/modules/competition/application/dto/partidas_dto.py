@@ -159,9 +159,12 @@ class TeeGroupHoleDTO(BaseModel):
     )
     stroke_index: int | None = Field(
         None,
+        ge=1,
+        le=18,
         description=(
             "Hándicap del hoyo (1-18) desde la barra del jugador, para la tarjeta; "
-            "null si el campo no está."
+            "null si el campo no está. Informativo: los golpes que recibe "
+            "(`strokes_received`) son los fijados al cerrar las inscripciones."
         ),
     )
     strokes_received: int = Field(..., description="Con signo: un plus los da.")
