@@ -37,6 +37,8 @@ SUBMODULOS = (
     "soporte",
     # Los enlaces de invitación por WhatsApp (ADR-066)
     "enlaces",
+    # La ficha federativa del usuario, fuera de `usuarios` por el tope de líneas (23 dic 2026)
+    "ficha_federativa",
 )
 TOPE_DE_LINEAS = 900
 

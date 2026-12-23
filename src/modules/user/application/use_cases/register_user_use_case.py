@@ -22,6 +22,7 @@ from src.modules.user.domain.errors.user_errors import (
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.services.consulta_del_handicap import handicap_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.services.user_finder import UserFinder
 from src.modules.user.domain.value_objects.email import Email
@@ -146,11 +147,13 @@ class RegisterUserUseCase:
 
         # 2.5 Intentar buscar hándicap inicial (solo para usuarios españoles)
         handicap_value = None
-        if self._handicap_service and new_user.country_code and new_user.country_code.value == "ES":
+        if self._handicap_service and new_user.es_de_la_federacion:
             try:
-                handicap_value = await self._handicap_service.search_handicap(
-                    new_user.get_full_name()
-                )
+                respuesta = await handicap_federativo(self._handicap_service, new_user)
+                handicap_value = respuesta.handicap
+                if not respuesta.le_tiene:
+                    # La RFEG contestó y no le tiene: nace con el aviso de su ficha (ADR-070)
+                    new_user.federacion_no_lo_encontro(a_peticion_suya=False)
             except HandicapServiceError as e:
                 # No falla el registro si no se encuentra el hándicap
                 logger.warning(

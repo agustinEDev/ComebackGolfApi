@@ -367,6 +367,22 @@ forbidden_modules =
     src.config.dependencies.enlaces
     src.config.dependencies.compartir
 
+[importlinter:contract:ficha-federativa-solo-de-usuarios]
+name = Los proveedores de la ficha federativa solo usan comun (ADR-070)
+type = forbidden
+source_modules =
+    src.config.dependencies.ficha_federativa
+forbidden_modules =
+    src.config.dependencies.competicion
+    src.config.dependencies.competicion_juego
+    src.config.dependencies.competicion_agenda
+    src.config.dependencies.campos
+    src.config.dependencies.partida_rapida
+    src.config.dependencies.social
+    src.config.dependencies.soporte
+    src.config.dependencies.enlaces
+    src.config.dependencies.compartir
+
 [importlinter:contract:dominio-de-usuarios-por-capas]
 name = El dominio de usuarios va en una dirección: servicios > repositorios > entidades > errores, excepciones y valores > puertos (B10, fase 5)
 type = layers

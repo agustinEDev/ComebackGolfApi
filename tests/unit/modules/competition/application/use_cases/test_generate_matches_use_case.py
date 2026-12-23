@@ -963,6 +963,7 @@ class TestGenerateMatchesUseCase:
         """
         user = MagicMock()
         user.id = user_id
+        user.rfeg_licence = None
         user.handicap = Handicap(handicap_value)
         user.gender = gender
         user.country_code = CountryCode(country_code) if country_code else None

@@ -127,11 +127,11 @@ async def test_bulk_update_enqueues_once_after_asking_the_rfeg_for_everyone():
     from src.modules.user.application.use_cases.update_multiple_handicaps_use_case import (
         UpdateMultipleHandicapsUseCase,
     )
-    from src.modules.user.domain.services.handicap_service import HandicapService
+    from tests.fakes.mock_handicap_service import MockHandicapService
 
     orden: list[str] = []
 
-    class Rfeg(HandicapService):
+    class Rfeg(MockHandicapService):
         async def search_handicap(self, full_name):
             orden.append("rfeg")
             return 10.0

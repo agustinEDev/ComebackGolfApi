@@ -10,7 +10,9 @@ from src.modules.user.application.ports.security_audit_interface import ISecurit
 from src.modules.user.application.services.avisa_del_cambio_de_correo import (
     avisa_del_cambio_de_correo,
 )
-from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
+from src.modules.user.application.services.numero_del_handicap import (
+    numero_si_cambia_lo_del_handicap,
+)
 from src.modules.user.application.services.registra_sin_romper import registra_sin_romper
 from src.modules.user.domain.errors.user_errors import DuplicateEmailError, UserNotFoundError
 from src.modules.user.domain.exceptions import AccountAnonymizedError
@@ -81,6 +83,9 @@ class AdminUpdateUserUseCase:
             if user.is_anonymized:
                 raise AccountAnonymizedError("An anonymized account cannot be edited")
 
+            # Antes de tocar nada: cambiar el nombre o el país apaga el aviso de su ficha
+            # federativa, y eso también mueve el número del icono (ADR-070)
+            pedia_atencion = user.handicap_pide_atencion
             if (
                 request.first_name is not None
                 or request.last_name is not None
@@ -105,7 +110,6 @@ class AdminUpdateUserUseCase:
                     new_email_str, ahora=ahora_utc_sin_zona()
                 )
 
-            tenia_handicap = user.handicap is not None
             if request.handicap is not None:
                 user.update_handicap(request.handicap)
 
@@ -114,7 +118,7 @@ class AdminUpdateUserUseCase:
                 rol_nuevo = request.is_admin
 
             await self._uow.users.save(user)
-            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+            await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
             last_login_map = await self._uow.user_devices.find_last_login_map(
                 [uid] if (uid := user.id) is not None else []
             )
