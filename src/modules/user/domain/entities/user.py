@@ -21,6 +21,12 @@ from ..errors.user_errors import InvalidAvatarPresetError
 from ..value_objects import terms_of_service
 from ..value_objects.avatar_source import AvatarSource
 from ..value_objects.email import Email, InvalidEmailError
+from ..value_objects.ficha_federativa import (
+    AVISO_APAGADO,
+    AVISO_PENDIENTE,
+    PAIS_DE_LA_FEDERACION,
+    normalizar_licencia,
+)
 from ..value_objects.handicap import Handicap
 from ..value_objects.language import Language
 from ..value_objects.password import Password
@@ -211,6 +217,8 @@ class User:
         alias: str | None = None,
         handicap: Handicap | None = None,
         handicap_updated_at: datetime | None = None,
+        rfeg_licence: str | None = None,
+        rfeg_notice: str | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         email_verified: bool = False,
@@ -262,6 +270,9 @@ class User:
         self._alias = alias
         self._handicap = handicap
         self._handicap_updated_at = handicap_updated_at
+        # La ficha federativa que confirmó como suya y el aviso fijo «Confirma tu ficha
+        # federativa» (pendiente, apagado por él o nada), ADR-070
+        self._rfeg_licence, self._rfeg_notice = rfeg_licence, rfeg_notice
         self._created_at = created_at or ahora_utc_sin_zona()
         self._updated_at = updated_at or ahora_utc_sin_zona()
         self._email_verified = email_verified
@@ -347,6 +358,29 @@ class User:
     @property
     def handicap_updated_at(self) -> datetime | None:
         return self._handicap_updated_at
+
+    @property
+    def rfeg_licence(self) -> str | None:
+        """La licencia de la ficha federativa que confirmó como suya, o None."""
+        return self._rfeg_licence
+
+    @property
+    def rfeg_notice(self) -> str | None:
+        """El estado del aviso de la ficha: `AVISO_PENDIENTE`, `AVISO_APAGADO` o None."""
+        return self._rfeg_notice
+
+    @property
+    def es_de_la_federacion(self) -> bool:
+        """Si a esta cuenta se la busca en la RFEG: solo las de España (ADR-070)."""
+        return self._country_code is not None and self._country_code.value == PAIS_DE_LA_FEDERACION
+
+    @property
+    def rfeg_record_pending(self) -> bool:
+        """
+        Si hay que enseñarle el aviso fijo «Confirma tu ficha federativa»: la
+        federación no le encontró y él no ha dicho que no está federado.
+        """
+        return self._rfeg_notice == AVISO_PENDIENTE
 
     @property
     def created_at(self) -> datetime:
@@ -681,6 +715,74 @@ class User:
         self._handicap_updated_at = ahora_en_utc()
         self._updated_at = now
 
+    def confirma_ficha_federativa(self, licencia: str) -> None:
+        """
+        Apunta la ficha federativa que el jugador ha dicho que es la suya.
+
+        Desde entonces su hándicap se consulta por esa licencia y no por su
+        nombre: la conserva aunque cambie el nombre (decidido el 23 dic 2026).
+        Que la ficha sea compatible con su nombre lo comprueba quien llama, que
+        es quien ha preguntado a la federación.
+
+        Raises:
+            LicenciaFederativaNoValidaError: Si no tiene forma de licencia
+        """
+        self._rfeg_licence = normalizar_licencia(licencia)
+        self._rfeg_notice = None
+        self._updated_at = ahora_utc_sin_zona()
+
+    def desvincula_ficha_federativa(self) -> None:
+        """
+        «No soy yo»: olvida la ficha; el hándicap que tuviera se queda.
+
+        Pero deja de constar como actualizado hoy: ese hándicap venía de una ficha que no
+        era la suya, y el siguiente refresco (al entrar, o el de una competición) tiene
+        que volver a preguntar por su nombre en vez de darlo por bueno hasta mañana.
+        """
+        if self.rfeg_licence is None:
+            return
+        self._rfeg_licence = None
+        self._handicap_updated_at = None
+        self._updated_at = ahora_utc_sin_zona()
+
+    @property
+    def handicap_pide_atencion(self) -> bool:
+        """
+        Si su hándicap es UNA de las cosas que le esperan («Requiere tu atención» y
+        el número del icono, ADR-063): no tiene ninguno, o tiene encendido el aviso
+        de la ficha federativa. Las dos a la vez cuentan una sola vez.
+        """
+        return self._handicap is None or self.rfeg_record_pending
+
+    def federacion_lo_encontro(self) -> None:
+        """La federación dio su hándicap: el aviso de la ficha ya no tiene sentido."""
+        self._rfeg_notice = None
+
+    def federacion_no_lo_encontro(self, *, a_peticion_suya: bool) -> None:
+        """
+        La federación contestó y no le tiene: se enciende el aviso fijo «Confirma tu
+        ficha federativa» (decidido el 23 dic 2026).
+
+        Solo a cuentas de España. Si él dijo «No estoy federado», un refresco
+        automático no se lo vuelve a encender (no aparecerá nunca, y sería un aviso
+        para siempre); sí cuando es él quien pulsa actualizar y sigue sin aparecer.
+        Nunca se llama cuando la federación no responde: eso no dice nada de él.
+
+        Args:
+            a_peticion_suya: True si lo ha pedido él (el botón del perfil); False
+                en los refrescos automáticos
+        """
+        if not self.es_de_la_federacion:
+            return
+        if self._rfeg_notice == AVISO_APAGADO and not a_peticion_suya:
+            return
+        self._rfeg_notice = AVISO_PENDIENTE
+
+    def declara_no_federado(self) -> None:
+        """«No estoy federado»: apaga el aviso de la ficha hasta que cambie su nombre o lo pida."""
+        self._rfeg_notice = AVISO_APAGADO
+        self._updated_at = ahora_utc_sin_zona()
+
     @classmethod
     def create(
         cls,
@@ -821,6 +923,10 @@ class User:
         self.cancel_email_change()
         self._language = language
         self._time_zone = None
+        # Tampoco la ficha federativa que confirmara quien creó la cuenta: con ella todos
+        # los refrescos le pondrían por licencia el hándicap de otra persona (ADR-070)
+        self._rfeg_licence = None
+        self._rfeg_notice = None
         self.confirm_email_ownership()
         return True
 
@@ -870,6 +976,11 @@ class User:
             self._last_name = last_name
         if country_code_changed:
             self._country_code = new_country_code
+        # Con otro nombre la federación puede encontrarle, y fuera de España no se
+        # le busca: lo que se supiera del aviso de la ficha deja de valer. Se
+        # volverá a encender solo si le buscan y sigue sin aparecer
+        if first_name_changed or last_name_changed or country_code_changed:
+            self._rfeg_notice = None
         if gender_changed:
             self._gender = new_gender
         if alias_changed:
@@ -1619,6 +1730,8 @@ class User:
         self._password = None
         self._handicap = None
         self._handicap_updated_at = None
+        self._rfeg_licence = None
+        self._rfeg_notice = None
         self._country_code = None
         self._gender = None
         self._share_activity = False

@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **«Confirma tu ficha» de la RFEG** (ADR-070). A quien la federación tiene con otro nombre (un
+  segundo nombre de más, un apellido con guion) la app no le encontraba nunca, aunque su ficha
+  viniera en la respuesta: solo valía el nombre idéntico. Ahora se le ofrecen las fichas
+  **compatibles** con su nombre (`GET /handicaps/rfeg-candidates`), confirma la suya
+  (`POST /handicaps/rfeg-record`) y se guarda su licencia (`users.rfeg_licence`, que viaja en el
+  usuario). Desde entonces su hándicap se consulta por licencia en todos los caminos (alta,
+  refresco al entrar, botón del perfil, actualización de varios y competiciones). «No soy yo»:
+  `DELETE /handicaps/rfeg-record`. Ninguna ficha se asigna sin confirmar.
+- **Aviso fijo «Confirma tu ficha federativa»** (ADR-070): `rfeg_record_pending` en el usuario.
+  Se enciende cuando la RFEG contesta y no tiene a un jugador de España (al entrar, en el alta,
+  con el botón del perfil o en la actualización de varios), nunca cuando no responde; se apaga
+  al encontrarle o al confirmar una ficha. Cuenta una vez en el número del icono, junto con el
+  hándicap que falta. **«No estoy federado»** (`POST /handicaps/not-federated`) lo apaga hasta
+  que cambie su nombre o pulse él «Actualizar desde RFEG».
+
+### Changed
+
+- `POST /handicaps/update` guarda el aviso de la ficha antes de responder 404 cuando la RFEG no
+  encuentra al jugador; la respuesta no cambia. Con ficha confirmada, el texto del 404 ya no
+  habla del nombre.
+- Cambiar el nombre o el país (el jugador o un admin) mueve el número del icono si con ello se
+  apaga el aviso de la ficha.
+- Un hándicap de la RFEG fuera de rango se trata como ilegible en vez de dar un error.
+- `POST /handicaps/refresh-mine` devuelve también `rfeg_record_pending`.
+
 ## [2.94.1] - 2026-12-22
 
 ### Security

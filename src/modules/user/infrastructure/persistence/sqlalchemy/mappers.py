@@ -199,6 +199,11 @@ users_table = Table(
     Column("password", PasswordDecorator, nullable=True),  # NULL: cuenta solo Google
     Column("handicap", HandicapDecorator, nullable=True),
     Column("handicap_updated_at", DateTime(timezone=True), nullable=True),
+    # La ficha federativa que el jugador confirmó como suya. Sin índice único:
+    # la misma licencia puede estar en dos cuentas (decidido el 23 dic 2026)
+    Column("rfeg_licence", String(20), nullable=True),
+    # El aviso fijo «Confirma tu ficha federativa»: PENDING, NOT_FEDERATED o nada
+    Column("rfeg_notice", String(20), nullable=True),
     Column("created_at", DateTime, nullable=False),
     Column("updated_at", DateTime, nullable=False),
     Column("email_verified", Boolean, nullable=False, default=False),
@@ -329,6 +334,8 @@ def start_mappers():
                 "_alias": users_table.c.alias,
                 "_handicap": users_table.c.handicap,
                 "_handicap_updated_at": users_table.c.handicap_updated_at,
+                "_rfeg_licence": users_table.c.rfeg_licence,
+                "_rfeg_notice": users_table.c.rfeg_notice,
                 "_created_at": users_table.c.created_at,
                 "_updated_at": users_table.c.updated_at,
                 "_email_verified": users_table.c.email_verified,

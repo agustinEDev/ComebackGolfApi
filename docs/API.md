@@ -146,6 +146,8 @@ Limits on the anonymous and sensitive routes (paths relative to `/api/v1`):
 | `POST /competitions` | 10/hour | user |
 | `POST /handicaps/update` | 5/hour | user |
 | `POST /handicaps/refresh-mine` | 10/hour | user |
+| `GET /handicaps/rfeg-candidates` | 10/hour | user |
+| `POST /handicaps/rfeg-record` | 5/hour | user |
 | Public leaderboard and standings, competition summary | 30/minute with a session, 600/minute without | user or network |
 
 ---
@@ -478,6 +480,10 @@ Photo uploads (avatar and gallery) accept up to 10 MB.
 | `POST` | `/api/v1/handicaps/update` | Update one user's handicap | ✅ |
 | `POST` | `/api/v1/handicaps/update-multiple` | Update several users' handicaps | ✅ |
 | `POST` | `/api/v1/handicaps/update-manual` | Update a handicap manually | ✅ |
+| `GET` | `/api/v1/handicaps/rfeg-candidates` | RFEG records compatible with my name (ADR-070) | ✅ |
+| `POST` | `/api/v1/handicaps/rfeg-record` | Confirm my RFEG record by its licence | ✅ |
+| `DELETE` | `/api/v1/handicaps/rfeg-record` | Drop my confirmed RFEG record («Not me») | ✅ |
+| `POST` | `/api/v1/handicaps/not-federated` | Turn off the «confirm your federation record» notice | ✅ |
 
 ### Admin
 

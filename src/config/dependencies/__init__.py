@@ -234,6 +234,12 @@ from src.config.dependencies.enlaces import (
     get_set_invite_link_approval_use_case,
     get_sitio_de_los_enlaces,
 )
+from src.config.dependencies.ficha_federativa import (
+    get_confirm_rfeg_record_use_case,
+    get_declare_not_federated_use_case,
+    get_list_rfeg_candidates_use_case,
+    get_unlink_rfeg_record_use_case,
+)
 from src.config.dependencies.identidad_externa import (
     _apple_encendido,
     _lector_de_avisos,
@@ -448,6 +454,7 @@ __all__ = [
     "get_concede_match_use_case",
     "get_configure_schedule_use_case",
     "get_confirm_email_change_use_case",
+    "get_confirm_rfeg_record_use_case",
     "get_confirm_slot_use_case",
     "get_contact_mailer",
     "get_corregir_hoyo_de_partida_use_case",
@@ -462,6 +469,7 @@ __all__ = [
     "get_current_user_optional",
     "get_current_user_si_vale",
     "get_db_session",
+    "get_declare_not_federated_use_case",
     "get_declare_walkover_use_case",
     "get_dejar_de_esperar_use_case",
     "get_delete_competition_use_case",
@@ -543,6 +551,7 @@ __all__ = [
     "get_list_pending_golf_courses_use_case",
     "get_list_pending_hole_maps_use_case",
     "get_list_pending_requests_use_case",
+    "get_list_rfeg_candidates_use_case",
     "get_list_user_devices_use_case",
     "get_location_builder",
     "get_login_user_use_case",
@@ -667,6 +676,7 @@ __all__ = [
     "get_undo_teams_use_case",
     "get_unlink_apple_account_use_case",
     "get_unlink_google_account_use_case",
+    "get_unlink_rfeg_record_use_case",
     "get_unlock_account_use_case",
     "get_uow",
     "get_update_competition_use_case",

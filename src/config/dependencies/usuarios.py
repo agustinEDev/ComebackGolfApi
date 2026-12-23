@@ -462,6 +462,7 @@ def get_refresh_access_token_use_case(
 def get_update_profile_use_case(
     uow: UserUnitOfWorkInterface = Depends(get_uow),
     country_repository: CountryRepositoryInterface = Depends(get_country_repository),
+    buzon: IBuzonDeAvisos = Depends(get_buzon_de_avisos),
 ) -> UpdateProfileUseCase:
     """
     Proveedor del caso de uso UpdateProfileUseCase.
@@ -472,7 +473,7 @@ def get_update_profile_use_case(
     3. Crea una instancia de `UpdateProfileUseCase` con esas dependencias.
     4. Devuelve la instancia lista para ser usada por el endpoint de la API.
     """
-    return UpdateProfileUseCase(uow, country_repository)
+    return UpdateProfileUseCase(uow, country_repository, buzon)
 
 
 def get_confirm_email_change_use_case(

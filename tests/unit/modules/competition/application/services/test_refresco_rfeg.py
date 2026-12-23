@@ -20,6 +20,7 @@ from src.shared.domain.services.instante_utc import ahora_en_utc
 
 def _jugador(pais: str | None = "ES", actualizado: datetime | None = None):
     jugador = MagicMock()
+    jugador.rfeg_licence = None
     jugador.country_code = None if pais is None else MagicMock(value=pais)
     jugador.handicap_updated_at = actualizado
     jugador.get_full_name.return_value = "Jaime Ortega"

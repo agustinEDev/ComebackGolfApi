@@ -296,6 +296,22 @@ class UserResponseDTO(BaseModel):
     handicap_updated_at: datetime | None = Field(
         None, description="Fecha y hora de la última actualización del handicap."
     )
+    rfeg_licence: str | None = Field(
+        None,
+        description=(
+            "Licencia de la ficha federativa (RFEG) que el usuario confirmó como suya. "
+            "Con ella su hándicap se consulta por licencia y no por nombre. Null si no "
+            "ha confirmado ninguna."
+        ),
+    )
+    rfeg_record_pending: bool = Field(
+        default=False,
+        description=(
+            "True si hay que enseñarle el aviso fijo «Confirma tu ficha federativa»: la "
+            "RFEG no le encontró y no ha dicho que no está federado (ADR-070). Cuenta "
+            "en el número del icono."
+        ),
+    )
     created_at: datetime = Field(..., description="Fecha y hora de creación del usuario.")
     updated_at: datetime = Field(..., description="Fecha y hora de la última actualización.")
     email_verified: bool = Field(
@@ -1133,6 +1149,50 @@ class RefreshOwnHandicapResponseDTO(BaseModel):
     handicap: float | None = Field(
         None,
         description="Hándicap vigente tras el refresco, o null si no hay uno guardado.",
+    )
+    rfeg_record_pending: bool = Field(
+        default=False,
+        description=(
+            "True si tiene encendido el aviso «Confirma tu ficha federativa» (ADR-070). "
+            "Este refresco es quien lo enciende y lo apaga, así que viaja aquí: el FE no "
+            "tiene que volver a pedir el usuario para enterarse."
+        ),
+    )
+
+
+class RfegRecordDTO(BaseModel):
+    """Una ficha de la RFEG que puede ser la del jugador, para que diga si es la suya."""
+
+    licence: str = Field(..., description="Licencia federativa (ej: 'GC01234567').")
+    full_name: str = Field(..., description="El nombre tal y como lo guarda la federación.")
+    club: str | None = Field(None, description="Club de la ficha.")
+    federation: str | None = Field(None, description="Federación territorial de la ficha.")
+    handicap: float | None = Field(
+        None, description="Hándicap de la ficha, o null si la federación no da uno legible."
+    )
+
+
+class RfegCandidatesResponseDTO(BaseModel):
+    """Las fichas de la RFEG compatibles con el nombre del usuario autenticado."""
+
+    candidates: list[RfegRecordDTO] = Field(
+        default_factory=list,
+        description=(
+            "Fichas cuyo nombre contiene todas las palabras del nombre de la cuenta. "
+            "Vacía si no hay ninguna o si el usuario no es de España."
+        ),
+    )
+
+
+class ConfirmRfegRecordRequestDTO(BaseModel):
+    """La ficha que el usuario dice que es la suya, por su licencia."""
+
+    licence: str = Field(
+        ...,
+        min_length=6,
+        max_length=20,
+        pattern=r"^[A-Za-z0-9]+$",
+        description="Licencia de una de las fichas de `GET /handicaps/rfeg-candidates`.",
     )
 
 

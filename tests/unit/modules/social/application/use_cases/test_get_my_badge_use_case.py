@@ -169,6 +169,40 @@ async def test_badge_adds_one_without_handicap(e):
     assert await e.numero(await e.persona(handicap=None)) == 1
 
 
+async def _con_el_aviso_de_la_ficha(e, user: User) -> User:
+    """La RFEG no le encontró: se le enciende el aviso fijo (ADR-070)."""
+    user.update_profile(country_code_str="ES")
+    user.federacion_no_lo_encontro(a_peticion_suya=False)
+    assert user.rfeg_record_pending
+    async with e.users:
+        await e.users.users.save(user)
+    return user
+
+
+async def test_badge_adds_one_with_the_federation_record_notice(e):
+    """B4b. Given con hándicap y el aviso de la ficha encendido / When se pide / Then 1."""
+    yo = await _con_el_aviso_de_la_ficha(e, await e.persona())
+
+    assert await e.numero(yo) == 1
+
+
+async def test_badge_no_handicap_and_the_record_notice_count_once(e):
+    """B4c. Given sin hándicap Y con el aviso de la ficha / When se pide / Then 1, no 2."""
+    yo = await _con_el_aviso_de_la_ficha(e, await e.persona(handicap=None))
+
+    assert await e.numero(yo) == 1
+
+
+async def test_badge_not_federated_turns_the_record_notice_off(e):
+    """B4d. Given el aviso encendido / When dice «No estoy federado» / Then 0."""
+    yo = await _con_el_aviso_de_la_ficha(e, await e.persona())
+    yo.declara_no_federado()
+    async with e.users:
+        await e.users.users.save(yo)
+
+    assert await e.numero(yo) == 0
+
+
 async def test_badge_friend_requests_count_once_and_their_entries_do_not_add(e):
     """
     B5. Given tres solicitudes de amistad recibidas y nuevas (que Actividad cuenta)

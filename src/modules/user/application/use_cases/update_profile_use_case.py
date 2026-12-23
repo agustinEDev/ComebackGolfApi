@@ -10,6 +10,10 @@ from src.modules.user.application.dto.user_dto import (
     UpdateProfileResponseDTO,
     UserResponseDTO,
 )
+from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
+from src.modules.user.application.services.numero_del_handicap import (
+    numero_si_cambia_lo_del_handicap,
+)
 from src.modules.user.domain.errors.user_errors import (
     AliasAlreadyTakenError,
     AliasTakenConcurrentlyError,
@@ -37,6 +41,7 @@ class UpdateProfileUseCase:
         self,
         uow: UserUnitOfWorkInterface,
         country_repository: CountryRepositoryInterface,
+        buzon: IBuzonDeAvisos = SIN_AVISOS,
     ):
         """
         Inicializa el caso de uso con sus dependencias.
@@ -47,6 +52,9 @@ class UpdateProfileUseCase:
         """
         self._uow = uow
         self._country_repository = country_repository
+        # Cambiar el nombre o el país apaga el aviso de la ficha federativa, que cuenta
+        # en el número del icono (ADR-063, ADR-070)
+        self._buzon = buzon
 
     async def execute(
         self, user_id: str, request: UpdateProfileRequestDTO
@@ -70,7 +78,7 @@ class UpdateProfileUseCase:
             async with self._uow:
                 # Buscar usuario
                 user_id_vo = UserId(user_id)
-                user = await self._uow.users.find_by_id(user_id_vo)
+                user = await self._uow.users.find_by_id_for_update(user_id_vo)
                 if not user:
                     raise UserNotFoundError(f"User with id {user_id} not found")
 
@@ -92,6 +100,7 @@ class UpdateProfileUseCase:
                         raise AliasAlreadyTakenError(f"El alias '{request.alias}' ya está en uso.")
 
                 # Actualizar perfil (la entidad valida)
+                pedia_atencion = user.handicap_pide_atencion
                 user.update_profile(
                     first_name=request.first_name,
                     last_name=request.last_name,
@@ -102,6 +111,7 @@ class UpdateProfileUseCase:
 
                 # Guardar cambios
                 await self._uow.users.save(user)
+                await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
 
                 # Context manager hace commit automático y publica eventos
         except AliasTakenConcurrentlyError as e:

@@ -7,18 +7,26 @@ Federación Española de Golf.
 """
 
 import logging
-import re
-import unicodedata
-from typing import ClassVar
+from collections.abc import Awaitable, Callable
+from typing import ClassVar, TypeVar
 
 import httpx
 
 from src.modules.user.domain.errors.handicap_errors import (
     HandicapServiceUnavailableError,
 )
+from src.modules.user.domain.services import nombre_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
+from src.modules.user.domain.value_objects.ficha_federativa import (
+    FichaFederativa,
+    LicenciaFederativaNoValidaError,
+    normalizar_licencia,
+)
+from src.modules.user.domain.value_objects.handicap import Handicap
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 class RFEGHandicapService(HandicapService):
@@ -45,11 +53,6 @@ class RFEGHandicapService(HandicapService):
     # piden algunos más porque se busca UNA ficha entre homónimos, y la que casa
     # puede no venir la primera.
     RESULTADOS_POR_CONSULTA = 10
-
-    # Centinelas para apartar la eñe mientras se borran los diacríticos.
-    # Son caracteres de control: no pueden aparecer en un nombre real.
-    _CENTINELA_ENIE = "\x00"
-    _CENTINELA_ENIE_MAYUSCULA = "\x01"
 
     # La consulta se identifica como esta aplicación, salvo el Referer que exige
     # su cortafuegos (abajo). Antes imitaba un Safari llegando desde rfegolf.es
@@ -90,19 +93,7 @@ class RFEGHandicapService(HandicapService):
         Returns:
             Texto normalizado y limpio
         """
-        if not texto:
-            return ""
-
-        # 1. Eliminar espacios al principio y al final
-        texto_limpio = texto.strip()
-
-        # 2. Reemplazar múltiples espacios por uno solo
-        texto_limpio = re.sub(r"\s+", " ", texto_limpio)
-
-        # 3. NFD descompone caracteres acentuados en base + acento
-        #    Luego filtramos los caracteres de categoría Mn (Nonspacing_Mark)
-        nfd = unicodedata.normalize("NFD", texto_limpio)
-        return "".join(char for char in nfd if unicodedata.category(char) != "Mn")
+        return nombre_federativo.sin_diacriticos(texto)
 
     @classmethod
     def _normalizar_para_comparar(cls, texto: str) -> str:
@@ -125,22 +116,8 @@ class RFEGHandicapService(HandicapService):
         Returns:
             Nombre sin tildes ni espacios extra, pero con sus eñes intactas
         """
-        if not texto:
-            return ""
-
-        # Se compone a NFC primero: la RFEG podría devolver la eñe ya descompuesta
-        # (n + U+0303), y entonces el reemplazo de abajo no la vería.
-        texto_nfc = unicodedata.normalize("NFC", texto)
-
-        # La eñe se aparta tras un centinela para que el borrado de diacríticos
-        # de `_normalizar_texto` no se la lleve por delante, y se restaura después
-        protegido = texto_nfc.replace("ñ", cls._CENTINELA_ENIE).replace(
-            "Ñ", cls._CENTINELA_ENIE_MAYUSCULA
-        )
-        normalizado = cls._normalizar_texto(protegido)
-        return normalizado.replace(cls._CENTINELA_ENIE, "ñ").replace(
-            cls._CENTINELA_ENIE_MAYUSCULA, "Ñ"
-        )
+        # La regla vive en el dominio, con la de las fichas compatibles
+        return nombre_federativo.normalizar_para_comparar(texto)
 
     async def search_handicap(self, full_name: str) -> float | None:
         """
@@ -161,8 +138,63 @@ class RFEGHandicapService(HandicapService):
         Raises:
             HandicapServiceUnavailableError: Si el servicio no está disponible
         """
+        return await self._sin_filtrar_errores(lambda: self._buscar_en_api(full_name))
+
+    async def buscar_candidatos(self, full_name: str) -> list[FichaFederativa]:
+        """
+        Las fichas compatibles con el nombre del jugador, para que elija la suya.
+
+        La misma consulta que `search_handicap` (el nombre tal cual), pero en vez
+        de quedarse con la de nombre idéntico devuelve todas las que pueden ser
+        suyas (`nombre_federativo.es_compatible`). Una ficha sin licencia no se
+        ofrece: no habría con qué volver a encontrarla.
+
+        Raises:
+            HandicapServiceUnavailableError: Si el servicio no está disponible
+        """
+
+        async def buscar() -> list[FichaFederativa]:
+            fichas = []
+            for jugador in await self._consultar(full_name):
+                ficha = self._ficha_de(jugador)
+                if ficha is not None and nombre_federativo.es_compatible(full_name, ficha.nombre):
+                    fichas.append(ficha)
+            return fichas
+
+        return await self._sin_filtrar_errores(buscar)
+
+    async def buscar_por_licencia(self, licencia: str) -> FichaFederativa | None:
+        """
+        La ficha de esa licencia, o None si la federación no la devuelve.
+
+        Su buscador encuentra por número de licencia (medido el 23 dic 2026:
+        entera o solo el número, un único resultado). Aun así se comprueba que la
+        licencia del resultado es EXACTAMENTE la pedida: es un buscador de texto,
+        y lo que devuelva para una consulta parecida no puede acabar siendo el
+        hándicap de otro.
+
+        Raises:
+            HandicapServiceUnavailableError: Si el servicio no está disponible
+        """
+
+        async def buscar() -> FichaFederativa | None:
+            for jugador in await self._consultar(licencia):
+                ficha = self._ficha_de(jugador)
+                if ficha is not None and ficha.licencia == licencia:
+                    return ficha
+            return None
+
+        return await self._sin_filtrar_errores(buscar)
+
+    async def _sin_filtrar_errores(self, consulta: Callable[[], Awaitable[T]]) -> T:
+        """
+        Hace la consulta y convierte un fallo de red en servicio no disponible.
+
+        Raises:
+            HandicapServiceUnavailableError: Si la federación no responde o rechaza
+        """
         try:
-            return await self._buscar_en_api(full_name)
+            return await consulta()
 
         except httpx.HTTPError as e:
             # Solo el tipo y el código: el texto de httpx lleva la URL de la búsqueda, con
@@ -224,18 +256,23 @@ class RFEGHandicapService(HandicapService):
                 f"La RFEG devolvió una respuesta con forma inesperada: {detalle}"
             )
 
-        if not datos:
+        # El tipo, ANTES que el atajo de «vacío»: una lista vacía donde va un objeto no es
+        # «no hay nadie», es otra forma de respuesta. Y «no hay nadie» ya no es inocuo:
+        # enciende el aviso de la ficha federativa (ADR-070)
+        if datos is None:
             return []
         if not isinstance(datos, dict):
             raise no_disponible(f"la raíz es {type(datos).__name__}, no un objeto")
 
         contenedor = datos.get("data")
-        if not contenedor:
+        if contenedor is None:
             return []
         if not isinstance(contenedor, dict):
             raise no_disponible(f"'data' es {type(contenedor).__name__}, no un objeto")
 
-        hits = contenedor.get("hits") or []
+        hits = contenedor.get("hits")
+        if hits is None:
+            return []
         if not isinstance(hits, list):
             raise no_disponible(f"'hits' es {type(hits).__name__}, no una lista")
 
@@ -254,6 +291,97 @@ class RFEGHandicapService(HandicapService):
 
         return jugadores
 
+    async def _consultar(self, consulta: str) -> list[dict]:
+        """
+        Pregunta al buscador de la RFEG y devuelve los documentos de jugador.
+
+        Args:
+            consulta: Lo que se busca: un nombre o una licencia
+
+        Raises:
+            httpx.HTTPError: Si la petición falla (lo convierte quien llama)
+            HandicapServiceUnavailableError: Si la respuesta no es la acordada
+        """
+        api_headers = {**self.HEADERS, "Accept": "application/json"}
+        params: dict[str, str | int] = {"q": consulta, "size": self.RESULTADOS_POR_CONSULTA}
+
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                self.URL_BUSQUEDA,
+                params=params,
+                headers=api_headers,
+                timeout=self._timeout,
+            )
+            response.raise_for_status()
+
+            # Un 200 con cuerpo que no es JSON (una página de mantenimiento, por
+            # ejemplo) significa que la federación no está respondiendo lo que dice
+            # responder. Sin esto el error de parseo escapa del
+            # `except httpx.HTTPError` y tumba el registro con un 500, en vez de
+            # dejarlo seguir sin hándicap como promete su comentario.
+            try:
+                datos = response.json()
+            except ValueError as e:
+                raise HandicapServiceUnavailableError(
+                    f"La RFEG devolvió una respuesta que no es JSON: {e}"
+                ) from e
+
+        return self._extraer_jugadores(datos)
+
+    @staticmethod
+    def _handicap_de(jugador: dict) -> float | None:
+        """
+        El hándicap del documento, o None si falta o no se puede leer.
+
+        Llega como texto (`"18.0"`). Uno ilegible se descarta, pero con rastro:
+        un cambio de formato al otro lado degradaría la búsqueda en silencio y no
+        habría forma de saber por qué. Solo el tipo: el nombre y el valor son
+        datos personales, y el log va a Render y a Sentry (SB-07)
+        """
+        handicap = jugador.get("handicap")
+        if handicap is None:
+            return None
+        try:
+            valor = float(handicap)
+        except (TypeError, ValueError):
+            logger.warning(
+                "Hándicap no numérico en la respuesta de la RFEG: %s",
+                type(handicap).__name__,
+            )
+            return None
+        # Fuera del rango que admite el dominio (o NaN, que ninguna comparación acepta)
+        # es tan ilegible como un texto: guardarlo lanzaría un error sin manejador
+        if not Handicap.MIN_HANDICAP <= valor <= Handicap.MAX_HANDICAP:
+            logger.warning("Hándicap fuera de rango en la respuesta de la RFEG")
+            return None
+        return valor
+
+    @classmethod
+    def _ficha_de(cls, jugador: dict) -> FichaFederativa | None:
+        """La ficha del documento, o None si no trae licencia o nombre legibles."""
+        licencia = jugador.get("guid_licence")
+        nombre = jugador.get("full_name")
+        if not isinstance(licencia, str) or not isinstance(nombre, str):
+            return None
+        try:
+            # La que no tiene forma de licencia no se ofrece: no se podría confirmar
+            licencia = normalizar_licencia(licencia)
+        except LicenciaFederativaNoValidaError:
+            return None
+        if not nombre.strip():
+            return None
+        club = jugador.get("club_title")
+        federacion = jugador.get("federation_title")
+        return FichaFederativa(
+            licencia=licencia,
+            nombre=nombre.strip(),
+            club=club.strip() if isinstance(club, str) and club.strip() else None,
+            federacion=(
+                federacion.strip() if isinstance(federacion, str) and federacion.strip() else None
+            ),
+            handicap=cls._handicap_de(jugador),
+        )
+
     async def _buscar_en_api(self, full_name: str) -> float | None:
         """
         Realiza la búsqueda en el buscador de la RFEG.
@@ -269,60 +397,15 @@ class RFEGHandicapService(HandicapService):
         Returns:
             Hándicap del primer resultado encontrado o None
         """
-        api_headers = {**self.HEADERS, "Accept": "application/json"}
-        params: dict[str, str | int] = {"q": full_name, "size": self.RESULTADOS_POR_CONSULTA}
+        # La comparación se hace sobre el texto normalizado a ambos lados: la
+        # federación guarda unos nombres con tildes y otros sin ellas, y el jugador
+        # puede escribirlos de cualquiera de las dos formas. Solo vale el nombre
+        # IDÉNTICO: este hándicap se guarda sin que nadie lo confirme
+        for jugador in await self._consultar(full_name):
+            if not nombre_federativo.mismo_nombre(full_name, jugador.get("full_name") or ""):
+                continue
+            handicap = self._handicap_de(jugador)
+            if handicap is not None:
+                return handicap
 
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                self.URL_BUSQUEDA,
-                params=params,
-                headers=api_headers,
-                timeout=self._timeout,
-            )
-            response.raise_for_status()
-
-            # Un 200 con cuerpo que no es JSON (una página de mantenimiento, por
-            # ejemplo) significa que la federación no está respondiendo lo que dice
-            # responder. Sin esto el error de parseo escapa del
-            # `except httpx.HTTPError` de search_handicap y tumba el registro con un
-            # 500, en vez de dejarlo seguir sin hándicap como promete su comentario.
-            try:
-                datos = response.json()
-            except ValueError as e:
-                raise HandicapServiceUnavailableError(
-                    f"La RFEG devolvió una respuesta que no es JSON: {e}"
-                ) from e
-
-            # Buscar coincidencia exacta en todos los resultados
-            # El buscador devuelve la estructura: {"data": {"hits": [{"document": {...}}]}}
-            #
-            # La comparación se hace sobre el texto normalizado a ambos lados: la
-            # federación guarda los nombres con sus tildes y el jugador puede
-            # escribirlos sin ellas (o al revés). Comparar en literal hacía fallar
-            # la búsqueda en cuanto las dos grafías no coincidían exactamente.
-            nombre_buscado = self._normalizar_para_comparar(full_name).upper()
-
-            for jugador in self._extraer_jugadores(datos):
-                nombre_encontrado = self._normalizar_para_comparar(
-                    jugador.get("full_name") or ""
-                ).upper()
-
-                if nombre_encontrado and nombre_encontrado == nombre_buscado:
-                    handicap = jugador.get("handicap")
-                    if handicap is None:
-                        continue
-                    try:
-                        return float(handicap)
-                    except (TypeError, ValueError):
-                        # Un hándicap ilegible se descarta, pero con rastro: un
-                        # cambio de formato al otro lado degradaría la búsqueda en
-                        # silencio y no habría forma de saber por qué.
-                        # Solo el tipo: el nombre y el valor son datos personales,
-                        # y el log va a Render y a Sentry (SB-07)
-                        logger.warning(
-                            "Hándicap no numérico en la respuesta de la RFEG: %s",
-                            type(handicap).__name__,
-                        )
-                        continue
-
-            return None
+        return None

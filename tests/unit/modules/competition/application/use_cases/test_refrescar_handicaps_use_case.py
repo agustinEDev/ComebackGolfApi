@@ -189,6 +189,7 @@ class _Usuarios:
         user_id = UserId.generate()
         usuario = MagicMock()
         usuario.id = user_id
+        usuario.rfeg_licence = None
         usuario.country_code = MagicMock(value=pais)
         usuario.handicap_updated_at = None
         usuario.handicap = MagicMock(value=handicap)
