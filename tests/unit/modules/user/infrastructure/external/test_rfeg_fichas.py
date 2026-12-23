@@ -245,3 +245,26 @@ async def test_la_licencia_en_minusculas_se_ofrece_normalizada():
         fichas = await RFEGHandicapService().buscar_candidatos("Lucas Prado-Torres Calvo")
 
     assert [f.licencia for f in fichas] == [LICENCIA]
+
+
+def _cliente_que_responde(cuerpo):
+    cliente = _cliente()
+    cliente.get.return_value.json = MagicMock(return_value=cuerpo)
+    return cliente
+
+
+@pytest.mark.parametrize("cuerpo", [[], {"data": []}, {"data": {"hits": {}}}, {"data": ""}, ""])
+async def test_un_contenedor_vacio_de_otro_tipo_no_es_no_hay_nadie(cuerpo):
+    """Given una respuesta con otra forma (aunque vacía), When se busca, Then la RFEG no está disponible: no «no le tiene»."""
+    with (
+        patch(CLIENTE, return_value=_cliente_que_responde(cuerpo)),
+        pytest.raises(HandicapServiceUnavailableError),
+    ):
+        await RFEGHandicapService().buscar_por_licencia(LICENCIA)
+
+
+@pytest.mark.parametrize("cuerpo", [{"data": {"hits": []}}, {"data": {}}, {"data": None}, {}])
+async def test_un_resultado_vacio_legitimo_sigue_siendo_no_hay_nadie(cuerpo):
+    """Given una respuesta bien formada sin resultados, When se busca, Then no hay ficha."""
+    with patch(CLIENTE, return_value=_cliente_que_responde(cuerpo)):
+        assert await RFEGHandicapService().buscar_por_licencia(LICENCIA) is None

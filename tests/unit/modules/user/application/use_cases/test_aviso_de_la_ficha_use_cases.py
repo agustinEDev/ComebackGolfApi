@@ -821,3 +821,115 @@ class TestElRefrescoDiceElAviso:
         respuesta = await _entra(uow, _le_tiene(), usuario)
 
         assert respuesta.rfeg_record_pending is False
+
+
+class TestLoQueDijoCodeRabbit:
+    @staticmethod
+    def _rfeg_durante_la_que(uow, usuario: User, cambio, handicap=None, fichas=()):
+        class Rfeg(MockHandicapService):
+            async def _cambia(self):
+                async with uow:
+                    actual = copy.deepcopy(await uow.users.find_by_id(usuario.id))
+                    cambio(actual)
+                    await uow.users.save(actual)
+                    await uow.commit()
+
+            async def search_handicap(self, full_name):
+                await self._cambia()
+                return handicap
+
+            async def buscar_por_licencia(self, licencia):
+                await self._cambia()
+                return await super().buscar_por_licencia(licencia)
+
+        return Rfeg(default=None, fichas=list(fichas))
+
+    async def test_el_refresco_apaga_el_aviso_viejo_si_le_tiene_sin_handicap(self):
+        """Given ficha confirmada y un aviso pendiente de antes, When entra y la RFEG le tiene sin hándicap, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow, handicap=20.0))
+        usuario.federacion_no_lo_encontro(a_peticion_suya=False)
+        async with uow:
+            await uow.users.save(usuario)
+            await uow.commit()
+        buzon = BuzonQueApunta()
+
+        respuesta = await _entra(
+            uow, MockHandicapService(default=None, fichas=[FICHA_SIN_HANDICAP]), usuario, buzon
+        )
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice is None
+        assert guardado.handicap.value == pytest.approx(20.0)
+        assert respuesta.rfeg_record_pending is False
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_el_refresco_no_guarda_si_dejo_espana_mientras_tanto(self):
+        """Given un refresco en curso, When cambia su país (mismo nombre y licencia), Then no se guarda el hándicap."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        rfeg = self._rfeg_durante_la_que(
+            uow, usuario, lambda u: u.update_profile(country_code_str="PT"), handicap=9.9
+        )
+
+        await _entra(uow, rfeg, usuario)
+
+        assert (await _guardado(uow, usuario.id)).handicap.value == pytest.approx(20.0)
+
+    async def test_si_falla_el_guardado_del_aviso_el_refresco_contesta_lo_que_sabia(self):
+        """Given que guardar el aviso falla, When entra, Then responde con lo de antes, sin leer la entidad."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        caso = RefreshOwnHandicapUseCase(uow, _no_le_tiene(), None, BuzonQueApunta())
+        uow.users.find_by_id_for_update = AsyncMock(side_effect=RuntimeError("sin BD"))
+
+        respuesta = await caso.execute(RefreshOwnHandicapRequestDTO(user_id=usuario.id.value))
+
+        assert respuesta.needs_handicap is True
+        assert respuesta.handicap == pytest.approx(20.0)
+        assert respuesta.rfeg_record_pending is False
+
+    async def test_el_lote_no_pisa_no_estoy_federado_dicho_mientras_tanto(self):
+        """Given un lote de admin en curso, When el jugador dice «No estoy federado», Then sigue apagado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        rfeg = self._rfeg_durante_la_que(uow, usuario, lambda u: u.declara_no_federado())
+
+        await UpdateMultipleHandicapsUseCase(uow, rfeg).execute([usuario.id])
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+
+    async def test_el_lote_no_guarda_el_handicap_de_una_ficha_que_acaba_de_dejar(self):
+        """Given un lote preguntando por su licencia, When pulsa «No soy yo», Then el hándicap de esa ficha no se guarda."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow, handicap=20.0))
+        ficha = FichaFederativa(LICENCIA, "LUCAS MARIA PRADO TORRES CALVO", handicap=5.0)
+        rfeg = self._rfeg_durante_la_que(
+            uow, usuario, lambda u: u.desvincula_ficha_federativa(), fichas=[ficha]
+        )
+        al_encontrarlo = AsyncMock()
+
+        stats = await UpdateMultipleHandicapsUseCase(uow, rfeg, al_encontrarlo).execute(
+            [usuario.id]
+        )
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.handicap.value == pytest.approx(20.0)
+        assert guardado.rfeg_licence is None
+        assert stats["updated"] == 0
+        al_encontrarlo.encontrado.assert_not_awaited()
+
+    async def test_el_lote_apaga_el_aviso_viejo_si_le_tiene_sin_handicap(self):
+        """Given ficha confirmada y aviso pendiente, When el lote la encuentra sin hándicap, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow, handicap=20.0))
+        usuario.federacion_no_lo_encontro(a_peticion_suya=False)
+        async with uow:
+            await uow.users.save(usuario)
+            await uow.commit()
+
+        await UpdateMultipleHandicapsUseCase(
+            uow, MockHandicapService(default=None, fichas=[FICHA_SIN_HANDICAP])
+        ).execute([usuario.id])
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None

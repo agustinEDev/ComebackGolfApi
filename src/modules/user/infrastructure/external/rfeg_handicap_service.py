@@ -256,18 +256,23 @@ class RFEGHandicapService(HandicapService):
                 f"La RFEG devolvió una respuesta con forma inesperada: {detalle}"
             )
 
-        if not datos:
+        # El tipo, ANTES que el atajo de «vacío»: una lista vacía donde va un objeto no es
+        # «no hay nadie», es otra forma de respuesta. Y «no hay nadie» ya no es inocuo:
+        # enciende el aviso de la ficha federativa (ADR-070)
+        if datos is None:
             return []
         if not isinstance(datos, dict):
             raise no_disponible(f"la raíz es {type(datos).__name__}, no un objeto")
 
         contenedor = datos.get("data")
-        if not contenedor:
+        if contenedor is None:
             return []
         if not isinstance(contenedor, dict):
             raise no_disponible(f"'data' es {type(contenedor).__name__}, no un objeto")
 
-        hits = contenedor.get("hits") or []
+        hits = contenedor.get("hits")
+        if hits is None:
+            return []
         if not isinstance(hits, list):
             raise no_disponible(f"'hits' es {type(hits).__name__}, no una lista")
 

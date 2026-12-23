@@ -78,7 +78,7 @@ class UpdateProfileUseCase:
             async with self._uow:
                 # Buscar usuario
                 user_id_vo = UserId(user_id)
-                user = await self._uow.users.find_by_id(user_id_vo)
+                user = await self._uow.users.find_by_id_for_update(user_id_vo)
                 if not user:
                     raise UserNotFoundError(f"User with id {user_id} not found")
 

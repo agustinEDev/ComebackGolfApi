@@ -96,25 +96,31 @@ class RefreshOwnHandicapUseCase:
             return self._resultado(user, needs_handicap=True)
 
         # Por quién se pregunta, apuntado ANTES de preguntar: la respuesta es de esta
-        # licencia y este nombre, y mientras llega el jugador puede cambiarlos
-        preguntado = (user.rfeg_licence, user.get_full_name())
+        # licencia, este nombre y este país, y mientras llega el jugador puede cambiarlos
+        preguntado = self._por_quien(user)
+        # Y lo que se sabe de él ahora, también antes: si un guardado falla, la sesión
+        # deshace la transacción y la entidad ya no se puede leer
+        user_id = user.id
+        pendiente = user.rfeg_record_pending
+        handicap_guardado = user.handicap.value if user.handicap else None
+        sin_cambios = self._resultado(user, needs_handicap=True)
+
         respuesta = await self._consultar_rfeg(user)
         handicap_value = respuesta.handicap if respuesta is not None else None
         if handicap_value is None:
-            if respuesta is not None and not respuesta.le_tiene:
-                # La RFEG contestó y no le tiene: el aviso de su ficha (ADR-070). Si le
-                # tiene sin hándicap legible, no: su ficha está bien confirmada
-                user = await self._apunta_que_no_aparece(user, preguntado)
-            return self._resultado(user, needs_handicap=True)
+            actual = None
+            # La RFEG contestó. Si no le tiene, se enciende el aviso de su ficha (ADR-070);
+            # si le tiene sin hándicap legible, su ficha está bien: se apaga el que hubiera
+            if respuesta is not None and (not respuesta.le_tiene or pendiente):
+                actual = await self._apunta_el_aviso(user_id, preguntado, respuesta.le_tiene)
+            return self._resultado(actual, needs_handicap=True) if actual else sin_cambios
 
-        # Lo que hay guardado ahora: si el guardado falla, es lo que sigue siendo cierto
-        handicap_guardado = user.handicap.value if user.handicap else None
         try:
-            guardado, vigente = await self._guarda(user.id, handicap_value, preguntado)
+            guardado, vigente = await self._guarda(user_id, handicap_value, preguntado)
         except Exception:
             logger.error(
                 "Failed to persist RFEG handicap for user %s",
-                user.id,
+                user_id,
                 exc_info=True,
             )
             # La entidad ya lleva el valor nuevo, pero no quedó guardado: devolverlo
@@ -122,7 +128,7 @@ class RefreshOwnHandicapUseCase:
             return RefreshOwnHandicapResponseDTO(
                 needs_handicap=True,
                 handicap=handicap_guardado,
-                rfeg_record_pending=user.rfeg_record_pending,
+                rfeg_record_pending=pendiente,
             )
 
         if guardado is not None and vigente:
@@ -133,7 +139,7 @@ class RefreshOwnHandicapUseCase:
         return self._resultado(guardado, needs_handicap=falta) if guardado else None
 
     async def _guarda(
-        self, user_id: UserId, handicap_value: float, preguntado: tuple[str | None, str]
+        self, user_id: UserId, handicap_value: float, preguntado: tuple[str | None, str, bool]
     ) -> tuple[User | None, bool]:
         """
         Guarda el hándicap de la RFEG sobre la fila releída con bloqueo: mientras se
@@ -147,7 +153,7 @@ class RefreshOwnHandicapUseCase:
                 return None, False
             # Mientras se preguntaba pudo confirmar otra ficha, dejar la suya o cambiar su
             # nombre: ese hándicap es de quien se preguntó, y ya no es él. No se guarda
-            if (user.rfeg_licence, user.get_full_name()) != preguntado:
+            if self._por_quien(user) != preguntado:
                 return user, False
             pedia_atencion = user.handicap_pide_atencion
             user.update_handicap(handicap_value)
@@ -156,31 +162,44 @@ class RefreshOwnHandicapUseCase:
             await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
         return user, True
 
-    async def _apunta_que_no_aparece(self, leido: User, preguntado: tuple[str | None, str]) -> User:
+    @staticmethod
+    def _por_quien(user: User) -> tuple[str | None, str, bool]:
+        """Por quién se le pregunta a la RFEG: su licencia, su nombre y si es de España."""
+        return (user.rfeg_licence, user.get_full_name(), user.es_de_la_federacion)
+
+    async def _apunta_el_aviso(
+        self, user_id: UserId, preguntado: tuple[str | None, str, bool], le_tiene: bool
+    ) -> User | None:
         """
-        Enciende el aviso de la ficha federativa de quien la RFEG no tiene (ADR-070), sobre
-        la fila releída con bloqueo. Es un refresco automático: si él dijo «No estoy
-        federado», se queda apagado. Si no se puede guardar, el refresco sigue igual.
+        Enciende el aviso de la ficha federativa de quien la RFEG no tiene, o apaga el de
+        quien sí tiene (ADR-070), sobre la fila releída con bloqueo. Es un refresco
+        automático: si él dijo «No estoy federado», se queda apagado.
+
+        None si la cuenta ya no existe o no se pudo guardar: el refresco sigue igual, con
+        lo que se sabía antes (la entidad no se puede leer tras deshacer la transacción).
         """
         try:
             async with self._uow:
-                user = await self._uow.users.find_by_id_for_update(leido.id)
+                user = await self._uow.users.find_by_id_for_update(user_id)
                 if user is None:
-                    return leido
-                # Mientras se preguntaba pudo confirmar su ficha o cambiar su nombre: lo
-                # que dijo la RFEG era de la cuenta de antes y ya no vale para esta
-                if (user.rfeg_licence, user.get_full_name()) != preguntado:
+                    return None
+                # Mientras se preguntaba pudo confirmar su ficha o cambiar su nombre o su
+                # país: lo que dijo la RFEG era de la cuenta de antes y ya no vale
+                if self._por_quien(user) != preguntado:
                     return user
                 pedia_atencion = user.handicap_pide_atencion
                 aviso = user.rfeg_notice
-                user.federacion_no_lo_encontro(a_peticion_suya=False)
+                if le_tiene:
+                    user.federacion_lo_encontro()
+                else:
+                    user.federacion_no_lo_encontro(a_peticion_suya=False)
                 if user.rfeg_notice != aviso:
                     await self._uow.users.save(user)
                     await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
             return user
         except Exception:
-            logger.error("Failed to store the RFEG notice for user %s", leido.id, exc_info=True)
-            return leido
+            logger.error("Failed to store the RFEG notice for user %s", user_id, exc_info=True)
+            return None
 
     async def _consultar_rfeg(self, user: User) -> RespuestaFederativa | None:
         """

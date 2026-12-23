@@ -59,7 +59,7 @@ class UpdateUserHandicapManuallyUseCase:
         """
         async with self._uow:
             # 1. Obtener el usuario
-            user = await self._uow.users.find_by_id(user_id)
+            user = await self._uow.users.find_by_id_for_update(user_id)
             if not user:
                 return None
 

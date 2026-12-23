@@ -78,8 +78,10 @@ Decided by the owner on 23 Dec 2026, with options:
 - Confirming asks the RFEG for **that licence** and checks the name is compatible, instead of
   searching the candidates again: the search returns ten, and a common name may not list theirs.
 - What is read before the network call is never written after it: the refresh, the profile
-  button and the confirmation re-read the row with a lock and drop the answer if the licence
-  or the name is no longer the one asked about. The admin bulk update does not (open).
+  button, the admin bulk update and the confirmation ask the RFEG outside the transaction,
+  re-read the row with a lock and drop the answer if the licence or the name is no longer the
+  one asked about. Open: the competition refresh, which also clears the notice without
+  sending the badge (it corrects itself at the next count).
 - «Not me» keeps the handicap but clears its date, so the next refresh asks again by name.
 - Whoever claims an unverified account with a verified identity does not inherit its record.
 - `refresh-mine` answers `rfeg_record_pending`: it is the one that turns the notice on and off.
