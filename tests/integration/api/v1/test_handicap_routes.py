@@ -505,4 +505,8 @@ class TestRefreshMineEndpoint:
 
         # Assert
         assert response.status_code == 200
-        assert response.json() == {"needs_handicap": False, "handicap": 8.5}
+        assert response.json() == {
+            "needs_handicap": False,
+            "handicap": 8.5,
+            "rfeg_record_pending": False,
+        }
