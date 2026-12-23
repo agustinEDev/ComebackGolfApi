@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.95.0] - 2026-12-23
+
 ### Added
 
 - **«Confirma tu ficha» de la RFEG** (ADR-070). A quien la federación tiene con otro nombre (un
@@ -33,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   apaga el aviso de la ficha.
 - Un hándicap de la RFEG fuera de rango se trata como ilegible en vez de dar un error.
 - `POST /handicaps/refresh-mine` devuelve también `rfeg_record_pending`.
+- CI: la batería de integración tiene un tope de 30 minutos, para que una ejecución colgada no
+  ocupe el runner hasta el límite de GitHub.
 
 ## [2.94.1] - 2026-12-22
 
