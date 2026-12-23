@@ -355,6 +355,12 @@ NOMBRES_DE_ANTES = (
     "get_join_by_invite_link_use_case",
     # Liberar un hueco reservado para el enlace (ADR-066)
     "get_release_reserved_slot_use_case",
+    # La ficha federativa: candidatas de la RFEG, confirmar y «No soy yo» (23 dic 2026)
+    "get_list_rfeg_candidates_use_case",
+    "get_confirm_rfeg_record_use_case",
+    "get_unlink_rfeg_record_use_case",
+    # «No estoy federado»: apaga el aviso fijo de la ficha
+    "get_declare_not_federated_use_case",
     "security",
     "settings",
 )

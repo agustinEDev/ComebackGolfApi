@@ -34,3 +34,12 @@ class HandicapServiceUnavailableError(HandicapServiceError):
     """
 
     pass
+
+
+class FichaFederativaNoCompatibleError(HandicapServiceError):
+    """
+    La ficha que el jugador quiere confirmar no está entre las compatibles con su nombre.
+
+    Las fichas se le ofrecen ya filtradas: solo llega aquí una petición que no
+    salió de esa lista, o una ficha que la federación ha dejado de devolver.
+    """

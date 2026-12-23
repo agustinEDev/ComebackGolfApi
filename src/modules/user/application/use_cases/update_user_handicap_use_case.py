@@ -10,13 +10,16 @@ from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.services.handicap_de_la_rfeg import avisar_de_la_rfeg
-from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
+from src.modules.user.application.services.numero_del_handicap import (
+    numero_si_cambia_lo_del_handicap,
+)
 from src.modules.user.domain.errors.handicap_errors import (
     HandicapNotFoundError,
 )
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.services.consulta_del_handicap import handicap_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -83,29 +86,35 @@ class UpdateUserHandicapUseCase:
                 return None
 
             # 2. Buscar hándicap usando el servicio
-            handicap_value = await self._handicap_service.search_handicap(user.get_full_name())
+            handicap_value = await handicap_federativo(self._handicap_service, user)
 
             de_la_rfeg = handicap_value
-            # 3. Si no se encontró en RFEG, usar hándicap manual si fue proporcionado
-            if handicap_value is None:
-                if manual_handicap is not None:
-                    handicap_value = manual_handicap
-                else:
-                    # Si no se encontró y no hay manual_handicap, lanzar error
-                    raise HandicapNotFoundError(
-                        f"No se encontró hándicap en RFEG para '{user.get_full_name()}'. "
-                        f"Verifica que el nombre esté correcto o proporciona un hándicap manual."
-                    )
+            pedia_atencion = user.handicap_pide_atencion
+            # 3. La RFEG contestó: su aviso de la ficha federativa se enciende o se apaga
+            # (ADR-070). Lo ha pedido él, así que se enciende aunque lo tuviera apagado
+            if de_la_rfeg is None:
+                user.federacion_no_lo_encontro(a_peticion_suya=True)
+                # Si no se encontró en RFEG, usar hándicap manual si fue proporcionado
+                handicap_value = manual_handicap
+            else:
+                user.federacion_lo_encontro()
 
             # 4. Actualizar el hándicap
-            tenia_handicap = user.handicap is not None
-            user.update_handicap(handicap_value)
+            if handicap_value is not None:
+                user.update_handicap(handicap_value)
 
-            # 5. Persistir cambios
+            # 5. Persistir cambios: también el aviso encendido de quien no fue encontrado
             await self._uow.users.save(user)
-            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+            await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
 
             # El context manager (__aexit__) hace commit automático y publica eventos
+
+        # Fuera de la transacción: lanzarlo dentro desharía el aviso recién encendido
+        if handicap_value is None:
+            raise HandicapNotFoundError(
+                f"No se encontró hándicap en RFEG para '{user.get_full_name()}'. "
+                f"Verifica que el nombre esté correcto o proporciona un hándicap manual."
+            )
 
         # Solo lo que dio la RFEG: el manual no cuenta como actualizado (D1)
         if de_la_rfeg is not None:

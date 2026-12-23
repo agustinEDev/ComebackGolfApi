@@ -12,11 +12,14 @@ from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.services.handicap_de_la_rfeg import avisar_de_la_rfeg
-from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
+from src.modules.user.application.services.numero_del_handicap import (
+    numero_si_cambia_lo_del_handicap,
+)
 from src.modules.user.domain.errors.handicap_errors import HandicapServiceError
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.services.consulta_del_handicap import handicap_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.aviso_push import AvisoPush
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -99,19 +102,22 @@ class UpdateMultipleHandicapsUseCase:
 
                 # 2. Intentar actualizar hándicap
                 try:
-                    handicap_value = await self._handicap_service.search_handicap(
-                        user.get_full_name()
-                    )
+                    handicap_value = await handicap_federativo(self._handicap_service, user)
 
+                    pedia_atencion = user.handicap_pide_atencion
                     if handicap_value is not None:
-                        tenia_handicap = user.handicap is not None
                         user.update_handicap(handicap_value)
+                        user.federacion_lo_encontro()
                         await self._uow.users.save(user)
-                        numeros.extend(numero_si_cambia_el_hueco(user, tenia_handicap))
+                        numeros.extend(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
                         stats["updated"] += 1
                         encontrados.append((user_id, handicap_value))
                     else:
-                        # Hándicap no encontrado en RFEG (respuesta válida)
+                        # Hándicap no encontrado en RFEG (respuesta válida): se le
+                        # enciende el aviso de la ficha federativa (ADR-070)
+                        user.federacion_no_lo_encontro(a_peticion_suya=False)
+                        await self._uow.users.save(user)
+                        numeros.extend(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
                         stats["no_handicap_found"] += 1
                         logger.info(
                             "No se encontró hándicap en RFEG para el usuario %s",

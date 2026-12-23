@@ -1,0 +1,442 @@
+"""
+El aviso fijo «Confirma tu ficha federativa» en los caminos que preguntan a la
+RFEG (ADR-070, caso 13 de la tabla): se enciende cuando la RFEG CONTESTA y no
+le tiene, nunca cuando no responde; se apaga al encontrarle, al confirmar una
+ficha o con «No estoy federado»; y mueve el número del icono solo cuando cambia
+lo que cuenta.
+"""
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from src.modules.competition.application.services.refresco_rfeg import (
+    RefrescoRfeg,
+    ResultadoRefresco,
+)
+from src.modules.user.application.dto.user_dto import (
+    RefreshOwnHandicapRequestDTO,
+    RegisterUserRequestDTO,
+)
+from src.modules.user.application.use_cases.confirm_rfeg_record_use_case import (
+    ConfirmRfegRecordUseCase,
+)
+from src.modules.user.application.use_cases.declare_not_federated_use_case import (
+    DeclareNotFederatedUseCase,
+)
+from src.modules.user.application.use_cases.refresh_own_handicap_use_case import (
+    RefreshOwnHandicapUseCase,
+)
+from src.modules.user.application.use_cases.register_user_use_case import RegisterUserUseCase
+from src.modules.user.application.use_cases.update_multiple_handicaps_use_case import (
+    UpdateMultipleHandicapsUseCase,
+)
+from src.modules.user.application.use_cases.update_user_handicap_use_case import (
+    UpdateUserHandicapUseCase,
+)
+from src.modules.user.domain.entities.user import User
+from src.modules.user.domain.errors.handicap_errors import (
+    HandicapNotFoundError,
+    HandicapServiceUnavailableError,
+)
+from src.modules.user.domain.value_objects.aviso_push import PushKind
+from src.modules.user.domain.value_objects.ficha_federativa import (
+    AVISO_APAGADO,
+    AVISO_PENDIENTE,
+    FichaFederativa,
+)
+from src.modules.user.domain.value_objects.user_id import UserId
+from src.modules.user.infrastructure.persistence.in_memory.in_memory_unit_of_work import (
+    InMemoryUnitOfWork,
+)
+from tests.fakes.mock_handicap_service import MockHandicapService
+
+NOMBRE = "Lucas Prado-Torres Calvo"
+LICENCIA = "GC01234567"
+
+
+class BuzonQueApunta:
+    def __init__(self):
+        self.avisos = []
+
+    async def encola(self, avisos):
+        self.avisos.extend(avisos)
+
+    async def traslada_origenes(self, de_a):
+        return None
+
+
+class RfegCaida(MockHandicapService):
+    async def search_handicap(self, full_name):
+        raise HandicapServiceUnavailableError("caída")
+
+
+def _no_le_tiene() -> MockHandicapService:
+    return MockHandicapService(default=None)
+
+
+def _le_tiene(handicap: float = 14.1) -> MockHandicapService:
+    return MockHandicapService(handicaps={NOMBRE: handicap}, default=None)
+
+
+async def _cuenta(
+    uow, pais: str | None = "ES", handicap: float | None = None, aviso: str | None = None
+) -> User:
+    usuario = User.create("Lucas", "Prado-Torres Calvo", "lucas@example.com", "V@l1dP@ss123!", pais)
+    if handicap is not None:
+        usuario.update_handicap(handicap)
+        # Puesto ayer: el refresco al entrar solo pregunta si no se actualizó hoy
+        usuario._handicap_updated_at = None
+    if aviso in (AVISO_PENDIENTE, AVISO_APAGADO):
+        usuario.federacion_no_lo_encontro(a_peticion_suya=False)
+    if aviso == AVISO_APAGADO:
+        usuario.declara_no_federado()
+    async with uow:
+        await uow.users.save(usuario)
+        await uow.commit()
+    return usuario
+
+
+async def _guardado(uow, user_id) -> User:
+    async with uow:
+        return await uow.users.find_by_id(user_id)
+
+
+async def _entra(uow, rfeg, usuario, buzon=None):
+    caso = RefreshOwnHandicapUseCase(uow, rfeg, None, buzon or BuzonQueApunta())
+    return await caso.execute(RefreshOwnHandicapRequestDTO(user_id=usuario.id.value))
+
+
+class TestElRefrescoAlEntrar:
+    async def test_caso_13_no_encontrado_enciende_el_aviso_y_no_asigna_nada(self):
+        """Given un español con hándicap a mano, When entra y la RFEG no le tiene, Then aviso pendiente."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        buzon = BuzonQueApunta()
+
+        respuesta = await _entra(uow, _no_le_tiene(), usuario, buzon)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice == AVISO_PENDIENTE
+        assert guardado.handicap.value == pytest.approx(20.0)
+        assert respuesta.needs_handicap is True
+        # Tenía hándicap: ahora su hándicap pide atención, y el número cambia
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_caso_13_sin_handicap_el_numero_no_se_mueve(self):
+        """Given un español sin hándicap, When la RFEG no le tiene, Then aviso pendiente y sin BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow)
+        buzon = BuzonQueApunta()
+
+        await _entra(uow, _no_le_tiene(), usuario, buzon)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_PENDIENTE
+        # Ya contaba una (sin hándicap): las dos cosas cuentan una sola vez
+        assert buzon.avisos == []
+
+    async def test_caso_13_ya_pendiente_no_vuelve_a_avisar(self):
+        """Given el aviso ya pendiente, When entra otro día y sigue sin aparecer, Then nada nuevo."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        await _entra(uow, _no_le_tiene(), usuario, buzon)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_PENDIENTE
+        assert buzon.avisos == []
+
+    async def test_la_rfeg_no_responde_no_enciende_nada(self):
+        """Given la RFEG caída, When entra, Then no se le enciende el aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        buzon = BuzonQueApunta()
+
+        respuesta = await _entra(uow, RfegCaida(), usuario, buzon)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+        assert respuesta.needs_handicap is True
+        assert buzon.avisos == []
+
+    async def test_no_estoy_federado_el_refresco_no_lo_vuelve_a_encender(self):
+        """Given «No estoy federado», When entra y la RFEG sigue sin tenerle, Then sigue apagado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_APAGADO)
+        buzon = BuzonQueApunta()
+
+        await _entra(uow, _no_le_tiene(), usuario, buzon)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+        assert buzon.avisos == []
+
+    async def test_encontrado_apaga_el_aviso_y_mueve_el_numero(self):
+        """Given el aviso pendiente, When entra y la RFEG ya le tiene, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        respuesta = await _entra(uow, _le_tiene(14.1), usuario, buzon)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice is None
+        assert guardado.handicap.value == pytest.approx(14.1)
+        assert respuesta.needs_handicap is False
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_fuera_de_espana_no_se_enciende(self):
+        """Given una cuenta de otro país, When entra, Then ni se pregunta ni hay aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, pais="PT")
+
+        await _entra(uow, _no_le_tiene(), usuario)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+
+class TestElBotonDelPerfil:
+    async def test_no_encontrado_sin_manual_enciende_el_aviso_aunque_de_error(self):
+        """Given un español, When pulsa actualizar y no aparece, Then 404 PERO el aviso queda guardado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        buzon = BuzonQueApunta()
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, _no_le_tiene(), None, buzon).execute(usuario.id)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice == AVISO_PENDIENTE
+        assert guardado.handicap.value == pytest.approx(20.0)
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_no_encontrado_con_manual_guarda_el_manual_y_enciende_el_aviso(self):
+        """Given sin hándicap, When no aparece y da uno a mano, Then manual guardado y aviso pendiente."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow)
+        buzon = BuzonQueApunta()
+        al_encontrarlo = AsyncMock()
+
+        respuesta = await UpdateUserHandicapUseCase(
+            uow, _no_le_tiene(), al_encontrarlo, buzon
+        ).execute(usuario.id, manual_handicap=23.5)
+
+        assert respuesta.handicap == pytest.approx(23.5)
+        assert respuesta.rfeg_record_pending is True
+        # Antes pedía atención (sin hándicap) y ahora también (el aviso): no cambia
+        assert buzon.avisos == []
+        al_encontrarlo.encontrado.assert_not_awaited()
+
+    async def test_no_estoy_federado_si_lo_pide_el_se_vuelve_a_encender(self):
+        """Given «No estoy federado», When pulsa actualizar y sigue sin aparecer, Then pendiente otra vez."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_APAGADO)
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, _no_le_tiene()).execute(usuario.id)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_PENDIENTE
+
+    async def test_encontrado_apaga_el_aviso(self):
+        """Given el aviso pendiente, When pulsa actualizar y aparece, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+
+        respuesta = await UpdateUserHandicapUseCase(uow, _le_tiene()).execute(usuario.id)
+
+        assert respuesta.rfeg_record_pending is False
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+    async def test_la_rfeg_no_responde_no_enciende_nada(self):
+        """Given la RFEG caída, When pulsa actualizar, Then error de servicio y sin aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+
+        with pytest.raises(HandicapServiceUnavailableError):
+            await UpdateUserHandicapUseCase(uow, RfegCaida()).execute(usuario.id)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+    async def test_fuera_de_espana_no_encontrado_no_enciende_nada(self):
+        """Given una cuenta de otro país, When no aparece, Then 404 y sin aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, pais="PT", handicap=20.0)
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, _no_le_tiene()).execute(usuario.id)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+
+class TestLaActualizacionDeVarios:
+    async def test_no_encontrado_enciende_el_aviso(self):
+        """Given un español con hándicap, When un admin actualiza varios y no aparece, Then pendiente."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        buzon = BuzonQueApunta()
+
+        stats = await UpdateMultipleHandicapsUseCase(uow, _no_le_tiene(), None, buzon).execute(
+            [usuario.id]
+        )
+
+        assert stats["no_handicap_found"] == 1
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_PENDIENTE
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_no_estoy_federado_se_respeta(self):
+        """Given «No estoy federado», When un admin actualiza varios, Then sigue apagado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_APAGADO)
+
+        await UpdateMultipleHandicapsUseCase(uow, _no_le_tiene()).execute([usuario.id])
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+
+    async def test_encontrado_apaga_el_aviso(self):
+        """Given el aviso pendiente, When un admin actualiza varios y aparece, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+
+        await UpdateMultipleHandicapsUseCase(uow, _le_tiene()).execute([usuario.id])
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+    async def test_la_rfeg_no_responde_no_enciende_nada(self):
+        """Given la RFEG caída, When un admin actualiza varios, Then error contado y sin aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+
+        stats = await UpdateMultipleHandicapsUseCase(uow, RfegCaida()).execute([usuario.id])
+
+        assert stats["errors"] == 1
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+
+class TestLaCompeticion:
+    async def test_encontrado_apaga_el_aviso(self):
+        """Given el aviso pendiente, When una competición refresca y aparece, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+
+        resultado = await RefrescoRfeg(_le_tiene(), AsyncMock()).consultar(usuario)
+
+        assert resultado is ResultadoRefresco.ACTUALIZADO
+        assert usuario.rfeg_notice is None
+
+    async def test_no_encontrado_no_toca_el_perfil(self):
+        """Given sin aviso, When una competición refresca y no aparece, Then ni lo enciende ni guarda."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        repo = AsyncMock()
+
+        resultado = await RefrescoRfeg(_no_le_tiene(), repo).consultar(usuario)
+
+        assert resultado is ResultadoRefresco.NO_ENCONTRADO
+        assert usuario.rfeg_notice is None
+        repo.save.assert_not_awaited()
+
+
+class TestConfirmarYNoEstoyFederado:
+    async def test_confirmar_apaga_el_aviso_y_mueve_el_numero_una_vez(self):
+        """Given hándicap a mano y aviso pendiente, When confirma su ficha, Then se apaga y un BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+        ficha = FichaFederativa(LICENCIA, "LUCAS MARIA PRADO TORRES CALVO", handicap=19.2)
+
+        respuesta = await ConfirmRfegRecordUseCase(
+            uow, MockHandicapService(default=None, fichas=[ficha]), None, buzon
+        ).execute(usuario.id, LICENCIA)
+
+        assert respuesta.rfeg_record_pending is False
+        assert respuesta.handicap == pytest.approx(19.2)
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_confirmar_ficha_sin_handicap_y_sin_handicap_propio_sigue_pidiendo_atencion(self):
+        """Given sin hándicap y aviso pendiente, When confirma una ficha sin hándicap legible, Then sin BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+        ficha = FichaFederativa(LICENCIA, "LUCAS MARIA PRADO TORRES CALVO", handicap=None)
+
+        respuesta = await ConfirmRfegRecordUseCase(
+            uow, MockHandicapService(default=None, fichas=[ficha]), None, buzon
+        ).execute(usuario.id, LICENCIA)
+
+        assert respuesta.rfeg_record_pending is False
+        assert respuesta.handicap is None
+        assert buzon.avisos == []
+
+    async def test_no_estoy_federado_apaga_el_aviso_y_mueve_el_numero(self):
+        """Given hándicap a mano y aviso pendiente, When dice «No estoy federado», Then apagado y BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        respuesta = await DeclareNotFederatedUseCase(uow, buzon).execute(usuario.id)
+
+        assert respuesta.rfeg_record_pending is False
+        assert respuesta.handicap == pytest.approx(20.0)
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_no_estoy_federado_sin_handicap_no_mueve_el_numero(self):
+        """Given sin hándicap y aviso pendiente, When dice «No estoy federado», Then apagado, sin BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        await DeclareNotFederatedUseCase(uow, buzon).execute(usuario.id)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+        assert buzon.avisos == []
+
+    async def test_no_estoy_federado_usuario_que_no_existe_devuelve_none(self):
+        """Given un id sin cuenta, When dice «No estoy federado», Then None."""
+        assert (
+            await DeclareNotFederatedUseCase(InMemoryUnitOfWork()).execute(UserId.generate())
+            is None
+        )
+
+
+class TestElAlta:
+    @staticmethod
+    async def _alta(rfeg, pais: str | None = "ES", manual: float | None = None):
+        paises = AsyncMock()
+        paises.exists.return_value = True
+        caso = RegisterUserUseCase(InMemoryUnitOfWork(), paises, rfeg, security_audit=MagicMock())
+        return await caso.execute(
+            RegisterUserRequestDTO(
+                accept_terms=True,
+                email="lucas@example.com",
+                password="V@l1dP@ss123!",
+                first_name="Lucas",
+                last_name="Prado-Torres Calvo",
+                country_code=pais,
+                manual_handicap=manual,
+            )
+        )
+
+    async def test_espanol_que_la_rfeg_no_tiene_nace_con_el_aviso(self):
+        """Given un alta de España, When la RFEG no le tiene, Then nace con el aviso pendiente."""
+        respuesta = await self._alta(_no_le_tiene(), manual=25.0)
+
+        assert respuesta.rfeg_record_pending is True
+        assert respuesta.handicap == pytest.approx(25.0)
+
+    async def test_espanol_que_la_rfeg_tiene_nace_sin_aviso(self):
+        """Given un alta de España, When la RFEG le tiene, Then sin aviso."""
+        respuesta = await self._alta(_le_tiene(9.9))
+
+        assert respuesta.rfeg_record_pending is False
+        assert respuesta.handicap == pytest.approx(9.9)
+
+    async def test_con_la_rfeg_caida_nace_sin_aviso(self):
+        """Given un alta de España, When la RFEG no responde, Then sin aviso: no se sabe nada de él."""
+        respuesta = await self._alta(RfegCaida())
+
+        assert respuesta.rfeg_record_pending is False
+
+    async def test_de_otro_pais_nace_sin_aviso(self):
+        """Given un alta de otro país, When se registra, Then sin aviso."""
+        respuesta = await self._alta(_no_le_tiene(), pais="PT")
+
+        assert respuesta.rfeg_record_pending is False

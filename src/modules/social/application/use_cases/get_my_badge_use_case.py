@@ -91,8 +91,9 @@ class GetMyBadgeUseCase:
         # Como la tarjeta de la web: las solicitudes de amistad son UNA fila, haya las
         # que haya
         amistad = 1 if solicitudes else 0
-        # Sin hándicap, una: se lo pide el panel
-        handicap = 1 if user.handicap is None else 0
+        # Sin hándicap, o con el aviso de la ficha federativa encendido (ADR-070), una:
+        # se lo pide el panel
+        handicap = 1 if user.handicap_pide_atencion else 0
 
         total = novedades + amistad + handicap + competiciones.total + rapidas.total
         return BadgeResponseDTO(count=min(total, BADGE_CAP))

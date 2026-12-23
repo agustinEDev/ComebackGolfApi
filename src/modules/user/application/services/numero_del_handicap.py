@@ -13,3 +13,16 @@ def numero_si_cambia_el_hueco(user: User, tenia_handicap: bool) -> list[AvisoPus
     if tenia_handicap == (user.handicap is not None):
         return []
     return [AvisoPush.numero(user.id)]
+
+
+def numero_si_cambia_lo_del_handicap(user: User, pedia_atencion: bool) -> list[AvisoPush]:
+    """
+    Un BADGE si su hándicap pasó de pedir atención a no pedirla, o al revés.
+
+    Pide atención sin hándicap o con el aviso de la ficha federativa encendido
+    (`User.handicap_pide_atencion`, ADR-070): las dos cosas cuentan una sola vez, así que
+    quien pone el hándicap pero sigue con el aviso encendido no mueve el número.
+    """
+    if pedia_atencion == user.handicap_pide_atencion:
+        return []
+    return [AvisoPush.numero(user.id)]

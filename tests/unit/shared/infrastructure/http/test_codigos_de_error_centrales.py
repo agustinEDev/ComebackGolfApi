@@ -173,6 +173,9 @@ CODIGOS_DE_DEVELOP = {
     "src.modules.social.domain.exceptions.social_violations.InvalidFriendshipStatusViolation": 409,
     "src.modules.social.domain.exceptions.social_violations.SelfFriendRequestViolation": 400,
     "src.modules.user.domain.errors.handicap_errors.HandicapNotFoundError": 404,
+    # La ficha federativa que no es de las compatibles, o una licencia sin forma (23 dic 2026)
+    "src.modules.user.domain.errors.handicap_errors.FichaFederativaNoCompatibleError": 400,
+    "src.modules.user.domain.value_objects.ficha_federativa.LicenciaFederativaNoValidaError": 400,
     "src.modules.user.domain.errors.user_errors.AliasAlreadyTakenError": 409,
     "src.modules.user.domain.errors.user_errors.AvatarUploadNotFoundError": 404,
     "src.modules.user.domain.errors.user_errors.AvatarUploadTooLargeError": 413,

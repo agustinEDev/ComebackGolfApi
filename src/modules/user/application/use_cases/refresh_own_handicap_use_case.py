@@ -15,11 +15,14 @@ from src.modules.user.application.ports.handicap_de_la_rfeg_port import (
     IHandicapEncontradoEnLaRfeg,
 )
 from src.modules.user.application.services.handicap_de_la_rfeg import avisar_de_la_rfeg
-from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
+from src.modules.user.application.services.numero_del_handicap import (
+    numero_si_cambia_lo_del_handicap,
+)
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
+from src.modules.user.domain.services.consulta_del_handicap import handicap_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.user_id import UserId
 from src.shared.domain.services.instante_utc import ahora_en_utc
@@ -90,8 +93,11 @@ class RefreshOwnHandicapUseCase:
         if pais != "ES":
             return self._resultado(user, needs_handicap=True)
 
-        handicap_value = await self._consultar_rfeg(user)
+        contesto, handicap_value = await self._consultar_rfeg(user)
         if handicap_value is None:
+            if contesto:
+                # La RFEG contestó y no le tiene: el aviso de su ficha (ADR-070)
+                user = await self._apunta_que_no_aparece(user)
             return self._resultado(user, needs_handicap=True)
 
         # Lo que hay guardado ahora: si el guardado falla, es lo que sigue siendo cierto
@@ -123,28 +129,52 @@ class RefreshOwnHandicapUseCase:
             user = await self._uow.users.find_by_id_for_update(user_id)
             if user is None:
                 return None
-            tenia_handicap = user.handicap is not None
+            pedia_atencion = user.handicap_pide_atencion
             user.update_handicap(handicap_value)
+            user.federacion_lo_encontro()
             await self._uow.users.save(user)
-            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+            await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
         return user
 
-    async def _consultar_rfeg(self, user: User) -> float | None:
+    async def _apunta_que_no_aparece(self, leido: User) -> User:
         """
-        El hándicap según la RFEG, o None si no lo da.
-
-        Que no lo encuentre y que no responda acaban igual —hay que pedírselo al
-        jugador—, así que el fallo se registra y se trata como un None.
+        Enciende el aviso de la ficha federativa de quien la RFEG no tiene (ADR-070), sobre
+        la fila releída con bloqueo. Es un refresco automático: si él dijo «No estoy
+        federado», se queda apagado. Si no se puede guardar, el refresco sigue igual.
         """
         try:
-            return await self._handicap_service.search_handicap(user.get_full_name())
+            async with self._uow:
+                user = await self._uow.users.find_by_id_for_update(leido.id)
+                if user is None:
+                    return leido
+                pedia_atencion = user.handicap_pide_atencion
+                aviso = user.rfeg_notice
+                user.federacion_no_lo_encontro(a_peticion_suya=False)
+                if user.rfeg_notice != aviso:
+                    await self._uow.users.save(user)
+                    await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
+            return user
+        except Exception:
+            logger.error("Failed to store the RFEG notice for user %s", leido.id, exc_info=True)
+            return leido
+
+    async def _consultar_rfeg(self, user: User) -> tuple[bool, float | None]:
+        """
+        Si la RFEG contestó, y el hándicap que dio (None si no le tiene).
+
+        Que no lo encuentre y que no responda acaban igual para el hándicap —hay
+        que pedírselo al jugador—, así que el fallo se registra y se trata como un
+        None. Pero solo cuando contesta se sabe que no le tiene.
+        """
+        try:
+            return True, await handicap_federativo(self._handicap_service, user)
         except Exception:
             logger.warning(
                 "RFEG lookup failed for user %s during handicap refresh",
                 user.id,
                 exc_info=True,
             )
-            return None
+            return False, None
 
     @staticmethod
     def _resultado(user: User, *, needs_handicap: bool) -> RefreshOwnHandicapResponseDTO:
