@@ -110,7 +110,7 @@ class RefreshOwnHandicapUseCase:
         # Lo que hay guardado ahora: si el guardado falla, es lo que sigue siendo cierto
         handicap_guardado = user.handicap.value if user.handicap else None
         try:
-            guardado = await self._guarda(user.id, handicap_value)
+            guardado, vigente = await self._guarda(user.id, handicap_value, preguntado)
         except Exception:
             logger.error(
                 "Failed to persist RFEG handicap for user %s",
@@ -119,29 +119,42 @@ class RefreshOwnHandicapUseCase:
             )
             # La entidad ya lleva el valor nuevo, pero no quedó guardado: devolverlo
             # sería afirmar algo que la BD no tiene, y null diría que no hay ninguno
-            return RefreshOwnHandicapResponseDTO(needs_handicap=True, handicap=handicap_guardado)
+            return RefreshOwnHandicapResponseDTO(
+                needs_handicap=True,
+                handicap=handicap_guardado,
+                rfeg_record_pending=user.rfeg_record_pending,
+            )
 
-        if guardado is not None:
+        if guardado is not None and vigente:
             await avisar_de_la_rfeg(self._al_encontrarlo, guardado.id, handicap_value)
-        return self._resultado(guardado, needs_handicap=False) if guardado else None
+        # Si la respuesta era de la ficha o del nombre de antes no se ha guardado nada:
+        # hay que pedírselo solo si no tiene ninguno
+        falta = guardado is not None and not vigente and guardado.handicap is None
+        return self._resultado(guardado, needs_handicap=falta) if guardado else None
 
-    async def _guarda(self, user_id: UserId, handicap_value: float) -> User | None:
+    async def _guarda(
+        self, user_id: UserId, handicap_value: float, preguntado: tuple[str | None, str]
+    ) -> tuple[User | None, bool]:
         """
         Guarda el hándicap de la RFEG sobre la fila releída con bloqueo: mientras se
         preguntaba pudo cambiar (un hándicap a mano), y lo leído antes no vale para decidir
-        si el hueco del hándicap cambia (ADR-063) ni para guardar encima. None si la cuenta
-        ya no existe.
+        si el hueco del hándicap cambia (ADR-063) ni para guardar encima. Devuelve la cuenta
+        (None si ya no existe) y si se guardó.
         """
         async with self._uow:
             user = await self._uow.users.find_by_id_for_update(user_id)
             if user is None:
-                return None
+                return None, False
+            # Mientras se preguntaba pudo confirmar otra ficha, dejar la suya o cambiar su
+            # nombre: ese hándicap es de quien se preguntó, y ya no es él. No se guarda
+            if (user.rfeg_licence, user.get_full_name()) != preguntado:
+                return user, False
             pedia_atencion = user.handicap_pide_atencion
             user.update_handicap(handicap_value)
             user.federacion_lo_encontro()
             await self._uow.users.save(user)
             await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
-        return user
+        return user, True
 
     async def _apunta_que_no_aparece(self, leido: User, preguntado: tuple[str | None, str]) -> User:
         """
@@ -192,4 +205,5 @@ class RefreshOwnHandicapUseCase:
         return RefreshOwnHandicapResponseDTO(
             needs_handicap=needs_handicap,
             handicap=user.handicap.value if user.handicap else None,
+            rfeg_record_pending=user.rfeg_record_pending,
         )

@@ -732,10 +732,17 @@ class User:
         self._updated_at = ahora_utc_sin_zona()
 
     def desvincula_ficha_federativa(self) -> None:
-        """«No soy yo»: olvida la ficha; el hándicap que tuviera se queda."""
+        """
+        «No soy yo»: olvida la ficha; el hándicap que tuviera se queda.
+
+        Pero deja de constar como actualizado hoy: ese hándicap venía de una ficha que no
+        era la suya, y el siguiente refresco (al entrar, o el de una competición) tiene
+        que volver a preguntar por su nombre en vez de darlo por bueno hasta mañana.
+        """
         if self.rfeg_licence is None:
             return
         self._rfeg_licence = None
+        self._handicap_updated_at = None
         self._updated_at = ahora_utc_sin_zona()
 
     @property
@@ -916,6 +923,10 @@ class User:
         self.cancel_email_change()
         self._language = language
         self._time_zone = None
+        # Tampoco la ficha federativa que confirmara quien creó la cuenta: con ella todos
+        # los refrescos le pondrían por licencia el hándicap de otra persona (ADR-070)
+        self._rfeg_licence = None
+        self._rfeg_notice = None
         self.confirm_email_ownership()
         return True
 

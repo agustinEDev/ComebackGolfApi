@@ -87,6 +87,14 @@ class ConfirmRfegRecordUseCase:
             user = await self._uow.users.find_by_id_for_update(user_id)
             if user is None:
                 return None
+            # Y la regla, otra vez sobre esta fila: mientras la RFEG contestaba pudo
+            # cambiar su nombre o su país, y la ficha ya no sería compatible
+            if not user.es_de_la_federacion or not es_compatible(
+                user.get_full_name(), ficha.nombre
+            ):
+                raise FichaFederativaNoCompatibleError(
+                    "That federation record does not match the name of the account"
+                )
             pedia_atencion = user.handicap_pide_atencion
             # Confirmar apaga el aviso de la ficha; con hándicap legible, cierra también su hueco
             user.confirma_ficha_federativa(ficha.licencia)

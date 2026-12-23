@@ -85,23 +85,35 @@ class UpdateUserHandicapUseCase:
             HandicapNotFoundError: Si no se encuentra el hándicap en RFEG y no se proporciona manual_handicap
             HandicapServiceUnavailableError: Si el servicio RFEG no está disponible
         """
+        # 1. Obtener el usuario
         async with self._uow:
-            # 1. Obtener el usuario
-            user = await self._uow.users.find_by_id(user_id)
+            leido = await self._uow.users.find_by_id(user_id)
+        if not leido:
+            return None
+
+        # 2. Buscar hándicap usando el servicio, FUERA de la transacción: es una llamada
+        # de red, y lo que se lee antes de ella no vale para escribir después
+        preguntado = (leido.rfeg_licence, leido.get_full_name())
+        respuesta = await handicap_federativo(self._handicap_service, leido)
+
+        async with self._uow:
+            # Sobre la fila releída con bloqueo: mientras se preguntaba pudo confirmar su
+            # ficha, decir «No estoy federado» o cambiar su nombre
+            user = await self._uow.users.find_by_id_for_update(user_id)
             if not user:
                 return None
+            # Si ya no es por quien se preguntó, la respuesta era de la ficha o del nombre
+            # de antes: la RFEG no ha dicho nada de esta cuenta. Ni hándicap ni aviso
+            vigente = (user.rfeg_licence, user.get_full_name()) == preguntado
 
-            # 2. Buscar hándicap usando el servicio
-            respuesta = await handicap_federativo(self._handicap_service, user)
-
-            de_la_rfeg = respuesta.handicap
+            de_la_rfeg = respuesta.handicap if vigente else None
             pedia_atencion = user.handicap_pide_atencion
             # 3. La RFEG contestó: su aviso de la ficha federativa se enciende o se apaga
             # (ADR-070). Si lo ha pedido él, se enciende aunque lo tuviera apagado. Que le
             # tenga sin hándicap legible NO es «no le tiene»: el aviso no se enciende
-            if respuesta.le_tiene:
+            if vigente and respuesta.le_tiene:
                 user.federacion_lo_encontro()
-            else:
+            elif vigente:
                 user.federacion_no_lo_encontro(a_peticion_suya=lo_pide_el)
             # Si la RFEG no da hándicap, usar el manual si fue proporcionado
             handicap_value = de_la_rfeg if de_la_rfeg is not None else manual_handicap

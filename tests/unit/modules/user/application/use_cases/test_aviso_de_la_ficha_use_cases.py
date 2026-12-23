@@ -6,6 +6,7 @@ ficha o con «No estoy federado»; y mueve el número del icono solo cuando camb
 lo que cuenta.
 """
 
+import copy
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -699,3 +700,124 @@ class TestElNumeroAlCambiarElPerfil:
         await UpdateUserHandicapManuallyUseCase(uow, buzon).execute(usuario.id, 22.0)
 
         assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+
+class TestLasCarrerasAlGuardar:
+    """Tercera revisión: lo leído antes de la llamada de red no vale para escribir después."""
+
+    @staticmethod
+    def _rfeg_que_da(handicap, uow, usuario: User, cambio) -> MockHandicapService:
+        class Rfeg(MockHandicapService):
+            async def search_handicap(self, full_name):
+                async with uow:
+                    actual = await uow.users.find_by_id(usuario.id)
+                    cambio(actual)
+                    await uow.users.save(actual)
+                    await uow.commit()
+                return handicap
+
+        return Rfeg(default=None)
+
+    async def test_el_refresco_no_guarda_el_handicap_del_homonimo_si_confirmo_su_ficha(self):
+        """Given un refresco por nombre en curso, When confirma su ficha, Then el hándicap del homónimo no se guarda."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=12.3)
+        rfeg = self._rfeg_que_da(
+            24.0, uow, usuario, lambda u: u.confirma_ficha_federativa(LICENCIA)
+        )
+        al_encontrarlo = AsyncMock()
+
+        respuesta = await RefreshOwnHandicapUseCase(
+            uow, rfeg, al_encontrarlo, BuzonQueApunta()
+        ).execute(RefreshOwnHandicapRequestDTO(user_id=usuario.id.value))
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.handicap.value == pytest.approx(12.3)
+        assert respuesta.handicap == pytest.approx(12.3)
+        assert respuesta.needs_handicap is False
+        al_encontrarlo.encontrado.assert_not_awaited()
+
+    async def test_el_boton_no_enciende_el_aviso_si_confirmo_su_ficha_mientras_tanto(self):
+        """Given «Actualizar» por nombre en curso sin resultado, When confirma su ficha, Then sin aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        rfeg = self._rfeg_que_da(
+            None, uow, usuario, lambda u: u.confirma_ficha_federativa(LICENCIA)
+        )
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, rfeg).execute(usuario.id)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice is None
+        assert guardado.rfeg_licence == LICENCIA
+
+    async def test_el_boton_no_pisa_no_estoy_federado_dicho_mientras_tanto(self):
+        """Given un admin actualizando, When el jugador dice «No estoy federado», Then sigue apagado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        rfeg = self._rfeg_que_da(None, uow, usuario, lambda u: u.declara_no_federado())
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, rfeg).execute(usuario.id, lo_pide_el=False)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+
+    async def test_el_boton_no_guarda_el_handicap_si_cambio_su_nombre_mientras_tanto(self):
+        """Given «Actualizar» por nombre en curso con resultado, When cambia su nombre, Then no se guarda."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        rfeg = self._rfeg_que_da(
+            9.9, uow, usuario, lambda u: u.update_profile(first_name="Lucas Maria")
+        )
+        al_encontrarlo = AsyncMock()
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, rfeg, al_encontrarlo).execute(usuario.id)
+
+        assert (await _guardado(uow, usuario.id)).handicap.value == pytest.approx(20.0)
+        al_encontrarlo.encontrado.assert_not_awaited()
+
+    async def test_confirmar_se_rechaza_si_cambio_su_nombre_mientras_tanto(self):
+        """Given una confirmación en curso, When cambia su nombre a uno que no casa, Then rechazo y nada guardado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow)
+        ficha = FichaFederativa(LICENCIA, "LUCAS MARIA PRADO TORRES CALVO", handicap=19.2)
+
+        class Rfeg(MockHandicapService):
+            async def buscar_por_licencia(self, licencia):
+                async with uow:
+                    # Una copia, como la daría la BD a otra petición: el caso de uso
+                    # sigue con la suya, que aún lleva el nombre de antes
+                    actual = copy.deepcopy(await uow.users.find_by_id(usuario.id))
+                    actual.update_profile(first_name="Marta")
+                    await uow.users.save(actual)
+                    await uow.commit()
+                return ficha
+
+        with pytest.raises(FichaFederativaNoCompatibleError):
+            await ConfirmRfegRecordUseCase(uow, Rfeg(default=None)).execute(usuario.id, LICENCIA)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_licence is None
+        assert guardado.handicap is None
+
+
+class TestElRefrescoDiceElAviso:
+    async def test_la_respuesta_lleva_el_aviso_recien_encendido(self):
+        """Given un español que la RFEG no tiene, When entra, Then la respuesta ya dice que el aviso está encendido."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+
+        respuesta = await _entra(uow, _no_le_tiene(), usuario)
+
+        assert respuesta.rfeg_record_pending is True
+
+    async def test_la_respuesta_lleva_el_aviso_recien_apagado(self):
+        """Given el aviso pendiente, When entra y la RFEG le tiene, Then la respuesta dice que ya no."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+
+        respuesta = await _entra(uow, _le_tiene(), usuario)
+
+        assert respuesta.rfeg_record_pending is False

@@ -186,3 +186,38 @@ class TestElHandicapPideAtencion:
         usuario.update_handicap(12.0)
 
         assert usuario.handicap_pide_atencion is False
+
+
+def test_no_soy_yo_deja_de_constar_como_actualizado_hoy():
+    """Given una ficha confirmada con su hándicap de hoy, When «No soy yo», Then el hándicap se queda pero ya no consta como de hoy."""
+    usuario = _usuario()
+    usuario.confirma_ficha_federativa("GC01234567")
+    usuario.update_handicap(5.0)
+    assert usuario.handicap_updated_at is not None
+
+    usuario.desvincula_ficha_federativa()
+
+    assert usuario.handicap.value == pytest.approx(5.0)
+    assert usuario.handicap_updated_at is None
+
+
+def test_no_soy_yo_sin_ficha_no_toca_la_fecha_del_handicap():
+    """Given sin ficha y con hándicap de hoy, When «No soy yo», Then la fecha no cambia."""
+    usuario = _usuario()
+    usuario.update_handicap(5.0)
+
+    usuario.desvincula_ficha_federativa()
+
+    assert usuario.handicap_updated_at is not None
+
+
+def test_quien_reclama_la_cuenta_no_hereda_la_ficha_ni_el_aviso():
+    """Given una cuenta sin verificar con ficha confirmada, When su dueña la reclama con Google, Then sin ficha ni aviso."""
+    usuario = _usuario()
+    usuario.confirma_ficha_federativa("GC01234567")
+    usuario.declara_no_federado()
+
+    assert usuario.claim_with_verified_oauth(language=None) is True
+
+    assert usuario.rfeg_licence is None
+    assert usuario.rfeg_notice is None

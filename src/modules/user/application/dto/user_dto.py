@@ -1150,6 +1150,14 @@ class RefreshOwnHandicapResponseDTO(BaseModel):
         None,
         description="Hándicap vigente tras el refresco, o null si no hay uno guardado.",
     )
+    rfeg_record_pending: bool = Field(
+        default=False,
+        description=(
+            "True si tiene encendido el aviso «Confirma tu ficha federativa» (ADR-070). "
+            "Este refresco es quien lo enciende y lo apaga, así que viaja aquí: el FE no "
+            "tiene que volver a pedir el usuario para enterarse."
+        ),
+    )
 
 
 class RfegRecordDTO(BaseModel):

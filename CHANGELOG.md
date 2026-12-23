@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Cambiar el nombre o el país (el jugador o un admin) mueve el número del icono si con ello se
   apaga el aviso de la ficha.
 - Un hándicap de la RFEG fuera de rango se trata como ilegible en vez de dar un error.
+- `POST /handicaps/refresh-mine` devuelve también `rfeg_record_pending`.
 
 ## [2.94.1] - 2026-12-22
 
