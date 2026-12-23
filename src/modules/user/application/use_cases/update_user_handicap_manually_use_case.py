@@ -7,7 +7,9 @@ sin consultar servicios externos.
 
 from src.modules.user.application.dto.user_dto import UserResponseDTO
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
-from src.modules.user.application.services.numero_del_handicap import numero_si_cambia_el_hueco
+from src.modules.user.application.services.numero_del_handicap import (
+    numero_si_cambia_lo_del_handicap,
+)
 from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
@@ -62,12 +64,12 @@ class UpdateUserHandicapManuallyUseCase:
                 return None
 
             # 2. Actualizar hándicap (el método update_handicap ya valida el rango)
-            tenia_handicap = user.handicap is not None
+            pedia_atencion = user.handicap_pide_atencion
             user.update_handicap(handicap_value)
 
             # 3. Persistir cambios
             await self._uow.users.save(user)
-            await self._buzon.encola(numero_si_cambia_el_hueco(user, tenia_handicap))
+            await self._buzon.encola(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
 
             # El context manager (__aexit__) hace commit automático y publica eventos
 

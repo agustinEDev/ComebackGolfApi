@@ -102,7 +102,8 @@ class UpdateMultipleHandicapsUseCase:
 
                 # 2. Intentar actualizar hándicap
                 try:
-                    handicap_value = await handicap_federativo(self._handicap_service, user)
+                    respuesta = await handicap_federativo(self._handicap_service, user)
+                    handicap_value = respuesta.handicap
 
                     pedia_atencion = user.handicap_pide_atencion
                     if handicap_value is not None:
@@ -113,11 +114,13 @@ class UpdateMultipleHandicapsUseCase:
                         stats["updated"] += 1
                         encontrados.append((user_id, handicap_value))
                     else:
-                        # Hándicap no encontrado en RFEG (respuesta válida): se le
-                        # enciende el aviso de la ficha federativa (ADR-070)
-                        user.federacion_no_lo_encontro(a_peticion_suya=False)
-                        await self._uow.users.save(user)
-                        numeros.extend(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
+                        # Hándicap no encontrado en RFEG (respuesta válida). Si no le
+                        # tiene, se le enciende el aviso de la ficha federativa (ADR-070);
+                        # si le tiene sin hándicap legible, su ficha está bien y no
+                        if not respuesta.le_tiene:
+                            user.federacion_no_lo_encontro(a_peticion_suya=False)
+                            await self._uow.users.save(user)
+                            numeros.extend(numero_si_cambia_lo_del_handicap(user, pedia_atencion))
                         stats["no_handicap_found"] += 1
                         logger.info(
                             "No se encontró hándicap en RFEG para el usuario %s",

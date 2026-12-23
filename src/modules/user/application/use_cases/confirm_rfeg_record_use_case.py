@@ -18,8 +18,8 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
     UserUnitOfWorkInterface,
 )
 from src.modules.user.domain.services.handicap_service import HandicapService
+from src.modules.user.domain.services.nombre_federativo import es_compatible
 from src.modules.user.domain.value_objects.ficha_federativa import (
-    PAIS_DE_LA_FEDERACION,
     normalizar_licencia,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -66,15 +66,16 @@ class ConfirmRfegRecordUseCase:
         if user is None:
             return None
 
-        pais = user.country_code.value if user.country_code else None
-        if pais != PAIS_DE_LA_FEDERACION:
+        if not user.es_de_la_federacion:
             raise FichaFederativaNoCompatibleError(
                 "Only accounts from Spain can confirm a federation record"
             )
 
-        candidatas = await self._handicap_service.buscar_candidatos(user.get_full_name())
-        ficha = next((f for f in candidatas if f.licencia == licencia), None)
-        if ficha is None:
+        # Por la licencia, no repasando las candidatas: el buscador devuelve pocas, y con
+        # un nombre muy común la suya podría no estar entre ellas. La regla es la misma
+        # que al listarlas: la ficha tiene que ser compatible con el nombre de la cuenta
+        ficha = await self._handicap_service.buscar_por_licencia(licencia)
+        if ficha is None or not es_compatible(user.get_full_name(), ficha.nombre):
             raise FichaFederativaNoCompatibleError(
                 "That federation record does not match the name of the account"
             )

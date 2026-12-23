@@ -63,7 +63,11 @@ class UpdateUserHandicapUseCase:
         self._al_encontrarlo = al_encontrarlo
 
     async def execute(
-        self, user_id: UserId, manual_handicap: float | None = None
+        self,
+        user_id: UserId,
+        manual_handicap: float | None = None,
+        *,
+        lo_pide_el: bool = True,
     ) -> UserResponseDTO | None:
         """
         Busca y actualiza el hándicap de un usuario.
@@ -71,6 +75,8 @@ class UpdateUserHandicapUseCase:
         Args:
             user_id: ID del usuario a actualizar
             manual_handicap: Hándicap manual opcional. Se usa si RFEG no devuelve resultado.
+            lo_pide_el: Si lo pide el propio jugador (False cuando lo hace un admin por él):
+                solo él vuelve a encender el aviso que apagó con «No estoy federado»
 
         Returns:
             DTO del usuario actualizado o None si el usuario no existe
@@ -86,18 +92,19 @@ class UpdateUserHandicapUseCase:
                 return None
 
             # 2. Buscar hándicap usando el servicio
-            handicap_value = await handicap_federativo(self._handicap_service, user)
+            respuesta = await handicap_federativo(self._handicap_service, user)
 
-            de_la_rfeg = handicap_value
+            de_la_rfeg = respuesta.handicap
             pedia_atencion = user.handicap_pide_atencion
             # 3. La RFEG contestó: su aviso de la ficha federativa se enciende o se apaga
-            # (ADR-070). Lo ha pedido él, así que se enciende aunque lo tuviera apagado
-            if de_la_rfeg is None:
-                user.federacion_no_lo_encontro(a_peticion_suya=True)
-                # Si no se encontró en RFEG, usar hándicap manual si fue proporcionado
-                handicap_value = manual_handicap
-            else:
+            # (ADR-070). Si lo ha pedido él, se enciende aunque lo tuviera apagado. Que le
+            # tenga sin hándicap legible NO es «no le tiene»: el aviso no se enciende
+            if respuesta.le_tiene:
                 user.federacion_lo_encontro()
+            else:
+                user.federacion_no_lo_encontro(a_peticion_suya=lo_pide_el)
+            # Si la RFEG no da hándicap, usar el manual si fue proporcionado
+            handicap_value = de_la_rfeg if de_la_rfeg is not None else manual_handicap
 
             # 4. Actualizar el hándicap
             if handicap_value is not None:
@@ -111,6 +118,12 @@ class UpdateUserHandicapUseCase:
 
         # Fuera de la transacción: lanzarlo dentro desharía el aviso recién encendido
         if handicap_value is None:
+            if user.rfeg_licence is not None:
+                # Se buscó por su licencia: el nombre no tiene nada que ver
+                raise HandicapNotFoundError(
+                    "La RFEG no da un hándicap para tu ficha federativa. "
+                    "Proporciona un hándicap manual."
+                )
             raise HandicapNotFoundError(
                 f"No se encontró hándicap en RFEG para '{user.get_full_name()}'. "
                 f"Verifica que el nombre esté correcto o proporciona un hándicap manual."

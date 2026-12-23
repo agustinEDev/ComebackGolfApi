@@ -209,3 +209,39 @@ class TestBuscarPorLicencia:
             await RFEGHandicapService().buscar_por_licencia(LICENCIA)
 
         assert LICENCIA not in str(error.value)
+
+
+@pytest.mark.parametrize("handicap", ["NaN", "inf", "-inf", "60.0", "-10.1", "1e400"])
+async def test_un_handicap_fuera_de_rango_es_tan_ilegible_como_un_texto(handicap):
+    """Given una ficha con un hándicap que el dominio no admite, When se lee, Then va sin hándicap."""
+    with patch(CLIENTE, return_value=_cliente(_documento(handicap=handicap))):
+        ficha = await RFEGHandicapService().buscar_por_licencia(LICENCIA)
+
+    assert ficha is not None
+    assert ficha.handicap is None
+
+
+@pytest.mark.parametrize("handicap", ["-10.0", "0", "54.0"])
+async def test_los_extremos_del_rango_si_se_leen(handicap):
+    """Given una ficha con un hándicap en el borde del rango, When se lee, Then se conserva."""
+    with patch(CLIENTE, return_value=_cliente(_documento(handicap=handicap))):
+        ficha = await RFEGHandicapService().buscar_por_licencia(LICENCIA)
+
+    assert ficha.handicap == pytest.approx(float(handicap))
+
+
+@pytest.mark.parametrize("licencia", ["cm-07 034", "GC123", "G" * 21, "GC0123456Ñ"])
+async def test_una_licencia_sin_forma_de_licencia_no_se_ofrece(licencia):
+    """Given una ficha cuya licencia no se podría confirmar, When se piden candidatas, Then no sale."""
+    with patch(CLIENTE, return_value=_cliente(_documento(guid_licence=licencia))):
+        fichas = await RFEGHandicapService().buscar_candidatos("Lucas Prado-Torres Calvo")
+
+    assert fichas == []
+
+
+async def test_la_licencia_en_minusculas_se_ofrece_normalizada():
+    """Given una ficha con la licencia en minúsculas y espacios, When se piden candidatas, Then en mayúsculas."""
+    with patch(CLIENTE, return_value=_cliente(_documento(guid_licence=" gc01234567 "))):
+        fichas = await RFEGHandicapService().buscar_candidatos("Lucas Prado-Torres Calvo")
+
+    assert [f.licencia for f in fichas] == [LICENCIA]

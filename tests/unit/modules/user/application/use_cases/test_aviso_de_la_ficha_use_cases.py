@@ -17,6 +17,7 @@ from src.modules.competition.application.services.refresco_rfeg import (
 from src.modules.user.application.dto.user_dto import (
     RefreshOwnHandicapRequestDTO,
     RegisterUserRequestDTO,
+    UpdateProfileRequestDTO,
 )
 from src.modules.user.application.use_cases.confirm_rfeg_record_use_case import (
     ConfirmRfegRecordUseCase,
@@ -31,11 +32,16 @@ from src.modules.user.application.use_cases.register_user_use_case import Regist
 from src.modules.user.application.use_cases.update_multiple_handicaps_use_case import (
     UpdateMultipleHandicapsUseCase,
 )
+from src.modules.user.application.use_cases.update_profile_use_case import UpdateProfileUseCase
+from src.modules.user.application.use_cases.update_user_handicap_manually_use_case import (
+    UpdateUserHandicapManuallyUseCase,
+)
 from src.modules.user.application.use_cases.update_user_handicap_use_case import (
     UpdateUserHandicapUseCase,
 )
 from src.modules.user.domain.entities.user import User
 from src.modules.user.domain.errors.handicap_errors import (
+    FichaFederativaNoCompatibleError,
     HandicapNotFoundError,
     HandicapServiceUnavailableError,
 )
@@ -440,3 +446,256 @@ class TestElAlta:
         respuesta = await self._alta(_no_le_tiene(), pais="PT")
 
         assert respuesta.rfeg_record_pending is False
+
+
+FICHA_SIN_HANDICAP = FichaFederativa(LICENCIA, "LUCAS MARIA PRADO TORRES CALVO", handicap=None)
+
+
+async def _con_ficha(uow, usuario: User) -> User:
+    usuario.confirma_ficha_federativa(LICENCIA)
+    async with uow:
+        await uow.users.save(usuario)
+        await uow.commit()
+    return usuario
+
+
+class TestFichaConfirmadaSinHandicapLegible:
+    """La RFEG LE TIENE, pero su ficha no trae hándicap: eso no es «no le encuentra»."""
+
+    @staticmethod
+    def _rfeg() -> MockHandicapService:
+        return MockHandicapService(default=None, fichas=[FICHA_SIN_HANDICAP])
+
+    async def test_el_refresco_al_entrar_no_enciende_el_aviso(self):
+        """Given ficha confirmada sin hándicap, When entra, Then sigue sin aviso y sin BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow, handicap=20.0))
+        buzon = BuzonQueApunta()
+
+        respuesta = await _entra(uow, self._rfeg(), usuario, buzon)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+        assert respuesta.needs_handicap is True
+        assert buzon.avisos == []
+
+    async def test_el_boton_del_perfil_no_enciende_el_aviso(self):
+        """Given ficha confirmada sin hándicap, When pulsa actualizar, Then 404 sin hablar del nombre."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow))
+
+        with pytest.raises(HandicapNotFoundError) as error:
+            await UpdateUserHandicapUseCase(uow, self._rfeg()).execute(usuario.id)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+        # Se buscó por licencia: ni se culpa al nombre ni se repite en el mensaje
+        assert "Lucas" not in str(error.value)
+        assert "ficha federativa" in str(error.value)
+
+    async def test_el_boton_apaga_un_aviso_que_estuviera_encendido(self):
+        """Given ficha sin hándicap y aviso pendiente, When pulsa actualizar con manual, Then se apaga."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow))
+        usuario.federacion_no_lo_encontro(a_peticion_suya=False)
+        async with uow:
+            await uow.users.save(usuario)
+            await uow.commit()
+
+        respuesta = await UpdateUserHandicapUseCase(uow, self._rfeg()).execute(
+            usuario.id, manual_handicap=18.0
+        )
+
+        assert respuesta.rfeg_record_pending is False
+        assert respuesta.handicap == pytest.approx(18.0)
+
+    async def test_la_actualizacion_de_varios_no_enciende_el_aviso(self):
+        """Given ficha confirmada sin hándicap, When un admin actualiza varios, Then sin aviso."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow, handicap=20.0))
+        buzon = BuzonQueApunta()
+
+        stats = await UpdateMultipleHandicapsUseCase(uow, self._rfeg(), None, buzon).execute(
+            [usuario.id]
+        )
+
+        assert stats["no_handicap_found"] == 1
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+        assert buzon.avisos == []
+
+    async def test_caso_9_si_la_ficha_desaparece_si_se_enciende(self):
+        """Given ficha confirmada, When la RFEG ya no la devuelve, Then aviso pendiente y licencia intacta."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _con_ficha(uow, await _cuenta(uow, handicap=20.0))
+
+        await _entra(uow, MockHandicapService(default=None), usuario)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice == AVISO_PENDIENTE
+        assert guardado.rfeg_licence == LICENCIA
+
+
+class TestUnAdminPorOtro:
+    async def test_no_reenciende_el_aviso_de_quien_dijo_no_estoy_federado(self):
+        """Given «No estoy federado», When un ADMIN le actualiza y no aparece, Then sigue apagado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_APAGADO)
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, _no_le_tiene()).execute(
+                usuario.id, lo_pide_el=False
+            )
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_APAGADO
+
+    async def test_si_enciende_el_de_quien_no_lo_habia_apagado(self):
+        """Given sin aviso, When un admin le actualiza y no aparece, Then pendiente."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+
+        with pytest.raises(HandicapNotFoundError):
+            await UpdateUserHandicapUseCase(uow, _no_le_tiene()).execute(
+                usuario.id, lo_pide_el=False
+            )
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice == AVISO_PENDIENTE
+
+
+class TestLaCarreraDelRefresco:
+    """Lo que la RFEG dijo de la cuenta de ANTES no se apunta en la de ahora."""
+
+    @staticmethod
+    def _rfeg_durante_la_que(uow, usuario: User, cambio) -> MockHandicapService:
+        class Rfeg(MockHandicapService):
+            async def search_handicap(self, full_name):
+                # Mientras la RFEG contesta, el jugador hace otra cosa en otra petición
+                async with uow:
+                    actual = await uow.users.find_by_id(usuario.id)
+                    cambio(actual)
+                    await uow.users.save(actual)
+                    await uow.commit()
+
+        return Rfeg(default=None)
+
+    async def test_si_confirmo_su_ficha_mientras_tanto_no_se_enciende(self):
+        """Given un refresco por nombre en curso, When confirma su ficha, Then el aviso no se enciende."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        rfeg = self._rfeg_durante_la_que(
+            uow, usuario, lambda u: u.confirma_ficha_federativa(LICENCIA)
+        )
+        buzon = BuzonQueApunta()
+
+        await _entra(uow, rfeg, usuario, buzon)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_notice is None
+        assert guardado.rfeg_licence == LICENCIA
+        assert buzon.avisos == []
+
+    async def test_si_cambio_su_nombre_mientras_tanto_no_se_enciende(self):
+        """Given un refresco por nombre en curso, When cambia su nombre, Then el aviso no se enciende."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        rfeg = self._rfeg_durante_la_que(
+            uow, usuario, lambda u: u.update_profile(first_name="Lucas Maria")
+        )
+
+        await _entra(uow, rfeg, usuario)
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+
+
+class TestConfirmarPorLicencia:
+    async def test_se_confirma_aunque_no_salga_entre_las_candidatas(self):
+        """Given un nombre tan común que su ficha no está entre las candidatas, When confirma por licencia, Then vale."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow)
+        ficha = FichaFederativa(LICENCIA, "LUCAS MARIA PRADO TORRES CALVO", handicap=19.2)
+
+        class SoloPorLicencia(MockHandicapService):
+            async def buscar_candidatos(self, full_name):
+                return []
+
+        respuesta = await ConfirmRfegRecordUseCase(
+            uow, SoloPorLicencia(default=None, fichas=[ficha])
+        ).execute(usuario.id, LICENCIA)
+
+        assert respuesta.rfeg_licence == LICENCIA
+        assert respuesta.handicap == pytest.approx(19.2)
+
+    async def test_la_ficha_de_otro_nombre_se_rechaza_aunque_la_licencia_exista(self):
+        """Given una licencia real de otra persona, When la confirma, Then rechazo y nada guardado."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow)
+        ajena = FichaFederativa(LICENCIA, "MARTA SOLER VIDAL", handicap=5.0)
+
+        with pytest.raises(FichaFederativaNoCompatibleError):
+            await ConfirmRfegRecordUseCase(
+                uow, MockHandicapService(default=None, fichas=[ajena])
+            ).execute(usuario.id, LICENCIA)
+
+        guardado = await _guardado(uow, usuario.id)
+        assert guardado.rfeg_licence is None
+        assert guardado.handicap is None
+
+
+class TestElNumeroAlCambiarElPerfil:
+    @staticmethod
+    def _paises():
+        paises = AsyncMock()
+        paises.exists.return_value = True
+        return paises
+
+    async def test_cambiar_el_apellido_apaga_el_aviso_y_mueve_el_numero(self):
+        """Given hándicap a mano y aviso pendiente, When cambia su apellido, Then un BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        await UpdateProfileUseCase(uow, self._paises(), buzon).execute(
+            str(usuario.id.value), UpdateProfileRequestDTO(last_name="Prado Torres")
+        )
+
+        assert (await _guardado(uow, usuario.id)).rfeg_notice is None
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]
+
+    async def test_cambiar_el_apellido_sin_aviso_no_mueve_el_numero(self):
+        """Given sin aviso, When cambia su apellido, Then ningún BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0)
+        buzon = BuzonQueApunta()
+
+        await UpdateProfileUseCase(uow, self._paises(), buzon).execute(
+            str(usuario.id.value), UpdateProfileRequestDTO(last_name="Prado Torres")
+        )
+
+        assert buzon.avisos == []
+
+    async def test_poner_el_handicap_a_mano_con_el_aviso_encendido_no_mueve_el_numero(self):
+        """Given sin hándicap y aviso pendiente, When pone el hándicap a mano, Then sigue contando una."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        await UpdateUserHandicapManuallyUseCase(uow, buzon).execute(usuario.id, 22.0)
+
+        assert buzon.avisos == []
+
+    async def test_cambiar_el_handicap_a_mano_con_el_aviso_encendido_tampoco(self):
+        """Given hándicap a mano y aviso pendiente, When lo cambia a mano, Then ningún BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, handicap=20.0, aviso=AVISO_PENDIENTE)
+        buzon = BuzonQueApunta()
+
+        await UpdateUserHandicapManuallyUseCase(uow, buzon).execute(usuario.id, 22.0)
+
+        assert buzon.avisos == []
+
+    async def test_poner_el_handicap_a_mano_sin_aviso_si_lo_mueve(self):
+        """Given sin hándicap y sin aviso, When pone el hándicap a mano, Then un BADGE."""
+        uow = InMemoryUnitOfWork()
+        usuario = await _cuenta(uow, pais="PT")
+        buzon = BuzonQueApunta()
+
+        await UpdateUserHandicapManuallyUseCase(uow, buzon).execute(usuario.id, 22.0)
+
+        assert [a.kind for a in buzon.avisos] == [PushKind.BADGE]

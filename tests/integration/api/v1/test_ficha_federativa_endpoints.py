@@ -42,6 +42,9 @@ class _RfegCaida(MockHandicapService):
     async def buscar_candidatos(self, full_name):
         raise HandicapServiceUnavailableError("caída")
 
+    async def buscar_por_licencia(self, licencia):
+        raise HandicapServiceUnavailableError("caída")
+
 
 def _la_rfeg_tiene(*fichas: FichaFederativa) -> None:
     servicio = MockHandicapService(default=None, fichas=list(fichas))
@@ -133,6 +136,18 @@ class TestFichaFederativaEndpoints:
 
         assert response.status_code == 503
         assert response.json()["detail"] == "El servicio de hándicap no está disponible"
+
+    async def test_confirmar_con_la_rfeg_caida_503_y_nada_guardado(self, client: AsyncClient):
+        """Given la RFEG caída, When confirma una ficha, Then 503 y la cuenta sigue sin ficha."""
+        sesion = await _entra(client)
+        caida = _RfegCaida()
+        app.dependency_overrides[get_handicap_service] = lambda: caida
+
+        response = await client.post(FICHA, json={"licence": LICENCIA}, headers=sesion)
+
+        assert response.status_code == 503
+        yo = await client.get(YO, headers=sesion)
+        assert yo.json()["rfeg_licence"] is None
 
     async def test_confirmar_guarda_la_licencia_y_el_handicap(self, client: AsyncClient):
         """Given su ficha entre las candidatas, When la confirma, Then quedan guardados y se ven al releer."""

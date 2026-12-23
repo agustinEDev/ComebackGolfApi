@@ -10,7 +10,6 @@ from src.modules.user.domain.repositories.user_unit_of_work_interface import (
 )
 from src.modules.user.domain.services.handicap_service import HandicapService
 from src.modules.user.domain.value_objects.ficha_federativa import (
-    PAIS_DE_LA_FEDERACION,
     FichaFederativa,
 )
 from src.modules.user.domain.value_objects.user_id import UserId
@@ -55,8 +54,7 @@ class ListRfegCandidatesUseCase:
         if user is None:
             return None
 
-        pais = user.country_code.value if user.country_code else None
-        if pais != PAIS_DE_LA_FEDERACION:
+        if not user.es_de_la_federacion:
             return RfegCandidatesResponseDTO(candidates=[])
 
         fichas = await self._handicap_service.buscar_candidatos(user.get_full_name())

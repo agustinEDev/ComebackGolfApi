@@ -233,7 +233,12 @@ async def update_user_handicap(
 
     try:
         user_id = UserId(handicap_data.user_id)
-        result = await use_case.execute(user_id, handicap_data.manual_handicap)
+        # Un admin puede hacerlo por otro: ahí no lo ha pedido el jugador (ADR-070)
+        result = await use_case.execute(
+            user_id,
+            handicap_data.manual_handicap,
+            lo_pide_el=str(current_user.id) == str(handicap_data.user_id),
+        )
 
         if result is None:
             raise HTTPException(
@@ -244,13 +249,7 @@ async def update_user_handicap(
         return result
 
     except HandicapServiceUnavailableError as e:
-        # La causa, al log (que alguien se entere de que la RFEG falla); al cliente,
-        # solo que no está disponible (auditoría de la fase 6, B-15)
-        logger.warning("El servicio de hándicap no está disponible: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="El servicio de hándicap no está disponible",
-        ) from None
+        raise _rfeg_no_disponible(e) from None
 
 
 @router.post(

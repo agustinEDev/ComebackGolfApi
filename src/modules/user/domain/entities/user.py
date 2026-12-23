@@ -370,6 +370,11 @@ class User:
         return self._rfeg_notice
 
     @property
+    def es_de_la_federacion(self) -> bool:
+        """Si a esta cuenta se la busca en la RFEG: solo las de España (ADR-070)."""
+        return self._country_code is not None and self._country_code.value == PAIS_DE_LA_FEDERACION
+
+    @property
     def rfeg_record_pending(self) -> bool:
         """
         Si hay que enseñarle el aviso fijo «Confirma tu ficha federativa»: la
@@ -760,7 +765,7 @@ class User:
             a_peticion_suya: True si lo ha pedido él (el botón del perfil); False
                 en los refrescos automáticos
         """
-        if self._country_code is None or self._country_code.value != PAIS_DE_LA_FEDERACION:
+        if not self.es_de_la_federacion:
             return
         if self._rfeg_notice == AVISO_APAGADO and not a_peticion_suya:
             return

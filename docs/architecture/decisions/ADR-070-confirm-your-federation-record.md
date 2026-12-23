@@ -48,6 +48,10 @@ Decided by the owner on 23 Dec 2026, with options:
    it when found but never sets it: that pass must not overwrite the profile from a stale copy,
    and the competition already has its own notice.
 
+   «The RFEG has them» has **three** answers, not two: a confirmed record without a readable
+   handicap is *found*, so it does not set the notice. A confirmed record that the RFEG stops
+   returning does. When an admin runs the update for someone else, `NOT_FEDERATED` is respected.
+
 **Routes** (session, own account only):
 
 - `GET /api/v1/handicaps/rfeg-candidates` (10/hour) → `{candidates: [{licence, full_name, club,
@@ -67,15 +71,21 @@ Decided by the owner on 23 Dec 2026, with options:
 - With a confirmed record that the RFEG stops returning, the lookup answers «not found»: it does
   **not** fall back to the name, and the stored handicap and licence stay.
 - A record whose handicap cannot be read can still be confirmed; the handicap is left untouched.
-- Someone could confirm a compatible namesake's record. It was already possible by typing that
-  name; the compatible filter makes it no easier, and the licence is visible to the owner.
+- **Accepted risk:** someone can take a name, confirm that record and change the name back; the
+  record stays (decision 4). They could already type any handicap by hand, the RFEG search is
+  public, and the real owner loses nothing: the same licence can be confirmed by two accounts.
+- Leaving Spain turns the notice off but keeps the licence: back in Spain, nothing to confirm.
+- Confirming asks the RFEG for **that licence** and checks the name is compatible, instead of
+  searching the candidates again: the search returns ten, and a common name may not list theirs.
+- A handicap outside the domain range (or NaN) is read as unreadable, and a record whose licence
+  does not have the shape of one is not offered.
 - The licence is personal data: the privacy policy names it (web).
 - The licence lookup checks that the returned licence is **exactly** the one asked: the RFEG
   endpoint is a text search.
 
 ## Security (OWASP)
 
-- **A01:** the three routes act on the session's own account; there is no user id in the request.
+- **A01:** the four routes act on the session's own account; there is no user id in the request.
 - **A03:** the licence is validated (6 to 20 letters or digits) before it is used as a query.
 - **A04:** the client never chooses the handicap; the compatible check runs server side.
 - **A09:** logs carry neither names, licences nor handicap values.

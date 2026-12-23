@@ -17,7 +17,12 @@ from src.modules.user.domain.errors.handicap_errors import (
 )
 from src.modules.user.domain.services import nombre_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
-from src.modules.user.domain.value_objects.ficha_federativa import FichaFederativa
+from src.modules.user.domain.value_objects.ficha_federativa import (
+    FichaFederativa,
+    LicenciaFederativaNoValidaError,
+    normalizar_licencia,
+)
+from src.modules.user.domain.value_objects.handicap import Handicap
 
 logger = logging.getLogger(__name__)
 
@@ -332,13 +337,19 @@ class RFEGHandicapService(HandicapService):
         if handicap is None:
             return None
         try:
-            return float(handicap)
+            valor = float(handicap)
         except (TypeError, ValueError):
             logger.warning(
                 "Hándicap no numérico en la respuesta de la RFEG: %s",
                 type(handicap).__name__,
             )
             return None
+        # Fuera del rango que admite el dominio (o NaN, que ninguna comparación acepta)
+        # es tan ilegible como un texto: guardarlo lanzaría un error sin manejador
+        if not Handicap.MIN_HANDICAP <= valor <= Handicap.MAX_HANDICAP:
+            logger.warning("Hándicap fuera de rango en la respuesta de la RFEG")
+            return None
+        return valor
 
     @classmethod
     def _ficha_de(cls, jugador: dict) -> FichaFederativa | None:
@@ -347,8 +358,12 @@ class RFEGHandicapService(HandicapService):
         nombre = jugador.get("full_name")
         if not isinstance(licencia, str) or not isinstance(nombre, str):
             return None
-        licencia = licencia.strip().upper()
-        if not licencia or not nombre.strip():
+        try:
+            # La que no tiene forma de licencia no se ofrece: no se podría confirmar
+            licencia = normalizar_licencia(licencia)
+        except LicenciaFederativaNoValidaError:
+            return None
+        if not nombre.strip():
             return None
         club = jugador.get("club_title")
         federacion = jugador.get("federation_title")

@@ -147,10 +147,11 @@ class RegisterUserUseCase:
 
         # 2.5 Intentar buscar hándicap inicial (solo para usuarios españoles)
         handicap_value = None
-        if self._handicap_service and new_user.country_code and new_user.country_code.value == "ES":
+        if self._handicap_service and new_user.es_de_la_federacion:
             try:
-                handicap_value = await handicap_federativo(self._handicap_service, new_user)
-                if handicap_value is None:
+                respuesta = await handicap_federativo(self._handicap_service, new_user)
+                handicap_value = respuesta.handicap
+                if not respuesta.le_tiene:
                     # La RFEG contestó y no le tiene: nace con el aviso de su ficha (ADR-070)
                     new_user.federacion_no_lo_encontro(a_peticion_suya=False)
             except HandicapServiceError as e:

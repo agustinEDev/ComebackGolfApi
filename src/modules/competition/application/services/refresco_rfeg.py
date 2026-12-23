@@ -24,6 +24,7 @@ from src.modules.user.domain.repositories.user_repository_interface import (
 )
 from src.modules.user.domain.services.consulta_del_handicap import handicap_federativo
 from src.modules.user.domain.services.handicap_service import HandicapService
+from src.modules.user.domain.value_objects.ficha_federativa import PAIS_DE_LA_FEDERACION
 from src.shared.domain.services.instante_utc import ahora_en_utc
 
 logger = logging.getLogger(__name__)
@@ -65,11 +66,11 @@ class RefrescoRfeg:
             return ResultadoRefresco.FALLIDO
 
         country_code_value = user.country_code.value if user.country_code else None
-        if country_code_value != "ES":
+        if country_code_value != PAIS_DE_LA_FEDERACION:
             return ResultadoRefresco.SIN_LICENCIA_ESPANOLA
 
         try:
-            handicap_value = await handicap_federativo(self._handicap_service, user)
+            handicap_value = (await handicap_federativo(self._handicap_service, user)).handicap
         except Exception:
             logger.warning(
                 "RFEG lookup failed for user %s before using it in a competition",
