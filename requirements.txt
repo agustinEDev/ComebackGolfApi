@@ -5,7 +5,7 @@
 # FastAPI - Framework web moderno para crear APIs REST
 # Características: validación automática, documentación auto-generada, type hints
 # Compatible con starlette 1.x
-fastapi==0.168.0
+fastapi==0.168.4
 
 # starlette - ASGI framework (dependencia transitiva de fastapi)
 # Pinado explícitamente (>= 1.11.2) para resolver:
@@ -149,7 +149,7 @@ click==8.5.1
 # python-multipart - Requerido por FastAPI para parsear multipart/form-data (UploadFile)
 # Usado en el endpoint de subida de foto de avatar
 # 0.0.36: SNYK-PYTHON-PYTHONMULTIPART-24526747 (recorrido de directorios)
-python-multipart==0.0.36
+python-multipart==0.0.37
 
 # Pillow - Procesado de imágenes (validar formato, recortar a cuadrado, redimensionar,
 # comprimir a JPEG) antes de guardar la foto de avatar subida por el usuario en BD
