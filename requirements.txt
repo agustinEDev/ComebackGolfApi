@@ -193,7 +193,7 @@ tzdata==2026.6
 # no basta: España tiene dos husos, y también EEUU, Chile o Australia. Lleva las
 # fronteras de husos del mundo en 3 MB y sin dependencias; la alternativa
 # habitual, `timezonefinder`, arrastra numpy
-tzfpy==2.1.2
+tzfpy==2.2.0
 
 # shapely - Geometría (polígonos, líneas, distancias) para el mapa de hoyos (BE #532)
 # Empareja un campo con OpenStreetMap: qué contorno es el nuestro, qué hoyos caen
