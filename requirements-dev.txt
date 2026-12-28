@@ -35,7 +35,7 @@ grimp==3.21
 # Analiza el código usando type hints para detectar errores antes de runtime
 # Esencial para proyectos grandes con arquitectura clean
 # Versión EXACTA, por lo mismo que ruff: es un check bloqueante del CI
-mypy==2.4.1
+mypy==2.5.0
 
 # Tipos stub para SQLAlchemy (necesario para mypy con SQLAlchemy)
 sqlalchemy[mypy]>=2.1.10
