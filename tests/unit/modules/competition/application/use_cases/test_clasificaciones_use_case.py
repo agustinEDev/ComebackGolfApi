@@ -23,6 +23,7 @@ import pytest
 
 from src.modules.competition.application.exceptions import PartidasError
 from src.modules.competition.application.services.lo_jugado_de_una_privada import NoPuedeVerloError
+from src.modules.competition.application.use_cases import clasificaciones_use_case
 from src.modules.competition.application.use_cases.clasificaciones_use_case import (
     ClasificacionDeLaFranjaUseCase,
     ClasificacionGeneralUseCase,
@@ -494,3 +495,130 @@ async def test_b4_medal_accumulated_adds_the_strokes_of_both_cards():
     suya = next(f for f in tabla.rows if f.user_id == a.value)
     assert (tabla.tournament_type, suya.cards, suya.gross_strokes) == ("MEDAL", 2, 20)
     assert suya.net_strokes is not None and suya.net_strokes <= 20
+
+
+# --- De la fila a la tarjeta (29 dic 2026) -----------------------------------------
+#
+# | Caso                                             | `played_cards` de la fila        |
+# |--------------------------------------------------|----------------------------------|
+# | Con algo anotado, quien mira está dentro         | Su partida y su jornada          |
+# | Sin nada anotado                                 | Vacía                            |
+# | En dos jornadas                                  | Las dos, por calendario          |
+# | Solo la de la franja pedida                      | Una                              |
+# | Visitante sin sesión                             | Vacía                            |
+# | Con la llave de un amigo                         | Solo las partidas de ese amigo   |
+# | La fila propia del scratch                       | También las lleva                |
+
+
+async def _jugadas_las_dos(escenario, a, b, c):
+    manana = await _partida_de(escenario, escenario.manana, a)
+    tarde = await _partida_de(escenario, escenario.tarde, a)
+    await _validar(escenario, manana, a, hoyos=range(1, 3), golpes=4)
+    await _validar(escenario, tarde, a, hoyos=range(1, 3), golpes=4)
+    await _validar(escenario, tarde, c, hoyos=range(1, 2), golpes=5)
+    return manana, tarde
+
+
+def _abre(tabla, user_id):
+    fila = next(f for f in tabla.rows if f.user_id == user_id.value)
+    return [(t.group_id, t.round_id) for t in fila.played_cards]
+
+
+async def test_the_row_says_which_card_to_open():
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+
+    tabla = await _las_tres(escenario, _Eventos())["franja"](b)
+
+    assert _abre(tabla, a) == [(manana.id.value, escenario.manana.id.value)]
+    (tarjeta,) = next(f for f in tabla.rows if f.user_id == a.value).played_cards
+    assert tarjeta.round_date == escenario.manana.round_date
+    assert tarjeta.session_type == escenario.manana.session_type.value
+
+
+async def test_nothing_written_nothing_to_open():
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+
+    # Un hoyo suyo abierto y vacío (borrado, por ejemplo) no es haber anotado
+    manana = await _partida_de(escenario, escenario.manana, b)
+    await escenario.uow.golpes_de_partida.guardar(
+        GolpeDePartida.crear(
+            manana.id, manana.round_id, manana.competition_id, b, 1, escenario.ahora
+        )
+    )
+
+    tabla = await _las_tres(escenario, _Eventos())["franja"](a)
+
+    assert _abre(tabla, b) == []
+
+
+async def test_two_matchdays_in_calendar_order():
+    escenario, a, b, c = await _dos_franjas()
+    manana, tarde = await _jugadas_las_dos(escenario, a, b, c)
+
+    tabla = await _las_tres(escenario, _Eventos())["general"](b)
+
+    assert _abre(tabla, a) == [
+        (manana.id.value, escenario.manana.id.value),
+        (tarde.id.value, escenario.tarde.id.value),
+    ]
+    assert _abre(tabla, c) == [(tarde.id.value, escenario.tarde.id.value)]
+
+
+@pytest.mark.parametrize("cual", ["franja", "general", "scratch"])
+async def test_a_visitor_opens_nothing(cual):
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+    _publica(escenario)
+
+    tabla = await _las_tres(escenario, _Eventos())[cual](None, visitante=True)
+
+    assert tabla.rows
+    assert all(f.played_cards == [] for f in tabla.rows)
+
+
+@pytest.mark.parametrize("cual", ["general", "scratch"])
+async def test_with_a_friends_key_only_the_groups_of_that_friend(cual):
+    escenario, a, b, c = await _dos_franjas()
+    manana, tarde = await _jugadas_las_dos(escenario, a, b, c)
+    await _validar(escenario, manana, b, hoyos=range(1, 2), golpes=4)
+
+    # Amiga de C, que solo juega por la tarde: la partida de la mañana no la abre
+    tabla = await _las_tres(escenario, _Eventos(c))[cual](UserId(uuid4()))
+
+    assert _abre(tabla, c) == [(tarde.id.value, escenario.tarde.id.value)]
+    assert _abre(tabla, a) == [(tarde.id.value, escenario.tarde.id.value)]
+    assert _abre(tabla, b) == []
+
+
+async def test_my_own_scratch_row_carries_them_too(monkeypatch):
+    escenario, a, b, c = await _dos_franjas()
+    _, tarde = await _jugadas_las_dos(escenario, a, b, c)
+    # Con el corte en uno, C queda fuera de lo visible y llega en su propia fila
+    monkeypatch.setattr(clasificaciones_use_case, "CORTE_DEL_SCRATCH", 1)
+
+    tabla = await _las_tres(escenario, _Eventos())["scratch"](c)
+
+    assert tabla.me is not None and tabla.me.user_id == c.value
+    assert [t.group_id for t in tabla.me.played_cards] == [tarde.id.value]
+
+
+async def test_a_visitor_opens_nothing_even_if_someone_is_named():
+    # Sin sesión manda «visitante», venga o no un id con la llamada
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+    _publica(escenario)
+
+    tabla = await _las_tres(escenario, _Eventos())["general"](a, visitante=True)
+
+    assert all(f.played_cards == [] for f in tabla.rows)
+
+
+async def test_without_saying_who_looks_nothing_opens():
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+
+    tabla = await _general(escenario).execute(escenario.competicion.id.value)
+
+    assert all(f.played_cards == [] for f in tabla.rows)

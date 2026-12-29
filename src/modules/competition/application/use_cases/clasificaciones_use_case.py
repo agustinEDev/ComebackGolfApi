@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from src.modules.competition.application.dto.partidas_dto import (
+    StandingCardDTO,
     StandingRowDTO,
     StandingsResponseDTO,
 )
@@ -25,6 +26,8 @@ from src.modules.competition.application.ports.eventos_de_amigos_interface impor
     EventosDeAmigosInterface,
 )
 from src.modules.competition.application.services.lo_jugado_de_una_privada import (
+    Acceso,
+    LoJugadoQueVe,
     NoPuedeVerloError,
     esta_dentro,
     exigir_la_clasificacion,
@@ -34,6 +37,10 @@ from src.modules.competition.application.services.participantes_de_la_clasificac
     participantes_de,
 )
 from src.modules.competition.application.services.player_names import PlayerNames
+from src.modules.competition.application.services.tarjetas_que_se_abren import (
+    TarjetaQueSeAbre,
+    tarjetas_que_se_abren,
+)
 from src.modules.competition.domain.entities.competition import Competition
 from src.modules.competition.domain.entities.golpe_de_partida import GolpeDePartida
 from src.modules.competition.domain.entities.partida import Partida
@@ -65,6 +72,8 @@ class _Personas:
 
     nombres: dict[UserId, str]
     generos: dict[UserId, str | None]
+    # Las tarjetas que quien mira puede abrir desde cada fila (29 dic 2026)
+    abren: dict[UserId, tuple[TarjetaQueSeAbre, ...]]
 
 
 class _Clasificaciones:
@@ -96,18 +105,22 @@ class _Clasificaciones:
 
     async def _exigir(
         self, dentro: bool, competicion: Competition, quien: UserId | None, visitante: bool
-    ) -> None:
+    ) -> LoJugadoQueVe | None:
         """
         Fuera del `uow`: quien está fuera de una privada, con la llave. Sin sesión
-        no hay llave que buscar (L3).
+        no hay llave que buscar (L3). Devuelve lo que ve de lo jugado quien mira,
+        para saber qué tarjetas puede abrir; sin sesión o sin decir quién, None.
 
         Raises:
             NoPuedeVerloError: Sin estar dentro ni tener la llave
         """
         if not dentro and visitante:
             raise NoPuedeVerloError()
-        if not dentro and quien is not None:
-            await exigir_la_clasificacion(competicion.id, quien, self._eventos)
+        if visitante or quien is None:
+            return None
+        if dentro:
+            return LoJugadoQueVe(Acceso.ENTERO, quien=quien)
+        return await exigir_la_clasificacion(competicion.id, quien, self._eventos)
 
     async def _competicion(self, competition_id: CompetitionId) -> Competition:
         competicion = await self._uow.competitions.find_by_id(competition_id)
@@ -122,14 +135,20 @@ class _Clasificaciones:
             raise PartidasError(_SOLO_STROKE_PLAY)
 
     async def _de_la_competicion(
-        self, competicion: Competition, escala: Escala, categoria: int | None
+        self,
+        competicion: Competition,
+        escala: Escala,
+        categoria: int | None,
+        ve: LoJugadoQueVe | None,
     ) -> tuple[OverallStanding, list[Fila], _Personas]:
         if competicion.stroke_play is None:
             raise PartidasError(_SOLO_STROKE_PLAY)
         regla = competicion.stroke_play.overall_standing
         partidas = await self._uow.partidas.de_la_competicion(competicion.id)
         golpes = await self._uow.golpes_de_partida.de_la_competicion(competicion.id)
-        filas, personas = await self._tabla(competicion, partidas, golpes, escala, regla, categoria)
+        filas, personas = await self._tabla(
+            competicion, partidas, golpes, escala, regla, categoria, ve
+        )
         return regla, filas, personas
 
     async def _tabla(
@@ -140,6 +159,7 @@ class _Clasificaciones:
         escala: Escala,
         regla: OverallStanding,
         categoria: int | None,
+        ve: LoJugadoQueVe | None,
     ) -> tuple[list[Fila], _Personas]:
         user_ids = list({u for p in partidas for u in p.user_ids})
         categorias = {
@@ -160,7 +180,8 @@ class _Clasificaciones:
             self._uow,
             competicion.visibility,
         )
-        return filas, _Personas(nombres, generos)
+        abren = tarjetas_que_se_abren(partidas, golpes, franjas, ve)
+        return filas, _Personas(nombres, generos, abren)
 
 
 class ClasificacionDeLaFranjaUseCase(_Clasificaciones):
@@ -186,7 +207,7 @@ class ClasificacionDeLaFranjaUseCase(_Clasificaciones):
                 raise PartidasError(_SOLO_EN_FRANJAS)
             competicion = await self._competicion(franja.competition_id)
             dentro = await self._puede_verla(competicion, quien, es_admin, visitante)
-        await self._exigir(dentro, competicion, quien, visitante)
+        ve = await self._exigir(dentro, competicion, quien, visitante)
         if franja.hoja_de_salidas is None:
             raise PartidasError(_SOLO_EN_FRANJAS)
         self._solo_stroke_play(competicion)
@@ -195,7 +216,7 @@ class ClasificacionDeLaFranjaUseCase(_Clasificaciones):
             golpes = await self._uow.golpes_de_partida.de_la_franja(franja.id)
             regla = OverallStanding.ACCUMULATED
             filas, personas = await self._tabla(
-                competicion, partidas, golpes, Escala.NETA, regla, categoria
+                competicion, partidas, golpes, Escala.NETA, regla, categoria, ve
             )
         return _respuesta(
             competicion, Escala.NETA, regla, categoria, filas, personas, visitante=visitante
@@ -222,11 +243,11 @@ class ClasificacionGeneralUseCase(_Clasificaciones):
         async with self._uow:
             competicion = await self._competicion(CompetitionId(competition_id))
             dentro = await self._puede_verla(competicion, quien, es_admin, visitante)
-        await self._exigir(dentro, competicion, quien, visitante)
+        ve = await self._exigir(dentro, competicion, quien, visitante)
         self._solo_stroke_play(competicion)
         async with self._uow:
             regla, filas, personas = await self._de_la_competicion(
-                competicion, Escala.NETA, categoria
+                competicion, Escala.NETA, categoria, ve
             )
         return _respuesta(
             competicion, Escala.NETA, regla, categoria, filas, personas, visitante=visitante
@@ -252,11 +273,11 @@ class ClasificacionScratchUseCase(_Clasificaciones):
         async with self._uow:
             competicion = await self._competicion(CompetitionId(competition_id))
             dentro = await self._puede_verla(competicion, quien, es_admin, visitante)
-        await self._exigir(dentro, competicion, quien, visitante)
+        ve = await self._exigir(dentro, competicion, quien, visitante)
         self._solo_stroke_play(competicion)
         async with self._uow:
             regla, filas, personas = await self._de_la_competicion(
-                competicion, Escala.SCRATCH, None
+                competicion, Escala.SCRATCH, None, ve
             )
         visibles, mia = Clasificacion.cortar(filas, CORTE_DEL_SCRATCH, quien)
         return _respuesta(
@@ -284,6 +305,15 @@ def _fila(fila: Fila, personas: _Personas, visitante: bool = False) -> StandingR
         gross_strokes=fila.golpes_brutos,
         net_strokes=fila.golpes_netos,
         tee_gender=None if visitante else personas.generos.get(fila.user_id),
+        played_cards=[
+            StandingCardDTO(
+                group_id=t.partida_id.value,
+                round_id=t.round_id.value,
+                round_date=t.fecha,
+                session_type=t.sesion,
+            )
+            for t in personas.abren.get(fila.user_id, ())
+        ],
     )
 
 

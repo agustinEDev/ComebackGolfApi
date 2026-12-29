@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **De la fila de la clasificación a la tarjeta.** Las tres clasificaciones de stroke play
+  (franja, general y scratch) traen en cada fila `played_cards`: las partidas donde ese jugador
+  tiene algo anotado, con su jornada (`group_id`, `round_id`, `round_date`, `session_type`), por
+  calendario, para que la web abra su tarjeta al tocarle. Solo las que quien mira puede abrir
+  con `scoring-view` (tabla del 27 oct 2026): dentro, todas; con la llave de un amigo, las
+  partidas de ese amigo; sin sesión, ninguna. Sin nada anotado, lista vacía. Campo nuevo y
+  opcional: sin migración ni cambio incompatible.
+
 - **Las partidas de un torneo que nadie termina se cierran solas**, como la partida rápida. Un
   Stableford no se podía completar porque tres jugadores, con los 18 hoyos validados, no
   pulsaron «Entregar», y la competición no se termina con una partida sin acabar. Ahora, al

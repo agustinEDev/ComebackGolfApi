@@ -287,6 +287,15 @@ class CorrectHoleBodyDTO(BaseModel):
         return self
 
 
+class StandingCardDTO(BaseModel):
+    """Una tarjeta que se abre desde la clasificación: su partida y su jornada."""
+
+    group_id: UUID
+    round_id: UUID
+    round_date: date
+    session_type: str = Field(..., description="MORNING, AFTERNOON o EVENING.")
+
+
 class StandingRowDTO(BaseModel):
     """Una fila de una clasificación de stroke play."""
 
@@ -323,6 +332,14 @@ class StandingRowDTO(BaseModel):
         description=(
             "El de sus barras (MALE o FEMALE): para «No presentada», «Retirada». null para "
             "un visitante sin sesión."
+        ),
+    )
+    played_cards: list[StandingCardDTO] = Field(
+        default_factory=list,
+        description=(
+            "Sus tarjetas con algo anotado que quien mira puede abrir, por calendario: "
+            "para ir de su fila a su tarjeta. Vacía sin sesión, sin nada anotado o si "
+            "no le toca verla."
         ),
     )
 

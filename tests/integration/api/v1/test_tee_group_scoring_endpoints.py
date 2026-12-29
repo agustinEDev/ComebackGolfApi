@@ -660,6 +660,10 @@ async def test_the_window_standings(client: AsyncClient):
     assert primera["name"]
     # Para «No presentada», «Retirada» (#856)
     assert primera["tee_gender"] == "MALE"
+    # De su fila a su tarjeta (29 dic 2026): la partida donde tiene algo anotado
+    assert [(t["group_id"], t["round_id"]) for t in primera["played_cards"]] == [
+        (partida["id"], franja)
+    ]
 
 
 async def test_overall_and_scratch(client: AsyncClient):
