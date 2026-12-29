@@ -21,6 +21,11 @@ class InMemoryRoundRepository(RoundRepositoryInterface):
         ronda = self._rounds.get(round_id)
         return ronda.competition_id if ronda is not None else None
 
+    def fecha_de(self, round_id: RoundId) -> date | None:
+        """La jornada de una ronda guardada, o None (la lee el repo de partidas)."""
+        ronda = self._rounds.get(round_id)
+        return ronda.round_date if ronda is not None else None
+
     async def add(self, round: Round) -> None:
         self._rounds[round.id] = round
 

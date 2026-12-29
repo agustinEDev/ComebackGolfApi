@@ -16,6 +16,7 @@ Decidido con Agustín el 6-9 oct 2026:
 """
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 
 from src.modules.user.domain.value_objects.user_id import UserId
 
@@ -80,6 +81,7 @@ class Partida:
         estados_de_tarjeta: Mapping[UserId, EstadoDeTarjeta] | None = None,
         traidos: Collection[UserId] = (),
         jugaron: Collection[UserId] = (),
+        tocada_el: datetime | None = None,
     ):
         self._comprobar_numero(numero)
         self._comprobar_jugadores(jugadores)
@@ -99,6 +101,9 @@ class Partida:
         self._traidos = {u for u in traidos if u in self._tarjetas}
         # «Ha jugado»: lo que hizo él desde su pantalla; no se apaga (13 oct 2026)
         self._jugaron = {u for u in jugaron if u in self._tarjetas}
+        # Cuándo se guardó por última vez: lo pone el repositorio al leerla, y es
+        # el margen del cierre de cada hora (28 dic 2026). Nueva, aún no se ha guardado
+        self._tocada_el = tocada_el
 
     @classmethod
     def crear(
@@ -367,6 +372,11 @@ class Partida:
     @property
     def estado(self) -> EstadoPartida:
         return self._estado
+
+    @property
+    def tocada_el(self) -> datetime | None:
+        """La última vez que se guardó (reabrir, anotar, mover a alguien), o None si es nueva."""
+        return self._tocada_el
 
     @property
     def empezada(self) -> bool:

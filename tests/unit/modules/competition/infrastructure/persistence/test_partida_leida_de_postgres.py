@@ -10,7 +10,7 @@ Una partida leída de sus filas (QA del 11 oct 2026).
 """
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -41,6 +41,8 @@ def _fila(user_id, marca, tarjeta="JUGANDO", traido=False, jugo=False):
     )
 
 
+TOCADA = datetime(2030, 10, 11, 12, 30, tzinfo=UTC)
+
 GRUPO = SimpleNamespace(
     id=str(uuid.uuid4()),
     competition_id=CompetitionId(uuid.uuid4()),
@@ -48,7 +50,15 @@ GRUPO = SimpleNamespace(
     number=1,
     status="IN_PROGRESS",
     created_at=date(2030, 10, 11),
+    updated_at=TOCADA,
 )
+
+
+def test_when_it_was_last_saved():
+    # El margen del cierre de cada hora cuenta desde aquí (28 dic 2026)
+    partida = SQLAlchemyPartidaRepository._partida(GRUPO, [_fila(A, B), _fila(B, A)])
+
+    assert partida.tocada_el == TOCADA
 
 
 def test_a_withdrawn_player_still_marking_is_rebuilt():

@@ -105,7 +105,12 @@ class InMemoryUnitOfWork(CompetitionUnitOfWorkInterface):
         self._hole_scores = InMemoryHoleScoreRepository()
         self._handicap_updates = InMemoryHandicapUpdateRepository()
         self._plazas = InMemoryPlazaEnFranjaRepository()
-        self._partidas = InMemoryPartidaRepository()
+        # La jornada y el estado de la competición, como el join de SQL; por lambdas
+        # sobre la UoW, que no se copian en el savepoint
+        self._partidas = InMemoryPartidaRepository(
+            lambda rid: self._rounds.fecha_de(rid),  # noqa: PLW0108 - no se copia
+            lambda rid: self._estado_por_ronda(rid),  # noqa: PLW0108 - no se copia
+        )
         self._golpes_de_partida = InMemoryGolpeDePartidaRepository()
         self._esperas = InMemoryEsperaEnFranjaRepository()
         self._barras_por_campo = InMemoryBarrasPorCampoRepository(self._enrollments)

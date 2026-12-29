@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Las partidas de un torneo que nadie termina se cierran solas**, como la partida rápida. Un
+  Stableford no se podía completar porque tres jugadores, con los 18 hoyos validados, no
+  pulsaron «Entregar», y la competición no se termina con una partida sin acabar. Ahora, al
+  **acabar el día siguiente a la jornada** (hora del campo; sin zona, UTC), una tarea que pasa
+  cada hora (`CierreDeFranjas`) cierra las partidas sin acabar de esa franja igual que el
+  organizador al cerrar la franja: tarjeta con los 18 hoyos validados, entregada; a medias,
+  retirado; sin ningún golpe, no presentado. Las tarjetas ya cerradas no se tocan.
+  - **Solo con la competición en juego y algo jugado de verdad.** Si nadie ha anotado ningún
+    golpe en todo el torneo (aplazado sin mover la fecha, aunque el organizador lo pusiera en
+    juego a mano), no se toca nada: quedarían todos no presentados.
+  - **Margen de 24 horas:** una partida tocada hace menos de un día (una tarjeta reabierta, un
+    hoyo corregido) no se cierra sola; el organizador tiene ese día para corregir.
+  - La competición **no** se termina sola: «Completar» sigue siendo del organizador.
+  - Sin avisos: solo el número del icono. Sin migración. Al desplegar, la primera vuelta
+    cierra lo que hubiera pendiente de jornadas pasadas (en PRO, a 28 dic, nada).
+
 ## [2.95.0] - 2026-12-23
 
 ### Added

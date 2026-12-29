@@ -33,6 +33,10 @@ from src.config.arranque_seguro import (  # noqa: E402
     en_desarrollo_declarado,
 )
 from src.config.aviso_en_segundo_plano import drena_al_apagar  # noqa: E402
+from src.config.cierre_de_franjas import (  # noqa: E402
+    CierreDeFranjas,
+    cierre_de_franjas_activado,
+)
 from src.config.cierre_de_inscripciones import (  # noqa: E402
     CierreDeInscripciones,
     cierre_de_inscripciones_activado,
@@ -278,6 +282,10 @@ async def lifespan(app: FastAPI):  # noqa: ARG001 - FastAPI requires this signat
     # cada hora (15 nov 2026). En PRO y en el Kind; en los tests no
     if cierre_de_inscripciones_activado(os.environ):
         tareas.append(asyncio.create_task(CierreDeInscripciones(async_session_maker).vigilar()))
+    # Las partidas de stroke play que nadie termina se cierran solas al acabar el día
+    # siguiente a la jornada; se mira cada hora (28 dic 2026). En PRO y en el Kind
+    if cierre_de_franjas_activado(os.environ):
+        tareas.append(asyncio.create_task(CierreDeFranjas(async_session_maker).vigilar()))
     # La clave de Brevo, usada una vez al día para que no caduque (solo PRO)
     brevo = brevo_desde(os.environ)
     if vigia_activado(os.environ) and brevo is not None:
