@@ -23,13 +23,18 @@ import pytest
 
 from src.modules.competition.application.exceptions import PartidasError
 from src.modules.competition.application.services.lo_jugado_de_una_privada import NoPuedeVerloError
+from src.modules.competition.application.use_cases import clasificaciones_use_case
 from src.modules.competition.application.use_cases.clasificaciones_use_case import (
     ClasificacionDeLaFranjaUseCase,
     ClasificacionGeneralUseCase,
     ClasificacionScratchUseCase,
 )
+from src.modules.competition.application.use_cases.ver_anotacion_de_partida_use_case import (
+    VerAnotacionDePartidaUseCase,
+)
 from src.modules.competition.domain.entities.golpe_de_partida import GolpeDePartida
 from src.modules.competition.domain.entities.round import Round
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.session_type import SessionType
 from src.modules.competition.domain.value_objects.visibility import Visibility
@@ -494,3 +499,207 @@ async def test_b4_medal_accumulated_adds_the_strokes_of_both_cards():
     suya = next(f for f in tabla.rows if f.user_id == a.value)
     assert (tabla.tournament_type, suya.cards, suya.gross_strokes) == ("MEDAL", 2, 20)
     assert suya.net_strokes is not None and suya.net_strokes <= 20
+
+
+# --- De la fila a la tarjeta (29 dic 2026) -----------------------------------------
+#
+# | Caso                                             | `played_cards` de la fila        |
+# |--------------------------------------------------|----------------------------------|
+# | Con algo anotado, quien mira está dentro         | Su partida y su jornada          |
+# | Sin nada anotado                                 | Vacía                            |
+# | En dos jornadas                                  | Las dos, por calendario          |
+# | Solo la de la franja pedida                      | Una                              |
+# | Visitante sin sesión                             | Vacía                            |
+# | Con la llave de un amigo                         | Solo las partidas de ese amigo   |
+# | La fila propia del scratch                       | También las lleva                |
+
+
+async def _jugadas_las_dos(escenario, a, b, c):
+    manana = await _partida_de(escenario, escenario.manana, a)
+    tarde = await _partida_de(escenario, escenario.tarde, a)
+    await _validar(escenario, manana, a, hoyos=range(1, 3), golpes=4)
+    await _validar(escenario, tarde, a, hoyos=range(1, 3), golpes=4)
+    await _validar(escenario, tarde, c, hoyos=range(1, 2), golpes=5)
+    return manana, tarde
+
+
+def _abre(tabla, user_id):
+    fila = next(f for f in tabla.rows if f.user_id == user_id.value)
+    return [(t.group_id, t.round_id) for t in fila.played_cards]
+
+
+async def test_the_row_says_which_card_to_open():
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+
+    tabla = await _las_tres(escenario, _Eventos())["franja"](b)
+
+    assert _abre(tabla, a) == [(manana.id.value, escenario.manana.id.value)]
+    (tarjeta,) = next(f for f in tabla.rows if f.user_id == a.value).played_cards
+    assert tarjeta.round_date == escenario.manana.round_date
+    assert tarjeta.session_type == escenario.manana.session_type.value
+
+
+async def test_nothing_written_nothing_to_open():
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+
+    # Un hoyo suyo abierto y vacío (borrado, por ejemplo) no es haber anotado
+    manana = await _partida_de(escenario, escenario.manana, b)
+    await escenario.uow.golpes_de_partida.guardar(
+        GolpeDePartida.crear(
+            manana.id, manana.round_id, manana.competition_id, b, 1, escenario.ahora
+        )
+    )
+
+    tabla = await _las_tres(escenario, _Eventos())["franja"](a)
+
+    assert _abre(tabla, b) == []
+
+
+async def test_two_matchdays_in_calendar_order():
+    escenario, a, b, c = await _dos_franjas()
+    manana, tarde = await _jugadas_las_dos(escenario, a, b, c)
+
+    tabla = await _las_tres(escenario, _Eventos())["general"](b)
+
+    assert _abre(tabla, a) == [
+        (manana.id.value, escenario.manana.id.value),
+        (tarde.id.value, escenario.tarde.id.value),
+    ]
+    assert _abre(tabla, c) == [(tarde.id.value, escenario.tarde.id.value)]
+
+
+@pytest.mark.parametrize("cual", ["franja", "general", "scratch"])
+async def test_a_visitor_opens_nothing(cual):
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+    _publica(escenario)
+
+    tabla = await _las_tres(escenario, _Eventos())[cual](None, visitante=True)
+
+    assert tabla.rows
+    assert all(f.played_cards == [] for f in tabla.rows)
+
+
+@pytest.mark.parametrize("cual", ["general", "scratch"])
+async def test_with_a_friends_key_only_the_groups_of_that_friend(cual):
+    escenario, a, b, c = await _dos_franjas()
+    manana, tarde = await _jugadas_las_dos(escenario, a, b, c)
+    await _validar(escenario, manana, b, hoyos=range(1, 2), golpes=4)
+
+    # Amiga de C, que solo juega por la tarde: la partida de la mañana no la abre
+    tabla = await _las_tres(escenario, _Eventos(c))[cual](UserId(uuid4()))
+
+    assert _abre(tabla, c) == [(tarde.id.value, escenario.tarde.id.value)]
+    assert _abre(tabla, a) == [(tarde.id.value, escenario.tarde.id.value)]
+    assert _abre(tabla, b) == []
+
+
+async def test_my_own_scratch_row_carries_them_too(monkeypatch):
+    escenario, a, b, c = await _dos_franjas()
+    _, tarde = await _jugadas_las_dos(escenario, a, b, c)
+    # Con el corte en uno, C queda fuera de lo visible y llega en su propia fila
+    monkeypatch.setattr(clasificaciones_use_case, "CORTE_DEL_SCRATCH", 1)
+
+    tabla = await _las_tres(escenario, _Eventos())["scratch"](c)
+
+    assert tabla.me is not None and tabla.me.user_id == c.value
+    assert [t.group_id for t in tabla.me.played_cards] == [tarde.id.value]
+
+
+async def test_a_visitor_opens_nothing_even_if_someone_is_named():
+    # Sin sesión manda «visitante», venga o no un id con la llamada
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+    _publica(escenario)
+
+    tabla = await _las_tres(escenario, _Eventos())["general"](a, visitante=True)
+
+    assert all(f.played_cards == [] for f in tabla.rows)
+
+
+async def test_without_saying_who_looks_nothing_opens():
+    escenario, a, b, c = await _dos_franjas()
+    await _jugadas_las_dos(escenario, a, b, c)
+
+    tabla = await _general(escenario).execute(escenario.competicion.id.value)
+
+    assert all(f.played_cards == [] for f in tabla.rows)
+
+
+async def test_a_withdrawn_player_with_strokes_can_be_opened():
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+    partida = await _partida_de(escenario, escenario.manana, a)
+    partida.empezar()
+    partida.retirar(a)
+    await escenario.uow.partidas.guardar([partida])
+
+    tabla = await _las_tres(escenario, _Eventos())["franja"](b)
+
+    assert _abre(tabla, a) == [(manana.id.value, escenario.manana.id.value)]
+
+
+async def test_the_window_with_a_friends_key():
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+
+    con_su_amigo = await _las_tres(escenario, _Eventos(b))["franja"](UserId(uuid4()))
+    con_otro = await _las_tres(escenario, _Eventos(c))["franja"](UserId(uuid4()))
+
+    assert _abre(con_su_amigo, a) == [(manana.id.value, escenario.manana.id.value)]
+    assert _abre(con_otro, a) == []
+
+
+async def test_a_window_without_a_start_sheet_is_not_offered():
+    # Sin hoja de salidas `scoring-view` responde 404: sería un enlace roto (revisor)
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+    escenario.tarde._hoja_de_salidas = None
+    await escenario.uow.rounds.update(escenario.tarde)
+
+    tabla = await _las_tres(escenario, _Eventos())["general"](b)
+
+    assert _abre(tabla, a) == [(manana.id.value, escenario.manana.id.value)]
+    assert _abre(tabla, c) == []
+
+
+# Lo que ofrece la fila es lo que abre `scoring-view`: ni un enlace que dé 403,
+# ni una partida que se pueda abrir y no se ofrezca. Con la llave de C, que solo
+# juega por la tarde; y quien mira juega además por la mañana (su partida, siempre).
+@pytest.mark.parametrize("mira", ["de_fuera", "juega_por_la_manana"])
+async def test_what_the_row_offers_is_what_the_card_opens(mira):
+    escenario, a, b, c = await _dos_franjas()
+    manana, tarde = await _jugadas_las_dos(escenario, a, b, c)
+    await _validar(escenario, manana, b, hoyos=range(1, 2), golpes=4)
+    quien = UserId(uuid4()) if mira == "de_fuera" else b
+    if mira == "juega_por_la_manana":
+        # B está en la partida pero ya no dentro de la privada: sin inscripción aprobada
+        (suya,) = await escenario.uow.enrollments.find_by_user_ids_and_competition(
+            [b], escenario.competicion.id
+        )
+        suya._status = EnrollmentStatus.WITHDRAWN
+        await escenario.uow.enrollments.update(suya)
+    eventos = _Eventos(c)
+
+    tabla = await _las_tres(escenario, eventos)["general"](quien)
+    ofrecidas = {t.group_id for f in tabla.rows for t in f.played_cards}
+
+    ver = VerAnotacionDePartidaUseCase(
+        uow=escenario.uow,
+        zonas=escenario.zonas,
+        user_repository=escenario.usuarios,
+        eventos=eventos,
+    )
+    se_abren = set()
+    for partida in (manana, tarde):
+        try:
+            await ver.execute(partida.id.value, quien)
+            se_abren.add(partida.id.value)
+        except NoPuedeVerloError:
+            pass
+    assert ofrecidas == se_abren
+    assert ofrecidas == (
+        {tarde.id.value} if mira == "de_fuera" else {manana.id.value, tarde.id.value}
+    )
