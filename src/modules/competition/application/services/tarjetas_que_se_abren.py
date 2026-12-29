@@ -9,9 +9,12 @@ del 27 oct 2026). Sin nada anotado en su tarjeta no hay nada que abrir.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, time
+from datetime import date
 
 from src.modules.competition.application.services.lo_jugado_de_una_privada import LoJugadoQueVe
+from src.modules.competition.application.services.participantes_de_la_clasificacion import (
+    por_calendario,
+)
 from src.modules.competition.domain.entities.golpe_de_partida import GolpeDePartida
 from src.modules.competition.domain.entities.partida import Partida
 from src.modules.competition.domain.entities.round import Round
@@ -44,16 +47,13 @@ def tarjetas_que_se_abren(
         return {}
     con_algo = {(g.partida_id, g.user_id) for g in golpes if g.apuntado}
 
-    def cuando(partida: Partida) -> tuple[date, time]:
-        franja = franjas[partida.round_id]
-        hoja = franja.hoja_de_salidas
-        return franja.round_date, hoja.hora_de(partida.numero) if hoja else time.min
-
     abren: dict[UserId, list[TarjetaQueSeAbre]] = {}
-    for partida in sorted(partidas, key=cuando):
-        if not ve.ve_la_partida(partida.user_ids):
-            continue
+    # En el mismo orden que sus tarjetas en la clasificación
+    for partida in por_calendario(partidas, franjas):
         franja = franjas[partida.round_id]
+        # Sin hoja de salidas `scoring-view` no la enseña: no se ofrece (revisor)
+        if franja.hoja_de_salidas is None or not ve.ve_la_partida(partida.user_ids):
+            continue
         for user_id in partida.user_ids:
             if (partida.id, user_id) in con_algo:
                 abren.setdefault(user_id, []).append(

@@ -29,8 +29,12 @@ from src.modules.competition.application.use_cases.clasificaciones_use_case impo
     ClasificacionGeneralUseCase,
     ClasificacionScratchUseCase,
 )
+from src.modules.competition.application.use_cases.ver_anotacion_de_partida_use_case import (
+    VerAnotacionDePartidaUseCase,
+)
 from src.modules.competition.domain.entities.golpe_de_partida import GolpeDePartida
 from src.modules.competition.domain.entities.round import Round
+from src.modules.competition.domain.value_objects.enrollment_status import EnrollmentStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.session_type import SessionType
 from src.modules.competition.domain.value_objects.visibility import Visibility
@@ -622,3 +626,80 @@ async def test_without_saying_who_looks_nothing_opens():
     tabla = await _general(escenario).execute(escenario.competicion.id.value)
 
     assert all(f.played_cards == [] for f in tabla.rows)
+
+
+async def test_a_withdrawn_player_with_strokes_can_be_opened():
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+    partida = await _partida_de(escenario, escenario.manana, a)
+    partida.empezar()
+    partida.retirar(a)
+    await escenario.uow.partidas.guardar([partida])
+
+    tabla = await _las_tres(escenario, _Eventos())["franja"](b)
+
+    assert _abre(tabla, a) == [(manana.id.value, escenario.manana.id.value)]
+
+
+async def test_the_window_with_a_friends_key():
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+
+    con_su_amigo = await _las_tres(escenario, _Eventos(b))["franja"](UserId(uuid4()))
+    con_otro = await _las_tres(escenario, _Eventos(c))["franja"](UserId(uuid4()))
+
+    assert _abre(con_su_amigo, a) == [(manana.id.value, escenario.manana.id.value)]
+    assert _abre(con_otro, a) == []
+
+
+async def test_a_window_without_a_start_sheet_is_not_offered():
+    # Sin hoja de salidas `scoring-view` responde 404: sería un enlace roto (revisor)
+    escenario, a, b, c = await _dos_franjas()
+    manana, _ = await _jugadas_las_dos(escenario, a, b, c)
+    escenario.tarde._hoja_de_salidas = None
+    await escenario.uow.rounds.update(escenario.tarde)
+
+    tabla = await _las_tres(escenario, _Eventos())["general"](b)
+
+    assert _abre(tabla, a) == [(manana.id.value, escenario.manana.id.value)]
+    assert _abre(tabla, c) == []
+
+
+# Lo que ofrece la fila es lo que abre `scoring-view`: ni un enlace que dé 403,
+# ni una partida que se pueda abrir y no se ofrezca. Con la llave de C, que solo
+# juega por la tarde; y quien mira juega además por la mañana (su partida, siempre).
+@pytest.mark.parametrize("mira", ["de_fuera", "juega_por_la_manana"])
+async def test_what_the_row_offers_is_what_the_card_opens(mira):
+    escenario, a, b, c = await _dos_franjas()
+    manana, tarde = await _jugadas_las_dos(escenario, a, b, c)
+    await _validar(escenario, manana, b, hoyos=range(1, 2), golpes=4)
+    quien = UserId(uuid4()) if mira == "de_fuera" else b
+    if mira == "juega_por_la_manana":
+        # B está en la partida pero ya no dentro de la privada: sin inscripción aprobada
+        (suya,) = await escenario.uow.enrollments.find_by_user_ids_and_competition(
+            [b], escenario.competicion.id
+        )
+        suya._status = EnrollmentStatus.WITHDRAWN
+        await escenario.uow.enrollments.update(suya)
+    eventos = _Eventos(c)
+
+    tabla = await _las_tres(escenario, eventos)["general"](quien)
+    ofrecidas = {t.group_id for f in tabla.rows for t in f.played_cards}
+
+    ver = VerAnotacionDePartidaUseCase(
+        uow=escenario.uow,
+        zonas=escenario.zonas,
+        user_repository=escenario.usuarios,
+        eventos=eventos,
+    )
+    se_abren = set()
+    for partida in (manana, tarde):
+        try:
+            await ver.execute(partida.id.value, quien)
+            se_abren.add(partida.id.value)
+        except NoPuedeVerloError:
+            pass
+    assert ofrecidas == se_abren
+    assert ofrecidas == (
+        {tarde.id.value} if mira == "de_fuera" else {manana.id.value, tarde.id.value}
+    )

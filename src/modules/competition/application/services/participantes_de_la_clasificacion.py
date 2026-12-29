@@ -31,6 +31,17 @@ from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.user.domain.value_objects.user_id import UserId
 
 
+def por_calendario(partidas: Sequence[Partida], franjas: Mapping[RoundId, Round]) -> list[Partida]:
+    """Las partidas por día y hora de salida: el orden de las tarjetas de un jugador."""
+
+    def cuando(partida: Partida) -> tuple[date, time]:
+        franja: Round = franjas[partida.round_id]
+        hoja = franja.hoja_de_salidas
+        return franja.round_date, hoja.hora_de(partida.numero) if hoja else time.min
+
+    return sorted(partidas, key=cuando)
+
+
 def participantes_de(
     partidas: Sequence[Partida],
     golpes: Sequence[GolpeDePartida],
@@ -55,12 +66,7 @@ def participantes_de(
     # Por calendario: el hándicap que desempata (H) es el de su última
     # jornada, y se queda el de la última partida recorrida; y las tarjetas
     # llegan en ese orden a la clasificación (el «tras»)
-    def cuando(partida: Partida) -> tuple[date, time]:
-        franja: Round = franjas[partida.round_id]
-        hoja = franja.hoja_de_salidas
-        return franja.round_date, hoja.hora_de(partida.numero) if hoja else time.min
-
-    for partida in sorted(partidas, key=cuando):
+    for partida in por_calendario(partidas, franjas):
         for foto in partida.jugadores:
             tarjeta = TarjetaDeStrokePlay.de(foto, validados.get((partida.id, foto.user_id), {}))
             estado = partida.estados_de_tarjeta[foto.user_id]
