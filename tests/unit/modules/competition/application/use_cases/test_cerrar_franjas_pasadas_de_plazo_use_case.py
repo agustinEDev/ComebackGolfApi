@@ -81,31 +81,65 @@ async def _torneo(escenario, estado=CompetitionStatus.IN_PROGRESS):
     return escenario
 
 
-async def _empezada(escenario, partida):
+ANTES = datetime(2030, 10, 10, 9, 0, tzinfo=UTC)
+
+
+async def _con_un_golpe(escenario, partida):
     """Alguien anotó en ella: el torneo ya se ha jugado."""
     en_juego = await escenario.uow.partidas.find_by_id(partida.id)
-    en_juego.empezar()
-    await escenario.uow.partidas.guardar([en_juego])
+    if not en_juego.empezada:
+        en_juego.empezar()
+        await escenario.uow.partidas.guardar([en_juego])
+    jugador = en_juego.user_ids[0]
+    golpe = GolpeDePartida.crear(
+        en_juego.id, en_juego.round_id, en_juego.competition_id, jugador, 1, ANTES
+    )
+    golpe.anotar_propio(5, False, jugador, ANTES)
+    await escenario.uow.golpes_de_partida.guardar(golpe)
 
 
-async def _en_juego(n=2):
-    """Una partida empezada de un torneo en juego."""
+async def _con_la_tarde(escenario):
+    """Otra partida, en la franja de la tarde."""
+    await escenario.con_plaza("20.0", franja=escenario.tarde)
+    await escenario.con_plaza("21.0", franja=escenario.tarde)
+    escenario.ahora = datetime(2030, 10, 10, 12, 0, tzinfo=UTC)
+    await escenario.generar(franja=escenario.tarde)
+    (tarde,) = await escenario.uow.partidas.de_la_franja(escenario.tarde.id)
+    return tarde
+
+
+async def _cerrada_a_mano(escenario, partida):
+    """Como la deja el organizador al cerrar su franja: acabada, con o sin golpes."""
+    cerrada = await escenario.uow.partidas.find_by_id(partida.id)
+    golpes = await escenario.uow.golpes_de_partida.de_la_partida(partida.id)
+    jugaron = cerrada.quienes_jugaron(golpes)
+    cerrada.cerrar(completas=(), sin_golpes={u for u in cerrada.user_ids if u not in jugaron})
+    await escenario.uow.partidas.guardar([cerrada])
+
+
+async def _jugado(escenario):
+    """La franja de la tarde se jugó y se cerró a mano: en el torneo hay golpes."""
+    ahora = escenario.ahora
+    jugada = await _con_la_tarde(escenario)
+    await _con_un_golpe(escenario, jugada)
+    await _cerrada_a_mano(escenario, jugada)
+    escenario.ahora = ahora
+    return escenario
+
+
+async def _en_juego(n=2, con_la_tarde_libre=False):
+    """Una partida empezada de un torneo en juego, con golpes en la tarde o en ella."""
     escenario, partida = await _partida_empezada(n=n)
-    return await _torneo(escenario), partida
+    if con_la_tarde_libre:
+        await _con_un_golpe(escenario, partida)
+        return await _torneo(escenario), partida
+    return await _torneo(await _jugado(escenario)), partida
 
 
 async def _partida(n=2):
     """Una partida que no salió, de un torneo en juego: la de la tarde sí jugó."""
     escenario, partida = await _partida_sin_salir(n=n)
-    await escenario.con_plaza("20.0", franja=escenario.tarde)
-    await escenario.con_plaza("21.0", franja=escenario.tarde)
-    escenario.ahora = datetime(2030, 10, 10, 12, 0, tzinfo=UTC)
-    await escenario.generar(franja=escenario.tarde)
-    (jugada,) = await escenario.uow.partidas.de_la_franja(escenario.tarde.id)
-    jugada.empezar()
-    jugada.cerrar(completas=())
-    await escenario.uow.partidas.guardar([jugada])
-    return await _torneo(escenario), partida
+    return await _torneo(await _jugado(escenario)), partida
 
 
 class _Buzon:
@@ -199,6 +233,45 @@ async def test_a_tournament_started_by_hand_where_nobody_scored_is_left_alone():
     assert set((await _tarjetas(escenario, partida)).values()) == {EstadoDeTarjeta.JUGANDO}
 
 
+async def test_an_empty_window_closed_by_hand_is_not_proof_of_play():
+    # CodeRabbit: cerrar a mano una franja vacía deja sus partidas acabadas, y eso
+    # no es haber jugado; la otra franja, sin tocar, sigue como estaba
+    escenario, partida = await _partida_sin_salir(n=2)
+    await _cerrada_a_mano(escenario, await _con_la_tarde(escenario))
+    await _torneo(escenario)
+
+    resumen = await _cierre(escenario, PLAZO + timedelta(days=5)).execute()
+
+    assert resumen == ClosedTeeWindows()
+    assert await _estado(escenario, partida) == EstadoPartida.SCHEDULED
+
+
+async def test_a_played_window_closed_by_hand_still_counts_as_played():
+    # La de la tarde se jugó y se cerró a mano: su estado ya no dice «empezada»,
+    # pero sus golpes sí, y la de la mañana que no salió se cierra
+    escenario, partida = await _partida()
+
+    resumen = await _cierre(escenario).execute()
+
+    assert resumen == ClosedTeeWindows(windows=1, groups=1)
+    assert await _estado(escenario, partida) == EstadoPartida.COMPLETED
+
+
+async def test_someone_marked_as_having_played_counts_as_played():
+    # Sin ningún golpe, pero el organizador marcó a alguien de la tarde como que jugó
+    escenario, partida = await _partida_sin_salir(n=2)
+    tarde = await _con_la_tarde(escenario)
+    tarde.marcar_que_jugo(tarde.user_ids[0])
+    await escenario.uow.partidas.guardar([tarde])
+    await _cerrada_a_mano(escenario, tarde)
+    await _torneo(escenario)
+
+    resumen = await _cierre(escenario).execute()
+
+    assert resumen.groups == 1
+    assert await _estado(escenario, partida) == EstadoPartida.COMPLETED
+
+
 async def test_a_finished_group_is_not_a_candidate():
     # Caso 7
     escenario, partida = await _en_juego()
@@ -247,7 +320,7 @@ async def test_it_counts_every_group_of_the_window():
     await escenario.generar()
     partidas = await escenario.uow.partidas.de_la_franja(escenario.manana.id)
     assert len(partidas) == 2
-    await _empezada(escenario, partidas[0])
+    await _con_un_golpe(escenario, partidas[0])
     await _torneo(escenario)
 
     resumen = await _cierre(escenario).execute()
@@ -413,7 +486,7 @@ async def test_a_competition_not_in_play_is_left_alone(estado, monkeypatch):
 
 async def test_each_matchday_has_its_own_deadline():
     # Caso 10: la franja de la tarde se juega al día siguiente
-    escenario, partida = await _en_juego()
+    escenario, partida = await _en_juego(con_la_tarde_libre=True)
     await escenario.con_plaza("5.0", franja=escenario.tarde)
     await escenario.con_plaza("6.0", franja=escenario.tarde)
     escenario.tarde._round_date = date(2030, 10, 12)
@@ -497,7 +570,7 @@ async def test_a_group_touched_today_does_not_hold_the_others_of_its_window():
         await escenario.con_plaza(f"{handicap}.0")
     await escenario.generar()
     tocada, otra = await escenario.uow.partidas.de_la_franja(escenario.manana.id)
-    await _empezada(escenario, otra)
+    await _con_un_golpe(escenario, otra)
     await _torneo(escenario)
     escenario.ahora = PLAZO - timedelta(hours=1)
     await escenario.uow.partidas.guardar([await escenario.uow.partidas.find_by_id(tocada.id)])
@@ -589,7 +662,7 @@ async def test_a_matchday_moved_meanwhile_is_read_again(monkeypatch):
 
 
 async def test_one_that_fails_does_not_stop_the_rest(monkeypatch, caplog):
-    escenario, partida = await _en_juego()
+    escenario, partida = await _en_juego(con_la_tarde_libre=True)
     await escenario.con_plaza("5.0", franja=escenario.tarde)
     await escenario.con_plaza("6.0", franja=escenario.tarde)
     escenario.ahora = datetime(2030, 10, 10, 12, 0, tzinfo=UTC)

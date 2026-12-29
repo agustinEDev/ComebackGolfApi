@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cada hora (`CierreDeFranjas`) cierra las partidas sin acabar de esa franja igual que el
   organizador al cerrar la franja: tarjeta con los 18 hoyos validados, entregada; a medias,
   retirado; sin ningún golpe, no presentado. Las tarjetas ya cerradas no se tocan.
-  - **Solo con la competición en juego y alguna partida empezada.** Si nadie ha anotado ningún
+  - **Solo con la competición en juego y algo jugado de verdad.** Si nadie ha anotado ningún
     golpe en todo el torneo (aplazado sin mover la fecha, aunque el organizador lo pusiera en
     juego a mano), no se toca nada: quedarían todos no presentados.
   - **Margen de 24 horas:** una partida tocada hace menos de un día (una tarjeta reabierta, un

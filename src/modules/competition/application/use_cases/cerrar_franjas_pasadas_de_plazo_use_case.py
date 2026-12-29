@@ -12,8 +12,8 @@ Decidido con Agustín, como la partida rápida:
 - **Qué hace:** lo mismo que el organizador al cerrar la franja (P3). Tarjeta
   con los 18 hoyos validados, entregada; a medias, retirado; sin ningún golpe,
   no presentado. Las ya cerradas y las partidas acabadas no se tocan.
-- **Solo con la competición en juego y alguna partida empezada** (alguien ha
-  anotado algún golpe). Donde nadie ha jugado —aplazada sin mover la fecha,
+- **Solo con la competición en juego y algo jugado** (algún golpe anotado, o
+  alguien marcado como que jugó). Donde nadie ha jugado —aplazada sin mover la fecha,
   aunque el organizador la pusiera en juego a mano— no se toca nada:
   quedarían todos no presentados y solo se podría cancelar. Con el torneo en
   juego, una partida que no salió sí se cierra, con todos no presentados.
@@ -48,6 +48,7 @@ from src.modules.competition.domain.policies.enrollment_deadline import en_utc
 from src.modules.competition.domain.repositories.competition_unit_of_work_interface import (
     CompetitionUnitOfWorkInterface,
 )
+from src.modules.competition.domain.value_objects.competition_id import CompetitionId
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.user.application.ports.buzon_de_avisos_port import SIN_AVISOS, IBuzonDeAvisos
@@ -139,16 +140,21 @@ class CerrarFranjasPasadasDePlazoUseCase:
             franja = await self._uow.rounds.find_by_id_fresh(round_id)
             if franja is None or not await self._vencida(franja, ahora):
                 return 0
-            # Y con alguna partida empezada: el organizador puede poner la competición
-            # en juego a mano sin que nadie anote, y eso no es haber jugado (/code-review)
-            if not any(
-                p.empezada for p in await self._uow.partidas.de_la_competicion(competicion.id)
-            ):
+            # Y con algo jugado de verdad: el organizador puede poner la competición en
+            # juego a mano sin que nadie anote. El estado de la partida no vale de
+            # prueba, que cerrar una franja vacía a mano también lo cambia (CodeRabbit)
+            if not await self._se_ha_jugado(competicion.id):
                 return 0
             _, cerradas = await cerrar_las_partidas_sin_acabar(self._uow, franja.id, ahora)
             # Las partidas que cierra dejan de estar por anotar: sus jugadores, de una vez
             await self._buzon.encola(numeros_de(jugadores_de(cerradas)))
             return len(cerradas)
+
+    async def _se_ha_jugado(self, competition_id: CompetitionId) -> bool:
+        """Si en la competición hay algún golpe anotado o alguien marcado como que jugó."""
+        if await self._uow.golpes_de_partida.de_la_competicion(competition_id):
+            return True
+        return any(p.jugaron for p in await self._uow.partidas.de_la_competicion(competition_id))
 
     async def _vencida(self, franja: Round, ahora: datetime) -> bool:
         zona = await self._zonas.for_course(franja.golf_course_id)
