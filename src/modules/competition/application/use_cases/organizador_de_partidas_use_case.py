@@ -44,6 +44,9 @@ from src.modules.competition.application.ports.competition_activity_publisher_in
 )
 from src.modules.competition.application.ports.competition_timezone import ICompetitionTimezone
 from src.modules.competition.application.services.avisos_de_actividad import AvisosDeActividad
+from src.modules.competition.application.services.cierre_de_la_franja import (
+    cerrar_las_partidas_sin_acabar,
+)
 from src.modules.competition.application.services.numero_del_icono import jugadores_de, numeros_de
 from src.modules.competition.application.services.partidas_del_jugador import (
     que_no_se_quede_solo,
@@ -77,7 +80,6 @@ from src.modules.competition.domain.repositories.competition_unit_of_work_interf
 from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.estado_de_tarjeta import EstadoDeTarjeta
 from src.modules.competition.domain.value_objects.estado_partida import EstadoPartida
-from src.modules.competition.domain.value_objects.jugador_de_partida import HOYOS
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.domain.value_objects.tournament_type import TournamentType
@@ -504,36 +506,7 @@ class CerrarFranjaUseCase:
                 raise NotCompetitionCreatorError("Solo el organizador cierra la franja")
             comprobar_que_se_juega(competicion)
             await comprobar_que_abrio_la_franja(franja, self._zonas, llegada)
-            # Cada partida, bloqueada antes de decidir, y los golpes leídos
-            # después: anotar, entregar o retirarse bloquean la partida, y sin
-            # esto un 18 anotado a la vez quedaría como retirado
-            partidas = [
-                bloqueada
-                for p in await self._uow.partidas.de_la_franja(franja.id)
-                if (bloqueada := await self._uow.partidas.find_by_id_for_update(p.id))
-            ]
-            golpes = await self._uow.golpes_de_partida.de_la_franja(franja.id)
-            # Por partida y jugador: sus golpes de otra partida no cuentan aquí
-            validados: dict[tuple[PartidaId, UserId], int] = {}
-            # Jugó si algo lo dice, aunque no se le validara nada (su marcador
-            # no vino) o solo anotara a quien marca: retirado, no no presentado
-            # De una pasada, por partida: cada una mira solo los suyos (/code-review)
-            golpes_de: dict[PartidaId, list[GolpeDePartida]] = {}
-            for golpe in golpes:
-                suyo = (golpe.partida_id, golpe.user_id)
-                if golpe.validado:
-                    validados[suyo] = validados.get(suyo, 0) + 1
-                golpes_de.setdefault(golpe.partida_id, []).append(golpe)
-            sin_acabar = [p for p in partidas if not p.estado.acabada()]
-            for partida in sin_acabar:
-                jugaron = partida.quienes_jugaron(golpes_de.get(partida.id, []))
-                partida.cerrar(
-                    completas={
-                        u for u in partida.user_ids if validados.get((partida.id, u), 0) == HOYOS
-                    },
-                    sin_golpes={u for u in partida.user_ids if u not in jugaron},
-                )
-            await self._uow.partidas.guardar(sin_acabar)
+            partidas, sin_acabar = await cerrar_las_partidas_sin_acabar(self._uow, franja.id)
             # Las partidas que cierra dejan de estar por anotar: sus jugadores, de una vez
             await self._buzon.encola(numeros_de(jugadores_de(sin_acabar)))
             return await vista_de_la_franja(

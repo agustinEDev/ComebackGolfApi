@@ -24,7 +24,7 @@ src/
 │   ├── mappers.py          # Arranca todos los mappers imperativos en un solo sitio
 │   ├── arranque_seguro.py  # Lo que la app exige para arrancar fuera de desarrollo
 │   ├── rate_limit.py  cors_config.py  csrf_config.py  sentry_config.py
-│   ├── cierre_de_inscripciones.py  cierre_de_partidas_rapidas.py
+│   ├── cierre_de_inscripciones.py  cierre_de_partidas_rapidas.py  cierre_de_franjas.py
 │   ├── limpieza_de_sesiones.py  refresco_de_handicaps.py  clave_de_brevo_viva.py
 │   ├── envio_de_avisos.py  aperturas_de_la_anotacion.py  reintento_de_revocaciones.py
 │   │                       # Tareas en segundo plano del proceso de la API

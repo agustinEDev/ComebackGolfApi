@@ -118,6 +118,7 @@ Tasks of the API process itself, started in the application lifespan (`main.py`)
 |-----|--------------|
 | `CierreDeInscripciones` | Every hour, closes enrollments past the deadline (12:00 local time the day before). Production and Kind |
 | `CierreDePartidasRapidas` | Every hour, closes quick matches nobody finished. Production and Kind |
+| `CierreDeFranjas` | Every hour, closes the stroke play tee groups nobody finished, once the day after their matchday ends at the course. Production and Kind |
 | `LimpiezaDeSesiones` | Every hour, deletes old devices and refresh tokens. Production and Kind |
 | `VigilanteDeActualizaciones` | Every minute, launches scheduled RFEG handicap refreshes and resumes interrupted ones. Production |
 | `EnvioDeAvisos` | Every 10 seconds, sends the queued push notifications. Only with APNs or FCM configured |

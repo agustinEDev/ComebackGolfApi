@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
+from datetime import date
 
 from sqlalchemy import delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +13,7 @@ from src.modules.competition.domain.repositories.partida_repository_interface im
     PartidaRepositoryInterface,
 )
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
+from src.modules.competition.domain.value_objects.competition_status import CompetitionStatus
 from src.modules.competition.domain.value_objects.estado_de_tarjeta import EstadoDeTarjeta
 from src.modules.competition.domain.value_objects.estado_partida import EstadoPartida
 from src.modules.competition.domain.value_objects.jugador_de_partida import (
@@ -20,6 +22,8 @@ from src.modules.competition.domain.value_objects.jugador_de_partida import (
 from src.modules.competition.domain.value_objects.partida_id import PartidaId
 from src.modules.competition.domain.value_objects.round_id import RoundId
 from src.modules.competition.infrastructure.persistence.sqlalchemy.mappers import (
+    competitions_table,
+    rounds_table,
     tee_group_players_table,
     tee_groups_table,
 )
@@ -117,6 +121,22 @@ class SQLAlchemyPartidaRepository(PartidaRepositoryInterface):
             )
         )
 
+    async def franjas_sin_acabar(self, jugadas_hasta: date) -> list[RoundId]:
+        partidas = tee_groups_table
+        filas = await self._session.execute(
+            select(partidas.c.round_id)
+            .join(rounds_table, rounds_table.c.id == partidas.c.round_id)
+            .join(competitions_table, competitions_table.c.id == partidas.c.competition_id)
+            .where(
+                partidas.c.status != EstadoPartida.COMPLETED.value,
+                rounds_table.c.round_date <= jugadas_hasta,
+                competitions_table.c.status == CompetitionStatus.IN_PROGRESS.value,
+            )
+            .distinct()
+            .order_by(partidas.c.round_id)
+        )
+        return [fila.round_id for fila in filas]
+
     async def existe_con_jugador(self, user_id: UserId) -> bool:
         jugadores = tee_group_players_table
         return bool(
@@ -209,6 +229,7 @@ class SQLAlchemyPartidaRepository(PartidaRepositoryInterface):
             estado=EstadoPartida(grupo.status),
             estados_de_tarjeta={fila.user_id: EstadoDeTarjeta(fila.card_status) for fila in filas},
             traidos={fila.user_id for fila in filas if fila.brought_in},
+            tocada_el=grupo.updated_at,
             jugaron={fila.user_id for fila in filas if fila.played},
         )
 

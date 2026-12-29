@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from datetime import date
 
 from src.modules.competition.domain.entities.partida import Partida
 from src.modules.competition.domain.value_objects.competition_id import CompetitionId
@@ -60,6 +61,18 @@ class PartidaRepositoryInterface(ABC):
     @abstractmethod
     async def existe_en_la_competicion(self, competition_id: CompetitionId) -> bool:
         """Si la competición tiene alguna partida, sin cargarlas («publicada»)."""
+
+    @abstractmethod
+    async def franjas_sin_acabar(self, jugadas_hasta: date) -> list[RoundId]:
+        """
+        Las franjas con alguna partida sin acabar que el cierre de cada hora puede
+        tener que cerrar (28 dic 2026): las de una competición en juego y con la
+        jornada ese día o antes. Sin repetir y en un orden fijo.
+
+        Lo demás ni se lee: una cancelada o reabierta con partidas a medias, una
+        cerrada donde nadie ha jugado o una jornada que aún no ha llegado no
+        vuelven cada hora para nada.
+        """
 
     @abstractmethod
     async def existe_con_jugador(self, user_id: UserId) -> bool:
