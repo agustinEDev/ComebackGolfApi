@@ -152,7 +152,9 @@ class CerrarFranjasPasadasDePlazoUseCase:
 
     async def _se_ha_jugado(self, competition_id: CompetitionId) -> bool:
         """Si en la competición hay algún golpe anotado o alguien marcado como que jugó."""
-        if await self._uow.golpes_de_partida.de_la_competicion(competition_id):
+        # Apuntado de verdad: un hoyo borrado deja su fila, vacía (/code-review)
+        golpes = await self._uow.golpes_de_partida.de_la_competicion(competition_id)
+        if any(golpe.apuntado for golpe in golpes):
             return True
         return any(p.jugaron for p in await self._uow.partidas.de_la_competicion(competition_id))
 

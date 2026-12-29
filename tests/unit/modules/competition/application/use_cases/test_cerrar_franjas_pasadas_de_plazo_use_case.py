@@ -233,6 +233,24 @@ async def test_a_tournament_started_by_hand_where_nobody_scored_is_left_alone():
     assert set((await _tarjetas(escenario, partida)).values()) == {EstadoDeTarjeta.JUGANDO}
 
 
+async def test_a_stroke_written_by_mistake_and_erased_is_not_proof_of_play():
+    # /code-review: el hoyo borrado deja su fila, vacía; nadie ha jugado
+    escenario, partida = await _partida_sin_salir(n=2)
+    jugador = partida.user_ids[0]
+    golpe = GolpeDePartida.crear(
+        partida.id, partida.round_id, partida.competition_id, jugador, 1, ANTES
+    )
+    golpe.anotar_propio(5, False, jugador, ANTES)
+    golpe.borrar_propio(ANTES)
+    await escenario.uow.golpes_de_partida.guardar(golpe)
+    await _torneo(escenario)
+
+    resumen = await _cierre(escenario, PLAZO + timedelta(days=5)).execute()
+
+    assert resumen == ClosedTeeWindows()
+    assert await _estado(escenario, partida) == EstadoPartida.SCHEDULED
+
+
 async def test_an_empty_window_closed_by_hand_is_not_proof_of_play():
     # CodeRabbit: cerrar a mano una franja vacía deja sus partidas acabadas, y eso
     # no es haber jugado; la otra franja, sin tocar, sigue como estaba
